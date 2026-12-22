@@ -5,6 +5,54 @@ import { GeoCountryFeature, loadDetailedMapGeography } from '../data/geoLoader';
 import { loadMapProvinces } from '../data/provinceLoader';
 import { HOI4_MAP_COLORS, resolveHoi4NationTint } from '../data/hoi4Palette';
 
+export type MapGraphicsQuality = 'high' | 'balanced' | 'performance';
+
+export interface MapGraphicsSettings {
+  quality: MapGraphicsQuality;
+  capDpr: boolean;
+  reducedAnimations: boolean;
+  showFps: boolean;
+}
+
+const DEFAULT_MAP_GRAPHICS: MapGraphicsSettings = {
+  quality: 'high',
+  capDpr: false,
+  reducedAnimations: false,
+  showFps: false,
+};
+
+function computeMapDpr(gfx: MapGraphicsSettings): number {
+  const nativeDpr = window.devicePixelRatio || 1;
+  if (gfx.capDpr || gfx.quality === 'performance') {
+    return 1;
+  }
+  if (gfx.quality === 'balanced') {
+    return Math.min(nativeDpr, 1.25);
+  }
+  return Math.min(nativeDpr, 2);
+}
+
+// Compact map-friendly names for long official labels (hoisted out of render loop)
+const SHORT_MAP_LABELS: Record<string, string> = {
+  '203': 'REP. CECA',
+  '784': 'EMIRATI',
+  '070': 'BOSNIA',
+  '807': 'MACEDONIA',
+  '140': 'CENTRAFRICA',
+  '732': 'SAHARA OCC.',
+  '214': 'REP. DOMINICANA',
+  '180': 'RD CONGO',
+  '178': 'CONGO',
+  '728': 'SUD SUDAN',
+  '598': 'PAPUA N.G.',
+  '554': 'N. ZELANDA',
+};
+
+const DASH_TRADE: number[] = [5, 6];
+const DASH_ENERGY: number[] = [7, 5];
+const DASH_WAR: number[] = [6, 4];
+const DASH_EMPTY: number[] = [];
+
 export interface WorldMapHOI4Props {
   nations: Record<string, Nation>;
   playerNationIso: string;
@@ -13,6 +61,8 @@ export interface WorldMapHOI4Props {
   activeWars: WarRecord[];
   focusTarget: { lat: number; lon: number; nonce: number } | null;
   inMenu?: boolean;
+  graphicsSettings?: MapGraphicsSettings;
+  onFpsUpdate?: (fps: number) => void;
   onSelectNation: (isoNum: string) => void;
   onHoverNation?: (
     isoNum: string | null,
@@ -128,26 +178,30 @@ function pointInRing(lon: number, lat: number, ring: Array<[number, number]>): b
   return inside;
 }
 
+function pointInHitPolygonAtLon(testLon: number, lat: number, poly: HitPolygon): boolean {
+  if (testLon < poly.minLon || testLon > poly.maxLon) return false;
+  if (!pointInRing(testLon, lat, poly.outer)) return false;
+
+  for (let h = 0; h < poly.holes.length; h++) {
+    if (pointInRing(testLon, lat, poly.holes[h])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function pointInPreparedCountry(lon: number, lat: number, c: PreparedCountry): boolean {
   for (let p = 0; p < c.hitPolygons.length; p++) {
     const poly = c.hitPolygons[p];
     if (lat < poly.minLat || lat > poly.maxLat) continue;
 
-    // Test candidate wrapped longitudes
-    const candidates = [lon, lon + 360, lon - 360];
-    for (let k = 0; k < candidates.length; k++) {
-      const testLon = candidates[k];
-      if (testLon < poly.minLon || testLon > poly.maxLon) continue;
-      if (!pointInRing(testLon, lat, poly.outer)) continue;
-
-      let inHole = false;
-      for (let h = 0; h < poly.holes.length; h++) {
-        if (pointInRing(testLon, lat, poly.holes[h])) {
-          inHole = true;
-          break;
-        }
-      }
-      if (!inHole) return true;
+    // Test candidate wrapped longitudes without per-call array allocation
+    if (
+      pointInHitPolygonAtLon(lon, lat, poly) ||
+      pointInHitPolygonAtLon(lon + 360, lat, poly) ||
+      pointInHitPolygonAtLon(lon - 360, lat, poly)
+    ) {
+      return true;
     }
   }
   return false;
@@ -884,8 +938,33 @@ interface CameraState {
   cx: number; // world map center X in [0, MAP_W)
   cy: number; // world map center Y in [0, MAP_H]
   zoom: number; // scale multiplier: 1 = full world width fits nicely, higher = zoomed in
+  targetZoom: number; // smooth zoom target for silky wheel interpolation
+  zoomAnchorScreenX: number;
+  zoomAnchorScreenY: number;
+  hasZoomAnchor: boolean;
   vx: number;
   vy: number;
+}
+
+interface CachedMapArc {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  speed: number;
+  phase: number;
+}
+
+interface CachedMapPoint {
+  mx: number;
+  my: number;
+}
+
+interface CachedPlantMarker {
+  mx: number;
+  my: number;
+  strokeColor: string;
+  dotColor: string;
 }
 
 interface CameraTween {
@@ -907,19 +986,25 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
   activeWars,
   focusTarget,
   inMenu = false,
+  graphicsSettings,
+  onFpsUpdate,
   onSelectNation,
   onHoverNation,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Latest props in refs for zero-overhead 60fps animation loop
+  const resolvedGraphics: MapGraphicsSettings = graphicsSettings ?? DEFAULT_MAP_GRAPHICS;
+
+  // Latest props in refs for zero-overhead 60fps+ animation loop
   const nationsRef = useRef(nations);
   const playerIsoRef = useRef(playerNationIso);
   const selectedIsoRef = useRef(selectedNationIso);
   const mapModeRef = useRef(mapMode);
   const activeWarsRef = useRef(activeWars);
   const inMenuRef = useRef(inMenu);
+  const graphicsRef = useRef<MapGraphicsSettings>(resolvedGraphics);
+  const onFpsUpdateRef = useRef(onFpsUpdate);
   const onSelectRef = useRef(onSelectNation);
   const onHoverRef = useRef(onHoverNation);
 
@@ -929,6 +1014,8 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
   mapModeRef.current = mapMode;
   activeWarsRef.current = activeWars;
   inMenuRef.current = inMenu;
+  graphicsRef.current = resolvedGraphics;
+  onFpsUpdateRef.current = onFpsUpdate;
   onSelectRef.current = onSelectNation;
   onHoverRef.current = onHoverNation;
 
@@ -939,16 +1026,173 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
   const hoveredIsoRef = useRef<string | null>(null);
   const lastFocusNonceRef = useRef<number | null>(null);
   const keysHeldRef = useRef<Set<string>>(new Set());
+  const applyDprResizeRef = useRef<() => void>(() => {});
+
+  // Pre-projected cached tactical overlays (updated only when nations/wars/player/selection change)
+  const unrestMarkersRef = useRef<CachedMapPoint[]>([]);
+  const warBeaconsRef = useRef<CachedMapPoint[]>([]);
+  const warArcsRef = useRef<CachedMapArc[]>([]);
+  const tradeArcsRef = useRef<CachedMapArc[]>([]);
+  const energyArcsRef = useRef<CachedMapArc[]>([]);
+  const plantMarkersRef = useRef<CachedPlantMarker[]>([]);
+  const playerCapitalRef = useRef<CachedMapPoint | null>(null);
+  const selectedCapitalRef = useRef<CachedMapPoint | null>(null);
+  const upperLabelMapRef = useRef<Map<string, string>>(new Map());
 
   // Default camera: framed cleanly over Europe & Mediterranean like HOI4 opening view
   const cameraRef = useRef<CameraState>({
     cx: lonToMapX(14),
     cy: latToMapY(44),
     zoom: 1.55,
+    targetZoom: 1.55,
+    zoomAnchorScreenX: 0,
+    zoomAnchorScreenY: 0,
+    hasZoomAnchor: false,
     vx: 0,
     vy: 0,
   });
   const tweenRef = useRef<CameraTween | null>(null);
+
+  // Sync cached unrest markers, war arcs/beacons, trade/energy routes, power plants & uppercase labels
+  useEffect(() => {
+    const warIsos = new Set<string>();
+    const warArcs: CachedMapArc[] = [];
+    const warBeacons: CachedMapPoint[] = [];
+
+    for (let i = 0; i < activeWars.length; i++) {
+      const w = activeWars[i];
+      const atk = nations[w.attackerIso];
+      const def = nations[w.defenderIso];
+      if (atk && !warIsos.has(atk.isoNum)) {
+        warIsos.add(atk.isoNum);
+        warBeacons.push({ mx: lonToMapX(atk.lon), my: latToMapY(atk.lat) });
+      }
+      if (def && !warIsos.has(def.isoNum)) {
+        warIsos.add(def.isoNum);
+        warBeacons.push({ mx: lonToMapX(def.lon), my: latToMapY(def.lat) });
+      }
+      if (atk && def) {
+        const x1 = lonToMapX(atk.lon);
+        const y1 = latToMapY(atk.lat);
+        const x2 = x1 + shortestWrappedDx(x1, lonToMapX(def.lon));
+        const y2 = latToMapY(def.lat);
+        warArcs.push({
+          x1,
+          y1,
+          x2,
+          y2,
+          speed: 0.26,
+          phase: (i * 0.31) % 1,
+        });
+      }
+    }
+
+    const unrestMarkers: CachedMapPoint[] = [];
+    const upperMap = upperLabelMapRef.current;
+    const allNations = Object.values(nations);
+    for (let i = 0; i < allNations.length; i++) {
+      const n = allNations[i];
+      if (!upperMap.has(n.isoNum)) {
+        upperMap.set(n.isoNum, (SHORT_MAP_LABELS[n.isoNum] ?? n.name).toUpperCase());
+      }
+      if (n.unrestPct > 58 && !warIsos.has(n.isoNum)) {
+        unrestMarkers.push({ mx: lonToMapX(n.lon), my: latToMapY(n.lat) });
+      }
+    }
+
+    const tradeArcs: CachedMapArc[] = [];
+    const energyArcs: CachedMapArc[] = [];
+    const plants: CachedPlantMarker[] = [];
+    const player = nations[playerNationIso];
+
+    if (player) {
+      const px0 = lonToMapX(player.lon);
+      const py0 = latToMapY(player.lat);
+      playerCapitalRef.current = { mx: px0, my: py0 };
+
+      for (let i = 0; i < player.tradePartners.length; i++) {
+        const partnerIso = player.tradePartners[i];
+        const partner = nations[partnerIso];
+        if (!partner || partnerIso === playerNationIso) continue;
+        const x2 = px0 + shortestWrappedDx(px0, lonToMapX(partner.lon));
+        tradeArcs.push({
+          x1: px0,
+          y1: py0,
+          x2,
+          y2: latToMapY(partner.lat),
+          speed: 0.14 + (i % 3) * 0.02,
+          phase: (i * 0.29) % 1,
+        });
+      }
+
+      for (let i = 0; i < player.energyPartners.length; i++) {
+        const partnerIso = player.energyPartners[i];
+        const partner = nations[partnerIso];
+        if (!partner || partnerIso === playerNationIso) continue;
+        const x2 = px0 + shortestWrappedDx(px0, lonToMapX(partner.lon));
+        energyArcs.push({
+          x1: px0,
+          y1: py0,
+          x2,
+          y2: latToMapY(partner.lat),
+          speed: 0.18 + (i % 3) * 0.03,
+          phase: (i * 0.37 + 0.4) % 1,
+        });
+      }
+
+      const used: Array<{ lat: number; lon: number }> = [];
+      for (let i = 0; i < player.powerPlants.length; i++) {
+        const plant = player.powerPlants[i];
+        let pLat = plant.lat;
+        let pLon = plant.lon;
+        let col = 0;
+        for (let u = 0; u < used.length; u++) {
+          if (Math.hypot(used[u].lat - pLat, used[u].lon - pLon) < 0.25) col++;
+        }
+        if (col > 0) {
+          const a = col * 2.39996;
+          pLat += Math.sin(a) * (0.32 + col * 0.12);
+          pLon += Math.cos(a) * (0.38 + col * 0.14);
+        }
+        used.push({ lat: pLat, lon: pLon });
+
+        const bp = PLANT_BLUEPRINTS[plant.type];
+        const building = plant.buildDaysLeft > 0;
+        plants.push({
+          mx: lonToMapX(pLon),
+          my: latToMapY(pLat),
+          strokeColor: building ? '#c9a04c' : bp?.color ?? '#8ba5b8',
+          dotColor: building ? '#d8b566' : '#d8dde3',
+        });
+      }
+    } else {
+      playerCapitalRef.current = null;
+    }
+
+    warBeaconsRef.current = warBeacons;
+    warArcsRef.current = warArcs;
+    unrestMarkersRef.current = unrestMarkers;
+    tradeArcsRef.current = tradeArcs;
+    energyArcsRef.current = energyArcs;
+    plantMarkersRef.current = plants;
+  }, [nations, activeWars, playerNationIso]);
+
+  // Cache selected foreign capital screen-projection source point
+  useEffect(() => {
+    if (selectedNationIso && selectedNationIso !== playerNationIso) {
+      const sel = nations[selectedNationIso];
+      selectedCapitalRef.current = sel
+        ? { mx: lonToMapX(sel.lon), my: latToMapY(sel.lat) }
+        : null;
+    } else {
+      selectedCapitalRef.current = null;
+    }
+  }, [nations, selectedNationIso, playerNationIso]);
+
+  // Immediately re-apply DPR scaling when graphics quality or capDpr toggles
+  useEffect(() => {
+    applyDprResizeRef.current();
+  }, [resolvedGraphics.quality, resolvedGraphics.capDpr]);
 
   // Compact fingerprint to decide when the baked political/terrain composite needs re-painting
   const bakeFingerprint = useMemo(() => {
@@ -1157,13 +1401,15 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       endCy: targetCy,
       endZoom: targetZoom,
       startTime: performance.now(),
-      duration: 780,
+      duration: graphicsRef.current.reducedAnimations ? 260 : 780,
     };
+    cam.targetZoom = targetZoom;
+    cam.hasZoomAnchor = false;
     cam.vx = 0;
     cam.vy = 0;
   }, [focusTarget]);
 
-  // Main setup, input handlers & 60fps viewport render loop
+  // Main setup, input handlers & high-FPS viewport render loop
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -1185,16 +1431,39 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
     const ctx = canvas.getContext('2d', { alpha: false })!;
     let viewW = container.clientWidth || window.innerWidth;
     let viewH = container.clientHeight || window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = computeMapDpr(graphicsRef.current);
+    let vignetteGradient: CanvasGradient | null = null;
+
+    const buildVignetteGradient = () => {
+      const vig = ctx.createRadialGradient(
+        viewW * 0.5,
+        viewH * 0.5,
+        Math.min(viewW, viewH) * 0.34,
+        viewW * 0.5,
+        viewH * 0.5,
+        Math.max(viewW, viewH) * 0.74
+      );
+      vig.addColorStop(0, 'rgba(8, 12, 16, 0)');
+      vig.addColorStop(1, 'rgba(8, 12, 16, 0.38)');
+      vignetteGradient = vig;
+    };
 
     const resizeCanvas = (w: number, h: number) => {
       viewW = Math.max(1, Math.floor(w));
       viewH = Math.max(1, Math.floor(h));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(viewW * dpr);
-      canvas.height = Math.floor(viewH * dpr);
+      dpr = computeMapDpr(graphicsRef.current);
+      canvas.width = Math.max(1, Math.floor(viewW * dpr));
+      canvas.height = Math.max(1, Math.floor(viewH * dpr));
+      buildVignetteGradient();
     };
     resizeCanvas(viewW, viewH);
+
+    applyDprResizeRef.current = () => {
+      const nextDpr = computeMapDpr(graphicsRef.current);
+      if (nextDpr !== dpr) {
+        resizeCanvas(viewW, viewH);
+      }
+    };
 
     // Camera coordinate conversion helpers
     const getBaseScale = () => Math.max(viewW / MAP_W, viewH / MAP_H);
@@ -1202,6 +1471,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
 
     const clampCamera = (cam: CameraState) => {
       cam.zoom = Math.max(1.0, Math.min(9.5, cam.zoom));
+      cam.targetZoom = Math.max(1.0, Math.min(9.5, cam.targetZoom));
       cam.cx = ((cam.cx % MAP_W) + MAP_W) % MAP_W;
       const eff = getEffectiveScale(cam.zoom);
       const halfVisH = viewH / (2 * eff);
@@ -1231,6 +1501,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
 
       for (let i = 0; i < countries.length; i++) {
         const c = countries[i];
+        if (my < c.minY || my > c.maxY) continue;
         if (!curNations[c.isoNum]) continue;
         if (pointInPreparedCountry(lon, lat, c)) {
           return c.isoNum;
@@ -1254,13 +1525,14 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       return null;
     };
 
-    // Pointer interaction (smooth pan, zoom-to-cursor, click-select, hover)
+    // Pointer interaction (smooth pan, silky wheel zoom-to-cursor, click-select, hover)
     let isDragging = false;
     let pointerButton = 0;
     let downX = 0;
     let downY = 0;
     let lastX = 0;
     let lastY = 0;
+    let lastDragMoveTs = 0;
     let lastHoverTs = 0;
 
     canvas.style.cursor = 'grab';
@@ -1273,9 +1545,13 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       downY = e.clientY;
       lastX = e.clientX;
       lastY = e.clientY;
+      lastDragMoveTs = performance.now();
       tweenRef.current = null;
-      cameraRef.current.vx = 0;
-      cameraRef.current.vy = 0;
+      const cam = cameraRef.current;
+      cam.vx = 0;
+      cam.vy = 0;
+      cam.targetZoom = cam.zoom;
+      cam.hasZoomAnchor = false;
       canvas.setPointerCapture(e.pointerId);
       canvas.style.cursor = 'grabbing';
     };
@@ -1286,13 +1562,15 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         const dy = e.clientY - lastY;
         lastX = e.clientX;
         lastY = e.clientY;
+        lastDragMoveTs = performance.now();
 
         const cam = cameraRef.current;
         const eff = getEffectiveScale(cam.zoom);
         cam.cx -= dx / eff;
         cam.cy -= dy / eff;
-        cam.vx = (-dx / eff) * 0.55;
-        cam.vy = (-dy / eff) * 0.55;
+        // Blend velocity smoothly for natural drag inertia
+        cam.vx = cam.vx * 0.35 + (-dx / eff) * 0.55 * 0.65;
+        cam.vy = cam.vy * 0.35 + (-dy / eff) * 0.55 * 0.65;
         clampCamera(cam);
         return;
       }
@@ -1333,6 +1611,12 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         // Ignore if capture already lost
       }
 
+      // If pointer rested before release, kill residual inertia cleanly
+      if (performance.now() - lastDragMoveTs > 65) {
+        cameraRef.current.vx = 0;
+        cameraRef.current.vy = 0;
+      }
+
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (pointerButton === 0 && moved < 6) {
         const hit = pickCountryAtScreen(e.clientX, e.clientY);
@@ -1358,20 +1642,29 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
 
+      let deltaY = e.deltaY;
+      if (e.deltaMode === 1) deltaY *= 24;
+      else if (e.deltaMode === 2) deltaY *= viewH;
+
       const cam = cameraRef.current;
-      const oldEff = getEffectiveScale(cam.zoom);
-      const anchorX = cam.cx + (sx - viewW * 0.5) / oldEff;
-      const anchorY = cam.cy + (sy - viewH * 0.5) / oldEff;
+      const factor = Math.exp(-deltaY * 0.00145);
+      const nextTargetZoom = Math.max(1.0, Math.min(9.5, cam.targetZoom * factor));
+      cam.targetZoom = nextTargetZoom;
+      cam.zoomAnchorScreenX = sx;
+      cam.zoomAnchorScreenY = sy;
+      cam.hasZoomAnchor = true;
 
-      const factor = Math.exp(-e.deltaY * 0.00145);
-      const nextZoom = Math.max(1.0, Math.min(9.5, cam.zoom * factor));
-      cam.zoom = nextZoom;
-
-      const newEff = getEffectiveScale(cam.zoom);
-      // Keep the map point under the mouse cursor fixed as you zoom (exact HOI4 feel!)
-      cam.cx = anchorX - (sx - viewW * 0.5) / newEff;
-      cam.cy = anchorY - (sy - viewH * 0.5) / newEff;
-      clampCamera(cam);
+      if (graphicsRef.current.reducedAnimations) {
+        const oldEff = getEffectiveScale(cam.zoom);
+        const anchorX = cam.cx + (sx - viewW * 0.5) / oldEff;
+        const anchorY = cam.cy + (sy - viewH * 0.5) / oldEff;
+        cam.zoom = nextTargetZoom;
+        const newEff = getEffectiveScale(cam.zoom);
+        cam.cx = anchorX - (sx - viewW * 0.5) / newEff;
+        cam.cy = anchorY - (sy - viewH * 0.5) / newEff;
+        cam.hasZoomAnchor = false;
+        clampCamera(cam);
+      }
     };
 
     const onDoubleClick = (e: MouseEvent) => {
@@ -1381,16 +1674,19 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       const { mx, my } = screenToMap(sx, sy);
       const cam = cameraRef.current;
       const dx = shortestWrappedDx(cam.cx, mx);
+      const endZoom = Math.min(8.0, cam.zoom * 1.75);
       tweenRef.current = {
         startCx: cam.cx,
         startCy: cam.cy,
         startZoom: cam.zoom,
         endCx: cam.cx + dx,
         endCy: Math.max(0, Math.min(MAP_H, my)),
-        endZoom: Math.min(8.0, cam.zoom * 1.75),
+        endZoom,
         startTime: performance.now(),
-        duration: 420,
+        duration: graphicsRef.current.reducedAnimations ? 180 : 420,
       };
+      cam.targetZoom = endZoom;
+      cam.hasZoomAnchor = false;
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -1432,23 +1728,110 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
 
     // Pre-build quick ISO lookup for countries
     const countryByIso = new Map<string, PreparedCountry>();
-    for (const c of countries) {
-      countryByIso.set(c.isoNum, c);
+    for (let i = 0; i < countries.length; i++) {
+      countryByIso.set(countries[i].isoNum, countries[i]);
     }
 
-    // 60FPS render loop
+    // Pre-sorted label priority caches (eliminates per-frame [...countries].sort()!)
+    let baseLabelOrder: PreparedCountry[] = [];
+    let baseLabelBuiltForNations = false;
+    const sortedLabels: PreparedCountry[] = [];
+    let lastLabelSortKey = '';
+
+    const rebuildBaseLabelOrder = (curNations: Record<string, Nation>) => {
+      baseLabelOrder = [...countries].sort((a, b) => {
+        const na = curNations[a.isoNum];
+        const nb = curNations[b.isoNum];
+        const sa = (na?.isMajor ? 1e6 : 0) + a.areaWeight * 100;
+        const sb = (nb?.isMajor ? 1e6 : 0) + b.areaWeight * 100;
+        return sb - sa;
+      });
+      baseLabelBuiltForNations = Object.keys(curNations).length > 0;
+    };
+
+    const ensureSortedLabels = (
+      curNations: Record<string, Nation>,
+      curPlayerIso: string,
+      curSelectedIso: string | null,
+      curHoveredIso: string | null
+    ) => {
+      if (!baseLabelBuiltForNations && Object.keys(curNations).length > 0) {
+        rebuildBaseLabelOrder(curNations);
+        lastLabelSortKey = '';
+      } else if (baseLabelOrder.length === 0) {
+        rebuildBaseLabelOrder(curNations);
+        lastLabelSortKey = '';
+      }
+
+      const sortKey = `${curPlayerIso}|${curSelectedIso ?? ''}|${curHoveredIso ?? ''}`;
+      if (sortKey === lastLabelSortKey && sortedLabels.length > 0) return;
+      lastLabelSortKey = sortKey;
+
+      sortedLabels.length = 0;
+      const p1 = curHoveredIso ? countryByIso.get(curHoveredIso) : undefined;
+      const p2 =
+        curPlayerIso && curPlayerIso !== curHoveredIso
+          ? countryByIso.get(curPlayerIso)
+          : undefined;
+      const p3 =
+        curSelectedIso && curSelectedIso !== curHoveredIso && curSelectedIso !== curPlayerIso
+          ? countryByIso.get(curSelectedIso)
+          : undefined;
+
+      if (p1) sortedLabels.push(p1);
+      if (p2) sortedLabels.push(p2);
+      if (p3) sortedLabels.push(p3);
+
+      for (let i = 0; i < baseLabelOrder.length; i++) {
+        const c = baseLabelOrder[i];
+        if (c === p1 || c === p2 || c === p3) continue;
+        sortedLabels.push(c);
+      }
+    };
+
+    // Cached text width measurements & font strings (eliminates 100+ measureText calls/frame!)
+    const textWidthCache = new Map<string, number>();
+    const fontStringCache = new Map<number, string>();
+
+    // Reusable flat buffer for label collision boxes (zero tuple allocation per frame!)
+    const MAX_PLACED_BOXES = 512;
+    const placedBoxes = new Float32Array(MAX_PLACED_BOXES * 4);
+
+    // High-FPS render loop + rolling 500ms FPS meter
     let animId = 0;
     let lastFrameMs = performance.now();
+    let fpsFrameCount = 0;
+    let fpsWindowStart = lastFrameMs;
 
     const render = (nowMs: number) => {
       animId = requestAnimationFrame(render);
-      const dt = Math.min(0.05, (nowMs - lastFrameMs) * 0.001);
+      const dt = Math.min(0.05, Math.max(0.0001, (nowMs - lastFrameMs) * 0.001));
       lastFrameMs = nowMs;
       const tSec = nowMs * 0.001;
 
+      const gfx = graphicsRef.current;
+      const isPerfMode = gfx.quality === 'performance';
+      const isHighQuality = gfx.quality === 'high';
+      const reducedAnim = gfx.reducedAnimations;
+
+      // Rolling FPS measurement over 500ms windows
+      const fpsCb = onFpsUpdateRef.current;
+      if (gfx.showFps && fpsCb) {
+        fpsFrameCount++;
+        const elapsed = nowMs - fpsWindowStart;
+        if (elapsed >= 500) {
+          fpsCb(Math.round((fpsFrameCount * 1000) / elapsed));
+          fpsFrameCount = 0;
+          fpsWindowStart = nowMs;
+        }
+      } else {
+        fpsFrameCount = 0;
+        fpsWindowStart = nowMs;
+      }
+
       const cam = cameraRef.current;
 
-      // 1. Update tween / keyboard pan / inertia
+      // 1. Update tween / silky smooth wheel zoom / keyboard pan / frame-rate-independent inertia
       const tween = tweenRef.current;
       if (tween) {
         const rawT = Math.max(0, Math.min(1, (nowMs - tween.startTime) / tween.duration));
@@ -1456,8 +1839,39 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         cam.cx = tween.startCx + (tween.endCx - tween.startCx) * ease;
         cam.cy = tween.startCy + (tween.endCy - tween.startCy) * ease;
         cam.zoom = tween.startZoom + (tween.endZoom - tween.startZoom) * ease;
+        cam.targetZoom = cam.zoom;
+        cam.hasZoomAnchor = false;
         if (rawT >= 1) tweenRef.current = null;
       } else {
+        // Silky exponential wheel zoom interpolation keeping cursor anchor exact
+        const zoomDiff = cam.targetZoom - cam.zoom;
+        if (Math.abs(zoomDiff) > 0.0008) {
+          const oldEff = getEffectiveScale(cam.zoom);
+          const anchorSx = cam.hasZoomAnchor ? cam.zoomAnchorScreenX : viewW * 0.5;
+          const anchorSy = cam.hasZoomAnchor ? cam.zoomAnchorScreenY : viewH * 0.5;
+          const anchorWorldX = cam.cx + (anchorSx - viewW * 0.5) / oldEff;
+          const anchorWorldY = cam.cy + (anchorSy - viewH * 0.5) / oldEff;
+
+          const lerpAlpha = 1 - Math.exp(-16 * dt);
+          cam.zoom += zoomDiff * lerpAlpha;
+
+          const newEff = getEffectiveScale(cam.zoom);
+          cam.cx = anchorWorldX - (anchorSx - viewW * 0.5) / newEff;
+          cam.cy = anchorWorldY - (anchorSy - viewH * 0.5) / newEff;
+        } else if (cam.zoom !== cam.targetZoom) {
+          const oldEff = getEffectiveScale(cam.zoom);
+          const anchorSx = cam.hasZoomAnchor ? cam.zoomAnchorScreenX : viewW * 0.5;
+          const anchorSy = cam.hasZoomAnchor ? cam.zoomAnchorScreenY : viewH * 0.5;
+          const anchorWorldX = cam.cx + (anchorSx - viewW * 0.5) / oldEff;
+          const anchorWorldY = cam.cy + (anchorSy - viewH * 0.5) / oldEff;
+
+          cam.zoom = cam.targetZoom;
+          const newEff = getEffectiveScale(cam.zoom);
+          cam.cx = anchorWorldX - (anchorSx - viewW * 0.5) / newEff;
+          cam.cy = anchorWorldY - (anchorSy - viewH * 0.5) / newEff;
+          cam.hasZoomAnchor = false;
+        }
+
         const keys = keysHeldRef.current;
         if (keys.size > 0) {
           const panSpeed = (920 / getEffectiveScale(cam.zoom)) * dt;
@@ -1465,22 +1879,30 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
           if (keys.has('d') || keys.has('arrowright')) cam.cx += panSpeed;
           if (keys.has('w') || keys.has('arrowup')) cam.cy -= panSpeed;
           if (keys.has('s') || keys.has('arrowdown')) cam.cy += panSpeed;
-        } else if (!isDragging && (Math.abs(cam.vx) > 0.05 || Math.abs(cam.vy) > 0.05)) {
-          cam.cx += cam.vx;
-          cam.cy += cam.vy;
-          cam.vx *= 0.88;
-          cam.vy *= 0.88;
+        } else if (!isDragging && (Math.abs(cam.vx) > 0.03 || Math.abs(cam.vy) > 0.03)) {
+          const frameScale = dt * 60;
+          cam.cx += cam.vx * frameScale;
+          cam.cy += cam.vy * frameScale;
+          const decay = Math.pow(0.88, frameScale);
+          cam.vx *= decay;
+          cam.vy *= decay;
+          if (Math.abs(cam.vx) <= 0.03 && Math.abs(cam.vy) <= 0.03) {
+            cam.vx = 0;
+            cam.vy = 0;
+          }
         }
       }
       clampCamera(cam);
 
       const eff = getEffectiveScale(cam.zoom);
+      const halfViewW = viewW * 0.5;
+      const halfViewH = viewH * 0.5;
 
       // Visible world coordinates
-      const visLeft = cam.cx - viewW / (2 * eff);
-      const visRight = cam.cx + viewW / (2 * eff);
-      const visTop = cam.cy - viewH / (2 * eff);
-      const visBottom = cam.cy + viewH / (2 * eff);
+      const visLeft = cam.cx - halfViewW / eff;
+      const visRight = cam.cx + halfViewW / eff;
+      const visTop = cam.cy - halfViewH / eff;
+      const visBottom = cam.cy + halfViewH / eff;
 
       // Clear & set DPR transform
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1491,19 +1913,46 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       const tileStart = Math.floor(visLeft / MAP_W);
       const tileEnd = Math.floor(visRight / MAP_W);
 
-      // 2. Blit baked HOI4 terrain + political wash + inner border bands
-      ctx.save();
-      ctx.translate(viewW * 0.5, viewH * 0.5);
-      ctx.scale(eff, eff);
-      ctx.translate(-cam.cx, -cam.cy);
-      ctx.imageSmoothingEnabled = true;
+      // 2. Source-rect cropped blit of baked HOI4 terrain + political wash + inner border bands
+      // Only samples visible source pixels from the 4096x1930 composite per tile!
+      const sy0 = Math.max(0, Math.floor(visTop) - 1);
+      const sy1 = Math.min(MAP_H, Math.ceil(visBottom) + 1);
+      const sh = sy1 - sy0;
+      if (sh > 0) {
+        const dy = (sy0 - cam.cy) * eff + halfViewH;
+        const dh = sh * eff;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = isPerfMode ? 'low' : 'medium';
 
-      for (let tile = tileStart; tile <= tileEnd; tile++) {
-        ctx.drawImage(compCanvas, tile * MAP_W, 0);
+        for (let tile = tileStart; tile <= tileEnd; tile++) {
+          const tileOriginX = tile * MAP_W;
+          const sx0 = Math.max(0, Math.floor(visLeft - tileOriginX) - 1);
+          const sx1 = Math.min(MAP_W, Math.ceil(visRight - tileOriginX) + 1);
+          const sw = sx1 - sx0;
+          if (sw <= 0) continue;
+          const dx = (tileOriginX + sx0 - cam.cx) * eff + halfViewW;
+          const dw = sw * eff;
+          ctx.drawImage(compCanvas, sx0, sy0, sw, sh, dx, dy, dw, dh);
+        }
       }
 
-      // 3. When zoomed in closely, draw crisp viewport-culled vector borders at native DPR
-      if (cam.zoom >= 2.2) {
+      // World-space vector overlay pass
+      ctx.save();
+      ctx.translate(halfViewW, halfViewH);
+      ctx.scale(eff, eff);
+      ctx.translate(-cam.cx, -cam.cy);
+
+      // 3. Smart High-Zoom Borders: baked 4096px borders handle all panning/balanced/performance;
+      // stroke extra crisp vector borders ONLY in 'high' quality when zoomed in AND stationary!
+      const isStationary =
+        !isDragging &&
+        !tweenRef.current &&
+        keysHeldRef.current.size === 0 &&
+        Math.abs(cam.vx) < 0.2 &&
+        Math.abs(cam.vy) < 0.2 &&
+        Math.abs(cam.targetZoom - cam.zoom) < 0.005;
+
+      if (isHighQuality && cam.zoom >= 2.6 && isStationary) {
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
         ctx.strokeStyle = 'rgba(13, 17, 22, 0.72)';
@@ -1558,8 +2007,10 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       ) => {
         if (!iso) return;
         const c = countryByIso.get(iso);
-        if (!c) return;
+        if (!c || c.maxY < visTop || c.minY > visBottom) return;
 
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
         for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
           const offsetX = tile * MAP_W;
           if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) {
@@ -1567,8 +2018,6 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
           }
           ctx.save();
           ctx.translate(offsetX, 0);
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
           if (fillStyle) {
             ctx.fillStyle = fillStyle;
             ctx.fill(c.path, 'evenodd');
@@ -1618,190 +2067,120 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
 
       ctx.restore(); // Back to screen-space DPR coordinates
 
-      // Helper to project a world map coordinate into screen coordinates across visible wrap tiles
-      const forEachScreenPos = (
-        mx: number,
-        my: number,
-        fn: (sx: number, sy: number) => void
-      ) => {
-        const sy = (my - cam.cy) * eff + viewH * 0.5;
-        if (sy < -60 || sy > viewH + 60) return;
-        for (let tile = tileStart; tile <= tileEnd; tile++) {
-          const sx = (mx + tile * MAP_W - cam.cx) * eff + viewW * 0.5;
-          if (sx >= -180 && sx <= viewW + 180) {
-            fn(sx, sy);
-          }
-        }
-      };
+      // 5. Subtle Military Logistics / Trade / Energy / War Routes (pre-projected cached arcs)
+      const useDashedArcs = !isPerfMode && !reducedAnim;
+      const showConvoyPips = !isPerfMode && !reducedAnim;
 
-      // 5. Subtle Military Logistics / Trade / Energy / War Routes (curved dashed staff-map arcs)
-      const player = curNations[curPlayerIso];
-      const curWars = activeWarsRef.current;
-
-      const drawTacticalArc = (
-        lat1: number,
-        lon1: number,
-        lat2: number,
-        lon2: number,
+      const drawCachedArcs = (
+        arcs: CachedMapArc[],
         strokeColor: string,
         dotColor: string,
         dash: number[],
-        speed: number,
-        phaseOffset: number,
         curveSign: number,
         lineW: number
       ) => {
-        const x1 = lonToMapX(lon1);
-        const y1 = latToMapY(lat1);
-        const rawX2 = lonToMapX(lon2);
-        const y2 = latToMapY(lat2);
-        const dx = shortestWrappedDx(x1, rawX2);
-        const x2 = x1 + dx;
+        if (arcs.length === 0) return;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = lineW;
+        ctx.setLineDash(useDashedArcs ? dash : DASH_EMPTY);
 
-        for (let tile = tileStart; tile <= tileEnd; tile++) {
-          const sx1 = (x1 + tile * MAP_W - cam.cx) * eff + viewW * 0.5;
-          const sy1 = (y1 - cam.cy) * eff + viewH * 0.5;
-          const sx2 = (x2 + tile * MAP_W - cam.cx) * eff + viewW * 0.5;
-          const sy2 = (y2 - cam.cy) * eff + viewH * 0.5;
+        for (let a = 0; a < arcs.length; a++) {
+          const arc = arcs[a];
+          const sy1 = (arc.y1 - cam.cy) * eff + halfViewH;
+          const sy2 = (arc.y2 - cam.cy) * eff + halfViewH;
+          const minSy = sy1 < sy2 ? sy1 : sy2;
+          const maxSy = sy1 > sy2 ? sy1 : sy2;
+          if (maxSy < -80 || minSy > viewH + 80) continue;
 
-          const minSx = Math.min(sx1, sx2);
-          const maxSx = Math.max(sx1, sx2);
-          const minSy = Math.min(sy1, sy2);
-          const maxSy = Math.max(sy1, sy2);
-          if (maxSx < -80 || minSx > viewW + 80 || maxSy < -80 || minSy > viewH + 80) continue;
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const tileOff = tile * MAP_W;
+            const sx1 = (arc.x1 + tileOff - cam.cx) * eff + halfViewW;
+            const sx2 = (arc.x2 + tileOff - cam.cx) * eff + halfViewW;
+            const minSx = sx1 < sx2 ? sx1 : sx2;
+            const maxSx = sx1 > sx2 ? sx1 : sx2;
+            if (maxSx < -80 || minSx > viewW + 80) continue;
 
-          const dist = Math.hypot(sx2 - sx1, sy2 - sy1);
-          const lift = Math.min(72, dist * 0.16) * curveSign;
-          const midX = (sx1 + sx2) * 0.5;
-          const midY = (sy1 + sy2) * 0.5 - lift;
+            const dist = Math.hypot(sx2 - sx1, sy2 - sy1);
+            const lift = Math.min(72, dist * 0.16) * curveSign;
+            const midX = (sx1 + sx2) * 0.5;
+            const midY = (sy1 + sy2) * 0.5 - lift;
 
-          ctx.save();
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = lineW;
-          ctx.setLineDash(dash);
-          ctx.lineDashOffset = -tSec * speed * 18;
-          ctx.beginPath();
-          ctx.moveTo(sx1, sy1);
-          ctx.quadraticCurveTo(midX, midY, sx2, sy2);
-          ctx.stroke();
+            if (useDashedArcs) {
+              ctx.lineDashOffset = -tSec * arc.speed * 18;
+            }
+            ctx.beginPath();
+            ctx.moveTo(sx1, sy1);
+            ctx.quadraticCurveTo(midX, midY, sx2, sy2);
+            ctx.stroke();
 
-          // Subtle moving convoy pip along route
-          const u = (tSec * speed + phaseOffset) % 1;
-          const inv = 1 - u;
-          const px = inv * inv * sx1 + 2 * inv * u * midX + u * u * sx2;
-          const py = inv * inv * sy1 + 2 * inv * u * midY + u * u * sy2;
+            if (showConvoyPips) {
+              const u = (tSec * arc.speed + arc.phase) % 1;
+              const inv = 1 - u;
+              const px = inv * inv * sx1 + 2 * inv * u * midX + u * u * sx2;
+              const py = inv * inv * sy1 + 2 * inv * u * midY + u * u * sy2;
 
-          ctx.setLineDash([]);
-          ctx.fillStyle = dotColor;
-          ctx.beginPath();
-          ctx.arc(px, py, lineW + 1.1, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
+              ctx.fillStyle = dotColor;
+              ctx.beginPath();
+              ctx.arc(px, py, lineW + 1.1, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        if (useDashedArcs) {
+          ctx.setLineDash(DASH_EMPTY);
+          ctx.lineDashOffset = 0;
         }
       };
 
-      if (player && !inMenuRef.current) {
-        player.tradePartners.forEach((partnerIso, idx) => {
-          const partner = curNations[partnerIso];
-          if (!partner || partnerIso === curPlayerIso) return;
-          drawTacticalArc(
-            player.lat,
-            player.lon,
-            partner.lat,
-            partner.lon,
-            'rgba(122, 160, 184, 0.42)',
-            'rgba(176, 206, 224, 0.78)',
-            [5, 6],
-            0.14 + (idx % 3) * 0.02,
-            (idx * 0.29) % 1,
-            1,
-            1.25
-          );
-        });
-
-        player.energyPartners.forEach((partnerIso, idx) => {
-          const partner = curNations[partnerIso];
-          if (!partner || partnerIso === curPlayerIso) return;
-          drawTacticalArc(
-            player.lat,
-            player.lon,
-            partner.lat,
-            partner.lon,
-            'rgba(196, 155, 86, 0.54)',
-            'rgba(226, 194, 128, 0.85)',
-            [7, 5],
-            0.18 + (idx % 3) * 0.03,
-            (idx * 0.37 + 0.4) % 1,
-            1.35,
-            1.45
-          );
-        });
+      if (!inMenuRef.current) {
+        drawCachedArcs(
+          tradeArcsRef.current,
+          'rgba(122, 160, 184, 0.42)',
+          'rgba(176, 206, 224, 0.78)',
+          DASH_TRADE,
+          1,
+          1.25
+        );
+        drawCachedArcs(
+          energyArcsRef.current,
+          'rgba(196, 155, 86, 0.54)',
+          'rgba(226, 194, 128, 0.85)',
+          DASH_ENERGY,
+          1.35,
+          1.45
+        );
       }
 
-      // Active war front-line arcs
-      const warIsos = new Set<string>();
-      curWars.forEach((w, idx) => {
-        const atk = curNations[w.attackerIso];
-        const def = curNations[w.defenderIso];
-        if (atk) warIsos.add(atk.isoNum);
-        if (def) warIsos.add(def.isoNum);
-        if (atk && def) {
-          drawTacticalArc(
-            atk.lat,
-            atk.lon,
-            def.lat,
-            def.lon,
-            'rgba(184, 75, 75, 0.72)',
-            'rgba(224, 118, 114, 0.92)',
-            [6, 4],
-            0.26,
-            (idx * 0.31) % 1,
-            1.15,
-            1.75
-          );
-        }
-      });
+      drawCachedArcs(
+        warArcsRef.current,
+        'rgba(184, 75, 75, 0.72)',
+        'rgba(224, 118, 114, 0.92)',
+        DASH_WAR,
+        1.15,
+        1.75
+      );
 
-      // 6. HOI4 Serif Country Names directly on the map with collision avoidance (zero overlap!)
+      // 6. HOI4 Serif Country Names directly on the map with zero-allocation collision avoidance
+      ensureSortedLabels(curNations, curPlayerIso, curSelectedIso, curHoveredIso);
+      const upperMap = upperLabelMapRef.current;
+
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
+      ctx.strokeStyle = HOI4_MAP_COLORS.labelStroke;
 
-      // Compact map-friendly names for long official labels
-      const SHORT_MAP_LABELS: Record<string, string> = {
-        '203': 'REP. CECA',
-        '784': 'EMIRATI',
-        '070': 'BOSNIA',
-        '807': 'MACEDONIA',
-        '140': 'CENTRAFRICA',
-        '732': 'SAHARA OCC.',
-        '214': 'REP. DOMINICANA',
-        '180': 'RD CONGO',
-        '178': 'CONGO',
-        '728': 'SUD SUDAN',
-        '598': 'PAPUA N.G.',
-        '554': 'N. ZELANDA',
-      };
+      let placedBoxCount = 0;
+      let lastFontBucket = -1;
 
-      // Sort priority: player/selected/hovered first, then major powers & largest areaWeight
-      const labelOrder = [...countries].sort((a, b) => {
-        const score = (c: PreparedCountry) => {
-          if (c.isoNum === curHoveredIso) return 1e9;
-          if (c.isoNum === curPlayerIso) return 9e8;
-          if (c.isoNum === curSelectedIso) return 8e8;
-          const n = curNations[c.isoNum];
-          return (n?.isMajor ? 1e6 : 0) + c.areaWeight * 100;
-        };
-        return score(b) - score(a);
-      });
-
-      const placedBoxes: Array<[number, number, number, number]> = [];
-
-      for (let i = 0; i < labelOrder.length; i++) {
-        const c = labelOrder[i];
+      for (let i = 0; i < sortedLabels.length; i++) {
+        const c = sortedLabels[i];
         const nation = curNations[c.isoNum];
         if (!nation) continue;
+
+        const sy = (c.labelY - cam.cy) * eff + halfViewH;
+        if (sy < -40 || sy > viewH + 40) continue;
 
         const screenSpan = c.labelSpanX * eff;
         const isHighlighted =
@@ -1812,20 +2191,47 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         const minSpan = isHighlighted ? 18 : isImportant ? 28 : 48;
         if (screenSpan < minSpan) continue;
 
-        const alpha = Math.max(0, Math.min(1, (screenSpan - minSpan) / 26));
-        const labelText = (SHORT_MAP_LABELS[c.isoNum] ?? nation.name).toUpperCase();
+        let labelText = upperMap.get(c.isoNum);
+        if (!labelText) {
+          labelText = (SHORT_MAP_LABELS[c.isoNum] ?? nation.name).toUpperCase();
+          upperMap.set(c.isoNum, labelText);
+        }
+
         const rawFontSize = Math.sqrt(Math.max(1, c.areaWeight)) * eff * 1.15;
         const maxFitFont = (screenSpan * 0.84) / Math.max(3.5, labelText.length * 0.68);
-        const fontSize = Math.max(
-          8.5,
-          Math.min(22, Math.min(rawFontSize, maxFitFont))
-        );
+        const fontSize = Math.max(8.5, Math.min(22, Math.min(rawFontSize, maxFitFont)));
+        const fontBucket = Math.round(fontSize * 2); // 0.5px quantized bucket
+        const bucketPx = fontBucket * 0.5;
 
-        ctx.font = `700 ${fontSize.toFixed(1)}px Georgia, "Palatino Linotype", "Book Antiqua", serif`;
-        const halfW = ctx.measureText(labelText).width * 0.5 + 4;
-        const halfH = fontSize * 0.58 + 3;
+        if (fontBucket !== lastFontBucket) {
+          let fontStr = fontStringCache.get(fontBucket);
+          if (!fontStr) {
+            fontStr = `700 ${bucketPx.toFixed(1)}px Georgia, "Palatino Linotype", "Book Antiqua", serif`;
+            fontStringCache.set(fontBucket, fontStr);
+          }
+          ctx.font = fontStr;
+          lastFontBucket = fontBucket;
+        }
 
-        forEachScreenPos(c.labelX, c.labelY, (sx, sy) => {
+        const widthKey = `${fontBucket}:${labelText}`;
+        let measuredW = textWidthCache.get(widthKey);
+        if (measuredW === undefined) {
+          if (textWidthCache.size > 6000) textWidthCache.clear();
+          measuredW = ctx.measureText(labelText).width;
+          textWidthCache.set(widthKey, measuredW);
+        }
+
+        const halfW = measuredW * 0.5 + 4;
+        const halfH = bucketPx * 0.58 + 3;
+        const alpha = Math.max(0, Math.min(1, (screenSpan - minSpan) / 26));
+        const labelAlpha = alpha * (isHighlighted ? 0.96 : 0.8);
+        const strokeW = Math.max(2.3, bucketPx * 0.24);
+        const fillCol = isHighlighted ? '#f4ebd0' : HOI4_MAP_COLORS.labelFill;
+
+        for (let tile = tileStart; tile <= tileEnd; tile++) {
+          const sx = (c.labelX + tile * MAP_W - cam.cx) * eff + halfViewW;
+          if (sx < -180 || sx > viewW + 180) continue;
+
           const x0 = sx - halfW;
           const y0 = sy - halfH;
           const x1 = sx + halfW;
@@ -1834,174 +2240,180 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
           // Skip colliding lower-priority labels at current zoom (zooming in reveals them cleanly!)
           if (!isHighlighted) {
             let collides = false;
-            for (let b = 0; b < placedBoxes.length; b++) {
-              const box = placedBoxes[b];
-              if (x0 < box[2] && x1 > box[0] && y0 < box[3] && y1 > box[1]) {
+            const endIdx = placedBoxCount * 4;
+            for (let b = 0; b < endIdx; b += 4) {
+              if (
+                x0 < placedBoxes[b + 2] &&
+                x1 > placedBoxes[b] &&
+                y0 < placedBoxes[b + 3] &&
+                y1 > placedBoxes[b + 1]
+              ) {
                 collides = true;
                 break;
               }
             }
-            if (collides) return;
+            if (collides) continue;
           }
 
-          placedBoxes.push([x0, y0, x1, y1]);
+          if (placedBoxCount < MAX_PLACED_BOXES) {
+            const off = placedBoxCount * 4;
+            placedBoxes[off] = x0;
+            placedBoxes[off + 1] = y0;
+            placedBoxes[off + 2] = x1;
+            placedBoxes[off + 3] = y1;
+            placedBoxCount++;
+          }
 
-          ctx.globalAlpha = alpha * (isHighlighted ? 0.96 : 0.8);
-          ctx.strokeStyle = HOI4_MAP_COLORS.labelStroke;
-          ctx.lineWidth = Math.max(2.3, fontSize * 0.24);
+          ctx.globalAlpha = labelAlpha;
+          ctx.lineWidth = strokeW;
           ctx.strokeText(labelText, sx, sy);
 
-          ctx.fillStyle = isHighlighted ? '#f4ebd0' : HOI4_MAP_COLORS.labelFill;
+          ctx.fillStyle = fillCol;
           ctx.fillText(labelText, sx, sy);
-        });
+        }
       }
       ctx.restore();
 
-      // 7. Tactical Map Icons: Capital Stars, War Conflict Rings, Unrest Markers & Zoomed Power Plants
+      // 7. Tactical Map Icons: Conflict Rings, Cached Unrest Markers, Capital Stars & Power Plants
       // Conflict beacons
-      warIsos.forEach((iso) => {
-        const n = curNations[iso];
-        if (!n) return;
-        const mx = lonToMapX(n.lon);
-        const my = latToMapY(n.lat);
-        const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.2);
-        forEachScreenPos(mx, my, (sx, sy) => {
-          ctx.save();
-          ctx.strokeStyle = `rgba(194, 78, 78, ${0.42 + pulse * 0.45})`;
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.arc(sx, sy, 8 + pulse * 6, 0, Math.PI * 2);
-          ctx.stroke();
+      const warBeacons = warBeaconsRef.current;
+      if (warBeacons.length > 0) {
+        const warPulse = reducedAnim ? 0.35 : 0.5 + 0.5 * Math.sin(tSec * 4.2);
+        const warRingStyle = `rgba(194, 78, 78, ${0.42 + warPulse * 0.45})`;
+        const warRingR = reducedAnim ? 10 : 8 + warPulse * 6;
 
-          ctx.fillStyle = '#a83c3c';
-          ctx.strokeStyle = '#14171c';
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.arc(sx, sy, 4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        });
-      });
+        for (let i = 0; i < warBeacons.length; i++) {
+          const b = warBeacons[i];
+          const sy = (b.my - cam.cy) * eff + halfViewH;
+          if (sy < -40 || sy > viewH + 40) continue;
 
-      // Unrest warning markers (subtle amber ring)
-      Object.values(curNations).forEach((n) => {
-        if (n.unrestPct <= 58 || warIsos.has(n.isoNum)) return;
-        const mx = lonToMapX(n.lon);
-        const my = latToMapY(n.lat);
-        const pulse = 0.5 + 0.5 * Math.sin(tSec * 3.0);
-        forEachScreenPos(mx, my, (sx, sy) => {
-          ctx.save();
-          ctx.strokeStyle = `rgba(196, 147, 74, ${0.38 + pulse * 0.42})`;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(sx, sy, 6 + pulse * 4, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        });
-      });
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const sx = (b.mx + tile * MAP_W - cam.cx) * eff + halfViewW;
+            if (sx < -40 || sx > viewW + 40) continue;
+
+            ctx.strokeStyle = warRingStyle;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(sx, sy, warRingR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = '#a83c3c';
+            ctx.strokeStyle = '#14171c';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Unrest warning markers (cached list, zero Object.values iteration per frame!)
+      const unrestMarkers = unrestMarkersRef.current;
+      if (unrestMarkers.length > 0) {
+        const unrestPulse = reducedAnim ? 0.35 : 0.5 + 0.5 * Math.sin(tSec * 3.0);
+        ctx.strokeStyle = `rgba(196, 147, 74, ${0.38 + unrestPulse * 0.42})`;
+        ctx.lineWidth = 1.5;
+        const unrestR = reducedAnim ? 7.5 : 6 + unrestPulse * 4;
+
+        for (let i = 0; i < unrestMarkers.length; i++) {
+          const m = unrestMarkers[i];
+          const sy = (m.my - cam.cy) * eff + halfViewH;
+          if (sy < -40 || sy > viewH + 40) continue;
+
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const sx = (m.mx + tile * MAP_W - cam.cx) * eff + halfViewW;
+            if (sx < -40 || sx > viewW + 40) continue;
+
+            ctx.beginPath();
+            ctx.arc(sx, sy, unrestR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
 
       // Player capital star & tactical power plant icons when zoomed in
-      if (player) {
-        const capX = lonToMapX(player.lon);
-        const capY = latToMapY(player.lat);
-        forEachScreenPos(capX, capY, (sx, sy) => {
-          ctx.save();
-          // Subtle command ring
-          ctx.fillStyle = 'rgba(18, 22, 28, 0.78)';
-          ctx.strokeStyle = HOI4_MAP_COLORS.capitalGold;
-          ctx.lineWidth = 1.3;
-          ctx.beginPath();
-          ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+      const playerCap = playerCapitalRef.current;
+      if (playerCap) {
+        const capSy = (playerCap.my - cam.cy) * eff + halfViewH;
+        if (capSy >= -40 && capSy <= viewH + 40) {
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const sx = (playerCap.mx + tile * MAP_W - cam.cx) * eff + halfViewW;
+            if (sx < -40 || sx > viewW + 40) continue;
 
-          ctx.fillStyle = HOI4_MAP_COLORS.capitalGold;
-          drawStar(ctx, sx, sy, 4.4, 1.9);
-          ctx.fill();
-          ctx.restore();
-        });
+            ctx.fillStyle = 'rgba(18, 22, 28, 0.78)';
+            ctx.strokeStyle = HOI4_MAP_COLORS.capitalGold;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            ctx.arc(sx, capSy, 6.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = HOI4_MAP_COLORS.capitalGold;
+            drawStar(ctx, sx, capSy, 4.4, 1.9);
+            ctx.fill();
+          }
+        }
 
         // Show compact military-style power plant pips when zoomed into homeland
         if (!inMenuRef.current && cam.zoom >= 2.15) {
-          const used: Array<{ lat: number; lon: number }> = [];
-          player.powerPlants.forEach((plant) => {
-            let pLat = plant.lat;
-            let pLon = plant.lon;
-            let col = 0;
-            for (const prev of used) {
-              if (Math.hypot(prev.lat - pLat, prev.lon - pLon) < 0.25) col++;
-            }
-            if (col > 0) {
-              const a = col * 2.39996;
-              pLat += Math.sin(a) * (0.32 + col * 0.12);
-              pLon += Math.cos(a) * (0.38 + col * 0.14);
-            }
-            used.push({ lat: pLat, lon: pLon });
+          const plants = plantMarkersRef.current;
+          for (let i = 0; i < plants.length; i++) {
+            const pm = plants[i];
+            const sy = (pm.my - cam.cy) * eff + halfViewH;
+            if (sy < -40 || sy > viewH + 40) continue;
 
-            const bp = PLANT_BLUEPRINTS[plant.type];
-            const building = plant.buildDaysLeft > 0;
-            const px = lonToMapX(pLon);
-            const py = latToMapY(pLat);
+            for (let tile = tileStart; tile <= tileEnd; tile++) {
+              const sx = (pm.mx + tile * MAP_W - cam.cx) * eff + halfViewW;
+              if (sx < -40 || sx > viewW + 40) continue;
 
-            forEachScreenPos(px, py, (sx, sy) => {
-              ctx.save();
               ctx.fillStyle = 'rgba(17, 21, 26, 0.86)';
-              ctx.strokeStyle = building ? '#c9a04c' : bp?.color ?? '#8ba5b8';
+              ctx.strokeStyle = pm.strokeColor;
               ctx.lineWidth = 1.5;
               ctx.beginPath();
               ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
 
-              ctx.fillStyle = building ? '#d8b566' : '#d8dde3';
+              ctx.fillStyle = pm.dotColor;
               ctx.beginPath();
               ctx.arc(sx, sy, 1.6, 0, Math.PI * 2);
               ctx.fill();
-              ctx.restore();
-            });
-          });
+            }
+          }
         }
       }
 
       // Selected foreign nation capital pip
-      if (curSelectedIso && curSelectedIso !== curPlayerIso) {
-        const sel = curNations[curSelectedIso];
-        if (sel) {
-          const sx0 = lonToMapX(sel.lon);
-          const sy0 = latToMapY(sel.lat);
-          forEachScreenPos(sx0, sy0, (sx, sy) => {
-            ctx.save();
+      const selCap = selectedCapitalRef.current;
+      if (selCap) {
+        const selSy = (selCap.my - cam.cy) * eff + halfViewH;
+        if (selSy >= -40 && selSy <= viewH + 40) {
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const sx = (selCap.mx + tile * MAP_W - cam.cx) * eff + halfViewW;
+            if (sx < -40 || sx > viewW + 40) continue;
+
             ctx.fillStyle = 'rgba(16, 20, 25, 0.85)';
             ctx.strokeStyle = HOI4_MAP_COLORS.borderSelected;
             ctx.lineWidth = 1.4;
             ctx.beginPath();
-            ctx.arc(sx, sy, 4.8, 0, Math.PI * 2);
+            ctx.arc(sx, selSy, 4.8, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
 
             ctx.fillStyle = HOI4_MAP_COLORS.borderSelected;
             ctx.beginPath();
-            ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+            ctx.arc(sx, selSy, 1.8, 0, Math.PI * 2);
             ctx.fill();
-            ctx.restore();
-          });
+          }
         }
       }
 
-      // 8. Subtle War-Room Corner Vignette (grounds the tactical map nicely behind HUD panels)
-      const vig = ctx.createRadialGradient(
-        viewW * 0.5,
-        viewH * 0.5,
-        Math.min(viewW, viewH) * 0.34,
-        viewW * 0.5,
-        viewH * 0.5,
-        Math.max(viewW, viewH) * 0.74
-      );
-      vig.addColorStop(0, 'rgba(8, 12, 16, 0)');
-      vig.addColorStop(1, 'rgba(8, 12, 16, 0.38)');
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, viewW, viewH);
+      // 8. Cached War-Room Corner Vignette (skipped in performance mode for max FPS)
+      if (!isPerfMode && vignetteGradient) {
+        ctx.fillStyle = vignetteGradient;
+        ctx.fillRect(0, 0, viewW, viewH);
+      }
     };
 
     render(performance.now());
@@ -2018,6 +2430,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      applyDprResizeRef.current = () => {};
       compositeCanvasRef.current = null;
     };
   }, []);

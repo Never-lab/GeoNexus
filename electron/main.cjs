@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -9,11 +9,81 @@ const PORTABLE_BASE = app.isPackaged
   : PROJECT_ROOT;
 const USER_DATA_DIR = path.join(PORTABLE_BASE, '_userdata');
 const SAVES_DIR = path.join(PORTABLE_BASE, 'saves');
+const DISPLAY_MODE_FILE = path.join(USER_DATA_DIR, 'display-mode.json');
+const VALID_DISPLAY_MODES = new Set(['fullscreen', 'borderless', 'windowed']);
 
 // Keep Electron caches, userData, and saves local alongside the app
 fs.mkdirSync(USER_DATA_DIR, { recursive: true });
 fs.mkdirSync(SAVES_DIR, { recursive: true });
 app.setPath('userData', USER_DATA_DIR);
+
+const IS_SMOKE_TEST = process.argv.some((a) => a.startsWith('--smoke-test='));
+let currentDisplayMode = 'fullscreen';
+
+function loadSavedDisplayMode() {
+  try {
+    if (fs.existsSync(DISPLAY_MODE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(DISPLAY_MODE_FILE, 'utf8'));
+      if (parsed && VALID_DISPLAY_MODES.has(parsed.mode)) {
+        return parsed.mode;
+      }
+    }
+  } catch {
+    // Fallback to fullscreen if file is missing or malformed
+  }
+  return 'fullscreen';
+}
+
+function persistDisplayMode(mode) {
+  try {
+    fs.writeFileSync(DISPLAY_MODE_FILE, JSON.stringify({ mode }), 'utf8');
+  } catch {
+    // Ignore write failures
+  }
+}
+
+function getWindowedBounds(display) {
+  const area = display.workArea;
+  const width = Math.max(1120, Math.min(1480, area.width - 40));
+  const height = Math.max(700, Math.min(920, area.height - 40));
+  const x = Math.round(area.x + (area.width - width) / 2);
+  const y = Math.round(area.y + (area.height - height) / 2);
+  return { x, y, width, height };
+}
+
+function applyDisplayMode(win, mode, persist = true) {
+  if (!win || win.isDestroyed()) return currentDisplayMode;
+  const safeMode = VALID_DISPLAY_MODES.has(mode) ? mode : 'fullscreen';
+  currentDisplayMode = safeMode;
+  if (persist) {
+    persistDisplayMode(safeMode);
+  }
+
+  let display;
+  try {
+    display = screen.getDisplayMatching(win.getBounds());
+  } catch {
+    display = screen.getPrimaryDisplay();
+  }
+
+  if (safeMode === 'fullscreen') {
+    if (win.isMaximized()) win.unmaximize();
+    win.setResizable(true);
+    win.setFullScreen(true);
+  } else if (safeMode === 'borderless') {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    if (win.isMaximized()) win.unmaximize();
+    win.setResizable(false);
+    win.setBounds(display.bounds, false);
+  } else {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    if (win.isMaximized()) win.unmaximize();
+    win.setResizable(true);
+    win.setBounds(getWindowedBounds(display), false);
+  }
+
+  return safeMode;
+}
 
 function sanitizeSlot(slot) {
   return String(slot || 'autosave')
@@ -22,13 +92,30 @@ function sanitizeSlot(slot) {
 }
 
 function createWindow() {
+  const smokeFlag = process.argv.find((a) => a.startsWith('--smoke-test='));
+  const isSmoke = Boolean(smokeFlag);
+  const initialMode = isSmoke ? 'windowed' : loadSavedDisplayMode();
+  currentDisplayMode = initialMode;
+
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const initialBounds =
+    initialMode === 'borderless'
+      ? primaryDisplay.bounds
+      : isSmoke
+        ? { width: 1480, height: 920 }
+        : getWindowedBounds(primaryDisplay);
+
   const win = new BrowserWindow({
-    width: 1480,
-    height: 920,
+    ...(initialBounds.x !== undefined ? { x: initialBounds.x, y: initialBounds.y } : {}),
+    width: initialBounds.width,
+    height: initialBounds.height,
     minWidth: 1120,
     minHeight: 700,
     backgroundColor: '#13181e',
     title: 'GeoNexus 2026 — Simulatore Geopolitico Globale',
+    frame: isSmoke,
+    fullscreen: !isSmoke && initialMode === 'fullscreen',
+    resizable: isSmoke || initialMode !== 'borderless',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -41,10 +128,12 @@ function createWindow() {
   });
 
   win.once('ready-to-show', () => {
+    if (!isSmoke && initialMode === 'borderless') {
+      win.setBounds(primaryDisplay.bounds, false);
+    }
     win.show();
   });
 
-  const smokeFlag = process.argv.find((a) => a.startsWith('--smoke-test='));
   const devUrl = process.env.GEONEXUS_DEV_URL;
   if (devUrl) {
     win.loadURL(devUrl);
@@ -78,7 +167,17 @@ function createWindow() {
         const img1 = await win.webContents.capturePage();
         fs.writeFileSync(path.join(outDir, 'smoke_menu.png'), img1.toPNG());
 
-        // Click "Inizia Simulazione 2026" and capture in-game HUD + 3D globe
+        // Open Nation Setup from the 2-step Main Menu ("Nuova Partita")
+        await win.webContents.executeJavaScript(`(() => {
+          const btns = Array.from(document.querySelectorAll('button'));
+          const newGameBtn = btns.find(b => b.textContent && b.textContent.includes('Nuova Partita'));
+          if (newGameBtn) newGameBtn.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 600));
+        const imgNewGame = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(outDir, 'smoke_new_game.png'), imgNewGame.toPNG());
+
+        // Click "Inizia Simulazione 2026" and capture in-game HUD + strategic map
         await win.webContents.executeJavaScript(`(() => {
           const btns = Array.from(document.querySelectorAll('button'));
           const startBtn = btns.find(b => b.textContent && b.textContent.includes('Inizia Simulazione'));
@@ -207,6 +306,46 @@ ipcMain.handle('geonexus:getAppInfo', async () => ({
   savesDir: SAVES_DIR,
   projectRoot: PROJECT_ROOT,
 }));
+
+ipcMain.handle('geonexus:setDisplayMode', (event, { mode }) => {
+  if (IS_SMOKE_TEST) {
+    return { ok: true, mode: 'windowed' };
+  }
+  const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getAllWindows()[0];
+  const applied = applyDisplayMode(win, mode, true);
+  return { ok: true, mode: applied };
+});
+
+ipcMain.handle('geonexus:getDisplayMode', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getAllWindows()[0];
+  return {
+    ok: true,
+    mode: currentDisplayMode,
+    isMaximized: win && !win.isDestroyed() ? win.isMaximized() : false,
+  };
+});
+
+ipcMain.handle('geonexus:windowControl', (event, { action }) => {
+  const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getAllWindows()[0];
+  if (!win || win.isDestroyed()) return { ok: false };
+  if (action === 'minimize') {
+    win.minimize();
+  } else if (action === 'toggleMaximize') {
+    if (win.isMaximized()) {
+      win.unmaximize();
+    } else {
+      win.maximize();
+    }
+  } else if (action === 'close') {
+    win.close();
+  }
+  return { ok: true, isMaximized: !win.isDestroyed() && win.isMaximized() };
+});
+
+ipcMain.handle('geonexus:quitApp', () => {
+  app.quit();
+  return { ok: true };
+});
 
 app.whenReady().then(() => {
   createWindow();

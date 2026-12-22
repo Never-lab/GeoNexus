@@ -1,6 +1,6 @@
 import React, { useId, useMemo, useState } from 'react';
 import { Politician, PortraitSpec } from '../engine/types';
-import { getPortraitImageUrl } from '../data/portraitRegistry';
+import { resolvePoliticianPortraitUrl } from '../data/portraitRegistry';
 import { FlagBadge } from './FlagBadge';
 
 export interface PoliticianPortraitProps {
@@ -1609,13 +1609,25 @@ export const PoliticianPortrait: React.FC<PoliticianPortraitProps> = ({
 }) => {
   const rawId = useId();
   const uid = rawId.replace(/:/g, '');
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
-  const imageUrl = useMemo(
-    () => getPortraitImageUrl(politician.portraitKey),
-    [politician.portraitKey]
+  const resolvedPortrait = useMemo(
+    () => resolvePoliticianPortraitUrl(politician, iso2),
+    [
+      politician.id,
+      politician.firstName,
+      politician.portraitKey,
+      politician.gender,
+      politician.ministryId,
+      politician.birthplace,
+      politician.portrait?.uniform,
+      politician.portrait?.skinTone,
+      iso2,
+    ]
   );
 
+  const imageUrl = resolvedPortrait.url;
+  const imgFailed = failedUrl !== null && failedUrl === imageUrl;
   const useImage = Boolean(imageUrl) && !imgFailed;
   const isActiveMinister = politician.ministryId !== null;
   const inScandal = Boolean(politician.inScandal);
@@ -1652,14 +1664,15 @@ export const PoliticianPortrait: React.FC<PoliticianPortraitProps> = ({
           <img
             src={imageUrl}
             alt={`${politician.firstName} ${politician.lastName}`}
-            onError={() => setImgFailed(true)}
+            onError={() => setFailedUrl(imageUrl)}
             style={{
               width: '100%',
               height: '100%',
               objectFit: 'cover',
               objectPosition: 'center top',
               display: 'block',
-              filter: 'contrast(1.04) saturate(0.88)',
+              filter: resolvedPortrait.filterCss,
+              transform: resolvedPortrait.mirror ? 'scaleX(-1)' : undefined,
             }}
           />
           {/* Warm archival vignette so bespoke portraits blend cleanly into the war-room UI */}
