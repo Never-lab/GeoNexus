@@ -27,6 +27,7 @@ import {
 import { COUNTRY_CATALOG } from './countryCatalog';
 import { GeoCountryFeature, loadWorldGeography } from './geoLoader';
 import { getHoi4BaseColor, HOI4_MINOR_PALETTE } from './hoi4Palette';
+import { generateNationPoliticians } from './politicians';
 
 export const FEATURED_NATIONS: string[] = [
   '380', // Italia
@@ -3562,6 +3563,16 @@ function createMajorNation(
     infrastructureQuality: seed.infrastructureQuality,
     socialGroups,
     parties,
+    politicians: generateNationPoliticians({
+      isoNum,
+      iso2,
+      name,
+      capital: seed.capital,
+      continent,
+      leaderTitle: seed.leaderTitle,
+      parties,
+      isMajor: true,
+    }),
     totalSeats: seed.totalSeats,
     activeLawIds,
     activeStrikes: [],
@@ -3933,6 +3944,16 @@ function createMinorNation(
     infrastructureQuality: Math.round(clamp(base.infra + (u3 - 0.5) * 14, 34, 90)),
     socialGroups,
     parties,
+    politicians: generateNationPoliticians({
+      isoNum,
+      iso2,
+      name,
+      capital: hint?.capital ?? `Capitale (${name})`,
+      continent,
+      leaderTitle: base.leader,
+      parties,
+      isMajor: false,
+    }),
     totalSeats,
     activeLawIds,
     activeStrikes: [],

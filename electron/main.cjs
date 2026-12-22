@@ -88,6 +88,16 @@ function createWindow() {
         const img2 = await win.webContents.capturePage();
         fs.writeFileSync(path.join(outDir, 'smoke_ingame.png'), img2.toPNG());
 
+        // Click Governo tab to inspect Cabinet, Ministers & Portraits
+        await win.webContents.executeJavaScript(`(() => {
+          const btns = Array.from(document.querySelectorAll('.nav-rail-btn'));
+          const govBtn = btns.find(b => b.textContent && b.textContent.includes('Governo'));
+          if (govBtn) govBtn.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 900));
+        const imgGov = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(outDir, 'smoke_government.png'), imgGov.toPNG());
+
         // Click Politica tab to inspect Parliament Hemicycle too
         await win.webContents.executeJavaScript(`(() => {
           const btns = Array.from(document.querySelectorAll('.nav-rail-btn'));

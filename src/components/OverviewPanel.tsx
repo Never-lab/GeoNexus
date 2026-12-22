@@ -13,19 +13,26 @@ import {
 } from 'lucide-react';
 import { Nation, WorldState } from '../engine/types';
 import { formatBillions, formatSignedBillions } from '../engine/constants';
+import { getHeadOfGovernment } from '../data/politicians';
+import { computeCabinetModifiers } from '../engine/cabinet';
 import { SparklineChart } from './SparklineChart';
 import { FlagBadge } from './FlagBadge';
+import { PoliticianPortrait } from './PoliticianPortrait';
 
 interface OverviewPanelProps {
   world: WorldState;
   nation: Nation;
-  onNavigateTab: (tab: 'overview' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news') => void;
+  onNavigateTab: (
+    tab: 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news'
+  ) => void;
 }
 
 export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onNavigateTab }) => {
   const gdpPerCapita = (nation.gdpB * 1000) / Math.max(0.1, nation.populationM);
   const hist = nation.history;
   const labels = hist.map((h) => h.label);
+  const headOfGov = getHeadOfGovernment(nation);
+  const cabMods = computeCabinetModifiers(nation);
 
   const energyPct = Math.round(nation.energyReserveRatio * 100);
   const energyStatus =
@@ -124,6 +131,54 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
           </div>
         )}
       </div>
+
+      {/* Head of Government & Cabinet Quick Dossier Strip */}
+      {headOfGov && (
+        <div
+          onClick={() => onNavigateTab('government')}
+          style={{
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            background: 'var(--bg-card)',
+            border:
+              cabMods.activeScandals > 0
+                ? '1px solid rgba(194, 93, 93, 0.55)'
+                : '1px solid rgba(200, 174, 116, 0.28)',
+            borderRadius: 8,
+            padding: '9px 12px',
+          }}
+          title="Apri il Consiglio dei Ministri e gestisci funzionari e decreti"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <PoliticianPortrait politician={headOfGov} iso2={nation.iso2} size={46} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#c8ae74' }}>
+                {headOfGov.roleTitle}
+              </div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {headOfGov.firstName} {headOfGov.lastName}
+              </div>
+              <div style={{ fontSize: 10.5, color: '#9ea8b3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {headOfGov.ideologyLabel} · Comp. squadra{' '}
+                <span className="num" style={{ color: '#e0dcd0', fontWeight: 700 }}>
+                  {Math.round(cabMods.avgCompetence)}/100
+                </span>
+              </div>
+            </div>
+          </div>
+          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+            <div className="num" style={{ fontSize: 11, fontWeight: 700, color: cabMods.activeScandals > 0 ? '#c25d5d' : '#c8ae74' }}>
+              {cabMods.activeScandals > 0
+                ? `${cabMods.activeScandals} SCANDALO`
+                : `${cabMods.filledMinistries}/${cabMods.totalMinistries} Ministri`}
+            </div>
+            <div style={{ fontSize: 10.5, color: '#9ea8b3' }}>Apri Governo →</div>
+          </div>
+        </div>
+      )}
 
       {/* Key KPI Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   BarChart3,
+  Briefcase,
   Globe2,
   Landmark,
   Map as MapIcon,
@@ -15,7 +16,9 @@ import {
 } from 'lucide-react';
 import {
   BudgetPolicy,
+  CabinetDirectiveId,
   MapMode,
+  MinistryId,
   PlantType,
   PlayerRole,
   SaveMeta,
@@ -43,6 +46,16 @@ import {
 } from './engine/politics';
 import { DiplomaticActionId, performDiplomaticAction } from './engine/diplomacy';
 import {
+  appointMinister,
+  computeCabinetModifiers,
+  dismissMinister,
+  executeCabinetDirective,
+  recruitTechnocrat,
+  resolveMinisterScandal,
+  sendMinisterialMission,
+} from './engine/cabinet';
+import { ensureNationPoliticians } from './data/politicians';
+import {
   deleteSaveSlot,
   listSaveSlots,
   loadGameSlot,
@@ -52,6 +65,7 @@ import { Globe3D } from './components/Globe3D';
 import { WorldMapHOI4 } from './components/WorldMapHOI4';
 import { StartScreen } from './components/StartScreen';
 import { OverviewPanel } from './components/OverviewPanel';
+import { GovernmentPanel } from './components/GovernmentPanel';
 import { EconomyPanel } from './components/EconomyPanel';
 import { EnergyPanel } from './components/EnergyPanel';
 import { PoliticsPanel } from './components/PoliticsPanel';
@@ -62,7 +76,7 @@ import { CrisisModal } from './components/CrisisModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
 import { FlagBadge } from './components/FlagBadge';
 
-type DrawerTab = 'overview' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news';
+type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news';
 type MapViewMode = 'hoi4' | 'globe3d';
 
 const MAP_MODES: Array<{ id: MapMode; label: string; legend: string }> = [
@@ -324,6 +338,97 @@ export default function App() {
     [showToast]
   );
 
+  // Government & Cabinet handlers
+  const handleAppointMinister = useCallback(
+    (ministryId: MinistryId, politicianId: string) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = appointMinister(prev, ministryId, politicianId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleDismissMinister = useCallback(
+    (ministryId: MinistryId) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = dismissMinister(prev, ministryId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'info' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleRecruitTechnocrat = useCallback(
+    (preferredMinistry?: MinistryId) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = recruitTechnocrat(prev, preferredMinistry);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleExecuteDirective = useCallback(
+    (directiveId: CabinetDirectiveId) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = executeCabinetDirective(prev, directiveId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleResolveScandal = useCallback(
+    (politicianId: string, choice: 'dismiss' | 'defend' | 'inquiry') => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = resolveMinisterScandal(prev, politicianId, choice);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'info' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleMinisterialMission = useCallback(
+    (targetIso: string, ministryId: 'foreign' | 'economy' | 'energy' | 'defense') => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = sendMinisterialMission(prev, targetIso, ministryId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
   const handleResolveCrisis = useCallback(
     (choiceId: string) => {
       setWorld((prev) => resolveCrisisChoice(prev, choiceId));
@@ -350,7 +455,16 @@ export default function App() {
     async (slot: string) => {
       const res = await loadGameSlot(slot);
       if (res.ok && res.state) {
-        const loaded = { ...res.state, paused: true };
+        // Hydrate legacy saves without politicians cleanly
+        const hydratedNations = Object.fromEntries(
+          Object.entries(res.state.nations).map(([iso, n]) => [
+            iso,
+            n.politicians && n.politicians.length > 0
+              ? n
+              : { ...n, politicians: ensureNationPoliticians(n) },
+          ])
+        );
+        const loaded = { ...res.state, nations: hydratedNations, paused: true };
         setWorld(loaded);
         setSelectedForeignIso(null);
         setInMenu(false);
@@ -381,6 +495,8 @@ export default function App() {
     switch (activeTab) {
       case 'overview':
         return 'Panoramica Nazionale';
+      case 'government':
+        return 'Governo, Ministri & Funzionari';
       case 'economy':
         return 'Economia, Fisco & Filiere';
       case 'energy':
@@ -399,6 +515,14 @@ export default function App() {
   const energyWarning = playerNation && playerNation.energyReserveRatio < 0.96;
   const politicsWarning =
     playerNation && (playerNation.activeStrikes.length > 0 || playerNation.unrestPct > 50);
+  const cabinetMods = useMemo(
+    () => (playerNation ? computeCabinetModifiers(playerNation) : null),
+    [playerNation]
+  );
+  const governmentWarning = Boolean(
+    cabinetMods &&
+      (cabinetMods.activeScandals > 0 || cabinetMods.filledMinistries < cabinetMods.totalMinistries)
+  );
 
   return (
     <div style={{ width: '100vw', height: '100vh', overflow: 'hidden', position: 'relative' }}>
@@ -630,6 +754,7 @@ export default function App() {
           <nav className="nav-rail">
             {[
               { id: 'overview' as const, label: 'Stato', icon: <Activity size={18} />, alert: false },
+              { id: 'government' as const, label: 'Governo', icon: <Briefcase size={18} />, alert: governmentWarning },
               { id: 'economy' as const, label: 'Economia', icon: <BarChart3 size={18} />, alert: false },
               { id: 'energy' as const, label: 'Energia', icon: <Zap size={18} />, alert: energyWarning },
               { id: 'politics' as const, label: 'Politica', icon: <Scale size={18} />, alert: politicsWarning },
@@ -676,6 +801,17 @@ export default function App() {
                     world={world}
                     nation={playerNation}
                     onNavigateTab={(t) => setActiveTab(t)}
+                  />
+                )}
+                {activeTab === 'government' && (
+                  <GovernmentPanel
+                    world={world}
+                    nation={playerNation}
+                    onAppointMinister={handleAppointMinister}
+                    onDismissMinister={handleDismissMinister}
+                    onRecruitTechnocrat={handleRecruitTechnocrat}
+                    onExecuteDirective={handleExecuteDirective}
+                    onResolveScandal={handleResolveScandal}
                   />
                 )}
                 {activeTab === 'economy' && (
@@ -736,6 +872,7 @@ export default function App() {
               target={inspectedNation}
               onClose={() => setSelectedForeignIso(null)}
               onDiplomaticAction={handleDiplomaticAction}
+              onMinisterialMission={handleMinisterialMission}
             />
           )}
 

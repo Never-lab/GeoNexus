@@ -31,6 +31,103 @@ export type SocialGroupId =
 
 export type AllianceId = 'UE' | 'NATO' | 'BRICS+' | 'G7' | 'ASEAN' | 'UA_AFRICA' | 'MERCOSUR';
 
+export type MinistryId =
+  | 'head_of_government'
+  | 'economy'
+  | 'foreign'
+  | 'defense'
+  | 'interior'
+  | 'energy'
+  | 'health'
+  | 'justice'
+  | 'intelligence';
+
+export type PoliticianTraitId =
+  | 'iron_chancellor'
+  | 'fiscal_hawk'
+  | 'charismatic_orator'
+  | 'diplomatic_envoy'
+  | 'energy_technocrat'
+  | 'defense_architect'
+  | 'welfare_champion'
+  | 'populist_tribune'
+  | 'green_visionary'
+  | 'spymaster'
+  | 'reformist_jurist'
+  | 'backroom_broker'
+  | 'pragmatic_industrialist'
+  | 'controversial_figure';
+
+export interface PortraitSpec {
+  skinTone: string;
+  hairColor: string;
+  hairStyle: 'short_part' | 'slick_back' | 'wavy_bob' | 'updo' | 'receding' | 'cropped' | 'silver_classic';
+  suitColor: string;
+  tieColor: string;
+  bgTone: string;
+  glasses: boolean;
+  beard: 'none' | 'stubble' | 'trimmed' | 'mustache';
+  ageLines: 0 | 1 | 2;
+  uniform?: boolean;
+}
+
+export interface Politician {
+  id: string;
+  firstName: string;
+  lastName: string;
+  age: number;
+  gender: 'M' | 'F';
+  birthplace: string;
+  partyId: string; // Matches PoliticalParty.id or 'independent' for technocrats
+  roleTitle: string;
+  ministryId: MinistryId | null;
+  ideologyLabel: string;
+  econAxis: number; // -1..1
+  socialAxis: number; // -1..1
+  greenAxis: number; // -1..1
+  bio: string;
+  background: string;
+  competence: number; // 1..100
+  loyalty: number; // 1..100
+  charisma: number; // 1..100
+  integrity: number; // 1..100
+  ambition: number; // 1..100
+  traits: PoliticianTraitId[];
+  portrait: PortraitSpec;
+  portraitKey?: string; // Optional key into bundled bespoke portrait images
+  inScandal?: boolean;
+  scandalHeadline?: string;
+  tenureDays: number;
+}
+
+export type CabinetDirectiveId =
+  | 'cabinet_council'
+  | 'fast_track_energy'
+  | 'anti_corruption_audit'
+  | 'public_address';
+
+export interface CabinetModifiers {
+  gdpGrowthDelta: number;
+  spreadDeltaBps: number;
+  revenueMult: number;
+  energyBuildSpeedBonus: number;
+  energyEfficiencyBonus: number;
+  stabilityDelta: number;
+  unrestDelta: number;
+  approvalDelta: number;
+  healthcareDelta: number;
+  militaryDelta: number;
+  politicalCapitalDelta: number;
+  diplomacyBonus: number;
+  lawVoteBonus: number;
+  scandalRiskReduction: number;
+  avgCompetence: number;
+  avgLoyalty: number;
+  filledMinistries: number;
+  totalMinistries: number;
+  activeScandals: number;
+}
+
 export interface PowerPlant {
   id: string;
   name: string;
@@ -181,6 +278,8 @@ export interface Nation {
   infrastructureQuality: number; // 0..100
   socialGroups: SocialGroupState[];
   parties: PoliticalParty[];
+  politicians?: Politician[]; // Full roster of national politicians (ministers, party leaders, technocrats)
+  lastCabinetActionDay?: Record<string, number>; // Cooldown tracker for executive directives
   totalSeats: number;
   activeLawIds: string[];
   activeStrikes: ActiveStrike[];

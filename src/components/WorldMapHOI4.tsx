@@ -1884,7 +1884,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       ctx.fillRect(0, 0, viewW, viewH);
     };
 
-    animId = requestAnimationFrame(render);
+    render(performance.now());
 
     return () => {
       cancelAnimationFrame(animId);

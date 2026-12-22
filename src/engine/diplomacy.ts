@@ -1,3 +1,5 @@
+import { getCabinetMap } from '../data/politicians';
+import { computeCabinetModifiers } from './cabinet';
 import { applyEuFederationMilestone, computeWeightedApproval, prependNews } from './politics';
 import { AllianceId, Nation, WarRecord, WorldState } from './types';
 
@@ -91,6 +93,17 @@ export function performDiplomaticAction(
   const isAtWar = player.atWarWith.includes(targetIso);
   const isSanctioning = player.sanctionsAgainst.includes(targetIso);
   const isSanctionedBy = player.sanctionedBy.includes(targetIso);
+  const dipMult =
+    player.politicians && player.politicians.length > 0
+      ? clamp(1 + computeCabinetModifiers(player).diplomacyBonus, 0.75, 1.45)
+      : 1.0;
+  const foreignMin =
+    player.politicians && player.politicians.length > 0
+      ? getCabinetMap(player).foreign
+      : null;
+  const foreignMinLabel = foreignMin
+    ? `Il Ministro ${foreignMin.firstName} ${foreignMin.lastName}`
+    : 'Il Ministero degli Esteri';
 
   const commit = (
     nextPlayer: Nation,
@@ -153,7 +166,8 @@ export function performDiplomaticAction(
           message: `Capitale Politico insufficiente (servono ${cost} punti).`,
         };
       }
-      const nextRel = clamp(rel + 14, -100, 100);
+      const relGain = Math.round(14 * dipMult);
+      const nextRel = clamp(rel + relGain, -100, 100);
       const nextPlayer = withUpdatedRelation(
         { ...player, politicalCapital: round2(player.politicalCapital - cost) },
         targetIso,
@@ -163,10 +177,10 @@ export function performDiplomaticAction(
       return commit(
         nextPlayer,
         nextTarget,
-        `Missione diplomatica positiva con ${target.name} (relazioni: ${nextRel > 0 ? '+' : ''}${Math.round(nextRel)}).`,
+        `Missione diplomatica positiva con ${target.name} (+${relGain} → ${nextRel > 0 ? '+' : ''}${Math.round(nextRel)}).`,
         {
           newsTitle: `Distensione diplomatica tra ${player.name} e ${target.name}`,
-          newsBody: `I ministri degli Esteri aprono un nuovo canale di dialogo bilaterale, rafforzando la fiducia reciproca.`,
+          newsBody: `${foreignMinLabel} apre un nuovo canale di dialogo bilaterale con ${target.capital}, rafforzando la fiducia reciproca.`,
         }
       );
     }

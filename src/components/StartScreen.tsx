@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { FolderOpen, Globe2, Play, Search, Shield, Users } from 'lucide-react';
 import { Nation, PlayerRole, SaveMeta } from '../engine/types';
 import { formatBillions } from '../engine/constants';
+import { getHeadOfGovernment } from '../data/politicians';
 import { FlagBadge } from './FlagBadge';
+import { PoliticianPortrait } from './PoliticianPortrait';
 
 interface StartScreenProps {
   nations: Record<string, Nation>;
@@ -29,6 +31,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const current = nations[selectedIso] ?? Object.values(nations)[0];
+  const currentLeader = current ? getHeadOfGovernment(current) : null;
 
   const displayedNations = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -52,10 +55,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         maxWidth: '94vw',
         background:
           'linear-gradient(90deg, rgba(14, 18, 22, 0.96) 0%, rgba(18, 22, 27, 0.90) 86%, rgba(18, 22, 27, 0.0) 100%)',
-        padding: '26px 32px 26px 26px',
+        padding: '18px 26px 18px 22px',
         display: 'flex',
         flexDirection: 'column',
-        gap: 14,
+        gap: 10,
         zIndex: 25,
         overflowY: 'auto',
         overflowX: 'hidden',
@@ -66,7 +69,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 11, fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#c8ae74' }}>
           <Globe2 size={14} /> Simulatore Geopolitico Globale · 1 Gennaio 2026
         </div>
-        <h1 style={{ margin: '4px 0 4px', fontSize: 31, fontWeight: 800, letterSpacing: '0.02em', fontFamily: 'Georgia, "Palatino Linotype", serif', color: '#ece7da' }}>
+        <h1 style={{ margin: '3px 0 3px', fontSize: 28, fontWeight: 800, letterSpacing: '0.02em', fontFamily: 'Georgia, "Palatino Linotype", serif', color: '#ece7da' }}>
           GeoNexus <span style={{ color: '#c8ae74' }}>2026</span>
         </h1>
         <p style={{ margin: 0, fontSize: 12.5, color: '#9aa4ae', lineHeight: 1.45 }}>
@@ -124,6 +127,33 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <div style={{ fontWeight: 700, color: '#9ab4c8' }}>{Math.round(current.spreadBps)}</div>
             </div>
           </div>
+
+          {currentLeader && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                marginTop: 10,
+                paddingTop: 9,
+                borderTop: '1px solid rgba(155, 166, 178, 0.14)',
+              }}
+            >
+              <PoliticianPortrait politician={currentLeader} iso2={current.iso2} size={46} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#c8ae74' }}>
+                  {currentLeader.roleTitle}
+                </div>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da' }}>
+                  {currentLeader.firstName} {currentLeader.lastName}{' '}
+                  <span style={{ fontSize: 11, fontWeight: 500, color: '#9aa4ae' }}>({currentLeader.age} anni)</span>
+                </div>
+                <div style={{ fontSize: 10.5, color: '#9aa4ae', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {currentLeader.ideologyLabel}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

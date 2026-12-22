@@ -1,9 +1,12 @@
 import React from 'react';
 import {
   Ban,
+  Briefcase,
   Flame,
+  Globe2,
   Handshake,
   HeartHandshake,
+  Landmark,
   Shield,
   Sparkles,
   Swords,
@@ -12,7 +15,9 @@ import {
 } from 'lucide-react';
 import { Nation, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
+import { getCabinetMap, getHeadOfGovernment } from '../data/politicians';
 import { FlagBadge } from './FlagBadge';
+import { PoliticianPortrait } from './PoliticianPortrait';
 
 interface ForeignNationCardProps {
   world: WorldState;
@@ -34,6 +39,10 @@ interface ForeignNationCardProps {
       | 'propose_peace'
       | 'push_eu_federation'
   ) => void;
+  onMinisterialMission?: (
+    targetIso: string,
+    ministryId: 'foreign' | 'economy' | 'energy' | 'defense'
+  ) => void;
 }
 
 export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
@@ -42,6 +51,7 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
   target,
   onClose,
   onDiplomaticAction,
+  onMinisterialMission,
 }) => {
   const rel = Math.round(player.relations[target.isoNum] ?? 0);
   const atWar = player.atWarWith.includes(target.isoNum);
@@ -50,6 +60,13 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
   const isSanctioned = player.sanctionsAgainst.includes(target.isoNum);
   const canGovAct = world.playerRole === 'government';
   const bothEU = player.alliances.includes('UE') && target.alliances.includes('UE');
+  const foreignLeader = getHeadOfGovernment(target);
+  const foreignCab = getCabinetMap(target);
+  const keyCounterparts = [
+    { label: 'Esteri', pol: foreignCab.foreign },
+    { label: 'Economia', pol: foreignCab.economy },
+    { label: 'Difesa', pol: foreignCab.defense },
+  ].filter((x) => Boolean(x.pol));
 
   return (
     <div
@@ -86,6 +103,65 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
           <X size={15} />
         </button>
       </div>
+
+      {/* Foreign Leadership & Key Counterparts Dossier */}
+      {foreignLeader && (
+        <div
+          style={{
+            marginTop: 10,
+            padding: '8px 10px',
+            borderRadius: 6,
+            background: 'rgba(13, 17, 21, 0.72)',
+            border: '1px solid rgba(200, 174, 116, 0.24)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <PoliticianPortrait politician={foreignLeader} iso2={target.iso2} size={46} />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#c8ae74' }}>
+                {foreignLeader.roleTitle}
+              </div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {foreignLeader.firstName} {foreignLeader.lastName}
+              </div>
+              <div style={{ fontSize: 10.5, color: '#9ea8b3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {foreignLeader.ideologyLabel} · {foreignLeader.age} anni
+              </div>
+            </div>
+          </div>
+
+          {keyCounterparts.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, paddingTop: 7, borderTop: '1px solid rgba(154,165,177,0.12)' }}>
+              {keyCounterparts.map(({ label, pol }) =>
+                pol ? (
+                  <div
+                    key={label}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      background: 'rgba(24, 29, 36, 0.72)',
+                      padding: '4px 5px',
+                      borderRadius: 4,
+                    }}
+                    title={`${pol.roleTitle}: ${pol.firstName} ${pol.lastName} (Comp. ${pol.competence})`}
+                  >
+                    <PoliticianPortrait politician={pol} size={22} rounded={3} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 8.5, color: '#8b96a3', textTransform: 'uppercase' }}>{label}</div>
+                      <div style={{ fontSize: 10, fontWeight: 600, color: '#dde1e6', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {pol.lastName}
+                      </div>
+                    </div>
+                  </div>
+                ) : null
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Relations Bar */}
       <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 6, background: 'rgba(13, 17, 21, 0.72)', border: '1px solid rgba(154, 165, 177, 0.14)' }}>
@@ -178,6 +254,49 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
           </span>
         )}
       </div>
+
+      {/* Bilateral Ministerial Missions */}
+      {onMinisterialMission && !atWar && (
+        <div style={{ marginTop: 11, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#c8ae74', marginBottom: 6 }}>
+            <Briefcase size={12} /> Missioni Bilaterali tra Ministri
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 5 }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              disabled={!canGovAct}
+              onClick={() => onMinisterialMission(target.isoNum, 'foreign')}
+              title="Invia il tuo Ministro degli Esteri a incontrare il collega"
+            >
+              <Globe2 size={12} color="#7d9cb5" /> Vertice Esteri
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              disabled={!canGovAct}
+              onClick={() => onMinisterialMission(target.isoNum, 'economy')}
+              title="Invia il Ministro dell'Economia per intese industriali e commerciali"
+            >
+              <Landmark size={12} color="#c8ae74" /> Vertice Economia
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              disabled={!canGovAct}
+              onClick={() => onMinisterialMission(target.isoNum, 'energy')}
+              title="Invia il Ministro dell'Energia per corridoi gas/elettricità"
+            >
+              <Zap size={12} color="#c99d50" /> Vertice Energia
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              disabled={!canGovAct}
+              onClick={() => onMinisterialMission(target.isoNum, 'defense')}
+              title="Invia il Ministro della Difesa per cooperazione militare"
+            >
+              <Shield size={12} color="#9588a8" /> Vertice Difesa
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Diplomatic Actions */}
       <div style={{ marginTop: 12, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 10 }}>

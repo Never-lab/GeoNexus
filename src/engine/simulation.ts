@@ -7,6 +7,7 @@ import {
   formatBillions,
   getSimDateParts,
 } from './constants';
+import { computeCabinetModifiers, settleCabinetMonthly } from './cabinet';
 import { computeWeightedApproval, prependNews, runElection } from './politics';
 import {
   ActiveStrike,
@@ -131,6 +132,7 @@ export function recalculateNationEconomy(
 ): Nation {
   const { month } = getSimDateParts(day);
   const lawEffects = getLawEffects(nation.activeLawIds);
+  const cab = nation.politicians && nation.politicians.length > 0 ? computeCabinetModifiers(nation) : null;
   const strikeIntensity = computeTotalStrikeIntensity(nation.activeStrikes);
   const warCount = nation.atWarWith.length;
   const sanctionCount = nation.sanctionedBy.length;
@@ -161,11 +163,17 @@ export function recalculateNationEconomy(
           1.18
         );
   const lawDemandMult = clamp(1 + lawEffects.energyDemandMod, 0.72, 1.25);
+  const cabEnergyMult = cab ? clamp(1 - cab.energyEfficiencyBonus, 0.9, 1.08) : 1.0;
   const gridEfficiencyMult = clamp(1 + (58 - nation.infrastructureQuality) * 0.001, 0.94, 1.06);
   const energyDemandGW = round2(
     Math.max(
       0.3,
-      rawBaseDemandGW * industrialIntensity * lawDemandMult * gridEfficiencyMult * seasonWave
+      rawBaseDemandGW *
+        industrialIntensity *
+        lawDemandMult *
+        cabEnergyMult *
+        gridEfficiencyMult *
+        seasonWave
     )
   );
 
@@ -431,9 +439,13 @@ export function recalculateNationEconomy(
 
   const complianceFactor = 0.88 + (nation.stabilityPct / 100) * 0.16;
   const antiEvasionBonus = nation.activeLawIds.includes('anti_corruption_digital') ? 1.045 : 1.0;
+  const cabRevenueMult = cab ? clamp(cab.revenueMult, 0.9, 1.12) : 1.0;
   const strikeRevFactor = 1 - Math.min(0.12, strikeIntensity * 0.07);
   const monthlyRevenueB = round2(
-    Math.max(0.01, monthlyGdpB * taxShareOfGdp * complianceFactor * antiEvasionBonus * strikeRevFactor)
+    Math.max(
+      0.01,
+      monthlyGdpB * taxShareOfGdp * complianceFactor * antiEvasionBonus * cabRevenueMult * strikeRevFactor
+    )
   );
 
   const budgetSumPct =
@@ -468,6 +480,7 @@ export function recalculateNationEconomy(
   if (nation.activeLawIds.includes('eu_fiscal_union')) spreadBps -= 30;
   if (nation.alliances.includes('UE')) spreadBps -= 25;
   if (nation.alliances.includes('G7')) spreadBps -= 15;
+  if (cab) spreadBps += cab.spreadDeltaBps;
   spreadBps = round2(clamp(spreadBps, 15, 1200));
 
   const effectiveYield = clamp((2.4 + nation.inflationPct * 0.25 + spreadBps / 100) / 100, 0.012, 0.16);
@@ -936,7 +949,37 @@ function buildCausalLog(nation: Nation, state: WorldState): CausalInsight[] {
     });
   }
 
-  // 6. Optional geopolitical / EU insight
+  // 6. Cabinet & Geopolitical insights
+  if (nation.politicians && nation.politicians.length > 0) {
+    const cab = computeCabinetModifiers(nation);
+    if (cab.activeScandals > 0) {
+      insights.push({
+        id: `causal_cab_scandal_${state.day}`,
+        category: 'politics',
+        headline: `Scandalo nel Consiglio dei Ministri (${cab.activeScandals} caso attivo)`,
+        detail: `Le polemiche su un membro del Governo erodono consenso e stabilità: intervieni dalla scheda Governo per chiudere la crisi.`,
+        impact: 'negative',
+      });
+    } else if (cab.filledMinistries < cab.totalMinistries) {
+      const vac = cab.totalMinistries - cab.filledMinistries;
+      insights.push({
+        id: `causal_cab_vacant_${state.day}`,
+        category: 'politics',
+        headline: `${vac} ${vac === 1 ? 'ministero vacante' : 'ministeri vacanti'} nel Governo`,
+        detail: `I dicasteri scoperti riducono l’efficacia amministrativa e rallentano l’azione dell’Esecutivo.`,
+        impact: 'negative',
+      });
+    } else if (cab.avgCompetence >= 78) {
+      insights.push({
+        id: `causal_cab_strong_${state.day}`,
+        category: 'politics',
+        headline: `Esecutivo ad alta competenza (${Math.round(cab.avgCompetence)}/100)`,
+        detail: `La squadra di governo contribuisce con ${cab.gdpGrowthDelta >= 0 ? '+' : ''}${cab.gdpGrowthDelta.toFixed(2)}% crescita PIL e ${cab.spreadDeltaBps <= 0 ? '' : '+'}${Math.round(cab.spreadDeltaBps)} bps sullo spread.`,
+        impact: 'positive',
+      });
+    }
+  }
+
   if (nation.atWarWith.length > 0) {
     insights.push({
       id: `causal_war_${state.day}`,
@@ -966,6 +1009,7 @@ function settleNationMonthly(
 ): { nation: Nation; newStrikeTriggered?: ActiveStrike } {
   const fresh = recalculateNationEconomy(nation, state.market, nextDay);
   const lawEffects = getLawEffects(fresh.activeLawIds);
+  const cab = fresh.politicians && fresh.politicians.length > 0 ? computeCabinetModifiers(fresh) : null;
   const strikeIntensity = computeTotalStrikeIntensity(fresh.activeStrikes);
   const deficitPct = Math.max(0, 1 - fresh.energyReserveRatio);
 
@@ -1011,7 +1055,8 @@ function settleNationMonthly(
       fiscalStimulus +
       spreadDrag +
       geoMod +
-      lawEffects.gdpGrowthMod,
+      lawEffects.gdpGrowthMod +
+      (cab ? cab.gdpGrowthDelta : 0),
     -9.5,
     11.0
   );
@@ -1060,7 +1105,7 @@ function settleNationMonthly(
 
   // 5. Public service qualities
   const targetHealth = clamp(
-    32 + fresh.budget.healthcare * 6.2 + lawEffects.healthcareMod * 0.8,
+    32 + fresh.budget.healthcare * 6.2 + lawEffects.healthcareMod * 0.8 + (cab ? cab.healthcareDelta * 0.7 : 0),
     15,
     99
   );
@@ -1078,11 +1123,12 @@ function settleNationMonthly(
   const nextEdu = round2(fresh.educationQuality * 0.88 + targetEdu * 0.12);
   const nextInfra = round2(fresh.infrastructureQuality * 0.88 + targetInfra * 0.12);
 
-  // 6. Political capital regeneration (+4 to +7 / month)
+  // 6. Political capital regeneration (+4 to +7 / month + Cabinet modifier)
   const polGain =
     4.0 +
     (fresh.stabilityPct / 100) * 2.5 +
-    (fresh.activeLawIds.includes('electoral_stability') ? 1.5 : 0);
+    (fresh.activeLawIds.includes('electoral_stability') ? 1.5 : 0) +
+    (cab ? cab.politicalCapitalDelta : 0);
   const nextPolCap = round2(clamp(fresh.politicalCapital + polGain, 0, 100));
 
   // 7. Social groups disposable income, approval, and strike risk
@@ -1186,7 +1232,11 @@ function settleNationMonthly(
         break;
     }
 
-    targetApp = clamp(targetApp - fresh.atWarWith.length * 5, 5, 96);
+    targetApp = clamp(
+      targetApp - fresh.atWarWith.length * 5 + (cab ? cab.approvalDelta * 0.55 : 0),
+      5,
+      96
+    );
     const nextApp = round2(clamp(g.approval * 0.82 + targetApp * 0.18, 5, 98));
     const nextDisp = round2(clamp(g.disposableIncomeIdx * 0.75 + groupDisposable * 0.25, 50, 135));
     const nextStrikeRisk = round2(
@@ -1246,7 +1296,8 @@ function settleNationMonthly(
       deficitPct * 95 +
       nextStrikes.length * 10 -
       fresh.budget.security * 2.8 -
-      fresh.budget.welfare * 0.65,
+      fresh.budget.welfare * 0.65 +
+      (cab ? cab.unrestDelta * 0.55 : 0),
     0,
     100
   );
@@ -1259,7 +1310,8 @@ function settleNationMonthly(
       fresh.budget.security * 2.2 -
       fresh.atWarWith.length * 14 -
       Math.max(0, fresh.spreadBps - 220) * 0.04 +
-      lawEffects.stabilityMod * 0.6,
+      lawEffects.stabilityMod * 0.6 +
+      (cab ? cab.stabilityDelta * 0.55 : 0),
     5,
     99
   );
@@ -1271,7 +1323,8 @@ function settleNationMonthly(
     24 +
       fresh.budget.defense * 9.5 +
       (fresh.activeLawIds.includes('defense_modernization') ? 10 : 0) +
-      Math.min(18, defCoverage * 12),
+      Math.min(18, defCoverage * 12) +
+      (cab ? cab.militaryDelta * 0.5 : 0),
     10,
     100
   );
@@ -1556,13 +1609,21 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     const isPlayer = iso === state.playerNationIso;
     const isDetailed = isPlayer || nation.isMajor;
 
-    // Progress power plant construction
+    // Progress power plant construction (skilled Energy Minister accelerates active builds!)
     let plantsChanged = false;
     const completedPlants: PowerPlant[] = [];
+    const energySpeedBonus =
+      isDetailed && nation.politicians && nation.politicians.length > 0
+        ? computeCabinetModifiers(nation).energyBuildSpeedBonus
+        : 0;
+    const extraBuildTick =
+      energySpeedBonus > 0.05 && nextDay % Math.max(3, Math.round(1 / energySpeedBonus)) === 0
+        ? 1
+        : 0;
     const nextPlants = nation.powerPlants.map((p) => {
       if (p.buildDaysLeft <= 0) return p;
       plantsChanged = true;
-      const left = p.buildDaysLeft - 1;
+      const left = Math.max(0, p.buildDaysLeft - 1 - extraBuildTick);
       const updated = { ...p, buildDaysLeft: left };
       if (left === 0) {
         completedPlants.push(updated);
@@ -1643,7 +1704,15 @@ export function advanceSimulationDay(state: WorldState): WorldState {
         nextDay,
         isDetailed
       );
-      settledNations[iso] = settled;
+      let finalSettled = settled;
+      if (finalSettled.politicians && finalSettled.politicians.length > 0) {
+        const cabRes = settleCabinetMonthly(finalSettled, nextState, nextDay, isPlayer);
+        finalSettled = cabRes.nation;
+        for (const item of cabRes.newsItems) {
+          monthNews = prependNews(monthNews, item);
+        }
+      }
+      settledNations[iso] = finalSettled;
 
       if (isPlayer && newStrikeTriggered) {
         monthNews = prependNews(monthNews, {

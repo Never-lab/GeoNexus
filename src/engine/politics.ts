@@ -1,4 +1,5 @@
 import { LAWS } from '../data/laws';
+import { computeCabinetModifiers, realignCabinetAfterElection } from './cabinet';
 import { formatSimDate } from './constants';
 import {
   LawDefinition,
@@ -148,6 +149,10 @@ export function forecastLawVote(
   }
   const avgPublicDelta = totalShare > 0 ? weightedPublicDelta / totalShare : 0;
   const publicMod = clamp(avgPublicDelta * 0.025, -0.22, 0.28);
+  const cabVoteBonus =
+    nation.politicians && nation.politicians.length > 0
+      ? computeCabinetModifiers(nation).lawVoteBonus
+      : 0;
 
   let yesSeats = 0;
   let noSeats = 0;
@@ -172,7 +177,7 @@ export function forecastLawVote(
       coalitionMod = 0.28;
     }
 
-    const score = round2(ideologyScore + coalitionMod + publicMod + concessionsBoost);
+    const score = round2(ideologyScore + coalitionMod + publicMod + concessionsBoost + cabVoteBonus);
 
     let stance: 'yes' | 'no' | 'abstain';
     if (score >= 0.12) {
@@ -585,7 +590,7 @@ export function runElection(state: WorldState, nationIso: string): WorldState {
       ? Math.max(nation.politicalCapital, 55)
       : nation.politicalCapital;
 
-  const updatedNation: Nation = {
+  const baseUpdatedNation: Nation = {
     ...nation,
     parties: finalParties,
     nextElectionDay: state.day + cycleDays,
@@ -593,6 +598,10 @@ export function runElection(state: WorldState, nationIso: string): WorldState {
     unrestPct: round2(clamp(nation.unrestPct - 8, 0, 100)),
     politicalCapital: round2(nextPoliticalCapital),
   };
+  const updatedNation: Nation =
+    baseUpdatedNation.politicians && baseUpdatedNation.politicians.length > 0
+      ? realignCabinetAfterElection(baseUpdatedNation)
+      : baseUpdatedNation;
 
   let nextNews = state.news;
   if (isPlayer) {
