@@ -1,0 +1,277 @@
+import React from 'react';
+import {
+  Ban,
+  Flame,
+  Handshake,
+  HeartHandshake,
+  Shield,
+  Sparkles,
+  Swords,
+  X,
+  Zap,
+} from 'lucide-react';
+import { Nation, WorldState } from '../engine/types';
+import { formatBillions } from '../engine/constants';
+import { FlagBadge } from './FlagBadge';
+
+interface ForeignNationCardProps {
+  world: WorldState;
+  player: Nation;
+  target: Nation;
+  onClose: () => void;
+  onDiplomaticAction: (
+    targetIso: string,
+    action:
+      | 'improve'
+      | 'denounce'
+      | 'trade_deal'
+      | 'energy_deal'
+      | 'alliance_request'
+      | 'sanction'
+      | 'lift_sanction'
+      | 'aid'
+      | 'declare_war'
+      | 'propose_peace'
+      | 'push_eu_federation'
+  ) => void;
+}
+
+export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
+  world,
+  player,
+  target,
+  onClose,
+  onDiplomaticAction,
+}) => {
+  const rel = Math.round(player.relations[target.isoNum] ?? 0);
+  const atWar = player.atWarWith.includes(target.isoNum);
+  const hasTrade = player.tradePartners.includes(target.isoNum);
+  const hasEnergy = player.energyPartners.includes(target.isoNum);
+  const isSanctioned = player.sanctionsAgainst.includes(target.isoNum);
+  const canGovAct = world.playerRole === 'government';
+  const bothEU = player.alliances.includes('UE') && target.alliances.includes('UE');
+
+  return (
+    <div
+      className="foreign-inspector-card"
+      style={{
+        position: 'fixed',
+        top: 66,
+        right: 16,
+        width: 340,
+        maxHeight: 'calc(100vh - 150px)',
+        overflowY: 'auto',
+        background: 'rgba(20, 25, 31, 0.94)',
+        backdropFilter: 'blur(12px)',
+        border: atWar
+          ? '1px solid rgba(194, 93, 93, 0.62)'
+          : '1px solid rgba(200, 174, 116, 0.42)',
+        borderRadius: 9,
+        padding: 14,
+        zIndex: 35,
+        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.58)',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+          <FlagBadge iso2={target.iso2} size={24} />
+          <div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: '#ece7da' }}>{target.name}</div>
+            <div style={{ fontSize: 11, color: '#9ea8b3' }}>
+              {target.capital} · {target.governmentType}
+            </div>
+          </div>
+        </div>
+        <button className="btn btn-ghost" style={{ padding: 4 }} onClick={onClose}>
+          <X size={15} />
+        </button>
+      </div>
+
+      {/* Relations Bar */}
+      <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 6, background: 'rgba(13, 17, 21, 0.72)', border: '1px solid rgba(154, 165, 177, 0.14)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+          <span style={{ color: '#9ea8b3' }}>Relazioni con {player.name}</span>
+          <span
+            className="num"
+            style={{
+              fontWeight: 700,
+              color: atWar ? '#c25d5d' : rel >= 35 ? '#6ea87d' : rel >= -10 ? '#c8ced4' : '#c97272',
+            }}
+          >
+            {atWar ? 'IN GUERRA' : `${rel >= 0 ? '+' : ''}${rel} / 100`}
+          </span>
+        </div>
+        <div style={{ height: 5, borderRadius: 2, background: 'rgba(154,165,177,0.18)', marginTop: 5, overflow: 'hidden' }}>
+          <div
+            style={{
+              width: `${Math.max(2, Math.min(100, (rel + 100) / 2))}%`,
+              height: '100%',
+              background: atWar ? '#b84b4b' : rel >= 30 ? '#6ea87d' : rel >= -15 ? '#7d9cb5' : '#b8764c',
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Core Foreign Telemetry */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7, marginTop: 10 }}>
+        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
+          <div style={{ fontSize: 10, color: '#9ea8b3' }}>PIL & Crescita</div>
+          <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da' }}>
+            {formatBillions(target.gdpB)}{' '}
+            <span style={{ fontSize: 11, color: target.gdpGrowthPct >= 0 ? '#6ea87d' : '#c25d5d' }}>
+              ({target.gdpGrowthPct >= 0 ? '+' : ''}
+              {target.gdpGrowthPct.toFixed(1)}%)
+            </span>
+          </div>
+        </div>
+        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
+          <div style={{ fontSize: 10, color: '#9ea8b3' }}>Energia</div>
+          <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: target.energyReserveRatio < 0.95 ? '#c25d5d' : '#74a882' }}>
+            {Math.round(target.energyReserveRatio * 100)}%{' '}
+            <span style={{ fontSize: 10.5, color: '#9ea8b3' }}>({target.energySupplyGW.toFixed(0)} GW)</span>
+          </div>
+        </div>
+        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
+          <div style={{ fontSize: 10, color: '#9ea8b3' }}>Stabilità / Inflaz.</div>
+          <div className="num" style={{ fontSize: 13, fontWeight: 700, color: '#e0dcd0' }}>
+            {Math.round(target.stabilityPct)}% · {target.inflationPct.toFixed(1)}%
+          </div>
+        </div>
+        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
+          <div style={{ fontSize: 10, color: '#9ea8b3' }}>Forza Militare</div>
+          <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: '#c8ae74' }}>
+            {Math.round(target.militaryStrength)} / 100
+          </div>
+        </div>
+      </div>
+
+      {/* Alliances & Active Treaties */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 9 }}>
+        {target.alliances.map((a) => (
+          <span
+            key={a}
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              padding: '2px 7px',
+              borderRadius: 4,
+              background: 'rgba(125, 156, 181, 0.16)',
+              color: '#b0c6d8',
+            }}
+          >
+            {a}
+          </span>
+        ))}
+        {hasTrade && (
+          <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(110,168,125,0.18)', color: '#a6cfb0' }}>
+            Accordo Comm.
+          </span>
+        )}
+        {hasEnergy && (
+          <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(201,157,80,0.18)', color: '#dec084' }}>
+            Patto Energia
+          </span>
+        )}
+        {isSanctioned && (
+          <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(194,93,93,0.2)', color: '#dfa0a0' }}>
+            Sanzionata
+          </span>
+        )}
+      </div>
+
+      {/* Diplomatic Actions */}
+      <div style={{ marginTop: 12, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 10 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: '#9ea8b3', marginBottom: 7 }}>
+          Azioni Diplomatiche {!canGovAct && '(Solo Governo)'}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          <button
+            className="btn btn-ghost"
+            disabled={!canGovAct}
+            onClick={() => onDiplomaticAction(target.isoNum, 'improve')}
+          >
+            <HeartHandshake size={13} color="#74a882" /> Migliora Relaz.
+          </button>
+          <button
+            className="btn btn-ghost"
+            disabled={!canGovAct}
+            onClick={() => onDiplomaticAction(target.isoNum, 'denounce')}
+          >
+            <Flame size={13} color="#c98856" /> Denuncia
+          </button>
+          {!hasTrade && !atWar && (
+            <button
+              className="btn btn-ghost"
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'trade_deal')}
+            >
+              <Handshake size={13} color="#8ba8be" /> Accordo Comm.
+            </button>
+          )}
+          {!hasEnergy && !atWar && (
+            <button
+              className="btn btn-ghost"
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'energy_deal')}
+            >
+              <Zap size={13} color="#c99d50" /> Patto Energia
+            </button>
+          )}
+          <button
+            className="btn btn-ghost"
+            disabled={!canGovAct || atWar}
+            onClick={() => onDiplomaticAction(target.isoNum, 'aid')}
+          >
+            <Shield size={13} color="#8ba8be" /> Aiuti ($4B)
+          </button>
+          {isSanctioned ? (
+            <button
+              className="btn btn-ghost"
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'lift_sanction')}
+            >
+              <Ban size={13} color="#74a882" /> Revoca Sanzioni
+            </button>
+          ) : (
+            <button
+              className="btn btn-ghost"
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'sanction')}
+            >
+              <Ban size={13} color="#c25d5d" /> Sanzioni
+            </button>
+          )}
+          {bothEU && !world.euFederated && (
+            <button
+              className="btn btn-primary"
+              style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'push_eu_federation')}
+            >
+              <Sparkles size={13} /> Vertice Federazione Europea
+            </button>
+          )}
+          {atWar ? (
+            <button
+              className="btn btn-primary"
+              style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'propose_peace')}
+            >
+              Proponi Trattato di Pace
+            </button>
+          ) : (
+            <button
+              className="btn btn-danger"
+              style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'declare_war')}
+            >
+              <Swords size={13} /> Dichiara Guerra
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

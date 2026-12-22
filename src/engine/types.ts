@@ -1,0 +1,326 @@
+export type MapMode =
+  | 'political'
+  | 'gdp'
+  | 'energy'
+  | 'stability'
+  | 'diplomacy'
+  | 'inflation';
+
+export type PlayerRole = 'government' | 'opposition';
+
+export type ResourceId =
+  | 'energy'
+  | 'oilGas'
+  | 'minerals'
+  | 'agriculture'
+  | 'manufacturing'
+  | 'tech'
+  | 'services'
+  | 'defense';
+
+export type PlantType = 'nuclear' | 'gas' | 'coal' | 'solar' | 'wind' | 'hydro';
+
+export type SocialGroupId =
+  | 'workers'
+  | 'middleClass'
+  | 'business'
+  | 'retirees'
+  | 'youth'
+  | 'farmers'
+  | 'greens';
+
+export type AllianceId = 'UE' | 'NATO' | 'BRICS+' | 'G7' | 'ASEAN' | 'UA_AFRICA' | 'MERCOSUR';
+
+export interface PowerPlant {
+  id: string;
+  name: string;
+  type: PlantType;
+  capacityGW: number;
+  lat: number;
+  lon: number;
+  buildDaysLeft: number; // 0 = operational
+  totalBuildDays: number;
+  costB: number;
+  maintenanceMonthlyB: number;
+  co2PerGW: number;
+}
+
+export interface ResourceBalance {
+  production: number;
+  demand: number;
+  netExport: number; // positive = exporting, negative = importing
+  shortagePct: number; // 0..100
+  localPriceIdx: number; // 100 = baseline
+}
+
+export interface TaxPolicy {
+  incomeTax: number; // 10..55 %
+  corporateTax: number; // 8..45 %
+  vatTax: number; // 5..30 %
+  energyExcise: number; // 0..45 %
+  tariffs: number; // 0..40 %
+  wealthTax: number; // 0..15 %
+}
+
+export interface BudgetPolicy {
+  healthcare: number; // % GDP 1..14
+  education: number; // % GDP 1..10
+  infrastructure: number; // % GDP 0.5..10
+  defense: number; // % GDP 0.5..12
+  welfare: number; // % GDP 2..20
+  researchGreen: number; // % GDP 0.5..8
+  security: number; // % GDP 0.5..6
+}
+
+export interface SocialGroupState {
+  id: SocialGroupId;
+  name: string;
+  sharePct: number; // sum ~ 100
+  approval: number; // 0..100
+  disposableIncomeIdx: number; // 100 baseline
+  strikeRisk: number; // 0..100
+  priorityLabel: string;
+}
+
+export interface PoliticalParty {
+  id: string;
+  name: string;
+  shortName: string;
+  color: string;
+  seats: number;
+  econAxis: number; // -1 (left/state) to +1 (right/market)
+  socialAxis: number; // -1 (progressive) to +1 (conservative)
+  greenAxis: number; // -1 (fossil/pragmatic) to +1 (green)
+  inCoalition: boolean;
+  isPlayerParty: boolean;
+  supportPct: number;
+}
+
+export interface CausalInsight {
+  id: string;
+  category: 'energy' | 'economy' | 'politics' | 'diplomacy' | 'social';
+  headline: string;
+  detail: string;
+  impact: 'positive' | 'negative' | 'neutral';
+}
+
+export interface HistoryPoint {
+  day: number;
+  label: string;
+  gdpB: number;
+  gdpGrowthPct: number;
+  approvalPct: number;
+  energyRatioPct: number;
+  inflationPct: number;
+  debtToGdpPct: number;
+  monthlyBalanceB: number;
+  unemploymentPct: number;
+}
+
+export interface ActiveStrike {
+  groupId: SocialGroupId;
+  sector: string;
+  daysLeft: number;
+  intensity: number; // 0..1
+}
+
+export interface Nation {
+  isoNum: string; // 3-digit ISO-3166 numeric matching world-atlas
+  iso2: string;
+  name: string;
+  capital: string;
+  continent: string;
+  lat: number;
+  lon: number;
+  color: string;
+  flag: string;
+  isMajor: boolean;
+
+  // Macro
+  populationM: number;
+  gdpB: number; // Billions USD
+  baseGdpB: number;
+  gdpGrowthPct: number; // Annualized %
+  debtToGdpPct: number;
+  treasuryB: number;
+  monthlyRevenueB: number;
+  monthlyExpenseB: number;
+  monthlyInterestB: number;
+  monthlyBalanceB: number;
+  spreadBps: number; // Bond spread over benchmark (e.g., 125 bps)
+  inflationPct: number;
+  unemploymentPct: number;
+
+  // Energy & Environment
+  energyDemandGW: number;
+  baseEnergyDemandGW?: number;
+  energySupplyGW: number;
+  energyReserveRatio: number; // supply / demand
+  electricityPriceIdx: number; // 100 baseline
+  co2EmissionsMt: number;
+  powerPlants: PowerPlant[];
+
+  // Real Economy & Supply Chains
+  resourceEndowment: Record<ResourceId, number>; // Base capability multiplier
+  resources: Record<ResourceId, ResourceBalance>;
+  tradeBalanceMonthlyB: number;
+
+  // Fiscal Policy
+  taxes: TaxPolicy;
+  budget: BudgetPolicy;
+
+  // Domestic Politics
+  governmentType: string;
+  leaderTitle: string;
+  approvalPct: number;
+  stabilityPct: number;
+  unrestPct: number;
+  politicalCapital: number; // 0..100
+  healthcareQuality: number; // 0..100
+  educationQuality: number; // 0..100
+  infrastructureQuality: number; // 0..100
+  socialGroups: SocialGroupState[];
+  parties: PoliticalParty[];
+  totalSeats: number;
+  activeLawIds: string[];
+  activeStrikes: ActiveStrike[];
+  nextElectionDay: number;
+  electionCycleDays: number;
+
+  // Diplomacy & Military
+  alliances: AllianceId[];
+  tradePartners: string[]; // isoNum[]
+  energyPartners: string[]; // isoNum[]
+  sanctionsAgainst: string[]; // isoNum[]
+  sanctionedBy: string[]; // isoNum[]
+  atWarWith: string[]; // isoNum[]
+  militaryStrength: number; // 0..100
+  warExhaustion: number; // 0..100
+  relations: Record<string, number>; // isoNum -> -100..100
+
+  // Telemetry & Explanations
+  history: HistoryPoint[];
+  causalLog: CausalInsight[];
+}
+
+export interface LawDefinition {
+  id: string;
+  title: string;
+  category: 'economy' | 'energy' | 'social' | 'institutions' | 'diplomacy';
+  description: string;
+  effectsSummary: string[];
+  politicalCost: number;
+  econAxis: number; // -1..1
+  socialAxis: number; // -1..1
+  greenAxis: number; // -1..1
+  groupApprovalDelta: Partial<Record<SocialGroupId, number>>;
+  immediateTreasuryB?: number;
+  gdpGrowthMod?: number;
+  inflationMod?: number;
+  unemploymentMod?: number;
+  stabilityMod?: number;
+  energyDemandMod?: number; // multiplier delta e.g. -0.08
+  co2Mod?: number;
+  healthcareMod?: number;
+  researchMod?: number;
+  euUnityBoost?: number;
+  unlocksNuclear?: boolean;
+  requiresAlliance?: AllianceId;
+  exclusiveWith?: string[];
+}
+
+export interface VoteForecast {
+  lawId: string;
+  yesSeats: number;
+  noSeats: number;
+  abstainSeats: number;
+  willPass: boolean;
+  partyVotes: Array<{
+    partyId: string;
+    partyName: string;
+    shortName: string;
+    color: string;
+    seats: number;
+    stance: 'yes' | 'no' | 'abstain';
+    score: number;
+  }>;
+}
+
+export interface CrisisChoice {
+  id: string;
+  label: string;
+  description: string;
+  effectsPreview: string;
+  treasuryDeltaB?: number;
+  politicalCapitalDelta?: number;
+  approvalDelta?: number;
+  stabilityDelta?: number;
+  inflationDelta?: number;
+  unrestDelta?: number;
+  energyBoostGW?: number;
+  groupDeltas?: Partial<Record<SocialGroupId, number>>;
+}
+
+export interface CrisisEvent {
+  id: string;
+  title: string;
+  category: 'energy' | 'economy' | 'social' | 'diplomacy' | 'crisis';
+  description: string;
+  triggeredDay: number;
+  choices: CrisisChoice[];
+}
+
+export interface NewsItem {
+  id: string;
+  day: number;
+  dateStr: string;
+  category: 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'crisis';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  body: string;
+  nationIso?: string;
+}
+
+export interface GlobalMarket {
+  prices: Record<ResourceId, number>; // 100 = 2026 baseline
+  supplyDemandRatio: Record<ResourceId, number>;
+  oilShockLevel: number;
+}
+
+export interface WarRecord {
+  id: string;
+  attackerIso: string;
+  defenderIso: string;
+  startDay: number;
+  intensity: number; // 0..100
+  attackerProgress: number; // -100..100
+}
+
+export interface WorldState {
+  version: string;
+  day: number; // 0 = 1 Gennaio 2026
+  paused: boolean;
+  speed: 1 | 2 | 4 | 8;
+  playerNationIso: string;
+  playerRole: PlayerRole;
+  euFederationProgress: number; // 0..100
+  euFederated: boolean;
+  nations: Record<string, Nation>;
+  market: GlobalMarket;
+  news: NewsItem[];
+  pendingEvent: CrisisEvent | null;
+  activeWars: WarRecord[];
+  lastEventDay: number;
+}
+
+export interface SaveMeta {
+  slot: string;
+  savedAt: string;
+  meta: {
+    nationName?: string;
+    nationFlag?: string;
+    dateStr?: string;
+    gdpB?: number;
+    role?: PlayerRole;
+  };
+}

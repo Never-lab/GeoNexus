@@ -1,0 +1,753 @@
+import { describe, expect, it } from 'vitest';
+import { LAWS } from '../data/laws';
+import { PLANT_BLUEPRINTS, SOCIAL_GROUP_META } from './constants';
+import { performDiplomaticAction } from './diplomacy';
+import {
+  forecastLawVote,
+  performOppositionAction,
+  proposeLaw,
+  runElection,
+} from './politics';
+import {
+  advanceSimulationDay,
+  buildPowerPlant,
+  decommissionPowerPlant,
+  recalculateNationEconomy,
+  resolveCrisisChoice,
+  updateBudget,
+  updateTaxes,
+} from './simulation';
+import {
+  GlobalMarket,
+  Nation,
+  PlantType,
+  PoliticalParty,
+  PowerPlant,
+  ResourceBalance,
+  ResourceId,
+  SocialGroupId,
+  SocialGroupState,
+  WorldState,
+} from './types';
+
+function makeEmptyResources(): Record<ResourceId, ResourceBalance> {
+  const base: ResourceBalance = {
+    production: 100,
+    demand: 100,
+    netExport: 0,
+    shortagePct: 0,
+    localPriceIdx: 100,
+  };
+  return {
+    energy: { ...base },
+    oilGas: { ...base },
+    minerals: { ...base },
+    agriculture: { ...base },
+    manufacturing: { ...base },
+    tech: { ...base },
+    services: { ...base },
+    defense: { ...base },
+  };
+}
+
+function makeSocialGroups(initialApproval = 55): SocialGroupState[] {
+  const shares: Record<SocialGroupId, number> = {
+    workers: 24,
+    middleClass: 25,
+    business: 11,
+    retirees: 18,
+    youth: 11,
+    farmers: 6,
+    greens: 5,
+  };
+  return (Object.keys(shares) as SocialGroupId[]).map((id) => ({
+    id,
+    name: SOCIAL_GROUP_META[id].name,
+    sharePct: shares[id],
+    approval: initialApproval,
+    disposableIncomeIdx: 100,
+    strikeRisk: 15,
+    priorityLabel: SOCIAL_GROUP_META[id].priorityLabel,
+  }));
+}
+
+function makePowerPlant(
+  id: string,
+  type: PlantType,
+  capacityGW: number,
+  buildDaysLeft = 0
+): PowerPlant {
+  const bp = PLANT_BLUEPRINTS[type];
+  return {
+    id,
+    name: `${bp.name} ${id}`,
+    type,
+    capacityGW,
+    lat: 42,
+    lon: 12.5,
+    buildDaysLeft,
+    totalBuildDays: bp.buildDays,
+    costB: bp.costB,
+    maintenanceMonthlyB: bp.maintenanceMonthlyB,
+    co2PerGW: bp.co2PerGW,
+  };
+}
+
+function makeDefaultMarket(): GlobalMarket {
+  return {
+    prices: {
+      energy: 100,
+      oilGas: 100,
+      minerals: 100,
+      agriculture: 100,
+      manufacturing: 100,
+      tech: 100,
+      services: 100,
+      defense: 100,
+    },
+    supplyDemandRatio: {
+      energy: 1.02,
+      oilGas: 1.0,
+      minerals: 1.0,
+      agriculture: 1.0,
+      manufacturing: 1.0,
+      tech: 1.0,
+      services: 1.0,
+      defense: 1.0,
+    },
+    oilShockLevel: 0,
+  };
+}
+
+function makeMockNation(overrides: Partial<Nation> = {}): Nation {
+  const defaultParties: PoliticalParty[] = [
+    {
+      id: 'p_center',
+      name: 'Alleanza Civica',
+      shortName: 'AC',
+      color: '#38bdf8',
+      seats: 150,
+      econAxis: 0.2,
+      socialAxis: 0.0,
+      greenAxis: 0.1,
+      inCoalition: true,
+      isPlayerParty: true,
+      supportPct: 37.5,
+    },
+    {
+      id: 'p_right',
+      name: 'Partito Conservatore',
+      shortName: 'PC',
+      color: '#6366f1',
+      seats: 80,
+      econAxis: 0.65,
+      socialAxis: 0.55,
+      greenAxis: -0.3,
+      inCoalition: true,
+      isPlayerParty: false,
+      supportPct: 20,
+    },
+    {
+      id: 'p_left',
+      name: 'Partito Socialdemocratico',
+      shortName: 'PS',
+      color: '#ef4444',
+      seats: 110,
+      econAxis: -0.65,
+      socialAxis: -0.4,
+      greenAxis: 0.45,
+      inCoalition: false,
+      isPlayerParty: false,
+      supportPct: 27.5,
+    },
+    {
+      id: 'p_green',
+      name: 'Verdi & Futuro',
+      shortName: 'VF',
+      color: '#10b981',
+      seats: 60,
+      econAxis: -0.4,
+      socialAxis: -0.65,
+      greenAxis: 0.9,
+      inCoalition: false,
+      isPlayerParty: false,
+      supportPct: 15,
+    },
+  ];
+
+  const nation: Nation = {
+    isoNum: '380',
+    iso2: 'IT',
+    name: 'Italia',
+    capital: 'Roma',
+    continent: 'Europa',
+    lat: 41.9,
+    lon: 12.5,
+    color: '#22c55e',
+    flag: '🇮🇹',
+    isMajor: true,
+    populationM: 59,
+    gdpB: 2350,
+    baseGdpB: 2350,
+    gdpGrowthPct: 1.1,
+    debtToGdpPct: 135,
+    treasuryB: 40,
+    monthlyRevenueB: 80,
+    monthlyExpenseB: 75,
+    monthlyInterestB: 7,
+    monthlyBalanceB: -2,
+    spreadBps: 125,
+    inflationPct: 2.3,
+    unemploymentPct: 6.8,
+    energyDemandGW: 60,
+    energySupplyGW: 68,
+    energyReserveRatio: 1.13,
+    electricityPriceIdx: 100,
+    co2EmissionsMt: 300,
+    powerPlants: [
+      makePowerPlant('g1', 'gas', 34),
+      makePowerPlant('h1', 'hydro', 16),
+      makePowerPlant('s1', 'solar', 12),
+      makePowerPlant('w1', 'wind', 10),
+    ],
+    resourceEndowment: {
+      energy: 1.0,
+      oilGas: 0.25,
+      minerals: 0.65,
+      agriculture: 1.05,
+      manufacturing: 1.25,
+      tech: 0.95,
+      services: 1.15,
+      defense: 1.0,
+    },
+    resources: makeEmptyResources(),
+    tradeBalanceMonthlyB: 2,
+    taxes: {
+      incomeTax: 32,
+      corporateTax: 24,
+      vatTax: 22,
+      energyExcise: 20,
+      tariffs: 5,
+      wealthTax: 1,
+    },
+    budget: {
+      healthcare: 6.8,
+      education: 4.5,
+      infrastructure: 3.2,
+      defense: 1.9,
+      welfare: 14.5,
+      researchGreen: 2.0,
+      security: 1.8,
+    },
+    governmentType: 'Repubblica Parlamentare',
+    leaderTitle: 'Presidente del Consiglio',
+    approvalPct: 55,
+    stabilityPct: 68,
+    unrestPct: 18,
+    politicalCapital: 60,
+    healthcareQuality: 74,
+    educationQuality: 70,
+    infrastructureQuality: 68,
+    socialGroups: makeSocialGroups(55),
+    parties: defaultParties,
+    totalSeats: 400,
+    activeLawIds: [],
+    activeStrikes: [],
+    nextElectionDay: 1460,
+    electionCycleDays: 1460,
+    alliances: ['UE', 'NATO', 'G7'],
+    tradePartners: ['276'],
+    energyPartners: [],
+    sanctionsAgainst: [],
+    sanctionedBy: [],
+    atWarWith: [],
+    militaryStrength: 62,
+    warExhaustion: 0,
+    relations: { '250': 70, '276': 65, '643': -35 },
+    history: [],
+    causalLog: [],
+    ...overrides,
+  };
+
+  return recalculateNationEconomy(nation, makeDefaultMarket(), 0);
+}
+
+function makeMockWorldState(overrides: Partial<WorldState> = {}): WorldState {
+  const italy = makeMockNation();
+  const france = makeMockNation({
+    isoNum: '250',
+    iso2: 'FR',
+    name: 'Francia',
+    capital: 'Parigi',
+    lat: 48.85,
+    lon: 2.35,
+    flag: '🇫🇷',
+    populationM: 68,
+    gdpB: 3100,
+    baseGdpB: 3100,
+    debtToGdpPct: 112,
+    powerPlants: [
+      makePowerPlant('fr_n1', 'nuclear', 62),
+      makePowerPlant('fr_h1', 'hydro', 24),
+      makePowerPlant('fr_w1', 'wind', 16),
+    ],
+    relations: { '380': 70, '276': 75 },
+    tradePartners: ['276'],
+  });
+  const germany = makeMockNation({
+    isoNum: '276',
+    iso2: 'DE',
+    name: 'Germania',
+    capital: 'Berlino',
+    lat: 52.52,
+    lon: 13.4,
+    flag: '🇩🇪',
+    populationM: 84,
+    gdpB: 4600,
+    baseGdpB: 4600,
+    debtToGdpPct: 64,
+    powerPlants: [
+      makePowerPlant('de_w1', 'wind', 55),
+      makePowerPlant('de_g1', 'gas', 45),
+      makePowerPlant('de_s1', 'solar', 35),
+    ],
+    relations: { '380': 65, '250': 75 },
+    tradePartners: ['380', '250'],
+  });
+  const rival = makeMockNation({
+    isoNum: '643',
+    iso2: 'RU',
+    name: 'Russia',
+    capital: 'Mosca',
+    lat: 55.75,
+    lon: 37.6,
+    flag: '🇷🇺',
+    populationM: 144,
+    gdpB: 2100,
+    baseGdpB: 2100,
+    debtToGdpPct: 22,
+    alliances: ['BRICS+'],
+    tradePartners: [],
+    relations: { '380': -35 },
+    powerPlants: [
+      makePowerPlant('ru_g1', 'gas', 55),
+      makePowerPlant('ru_n1', 'nuclear', 28),
+    ],
+  });
+
+  return {
+    version: '1.0.0',
+    day: 0,
+    paused: false,
+    speed: 1,
+    playerNationIso: '380',
+    playerRole: 'government',
+    euFederationProgress: 20,
+    euFederated: false,
+    nations: {
+      '380': italy,
+      '250': france,
+      '276': germany,
+      '643': rival,
+    },
+    market: makeDefaultMarket(),
+    news: [],
+    pendingEvent: null,
+    activeWars: [],
+    lastEventDay: -100,
+    ...overrides,
+  };
+}
+
+describe('GeoNexus 2026 — Simulation Engine', () => {
+  it('Butterfly Effect: energy deficit spikes electricity price, hurts GDP growth, raises inflation and unrest', () => {
+    const surplusWorld = makeMockWorldState();
+    const deficitItaly = makeMockNation({
+      powerPlants: [
+        makePowerPlant('g_low', 'gas', 28),
+        makePowerPlant('h_low', 'hydro', 12),
+      ],
+    });
+    const deficitWorld = makeMockWorldState({
+      nations: {
+        ...surplusWorld.nations,
+        '380': deficitItaly,
+      },
+    });
+
+    // Immediate energy calculation check
+    expect(deficitItaly.energySupplyGW).toBeLessThan(deficitItaly.energyDemandGW);
+    expect(deficitItaly.electricityPriceIdx).toBeGreaterThan(150);
+    expect(deficitItaly.resources.energy.shortagePct).toBeGreaterThan(20);
+    expect(deficitItaly.resources.manufacturing.production).toBeLessThan(
+      surplusWorld.nations['380'].resources.manufacturing.production
+    );
+
+    // Advance 60 days (2 monthly settlements)
+    let sSurplus = surplusWorld;
+    let sDeficit = deficitWorld;
+    for (let d = 0; d < 60; d++) {
+      sSurplus = advanceSimulationDay(sSurplus);
+      sDeficit = advanceSimulationDay(sDeficit);
+      // Clear any random crisis pause so both worlds compare cleanly
+      if (sSurplus.pendingEvent) sSurplus = { ...sSurplus, pendingEvent: null };
+      if (sDeficit.pendingEvent) sDeficit = { ...sDeficit, pendingEvent: null };
+    }
+
+    const itSurplus = sSurplus.nations['380'];
+    const itDeficit = sDeficit.nations['380'];
+
+    expect(itDeficit.electricityPriceIdx).toBeGreaterThan(itSurplus.electricityPriceIdx + 40);
+    expect(itDeficit.gdpGrowthPct).toBeLessThan(itSurplus.gdpGrowthPct);
+    expect(itDeficit.inflationPct).toBeGreaterThan(itSurplus.inflationPct);
+    expect(itDeficit.unrestPct).toBeGreaterThan(itSurplus.unrestPct);
+    expect(itDeficit.approvalPct).toBeLessThan(itSurplus.approvalPct);
+    expect(itDeficit.history.length).toBe(2);
+    expect(itDeficit.causalLog.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('Fiscal sliders: updateTaxes & updateBudget immediately recalculate fiscal balance and respect opposition guard', () => {
+    const world = makeMockWorldState();
+    const before = world.nations['380'];
+
+    const raisedTaxWorld = updateTaxes(world, '380', { incomeTax: 40, corporateTax: 30 });
+    const afterTax = raisedTaxWorld.nations['380'];
+    expect(afterTax.monthlyRevenueB).toBeGreaterThan(before.monthlyRevenueB);
+    expect(afterTax.monthlyBalanceB).toBeGreaterThan(before.monthlyBalanceB);
+
+    const raisedBudgetWorld = updateBudget(world, '380', { healthcare: 11, welfare: 18 });
+    const afterBudget = raisedBudgetWorld.nations['380'];
+    expect(afterBudget.monthlyExpenseB).toBeGreaterThan(before.monthlyExpenseB);
+    expect(afterBudget.monthlyBalanceB).toBeLessThan(before.monthlyBalanceB);
+
+    // Opposition mode blocks fiscal changes for player nation
+    const oppWorld: WorldState = { ...world, playerRole: 'opposition' };
+    const blockedTax = updateTaxes(oppWorld, '380', { incomeTax: 15 });
+    expect(blockedTax.nations['380'].taxes.incomeTax).toBe(before.taxes.incomeTax);
+  });
+
+  it('Power plants: blocks Italian nuclear before SMR law, unlocks after law, progresses build, and allows decommission', () => {
+    const world = makeMockWorldState();
+
+    // 1. Italy blocked from nuclear without nuclear_revival law
+    const blocked = buildPowerPlant(world, '380', 'nuclear');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.message).toContain('Piano Nucleare');
+
+    // 2. Unlock nuclear via Parliament
+    const passed = proposeLaw(world, 'nuclear_revival', true);
+    expect(passed.passed).toBe(true);
+    expect(passed.state.nations['380'].activeLawIds).toContain('nuclear_revival');
+
+    // 3. Build nuclear plant now succeeds
+    const built = buildPowerPlant(passed.state, '380', 'nuclear');
+    expect(built.ok).toBe(true);
+    const newPlant = built.state.nations['380'].powerPlants.find((p) => p.type === 'nuclear');
+    expect(newPlant).toBeDefined();
+    expect(newPlant!.buildDaysLeft).toBe(PLANT_BLUEPRINTS.nuclear.buildDays);
+
+    // 4. Build solar plant and advance its 90 build days until online
+    const builtSolar = buildPowerPlant(world, '380', 'solar');
+    expect(builtSolar.ok).toBe(true);
+    const solarPlant = builtSolar.state.nations['380'].powerPlants.find(
+      (p) => p.buildDaysLeft === PLANT_BLUEPRINTS.solar.buildDays
+    )!;
+    let s = builtSolar.state;
+    const supplyBeforeOnline = s.nations['380'].energySupplyGW;
+    for (let i = 0; i < PLANT_BLUEPRINTS.solar.buildDays; i++) {
+      s = advanceSimulationDay(s);
+    }
+    const completed = s.nations['380'].powerPlants.find((p) => p.id === solarPlant.id)!;
+    expect(completed.buildDaysLeft).toBe(0);
+    expect(s.news.some((n) => n.title.includes('Nuova centrale attiva'))).toBe(true);
+    expect(s.nations['380'].energySupplyGW).toBeGreaterThan(supplyBeforeOnline);
+
+    // 5. Decommission removes plant and reduces capacity
+    const afterDecomm = decommissionPowerPlant(s, '380', completed.id);
+    expect(afterDecomm.nations['380'].powerPlants.some((p) => p.id === completed.id)).toBe(false);
+    expect(afterDecomm.nations['380'].energySupplyGW).toBeLessThan(s.nations['380'].energySupplyGW);
+  });
+
+  it('Politics: forecastLawVote, proposeLaw approval/rejection, concessions, and exclusive laws', () => {
+    const world = makeMockWorldState();
+    const italy = world.nations['380'];
+
+    const taxCutLaw = LAWS.find((l) => l.id === 'tax_wedge_cut')!;
+    const forecast = forecastLawVote(italy, taxCutLaw);
+    expect(forecast.yesSeats + forecast.noSeats + forecast.abstainSeats).toBe(italy.totalSeats);
+    expect(forecast.willPass).toBe(true);
+
+    const resPass = proposeLaw(world, 'tax_wedge_cut');
+    expect(resPass.passed).toBe(true);
+    expect(resPass.state.nations['380'].activeLawIds).toContain('tax_wedge_cut');
+    expect(resPass.state.nations['380'].politicalCapital).toBeLessThan(italy.politicalCapital);
+
+    // Hostile far-left nationalization rejected by center-right coalition
+    const natLaw = LAWS.find((l) => l.id === 'nationalize_grid')!;
+    const natForecast = forecastLawVote(italy, natLaw);
+    expect(natForecast.willPass).toBe(false);
+
+    const resReject = proposeLaw(world, 'nationalize_grid');
+    expect(resReject.passed).toBe(false);
+    expect(resReject.state.nations['380'].activeLawIds).not.toContain('nationalize_grid');
+    expect(resReject.state.nations['380'].stabilityPct).toBeLessThan(italy.stabilityPct);
+    expect(resReject.state.nations['380'].politicalCapital).toBeLessThan(italy.politicalCapital);
+
+    // Concessions boost strictly increases every party's vote score
+    const boosted = forecastLawVote(italy, natLaw, 0.25);
+    expect(boosted.partyVotes[0].score).toBeGreaterThan(natForecast.partyVotes[0].score);
+
+    // Exclusive laws check
+    const pensionRaise = proposeLaw(world, 'pension_age_raise', true);
+    expect(pensionRaise.passed).toBe(true);
+    const conflictFlex = proposeLaw(pensionRaise.state, 'pension_reform_flex', true);
+    expect(conflictFlex.passed).toBe(false);
+    expect(conflictFlex.message).toContain('Incompatibile');
+  });
+
+  it('Diplomacy: trade deals, sanctions, war & peace, and EU Federation milestone at 100%', () => {
+    let world = makeMockWorldState();
+
+    // Trade deal with France (rel = 70 >= 20)
+    const td = performDiplomaticAction(world, '250', 'trade_deal');
+    expect(td.ok).toBe(true);
+    world = td.state;
+    expect(world.nations['380'].tradePartners).toContain('250');
+    expect(world.nations['250'].tradePartners).toContain('380');
+
+    // Sanctions against rival (Russia) and lift
+    const sanc = performDiplomaticAction(world, '643', 'sanction');
+    expect(sanc.ok).toBe(true);
+    world = sanc.state;
+    expect(world.nations['380'].sanctionsAgainst).toContain('643');
+    expect(world.nations['643'].sanctionedBy).toContain('380');
+
+    const lift = performDiplomaticAction(world, '643', 'lift_sanction');
+    expect(lift.ok).toBe(true);
+    world = lift.state;
+    expect(world.nations['380'].sanctionsAgainst).not.toContain('643');
+    expect(world.nations['643'].sanctionedBy).not.toContain('380');
+
+    // Declare war & propose peace
+    const warRes = performDiplomaticAction(world, '643', 'declare_war');
+    expect(warRes.ok).toBe(true);
+    world = warRes.state;
+    expect(world.nations['380'].atWarWith).toContain('643');
+    expect(world.activeWars.length).toBe(1);
+
+    const peaceRes = performDiplomaticAction(world, '643', 'propose_peace');
+    expect(peaceRes.ok).toBe(true);
+    world = peaceRes.state;
+    expect(world.nations['380'].atWarWith).not.toContain('643');
+    expect(world.activeWars.length).toBe(0);
+
+    // EU Federation reaches 100% -> triggers historic proclamation & bonuses
+    const nearFedWorld: WorldState = {
+      ...world,
+      euFederationProgress: 92,
+      nations: {
+        ...world.nations,
+        '380': { ...world.nations['380'], politicalCapital: 60 },
+      },
+    };
+    const gdpBefore = nearFedWorld.nations['380'].gdpB;
+    const spreadBefore = nearFedWorld.nations['380'].spreadBps;
+    const fedRes = performDiplomaticAction(nearFedWorld, '250', 'push_eu_federation');
+    expect(fedRes.ok).toBe(true);
+    expect(fedRes.state.euFederated).toBe(true);
+    expect(fedRes.state.euFederationProgress).toBe(100);
+    expect(fedRes.state.nations['380'].gdpB).toBeGreaterThan(gdpBefore);
+    expect(fedRes.state.nations['380'].spreadBps).toBeLessThan(spreadBefore);
+    expect(fedRes.state.news[0].title).toContain('Stati Uniti d’Europa');
+  });
+
+  it('Opposition mode actions & elections preserve seat totals and enable toppling a weak government', () => {
+    const baseWorld = makeMockWorldState();
+    const oppParties = baseWorld.nations['380'].parties.map((p) =>
+      p.isPlayerParty
+        ? { ...p, inCoalition: false, supportPct: 36, seats: 144 }
+        : p.id === 'p_left' || p.id === 'p_green'
+          ? { ...p, inCoalition: true, supportPct: 26, seats: 104 }
+          : { ...p, inCoalition: false, supportPct: 12, seats: 48 }
+    );
+
+    let oppWorld: WorldState = {
+      ...baseWorld,
+      playerRole: 'opposition',
+      nations: {
+        ...baseWorld.nations,
+        '380': {
+          ...baseWorld.nations['380'],
+          parties: oppParties,
+          approvalPct: 48,
+          stabilityPct: 54,
+          politicalCapital: 70,
+          socialGroups: makeSocialGroups(48),
+        },
+      },
+    };
+
+    // Motion of no confidence fails while incumbent is still above thresholds
+    const premature = performOppositionAction(oppWorld, 'no_confidence');
+    expect(premature.ok).toBe(false);
+
+    // Run media campaign & shadow budget to erode government approval & boost player party
+    const media = performOppositionAction(oppWorld, 'media_campaign');
+    expect(media.ok).toBe(true);
+    expect(media.state.nations['380'].approvalPct).toBeLessThan(48);
+
+    const shadow = performOppositionAction(media.state, 'shadow_budget');
+    expect(shadow.ok).toBe(true);
+    const rally = performOppositionAction(shadow.state, 'rally');
+    expect(rally.ok).toBe(true);
+
+    // Government approval is now weak (< 42%) -> no confidence triggers snap election!
+    expect(rally.state.nations['380'].approvalPct).toBeLessThan(42);
+    const topple = performOppositionAction(rally.state, 'no_confidence');
+    expect(topple.ok).toBe(true);
+
+    const elected = topple.state.nations['380'];
+    const totalSeatsAfter = elected.parties.reduce((acc, p) => acc + p.seats, 0);
+    expect(totalSeatsAfter).toBe(elected.totalSeats);
+    expect(elected.nextElectionDay).toBeGreaterThan(rally.state.day);
+    expect(topple.state.playerRole).toBe('government');
+  });
+
+  it('Crisis choice resolution applies emergency energy boost & clears pendingEvent', () => {
+    const base = makeMockWorldState();
+    const withCrisis: WorldState = {
+      ...base,
+      paused: true,
+      pendingEvent: {
+        id: 'evt_test',
+        title: 'Emergenza Rete Test',
+        category: 'energy',
+        description: 'Test descrizione',
+        triggeredDay: 30,
+        choices: [
+          {
+            id: 'boost_opt',
+            label: 'Turbine mobili',
+            description: 'Test',
+            effectsPreview: '+4.5 GW',
+            treasuryDeltaB: -5,
+            stabilityDelta: 4,
+            energyBoostGW: 4.5,
+          },
+        ],
+      },
+    };
+
+    const supplyBefore = withCrisis.nations['380'].energySupplyGW;
+    const resolved = resolveCrisisChoice(withCrisis, 'boost_opt');
+    expect(resolved.pendingEvent).toBeNull();
+    expect(resolved.paused).toBe(false);
+    expect(resolved.nations['380'].energySupplyGW).toBeGreaterThan(supplyBefore + 3.5);
+    expect(resolved.nations['380'].treasuryB).toBe(withCrisis.nations['380'].treasuryB - 5);
+  });
+
+  it('runElection on incumbent disaster hands government to opposition', () => {
+    const base = makeMockWorldState();
+    const disasterWorld: WorldState = {
+      ...base,
+      nations: {
+        ...base.nations,
+        '380': {
+          ...base.nations['380'],
+          approvalPct: 20,
+          inflationPct: 11,
+          unemploymentPct: 16,
+          gdpGrowthPct: -3.5,
+          unrestPct: 75,
+        },
+      },
+    };
+
+    const after = runElection(disasterWorld, '380');
+    const it = after.nations['380'];
+    const seatSum = it.parties.reduce((acc, p) => acc + p.seats, 0);
+    expect(seatSum).toBe(it.totalSeats);
+    expect(after.playerRole).toBe('opposition');
+  });
+
+  it('Oil/Gas shortage derates gas & coal power plants and cascades through supply chains', () => {
+    const baseMarket = makeDefaultMarket();
+    const stressedMarket: GlobalMarket = {
+      ...baseMarket,
+      oilShockLevel: 4,
+      prices: { ...baseMarket.prices, oilGas: 210 },
+    };
+
+    const gasHeavyNormal = makeMockNation({
+      sanctionedBy: [],
+      energyPartners: ['250'],
+      tradePartners: ['276'],
+      powerPlants: [makePowerPlant('g_only', 'gas', 60)],
+    });
+    const gasHeavyCutOff = makeMockNation({
+      sanctionedBy: ['840', '276', '250'],
+      energyPartners: [],
+      tradePartners: [],
+      powerPlants: [makePowerPlant('g_only', 'gas', 60)],
+    });
+
+    const calmCalc = recalculateNationEconomy(gasHeavyNormal, baseMarket, 10);
+    const shockCalc = recalculateNationEconomy(gasHeavyCutOff, stressedMarket, 10);
+
+    expect(shockCalc.resources.oilGas.shortagePct).toBeGreaterThan(
+      calmCalc.resources.oilGas.shortagePct + 30
+    );
+    // Max 25% derate on 60 GW gas plant -> drops from ~60 GW to ~45 GW
+    expect(shockCalc.energySupplyGW).toBeLessThan(calmCalc.energySupplyGW);
+    expect(shockCalc.energySupplyGW).toBeGreaterThanOrEqual(44.5);
+    expect(shockCalc.electricityPriceIdx).toBeGreaterThan(calmCalc.electricityPriceIdx);
+  });
+
+  it('Performance & news cap: 175 nations advance daily well under 15ms and news stays <= 80', () => {
+    const base = makeMockWorldState();
+    const nations: Record<string, Nation> = { ...base.nations };
+    for (let i = 0; i < 171; i++) {
+      const iso = String(900 + i);
+      nations[iso] = makeMockNation({
+        isoNum: iso,
+        iso2: 'XX',
+        name: `Nazione ${i}`,
+        isMajor: i < 20,
+        gdpB: 80 + i * 5,
+        baseGdpB: 80 + i * 5,
+        populationM: 6 + (i % 20),
+        powerPlants: [makePowerPlant(`p_${iso}`, 'gas', 4)],
+        tradePartners: [],
+        relations: {},
+      });
+    }
+
+    let bigWorld: WorldState = {
+      ...base,
+      nations,
+      news: Array.from({ length: 85 }, (_, idx) => ({
+        id: `n_${idx}`,
+        day: 0,
+        dateStr: '01 Gen 2026',
+        category: 'economy' as const,
+        severity: 'info' as const,
+        title: `Notizia ${idx}`,
+        body: 'Test',
+      })),
+    };
+
+    // Warmup + measure 10 daily ticks
+    bigWorld = advanceSimulationDay(bigWorld);
+    const t0 = performance.now();
+    for (let d = 0; d < 10; d++) {
+      bigWorld = advanceSimulationDay(bigWorld);
+    }
+    const avgMs = (performance.now() - t0) / 10;
+    expect(avgMs).toBeLessThan(15);
+
+    // Ensure news cap is enforced once a new news item arrives (e.g. build a plant)
+    const afterBuild = buildPowerPlant(bigWorld, '380', 'solar');
+    expect(afterBuild.ok).toBe(true);
+    expect(afterBuild.state.news.length).toBeLessThanOrEqual(80);
+  });
+});

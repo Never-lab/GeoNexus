@@ -1,0 +1,371 @@
+import React, { useState } from 'react';
+import { Lock, TrendingUp, Package, Landmark, Percent } from 'lucide-react';
+import { BudgetPolicy, GlobalMarket, Nation, PlayerRole, TaxPolicy } from '../engine/types';
+import {
+  formatBillions,
+  formatSignedBillions,
+  RESOURCE_META,
+  RESOURCE_ORDER,
+} from '../engine/constants';
+
+interface EconomyPanelProps {
+  nation: Nation;
+  market: GlobalMarket;
+  playerRole: PlayerRole;
+  onUpdateTaxes: (patch: Partial<TaxPolicy>) => void;
+  onUpdateBudget: (patch: Partial<BudgetPolicy>) => void;
+}
+
+const TAX_SLIDERS: Array<{
+  key: keyof TaxPolicy;
+  label: string;
+  min: number;
+  max: number;
+  hint: string;
+}> = [
+  { key: 'incomeTax', label: 'IRPEF / Redditi', min: 10, max: 55, hint: 'Colpisce Ceto Medio e Operai; principale fonte di gettito.' },
+  { key: 'corporateTax', label: 'Imposte Imprese', min: 8, max: 45, hint: 'Impatta Imprenditori, investimenti e crescita del PIL.' },
+  { key: 'vatTax', label: 'IVA / Consumi', min: 5, max: 30, hint: 'Aumenta subito i prezzi (inflazione) e pesa sulle famiglie.' },
+  { key: 'energyExcise', label: 'Accise Energia', min: 0, max: 45, hint: 'Frena CO2 ma rincara bollette, trasporti e agricoltura.' },
+  { key: 'tariffs', label: 'Dazi Doganali', min: 0, max: 40, hint: 'Protegge agricoltori e fabbriche locali ma aumenta inflazione.' },
+  { key: 'wealthTax', label: 'Patrimoniale Grandi Capitali', min: 0, max: 15, hint: 'Gradita a Operai/Giovani, malvista dalla Finanza.' },
+];
+
+const BUDGET_SLIDERS: Array<{
+  key: keyof BudgetPolicy;
+  label: string;
+  min: number;
+  max: number;
+  hint: string;
+}> = [
+  { key: 'healthcare', label: 'Sanità Pubblica', min: 2, max: 13, hint: 'Qualità ospedali, consenso Pensionati e Famiglie.' },
+  { key: 'welfare', label: 'Pensioni & Welfare', min: 3, max: 19, hint: 'Rete sociale, consenso Pensionati e Operai.' },
+  { key: 'education', label: 'Istruzione & Università', min: 1.5, max: 9, hint: 'Produttività futura, consenso Giovani.' },
+  { key: 'infrastructure', label: 'Infrastrutture & Trasporti', min: 1, max: 9, hint: 'Moltiplicatore crescita PIL e logistica.' },
+  { key: 'defense', label: 'Difesa & Sicurezza Nazionale', min: 0.5, max: 10, hint: 'Forza militare, impegni NATO e industria difesa.' },
+  { key: 'researchGreen', label: 'Ricerca, Chip & Transizione Verde', min: 0.5, max: 7, hint: 'Spinta Alta Tecnologia, tagli CO2 e Ambientalisti.' },
+  { key: 'security', label: 'Ordine Pubblico & Giustizia', min: 0.5, max: 5, hint: 'Riduce disordini e stabilizza le istituzioni.' },
+];
+
+export const EconomyPanel: React.FC<EconomyPanelProps> = ({
+  nation,
+  market,
+  playerRole,
+  onUpdateTaxes,
+  onUpdateBudget,
+}) => {
+  const [subTab, setSubTab] = useState<'fiscal' | 'chains'>('fiscal');
+  const readOnly = playerRole !== 'government';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Fiscal Summary Header */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, 1fr)',
+          gap: 8,
+          background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
+          border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+          borderRadius: 12,
+          padding: '10px 12px',
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Entrate / mese</div>
+          <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#34d399' }}>
+            +{formatBillions(nation.monthlyRevenueB)}
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Spese + Interessi</div>
+          <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#fb7185' }}>
+            -{formatBillions(nation.monthlyExpenseB + nation.monthlyInterestB)}
+          </div>
+          <div className="num" style={{ fontSize: 10, color: '#64748b' }}>
+            di cui interessi {formatBillions(nation.monthlyInterestB)}
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Saldo Mensile</div>
+          <div
+            className="num"
+            style={{
+              fontSize: 15,
+              fontWeight: 700,
+              color: nation.monthlyBalanceB >= 0 ? '#10b981' : '#f43f5e',
+            }}
+          >
+            {formatSignedBillions(nation.monthlyBalanceB)}
+          </div>
+          <div className="num" style={{ fontSize: 10, color: '#94a3b8' }}>
+            Cassa: {formatBillions(nation.treasuryB)}
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-tabs */}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button
+          className={`btn ${subTab === 'fiscal' ? 'btn-primary' : 'btn-ghost'}`}
+          style={{ flex: 1, justifyContent: 'center' }}
+          onClick={() => setSubTab('fiscal')}
+        >
+          <Landmark size={14} /> Bilancio, Tasse & Debito
+        </button>
+        <button
+          className={`btn ${subTab === 'chains' ? 'btn-primary' : 'btn-ghost'}`}
+          style={{ flex: 1, justifyContent: 'center' }}
+          onClick={() => setSubTab('chains')}
+        >
+          <Package size={14} /> Filiere & 8 Merci
+        </button>
+      </div>
+
+      {readOnly && subTab === 'fiscal' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '9px 12px',
+            borderRadius: 10,
+            background: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid rgba(245, 158, 11, 0.4)',
+            color: '#fcd34d',
+            fontSize: 12,
+          }}
+        >
+          <Lock size={15} />
+          Sei all’Opposizione: puoi monitorare i conti pubblici, ma solo il Governo può modificare tasse e spesa.
+        </div>
+      )}
+
+      {subTab === 'fiscal' ? (
+        <>
+          {/* Debt & Spread bar */}
+          <div
+            style={{
+              background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
+              border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+              borderRadius: 10,
+              padding: '10px 12px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>Debito Pubblico / PIL</div>
+              <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.debtToGdpPct > 130 ? '#f59e0b' : '#f1f5f9' }}>
+                {nation.debtToGdpPct.toFixed(1)}%
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>Spread Titoli di Stato</div>
+              <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.spreadBps > 200 ? '#f43f5e' : '#38bdf8' }}>
+                {Math.round(nation.spreadBps)} bps
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>Bilancia Comm./mese</div>
+              <div className="num" style={{ fontSize: 15, fontWeight: 700, color: nation.tradeBalanceMonthlyB >= 0 ? '#10b981' : '#fb7185' }}>
+                {formatSignedBillions(nation.tradeBalanceMonthlyB)}
+              </div>
+            </div>
+          </div>
+
+          {/* Taxes Section */}
+          <div
+            style={{
+              background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
+              border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+              borderRadius: 12,
+              padding: '12px 14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0' }}>
+              <Percent size={14} color="#38bdf8" /> Aliquote Fiscali
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {TAX_SLIDERS.map((s) => {
+                const val = nation.taxes[s.key];
+                return (
+                  <div key={s.key}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <span style={{ color: '#e2e8f0', fontWeight: 500 }}>{s.label}</span>
+                      <span className="num" style={{ color: '#38bdf8', fontWeight: 700 }}>
+                        {val.toFixed(1)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      className="geo-slider"
+                      min={s.min}
+                      max={s.max}
+                      step={0.5}
+                      disabled={readOnly}
+                      value={val}
+                      onChange={(e) => onUpdateTaxes({ [s.key]: parseFloat(e.target.value) })}
+                    />
+                    <div style={{ fontSize: 10.5, color: '#64748b' }}>{s.hint}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Public Spending Section */}
+          <div
+            style={{
+              background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
+              border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+              borderRadius: 12,
+              padding: '12px 14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0' }}>
+              <TrendingUp size={14} color="#10b981" /> Spesa Pubblica (% del PIL)
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {BUDGET_SLIDERS.map((s) => {
+                const val = nation.budget[s.key];
+                const monthlyCost = (nation.gdpB * (val / 100)) / 12;
+                return (
+                  <div key={s.key}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <span style={{ color: '#e2e8f0', fontWeight: 500 }}>{s.label}</span>
+                      <span className="num" style={{ color: '#34d399', fontWeight: 700 }}>
+                        {val.toFixed(1)}% <span style={{ color: '#64748b', fontWeight: 400 }}>({formatBillions(monthlyCost)}/m)</span>
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      className="geo-slider"
+                      min={s.min}
+                      max={s.max}
+                      step={0.5}
+                      disabled={readOnly}
+                      value={val}
+                      onChange={(e) => onUpdateBudget({ [s.key]: parseFloat(e.target.value) })}
+                    />
+                    <div style={{ fontSize: 10.5, color: '#64748b' }}>{s.hint}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      ) : (
+        /* Supply Chains & 8 Real Goods */
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 12, color: '#94a3b8', padding: '0 2px' }}>
+            Le filiere sono interconnesse: la carenza di <strong style={{ color: '#fbbf24' }}>Energia</strong> o{' '}
+            <strong style={{ color: '#f97316' }}>Gas & Petrolio</strong> riduce la produzione di Manifattura, Chip e Servizi e fa salire i prezzi.
+          </div>
+          {RESOURCE_ORDER.map((resId) => {
+            const meta = RESOURCE_META[resId];
+            const bal = nation.resources[resId];
+            const globalPrice = market.prices[resId] ?? 100;
+            const ratio = bal.demand > 0 ? bal.production / bal.demand : 1;
+            const inputNames = Object.keys(meta.inputs)
+              .map((k) => RESOURCE_META[k as keyof typeof RESOURCE_META].name)
+              .join(', ');
+            return (
+              <div
+                key={resId}
+                style={{
+                  background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
+                  border:
+                    bal.shortagePct > 8
+                      ? '1px solid rgba(244, 63, 94, 0.45)'
+                      : '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <span style={{ width: 9, height: 9, borderRadius: 3, background: meta.color }} />
+                    <span style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{meta.name}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {bal.shortagePct > 5 ? (
+                      <span
+                        className="num"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 6,
+                          background: 'rgba(244,63,94,0.2)',
+                          color: '#fda4af',
+                        }}
+                      >
+                        CARENZA -{bal.shortagePct.toFixed(0)}%
+                      </span>
+                    ) : bal.netExport > 0 ? (
+                      <span
+                        className="num"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 6,
+                          background: 'rgba(16,185,129,0.18)',
+                          color: '#6ee7b7',
+                        }}
+                      >
+                        EXPORT +{bal.netExport.toFixed(0)}
+                      </span>
+                    ) : (
+                      <span
+                        className="num"
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 6,
+                          background: 'rgba(56,189,248,0.16)',
+                          color: '#7dd3fc',
+                        }}
+                      >
+                        IMPORT {bal.netExport.toFixed(0)}
+                      </span>
+                    )}
+                    <span className="num" style={{ fontSize: 11, color: bal.localPriceIdx > 115 ? '#fb7185' : '#cbd5e1' }}>
+                      Prezzo {Math.round(bal.localPriceIdx)}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginTop: 5 }}>
+                  <span className="num">
+                    Prod: <strong style={{ color: '#e2e8f0' }}>{bal.production.toFixed(0)}</strong> / Dom:{' '}
+                    <strong style={{ color: '#e2e8f0' }}>{bal.demand.toFixed(0)}</strong> {meta.unit}
+                  </span>
+                  <span className="num">Mercato globale: {Math.round(globalPrice)}</span>
+                </div>
+
+                <div style={{ height: 5, borderRadius: 99, background: 'rgba(148,163,184,0.16)', overflow: 'hidden', marginTop: 5 }}>
+                  <div
+                    style={{
+                      width: `${Math.min(100, Math.max(4, ratio * 80))}%`,
+                      height: '100%',
+                      background: bal.shortagePct > 8 ? '#f43f5e' : meta.color,
+                    }}
+                  />
+                </div>
+
+                <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 4 }}>
+                  {inputNames ? `Richiede: ${inputNames} · ` : ''}
+                  {meta.description}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

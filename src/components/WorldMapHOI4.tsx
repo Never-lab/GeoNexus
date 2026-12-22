@@ -1,0 +1,1929 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import { MapMode, Nation, WarRecord } from '../engine/types';
+import { PLANT_BLUEPRINTS } from '../engine/constants';
+import { GeoCountryFeature, loadDetailedMapGeography } from '../data/geoLoader';
+import { HOI4_MAP_COLORS, resolveHoi4NationTint } from '../data/hoi4Palette';
+
+export interface WorldMapHOI4Props {
+  nations: Record<string, Nation>;
+  playerNationIso: string;
+  selectedNationIso: string | null;
+  mapMode: MapMode;
+  activeWars: WarRecord[];
+  focusTarget: { lat: number; lon: number; nonce: number } | null;
+  inMenu?: boolean;
+  onSelectNation: (isoNum: string) => void;
+  onHoverNation?: (isoNum: string | null, screenPos?: { x: number; y: number }) => void;
+}
+
+const DEG2RAD = Math.PI / 180;
+const LAT_MAX = 78;
+const LAT_MIN = -58;
+
+// Miller Cylindrical projection (classic Hearts of Iron IV strategic proportions)
+function millerRawY(latDeg: number): number {
+  const clamped = Math.max(-84, Math.min(84, latDeg));
+  return 1.25 * Math.log(Math.tan(Math.PI / 4 + 0.4 * clamped * DEG2RAD));
+}
+
+const MILLER_Y_MAX = millerRawY(LAT_MAX);
+const MILLER_Y_MIN = millerRawY(LAT_MIN);
+const MILLER_Y_SPAN = MILLER_Y_MAX - MILLER_Y_MIN;
+
+// Offscreen map resolution: conformal-like 2.12:1 aspect matching Miller [-58°, +78°]
+const MAP_W = 4096;
+const MAP_H = Math.round((MAP_W * MILLER_Y_SPAN) / (2 * Math.PI)); // ~1930
+
+function lonToMapX(lon: number): number {
+  return ((lon + 180) / 360) * MAP_W;
+}
+
+function latToMapY(lat: number): number {
+  const clamped = Math.max(LAT_MIN - 4, Math.min(LAT_MAX + 4, lat));
+  const raw = millerRawY(clamped);
+  return ((MILLER_Y_MAX - raw) / MILLER_Y_SPAN) * MAP_H;
+}
+
+function mapYToLat(y: number): number {
+  const v = Math.max(0, Math.min(1, y / MAP_H));
+  const raw = MILLER_Y_MAX - v * MILLER_Y_SPAN;
+  return (2.5 * Math.atan(Math.exp(0.8 * raw)) - 0.625 * Math.PI) / DEG2RAD;
+}
+
+function mapXToLon(x: number): number {
+  const u = ((x / MAP_W) % 1 + 1) % 1;
+  return u * 360 - 180;
+}
+
+function unwrapRingLon(ring: number[][], refLon?: number): Array<[number, number]> {
+  let len = ring.length;
+  if (
+    len > 3 &&
+    Math.abs(ring[0][0] - ring[len - 1][0]) < 1e-7 &&
+    Math.abs(ring[0][1] - ring[len - 1][1]) < 1e-7
+  ) {
+    len -= 1;
+  }
+  if (len < 3) return [];
+
+  let firstLon = ring[0][0];
+  if (refLon !== undefined) {
+    while (firstLon - refLon > 180) firstLon -= 360;
+    while (firstLon - refLon < -180) firstLon += 360;
+  }
+
+  const out: Array<[number, number]> = [[firstLon, ring[0][1]]];
+  let prevLon = firstLon;
+  for (let i = 1; i < len; i++) {
+    let lon = ring[i][0];
+    while (lon - prevLon > 180) lon -= 360;
+    while (lon - prevLon < -180) lon += 360;
+    out.push([lon, ring[i][1]]);
+    prevLon = lon;
+  }
+  return out;
+}
+
+interface HitPolygon {
+  outer: Array<[number, number]>; // unwrapped [lon, lat]
+  holes: Array<Array<[number, number]>>;
+  minLon: number;
+  maxLon: number;
+  minLat: number;
+  maxLat: number;
+}
+
+interface PreparedCountry {
+  isoNum: string;
+  englishName: string;
+  path: Path2D;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  wrapShifts: number[]; // shifts in MAP_W units needed (e.g. [0] or [0, -MAP_W])
+  hitPolygons: HitPolygon[];
+  labelX: number;
+  labelY: number;
+  labelSpanX: number;
+  areaWeight: number;
+}
+
+function pointInRing(lon: number, lat: number, ring: Array<[number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    const intersect =
+      yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInPreparedCountry(lon: number, lat: number, c: PreparedCountry): boolean {
+  for (let p = 0; p < c.hitPolygons.length; p++) {
+    const poly = c.hitPolygons[p];
+    if (lat < poly.minLat || lat > poly.maxLat) continue;
+
+    // Test candidate wrapped longitudes
+    const candidates = [lon, lon + 360, lon - 360];
+    for (let k = 0; k < candidates.length; k++) {
+      const testLon = candidates[k];
+      if (testLon < poly.minLon || testLon > poly.maxLon) continue;
+      if (!pointInRing(testLon, lat, poly.outer)) continue;
+
+      let inHole = false;
+      for (let h = 0; h < poly.holes.length; h++) {
+        if (pointInRing(testLon, lat, poly.holes[h])) {
+          inHole = true;
+          break;
+        }
+      }
+      if (!inHole) return true;
+    }
+  }
+  return false;
+}
+
+// ============================================================================
+// DETERMINISTIC PROCEDURAL TERRAIN & HILLSHADE GENERATOR (HOI4 RELIEF)
+// ============================================================================
+
+function hash2i(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+/** Seamless horizontal-wrapping value noise */
+function valueNoiseWrap(x: number, y: number, periodX: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = smoothstep(x - x0);
+  const fy = smoothstep(y - y0);
+
+  const ix0 = ((x0 % periodX) + periodX) % periodX;
+  const ix1 = (ix0 + 1) % periodX;
+
+  const v00 = hash2i(ix0, y0);
+  const v10 = hash2i(ix1, y0);
+  const v01 = hash2i(ix0, y0 + 1);
+  const v11 = hash2i(ix1, y0 + 1);
+
+  const top = v00 + (v10 - v00) * fx;
+  const bot = v01 + (v11 - v01) * fx;
+  return top + (bot - top) * fy;
+}
+
+function fbmWrap(u: number, v: number, baseFreqX: number, baseFreqY: number, octaves: number): number {
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  let fx = baseFreqX;
+  let fy = baseFreqY;
+  for (let o = 0; o < octaves; o++) {
+    sum += valueNoiseWrap(u * fx, v * fy, fx) * amp;
+    norm += amp;
+    amp *= 0.5;
+    fx *= 2;
+    fy *= 2;
+  }
+  return sum / norm;
+}
+
+function ridgedWrap(u: number, v: number, baseFreqX: number, baseFreqY: number): number {
+  let sum = 0;
+  let amp = 0.55;
+  let norm = 0;
+  let fx = baseFreqX;
+  let fy = baseFreqY;
+  for (let o = 0; o < 3; o++) {
+    const n = valueNoiseWrap(u * fx, v * fy, fx);
+    const r = 1 - Math.abs(n * 2 - 1);
+    sum += r * r * amp;
+    norm += amp;
+    amp *= 0.48;
+    fx *= 2;
+    fy *= 2;
+  }
+  return sum / norm;
+}
+
+interface MountainBelt {
+  lat: number;
+  lon: number;
+  rLat: number;
+  rLon: number;
+  angleDeg: number;
+  height: number;
+}
+
+// Major real-world mountain belts & plateaus for realistic HOI4 hillshade topography
+const MOUNTAIN_BELTS: MountainBelt[] = [
+  // Europe
+  { lat: 46.3, lon: 10.5, rLat: 1.8, rLon: 5.5, angleDeg: 14, height: 0.95 }, // Alps
+  { lat: 42.7, lon: 0.7, rLat: 1.0, rLon: 3.0, angleDeg: -10, height: 0.72 }, // Pyrenees
+  { lat: 42.3, lon: 13.4, rLat: 3.2, rLon: 1.2, angleDeg: -32, height: 0.56 }, // Apennines
+  { lat: 47.4, lon: 23.2, rLat: 2.8, rLon: 4.5, angleDeg: -22, height: 0.62 }, // Carpathians
+  { lat: 43.2, lon: 19.8, rLat: 2.4, rLon: 3.6, angleDeg: -28, height: 0.58 }, // Dinaric & Balkans
+  { lat: 64.5, lon: 13.5, rLat: 6.5, rLon: 2.8, angleDeg: 28, height: 0.65 }, // Scandinavian Mts
+  { lat: 42.5, lon: 44.5, rLat: 1.6, rLon: 5.2, angleDeg: -18, height: 0.92 }, // Caucasus
+  { lat: 59.5, lon: 59.8, rLat: 8.5, rLon: 1.8, angleDeg: 5, height: 0.52 }, // Urals
+  // Middle East & Asia
+  { lat: 38.6, lon: 35.5, rLat: 2.5, rLon: 7.5, angleDeg: -6, height: 0.66 }, // Anatolian / Taurus
+  { lat: 33.2, lon: 49.5, rLat: 4.5, rLon: 4.2, angleDeg: -38, height: 0.72 }, // Zagros
+  { lat: 35.2, lon: 71.0, rLat: 3.2, rLon: 7.0, angleDeg: 16, height: 1.0 }, // Hindu Kush & Pamir
+  { lat: 30.8, lon: 84.5, rLat: 4.2, rLon: 13.0, angleDeg: -16, height: 1.2 }, // Himalayas & Tibet
+  { lat: 34.5, lon: 91.0, rLat: 4.8, rLon: 12.5, angleDeg: -4, height: 0.92 }, // Tibetan Plateau
+  { lat: 42.2, lon: 82.0, rLat: 2.2, rLon: 10.5, angleDeg: 8, height: 0.85 }, // Tian Shan
+  { lat: 49.0, lon: 89.0, rLat: 3.2, rLon: 8.5, angleDeg: -24, height: 0.74 }, // Altai
+  { lat: 56.0, lon: 118.0, rLat: 5.0, rLon: 16.0, angleDeg: 14, height: 0.55 }, // East Siberian Highlands
+  { lat: 36.6, lon: 138.2, rLat: 2.6, rLon: 1.4, angleDeg: 24, height: 0.66 }, // Japanese Alps
+  // Africa
+  { lat: 33.5, lon: -1.5, rLat: 1.9, rLon: 8.2, angleDeg: 18, height: 0.68 }, // Atlas Mts
+  { lat: 9.2, lon: 38.8, rLat: 4.5, rLon: 3.5, angleDeg: 12, height: 0.76 }, // Ethiopian Highlands
+  { lat: -4.0, lon: 34.5, rLat: 7.5, rLon: 3.2, angleDeg: 8, height: 0.58 }, // East African Rift
+  { lat: -29.0, lon: 28.0, rLat: 3.2, rLon: 3.5, angleDeg: 25, height: 0.55 }, // Drakensberg
+  // Americas
+  { lat: 53.0, lon: -122.0, rLat: 10.5, rLon: 4.8, angleDeg: -34, height: 0.88 }, // Canadian Rockies
+  { lat: 40.5, lon: -110.5, rLat: 8.2, rLon: 5.5, angleDeg: -16, height: 0.86 }, // US Rockies & Sierra
+  { lat: 22.5, lon: -102.5, rLat: 6.5, rLon: 3.2, angleDeg: -30, height: 0.66 }, // Sierra Madre
+  { lat: 38.8, lon: -78.5, rLat: 5.5, rLon: 2.4, angleDeg: 32, height: 0.44 }, // Appalachians
+  { lat: -1.0, lon: -77.5, rLat: 8.5, rLon: 2.4, angleDeg: 12, height: 0.96 }, // Northern Andes
+  { lat: -19.0, lon: -68.5, rLat: 10.5, rLon: 3.2, angleDeg: -12, height: 1.08 }, // Central Andes / Altiplano
+  { lat: -38.5, lon: -70.8, rLat: 12.0, rLon: 2.0, angleDeg: -4, height: 0.92 }, // Southern Andes
+  // Oceania
+  { lat: -28.0, lon: 149.0, rLat: 9.5, rLon: 2.4, angleDeg: 14, height: 0.48 }, // Great Dividing Range
+  { lat: -43.2, lon: 170.5, rLat: 3.2, rLon: 1.4, angleDeg: 34, height: 0.72 }, // Southern Alps NZ
+];
+
+interface BiomePatch {
+  lat: number;
+  lon: number;
+  rLat: number;
+  rLon: number;
+  kind: 'desert' | 'forest' | 'tundra';
+  strength: number;
+}
+
+const BIOME_PATCHES: BiomePatch[] = [
+  // Arid / Desert belts
+  { lat: 23.5, lon: 13.0, rLat: 8.5, rLon: 24.0, kind: 'desert', strength: 1.0 }, // Sahara
+  { lat: 24.0, lon: 46.0, rLat: 7.5, rLon: 10.5, kind: 'desert', strength: 0.95 }, // Arabia
+  { lat: 32.0, lon: 58.0, rLat: 6.5, rLon: 9.5, kind: 'desert', strength: 0.72 }, // Iran / Karakum
+  { lat: 42.0, lon: 64.0, rLat: 6.0, rLon: 11.0, kind: 'desert', strength: 0.65 }, // Central Asia
+  { lat: 41.5, lon: 96.0, rLat: 5.5, rLon: 14.0, kind: 'desert', strength: 0.78 }, // Gobi / Taklamakan
+  { lat: -24.5, lon: 132.0, rLat: 7.5, rLon: 14.5, kind: 'desert', strength: 0.88 }, // Outback
+  { lat: 31.5, lon: -110.0, rLat: 6.5, rLon: 8.0, kind: 'desert', strength: 0.72 }, // SW US / Sonora
+  { lat: -23.0, lon: 17.5, rLat: 5.5, rLon: 5.0, kind: 'desert', strength: 0.7 }, // Namib / Kalahari
+  // Lush / Boreal Forests
+  { lat: -4.0, lon: -61.0, rLat: 9.5, rLon: 14.0, kind: 'forest', strength: 0.92 }, // Amazon
+  { lat: 0.0, lon: 21.0, rLat: 6.5, rLon: 9.0, kind: 'forest', strength: 0.88 }, // Congo
+  { lat: 59.0, lon: 92.0, rLat: 8.5, rLon: 48.0, kind: 'forest', strength: 0.78 }, // Siberian Taiga
+  { lat: 55.5, lon: -102.0, rLat: 7.5, rLon: 26.0, kind: 'forest', strength: 0.76 }, // Canadian Boreal
+  { lat: 52.0, lon: 14.0, rLat: 8.0, rLon: 16.0, kind: 'forest', strength: 0.62 }, // Central/Northern Europe
+  { lat: 4.0, lon: 108.0, rLat: 11.0, rLon: 16.0, kind: 'forest', strength: 0.82 }, // SE Asia
+  // High Arctic / Ice
+  { lat: 73.0, lon: -42.0, rLat: 10.5, rLon: 22.0, kind: 'tundra', strength: 1.0 }, // Greenland
+];
+
+interface TerrainTextures {
+  oceanCanvas: HTMLCanvasElement;
+  landBiomeCanvas: HTMLCanvasElement;
+  hillshadeCanvas: HTMLCanvasElement;
+}
+
+let cachedTerrainTextures: TerrainTextures | null = null;
+let cachedPreparedCountries: PreparedCountry[] | null = null;
+let cachedAllLandPath: Path2D | null = null;
+
+function prepareCountriesAndPaths(): {
+  countries: PreparedCountry[];
+  allLandPath: Path2D;
+} {
+  if (cachedPreparedCountries && cachedAllLandPath) {
+    return { countries: cachedPreparedCountries, allLandPath: cachedAllLandPath };
+  }
+
+  const features: GeoCountryFeature[] = loadDetailedMapGeography();
+  const countries: PreparedCountry[] = [];
+  const allLandPath = new Path2D();
+
+  for (const feat of features) {
+    const path = new Path2D();
+    const hitPolygons: HitPolygon[] = [];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let bestPolyArea = -1;
+    let bestLabelX = lonToMapX(feat.centroid[1]);
+    let bestLabelY = latToMapY(feat.centroid[0]);
+    let bestSpanX = 24;
+
+    for (const poly of feat.polygons) {
+      if (!poly || poly.length === 0) continue;
+      const outerRaw = poly[0];
+      if (!outerRaw || outerRaw.length < 3) continue;
+
+      const outer = unwrapRingLon(outerRaw);
+      if (outer.length < 3) continue;
+
+      let lonSum = 0;
+      let pMinLon = Infinity;
+      let pMaxLon = -Infinity;
+      let pMinLat = Infinity;
+      let pMaxLat = -Infinity;
+
+      for (let i = 0; i < outer.length; i++) {
+        const [lo, la] = outer[i];
+        lonSum += lo;
+        if (lo < pMinLon) pMinLon = lo;
+        if (lo > pMaxLon) pMaxLon = lo;
+        if (la < pMinLat) pMinLat = la;
+        if (la > pMaxLat) pMaxLat = la;
+      }
+      const refLon = lonSum / outer.length;
+
+      // Skip tiny polygons purely outside projected latitudes
+      if (pMaxLat < LAT_MIN - 2) continue;
+
+      const holes: Array<Array<[number, number]>> = [];
+      for (let r = 1; r < poly.length; r++) {
+        const hole = unwrapRingLon(poly[r], refLon);
+        if (hole.length >= 3) holes.push(hole);
+      }
+
+      hitPolygons.push({
+        outer,
+        holes,
+        minLon: pMinLon,
+        maxLon: pMaxLon,
+        minLat: pMinLat,
+        maxLat: pMaxLat,
+      });
+
+      // Add outer ring & holes to Path2D in map coordinates
+      const addRingToPaths = (ring: Array<[number, number]>, shiftX: number) => {
+        for (let i = 0; i < ring.length; i++) {
+          const x = lonToMapX(ring[i][0]) + shiftX;
+          const y = latToMapY(ring[i][1]);
+          if (i === 0) {
+            path.moveTo(x, y);
+            allLandPath.moveTo(x, y);
+          } else {
+            path.lineTo(x, y);
+            allLandPath.lineTo(x, y);
+          }
+          if (shiftX === 0) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+        path.closePath();
+        allLandPath.closePath();
+      };
+
+      // Primary unwrapped polygon in Path2D (clean single copy; baking loops wrapShifts, live view loops tiles)
+      addRingToPaths(outer, 0);
+      for (const h of holes) addRingToPaths(h, 0);
+
+      // Compute polygon screen-space bbox & area for optimal HOI4 label placement
+      const spanX = Math.abs(lonToMapX(pMaxLon) - lonToMapX(pMinLon));
+      const spanY = Math.abs(latToMapY(pMinLat) - latToMapY(pMaxLat));
+      const approxArea = spanX * spanY;
+      if (approxArea > bestPolyArea) {
+        bestPolyArea = approxArea;
+        bestSpanX = spanX;
+        // Use unwrapped polygon centroid in map space
+        let sx = 0;
+        let sy = 0;
+        for (let i = 0; i < outer.length; i++) {
+          sx += lonToMapX(outer[i][0]);
+          sy += latToMapY(outer[i][1]);
+        }
+        bestLabelX = ((sx / outer.length) % MAP_W + MAP_W) % MAP_W;
+        bestLabelY = sy / outer.length;
+      }
+    }
+
+    if (hitPolygons.length === 0) continue;
+
+    // Fine-tune visual label anchors for irregular/multi-part flagship nations
+    const LABEL_ANCHOR_OVERRIDES: Record<string, [number, number]> = {
+      '380': [42.6, 12.6], // Italia (peninsula spine)
+      '250': [46.6, 2.5], // Francia (metropolitan)
+      '840': [39.4, -98.5], // Stati Uniti (contiguous)
+      '643': [60.8, 60.0], // Russia (visible prominently across Eurasia & Europe views)
+      '578': [61.5, 9.2], // Norvegia (southern/central bulk)
+      '752': [62.2, 15.5], // Svezia
+      '392': [36.4, 138.3], // Giappone (Honshu)
+      '826': [54.2, -2.4], // Regno Unito
+      '124': [57.2, -102.0], // Canada
+      '360': [-1.5, 114.5], // Indonesia
+      '152': [-33.5, -70.6], // Cile
+      '032': [-35.5, -65.0], // Argentina
+      '156': [35.8, 103.5], // Cina
+    };
+    if (LABEL_ANCHOR_OVERRIDES[feat.isoNum]) {
+      const [la, lo] = LABEL_ANCHOR_OVERRIDES[feat.isoNum];
+      bestLabelX = lonToMapX(lo);
+      bestLabelY = latToMapY(la);
+    }
+
+    const wrapShifts = [0];
+    if (maxX > MAP_W) wrapShifts.push(-MAP_W);
+    if (minX < 0) wrapShifts.push(MAP_W);
+
+    countries.push({
+      isoNum: feat.isoNum,
+      englishName: feat.englishName,
+      path,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      wrapShifts,
+      hitPolygons,
+      labelX: bestLabelX,
+      labelY: bestLabelY,
+      labelSpanX: bestSpanX,
+      areaWeight: feat.areaWeight ?? 1,
+    });
+  }
+
+  cachedPreparedCountries = countries;
+  cachedAllLandPath = allLandPath;
+  return { countries, allLandPath };
+}
+
+function generateTerrainTextures(allLandPath: Path2D): TerrainTextures {
+  if (cachedTerrainTextures) return cachedTerrainTextures;
+
+  // Compute physical elevation + biome + hillshade on a fast 1024x482 raster grid (~45ms)
+  const TW = 1024;
+  const TH = Math.round((TW * MAP_H) / MAP_W);
+
+  const elevGrid = new Float32Array(TW * TH);
+  const biomeCanvasSmall = document.createElement('canvas');
+  biomeCanvasSmall.width = TW;
+  biomeCanvasSmall.height = TH;
+  const biomeCtx = biomeCanvasSmall.getContext('2d')!;
+  const biomeImg = biomeCtx.createImageData(TW, TH);
+  const bData = biomeImg.data;
+
+  const oceanSmall = document.createElement('canvas');
+  oceanSmall.width = TW;
+  oceanSmall.height = TH;
+  const oceanSmallCtx = oceanSmall.getContext('2d')!;
+  const oceanImg = oceanSmallCtx.createImageData(TW, TH);
+  const oData = oceanImg.data;
+
+  // Precompute cosine/sine for mountain belts
+  const belts = MOUNTAIN_BELTS.map((b) => {
+    const rad = b.angleDeg * DEG2RAD;
+    return {
+      ...b,
+      cosA: Math.cos(rad),
+      sinA: Math.sin(rad),
+    };
+  });
+
+  // Pass 1: Elevation field, land biome base colors & textured naval ocean
+  for (let py = 0; py < TH; py++) {
+    const v = py / TH;
+    const lat = mapYToLat(v * MAP_H);
+    const absLat = Math.abs(lat);
+
+    for (let px = 0; px < TW; px++) {
+      const u = px / TW;
+      const lon = u * 360 - 180;
+      const idx = py * TW + px;
+
+      // Broad terrain undulation + medium ridges + fine grain
+      const macro = fbmWrap(u, v, 10, 5, 4);
+      const ridge = ridgedWrap(u, v, 26, 13);
+      const grain = hash2i(px * 3 + 7, py * 3 + 13) - 0.5;
+
+      // Mountain belts contribution
+      let mtn = 0;
+      for (let b = 0; b < belts.length; b++) {
+        const mb = belts[b];
+        let dLon = lon - mb.lon;
+        if (dLon > 180) dLon -= 360;
+        if (dLon < -180) dLon += 360;
+        const dLat = lat - mb.lat;
+        if (Math.abs(dLat) > mb.rLat * 2.6 || Math.abs(dLon) > mb.rLon * 2.6) continue;
+
+        const rx = dLon * mb.cosA + dLat * mb.sinA;
+        const ry = -dLon * mb.sinA + dLat * mb.cosA;
+        const dist2 = (rx * rx) / (mb.rLon * mb.rLon) + (ry * ry) / (mb.rLat * mb.rLat);
+        if (dist2 < 4.5) {
+          const g = Math.exp(-dist2 * 1.15) * mb.height;
+          if (g > mtn) mtn = g;
+        }
+      }
+
+      const elev = macro * 0.32 + mtn * (0.48 + 0.65 * ridge) + ridge * 0.14;
+      elevGrid[idx] = elev;
+
+      // Muted HOI4 physical biome base color (olive-khaki plains -> dry ochre desert -> dark taiga -> rocky alpine)
+      let r = 104;
+      let g = 107;
+      let b = 88;
+
+      // Latitude temperature gradient
+      const polarFactor = Math.max(0, Math.min(1, (absLat - 57) / 17));
+      const subtropFactor = Math.max(0, 1 - Math.abs(absLat - 25) / 14) * 0.28;
+
+      // Apply warm dry subtropics slightly
+      r += subtropFactor * 22;
+      g += subtropFactor * 14;
+      b -= subtropFactor * 4;
+
+      // Apply named biome regions smoothly
+      let desertW = 0;
+      let forestW = 0;
+      let tundraW = polarFactor * 0.72;
+
+      for (let bp = 0; bp < BIOME_PATCHES.length; bp++) {
+        const patch = BIOME_PATCHES[bp];
+        let dLon = lon - patch.lon;
+        if (dLon > 180) dLon -= 360;
+        if (dLon < -180) dLon += 360;
+        const dLat = lat - patch.lat;
+        if (Math.abs(dLat) > patch.rLat * 2.2 || Math.abs(dLon) > patch.rLon * 2.2) continue;
+        const d2 = (dLon * dLon) / (patch.rLon * patch.rLon) + (dLat * dLat) / (patch.rLat * patch.rLat);
+        if (d2 < 3.5) {
+          const w = Math.exp(-d2 * 0.95) * patch.strength;
+          if (patch.kind === 'desert') desertW = Math.max(desertW, w);
+          else if (patch.kind === 'forest') forestW = Math.max(forestW, w);
+          else tundraW = Math.max(tundraW, w);
+        }
+      }
+
+      // Blend forest (muted deep olive-sage)
+      if (forestW > 0) {
+        const k = Math.min(0.85, forestW);
+        r = r + (72 - r) * k;
+        g = g + (85 - g) * k;
+        b = b + (69 - b) * k;
+      }
+      // Blend desert (muted sandstone-parchment)
+      if (desertW > 0) {
+        const k = Math.min(0.88, desertW);
+        r = r + (142 - r) * k;
+        g = g + (131 - g) * k;
+        b = b + (107 - b) * k;
+      }
+      // Blend tundra / arctic stone
+      if (tundraW > 0) {
+        const k = Math.min(0.85, tundraW);
+        r = r + (122 - r) * k;
+        g = g + (129 - g) * k;
+        b = b + (130 - b) * k;
+      }
+      // High-altitude rocky ridges & subtle snow caps
+      if (elev > 0.62) {
+        const rockK = Math.min(0.75, (elev - 0.62) * 1.45);
+        r = r + (134 - r) * rockK;
+        g = g + (132 - g) * rockK;
+        b = b + (125 - b) * rockK;
+      }
+      if (elev > 0.98) {
+        const snowK = Math.min(0.55, (elev - 0.98) * 1.6);
+        r = r + (178 - r) * snowK;
+        g = g + (182 - g) * snowK;
+        b = b + (184 - b) * snowK;
+      }
+
+      // Subtle paper/parchment variation
+      const mod = (macro - 0.5) * 18 + grain * 7;
+      const p4 = idx * 4;
+      bData[p4] = Math.max(30, Math.min(210, r + mod));
+      bData[p4 + 1] = Math.max(30, Math.min(210, g + mod));
+      bData[p4 + 2] = Math.max(30, Math.min(210, b + mod));
+      bData[p4 + 3] = 255;
+
+      // Textured HOI4 matte naval ocean (deep steel-blue with subtle abyssal currents & grain)
+      const seaNoise = fbmWrap(u + 0.37, v + 0.21, 14, 7, 3);
+      const seaLatShade = 1 - Math.min(1, absLat / 85) * 0.22;
+      const seaWave = (seaNoise - 0.5) * 15 + grain * 5;
+      oData[p4] = Math.max(16, Math.min(54, 28 * seaLatShade + seaWave * 0.65));
+      oData[p4 + 1] = Math.max(26, Math.min(72, 43 * seaLatShade + seaWave * 0.85));
+      oData[p4 + 2] = Math.max(36, Math.min(90, 58 * seaLatShade + seaWave));
+      oData[p4 + 3] = 255;
+    }
+  }
+
+  biomeCtx.putImageData(biomeImg, 0, 0);
+  oceanSmallCtx.putImageData(oceanImg, 0, 0);
+
+  // Pass 2: Directional NW->SE hillshade texture (neutral 128 grey, brighter NW slopes, darker SE shadows)
+  const hsSmall = document.createElement('canvas');
+  hsSmall.width = TW;
+  hsSmall.height = TH;
+  const hsCtx = hsSmall.getContext('2d')!;
+  const hsImg = hsCtx.createImageData(TW, TH);
+  const hData = hsImg.data;
+
+  // Light vector from NW (-0.64, -0.60, 0.48)
+  const lx = -0.64;
+  const ly = -0.6;
+  const lz = 0.48;
+
+  for (let py = 0; py < TH; py++) {
+    const pyUp = Math.max(0, py - 1);
+    const pyDn = Math.min(TH - 1, py + 1);
+    for (let px = 0; px < TW; px++) {
+      const pxL = (px - 1 + TW) % TW;
+      const pxR = (px + 1) % TW;
+
+      const dzdx = (elevGrid[py * TW + pxR] - elevGrid[py * TW + pxL]) * 5.2;
+      const dzdy = (elevGrid[pyDn * TW + px] - elevGrid[pyUp * TW + px]) * 5.2;
+
+      // Surface normal (-dzdx, -dzdy, 1) normalized
+      const invLen = 1 / Math.sqrt(dzdx * dzdx + dzdy * dzdy + 1);
+      const nx = -dzdx * invLen;
+      const ny = -dzdy * invLen;
+      const nz = invLen;
+
+      const dot = nx * lx + ny * ly + nz * lz;
+      // Map dot around neutral 128 for soft-light compositing over political fills
+      const shade = Math.max(24, Math.min(238, Math.round(128 + (dot - 0.48) * 195)));
+      const p4 = (py * TW + px) * 4;
+      hData[p4] = shade;
+      hData[p4 + 1] = shade;
+      hData[p4 + 2] = Math.max(20, shade - 4);
+      hData[p4 + 3] = 255;
+    }
+  }
+  hsCtx.putImageData(hsImg, 0, 0);
+
+  // Upscale smoothly into full MAP_W x MAP_H base canvases + bake HOI4 ocean shelves & nautical grid
+  const oceanCanvas = document.createElement('canvas');
+  oceanCanvas.width = MAP_W;
+  oceanCanvas.height = MAP_H;
+  const oCtx = oceanCanvas.getContext('2d')!;
+  oCtx.imageSmoothingEnabled = true;
+  oCtx.drawImage(oceanSmall, 0, 0, MAP_W, MAP_H);
+
+  // Subtle nautical staff-map graticule strictly on the ocean layer
+  oCtx.save();
+  oCtx.lineWidth = 1.1;
+  oCtx.strokeStyle = HOI4_MAP_COLORS.graticule;
+  for (let lon = -180; lon <= 180; lon += 15) {
+    const x = lonToMapX(lon);
+    oCtx.beginPath();
+    oCtx.moveTo(x, 0);
+    oCtx.lineTo(x, MAP_H);
+    oCtx.stroke();
+  }
+  for (let lat = -45; lat <= 75; lat += 15) {
+    const y = latToMapY(lat);
+    oCtx.beginPath();
+    oCtx.moveTo(0, y);
+    oCtx.lineTo(MAP_W, y);
+    oCtx.stroke();
+  }
+  // Faint dashed Equator & Tropics
+  oCtx.setLineDash([10, 8]);
+  oCtx.strokeStyle = HOI4_MAP_COLORS.graticuleMajor;
+  oCtx.lineWidth = 1.25;
+  for (const majorLat of [0, 23.5, -23.5]) {
+    const y = latToMapY(majorLat);
+    oCtx.beginPath();
+    oCtx.moveTo(0, y);
+    oCtx.lineTo(MAP_W, y);
+    oCtx.stroke();
+  }
+  oCtx.restore();
+
+  // HOI4 Coastal Shallow-Water Bathymetry Shelves & Land Drop Shadow around every coastline
+  // Draw across [-MAP_W, 0, +MAP_W] so antimeridian landmasses (Russia/Fiji) wrap seamlessly
+  oCtx.save();
+  oCtx.lineJoin = 'round';
+  oCtx.lineCap = 'round';
+
+  for (const sx of [-MAP_W, 0, MAP_W]) {
+    oCtx.save();
+    oCtx.translate(sx, 0);
+    oCtx.strokeStyle = 'rgba(48, 76, 96, 0.24)';
+    oCtx.lineWidth = 34;
+    oCtx.stroke(allLandPath);
+
+    oCtx.strokeStyle = 'rgba(64, 98, 120, 0.30)';
+    oCtx.lineWidth = 17;
+    oCtx.stroke(allLandPath);
+
+    oCtx.strokeStyle = 'rgba(86, 124, 144, 0.28)';
+    oCtx.lineWidth = 7;
+    oCtx.stroke(allLandPath);
+
+    // Crisp subtle shoreline drop shadow
+    oCtx.save();
+    oCtx.translate(2.5, 2.5);
+    oCtx.strokeStyle = 'rgba(7, 11, 16, 0.55)';
+    oCtx.lineWidth = 4.5;
+    oCtx.stroke(allLandPath);
+    oCtx.restore();
+    oCtx.restore();
+  }
+  oCtx.restore();
+
+  const landBiomeCanvas = document.createElement('canvas');
+  landBiomeCanvas.width = MAP_W;
+  landBiomeCanvas.height = MAP_H;
+  const lbCtx = landBiomeCanvas.getContext('2d')!;
+  lbCtx.imageSmoothingEnabled = true;
+  lbCtx.drawImage(biomeCanvasSmall, 0, 0, MAP_W, MAP_H);
+
+  const hillshadeCanvas = document.createElement('canvas');
+  hillshadeCanvas.width = MAP_W;
+  hillshadeCanvas.height = MAP_H;
+  const hsFullCtx = hillshadeCanvas.getContext('2d')!;
+  hsFullCtx.imageSmoothingEnabled = true;
+  hsFullCtx.drawImage(hsSmall, 0, 0, MAP_W, MAP_H);
+
+  cachedTerrainTextures = {
+    oceanCanvas,
+    landBiomeCanvas,
+    hillshadeCanvas,
+  };
+  return cachedTerrainTextures;
+}
+
+function createWarHatchPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+  const patCanvas = document.createElement('canvas');
+  patCanvas.width = 16;
+  patCanvas.height = 16;
+  const pCtx = patCanvas.getContext('2d');
+  if (!pCtx) return null;
+  pCtx.strokeStyle = 'rgba(138, 36, 38, 0.48)';
+  pCtx.lineWidth = 2.4;
+  pCtx.beginPath();
+  pCtx.moveTo(-4, 16);
+  pCtx.lineTo(16, -4);
+  pCtx.moveTo(0, 20);
+  pCtx.lineTo(20, 0);
+  pCtx.stroke();
+  return ctx.createPattern(patCanvas, 'repeat');
+}
+
+function drawStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function shortestWrappedDx(x1: number, x2: number): number {
+  let dx = x2 - x1;
+  if (dx > MAP_W * 0.5) dx -= MAP_W;
+  if (dx < -MAP_W * 0.5) dx += MAP_W;
+  return dx;
+}
+
+interface CameraState {
+  cx: number; // world map center X in [0, MAP_W)
+  cy: number; // world map center Y in [0, MAP_H]
+  zoom: number; // scale multiplier: 1 = full world width fits nicely, higher = zoomed in
+  vx: number;
+  vy: number;
+}
+
+interface CameraTween {
+  startCx: number;
+  startCy: number;
+  startZoom: number;
+  endCx: number;
+  endCy: number;
+  endZoom: number;
+  startTime: number;
+  duration: number;
+}
+
+export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
+  nations,
+  playerNationIso,
+  selectedNationIso,
+  mapMode,
+  activeWars,
+  focusTarget,
+  inMenu = false,
+  onSelectNation,
+  onHoverNation,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Latest props in refs for zero-overhead 60fps animation loop
+  const nationsRef = useRef(nations);
+  const playerIsoRef = useRef(playerNationIso);
+  const selectedIsoRef = useRef(selectedNationIso);
+  const mapModeRef = useRef(mapMode);
+  const activeWarsRef = useRef(activeWars);
+  const inMenuRef = useRef(inMenu);
+  const onSelectRef = useRef(onSelectNation);
+  const onHoverRef = useRef(onHoverNation);
+
+  nationsRef.current = nations;
+  playerIsoRef.current = playerNationIso;
+  selectedIsoRef.current = selectedNationIso;
+  mapModeRef.current = mapMode;
+  activeWarsRef.current = activeWars;
+  inMenuRef.current = inMenu;
+  onSelectRef.current = onSelectNation;
+  onHoverRef.current = onHoverNation;
+
+  // Imperative map resources
+  const compositeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const countriesRef = useRef<PreparedCountry[]>([]);
+  const allLandPathRef = useRef<Path2D | null>(null);
+  const hoveredIsoRef = useRef<string | null>(null);
+  const lastFocusNonceRef = useRef<number | null>(null);
+  const keysHeldRef = useRef<Set<string>>(new Set());
+
+  // Default camera: framed cleanly over Europe & Mediterranean like HOI4 opening view
+  const cameraRef = useRef<CameraState>({
+    cx: lonToMapX(14),
+    cy: latToMapY(44),
+    zoom: 1.55,
+    vx: 0,
+    vy: 0,
+  });
+  const tweenRef = useRef<CameraTween | null>(null);
+
+  // Compact fingerprint to decide when the baked political/terrain composite needs re-painting
+  const bakeFingerprint = useMemo(() => {
+    const warsKey = activeWars.map((w) => `${w.attackerIso}-${w.defenderIso}`).join('|');
+    if (mapMode === 'political') {
+      return `pol#${playerNationIso}#${warsKey}`;
+    }
+    if (mapMode === 'diplomacy') {
+      const p = nations[playerNationIso];
+      const dipSig = p
+        ? `${p.alliances.join(',')}|${p.sanctionsAgainst.join(',')}|${p.sanctionedBy.join(',')}|${p.atWarWith.join(',')}`
+        : '';
+      // Include coarse relation buckets
+      const relSig = p
+        ? Object.entries(p.relations)
+            .filter(([, v]) => Math.abs(v) >= 20)
+            .map(([k, v]) => `${k}:${Math.round(v / 15)}`)
+            .sort()
+            .join(',')
+        : '';
+      return `dip#${playerNationIso}#${warsKey}#${dipSig}#${relSig}`;
+    }
+    // Data modes (gdp, energy, stability, inflation): quantized bucket fingerprint so daily micro-ticks don't spam rebakes
+    const buckets = Object.values(nations)
+      .map((n) => {
+        if (mapMode === 'gdp') {
+          const pc = (n.gdpB * 1000) / Math.max(0.05, n.populationM);
+          return `${n.isoNum}:${Math.round(pc / 2500)}`;
+        }
+        if (mapMode === 'energy') return `${n.isoNum}:${Math.round(n.energyReserveRatio * 20)}`;
+        if (mapMode === 'stability') {
+          return `${n.isoNum}:${Math.round((n.stabilityPct * 0.65 + (100 - n.unrestPct) * 0.35) / 5)}`;
+        }
+        return `${n.isoNum}:${Math.round(n.inflationPct * 2)}`;
+      })
+      .join(',');
+    return `${mapMode}#${playerNationIso}#${warsKey}#${buckets}`;
+  }, [nations, playerNationIso, mapMode, activeWars]);
+
+  const rebakeCompositeRef = useRef<() => void>(() => {});
+  rebakeCompositeRef.current = () => {
+    const compCanvas = compositeCanvasRef.current;
+    const countries = countriesRef.current;
+    const allLandPath = allLandPathRef.current;
+    if (!compCanvas || countries.length === 0 || !allLandPath) return;
+
+    const textures = generateTerrainTextures(allLandPath);
+    const ctx = compCanvas.getContext('2d')!;
+
+    // 1. Ocean + bathymetry shelves + nautical graticule
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.drawImage(textures.oceanCanvas, 0, 0);
+
+    // 2. Physical terrain biomes clipped strictly inside all landmasses (including antimeridian wrap)
+    for (const sx of [-MAP_W, 0, MAP_W]) {
+      ctx.save();
+      ctx.translate(sx, 0);
+      ctx.clip(allLandPath, 'evenodd');
+      ctx.drawImage(textures.landBiomeCanvas, -sx, 0);
+      ctx.restore();
+    }
+
+    // Build set of war enemies / active belligerents
+    const curNations = nationsRef.current;
+    const curPlayerIso = playerIsoRef.current;
+    const curMode = mapModeRef.current;
+    const curWars = activeWarsRef.current;
+    const player = curNations[curPlayerIso];
+
+    const warEnemies = new Set<string>();
+    if (player) {
+      player.atWarWith.forEach((iso) => warEnemies.add(iso));
+    }
+    curWars.forEach((w) => {
+      if (w.attackerIso === curPlayerIso) warEnemies.add(w.defenderIso);
+      if (w.defenderIso === curPlayerIso) warEnemies.add(w.attackerIso);
+    });
+    const allBelligerents = new Set<string>();
+    curWars.forEach((w) => {
+      allBelligerents.add(w.attackerIso);
+      allBelligerents.add(w.defenderIso);
+    });
+
+    const warPattern = createWarHatchPattern(ctx);
+
+    // 3. HOI4 Political Wash + Signature Thick Inner Colored Border Band per country
+    const interiorAlpha = curMode === 'political' ? 0.46 : 0.6;
+    const bandAlpha = curMode === 'political' ? 0.66 : 0.72;
+
+    for (let i = 0; i < countries.length; i++) {
+      const c = countries[i];
+      const nation = curNations[c.isoNum];
+      const isPlayer = c.isoNum === curPlayerIso;
+      const tint = resolveHoi4NationTint(
+        c.isoNum,
+        nation,
+        player,
+        curMode,
+        isPlayer,
+        warEnemies
+      );
+
+      for (let sIdx = 0; sIdx < c.wrapShifts.length; sIdx++) {
+        const sx = c.wrapShifts[sIdx];
+        ctx.save();
+        ctx.translate(sx, 0);
+        ctx.clip(c.path, 'evenodd');
+
+        // Semi-transparent interior wash so mountains, forests & deserts breathe right through
+        ctx.fillStyle = `rgba(${Math.round(tint.fill.r)}, ${Math.round(tint.fill.g)}, ${Math.round(tint.fill.b)}, ${interiorAlpha})`;
+        ctx.fill(c.path, 'evenodd');
+
+        // HOI4 signature thick inner border ribbon (clipped strictly inside the country's frontier!)
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `rgba(${Math.round(tint.band.r)}, ${Math.round(tint.band.g)}, ${Math.round(tint.band.b)}, ${bandAlpha * 0.62})`;
+        ctx.lineWidth = 11.5;
+        ctx.stroke(c.path);
+
+        ctx.strokeStyle = `rgba(${Math.round(tint.band.r)}, ${Math.round(tint.band.g)}, ${Math.round(tint.band.b)}, ${bandAlpha})`;
+        ctx.lineWidth = 4.6;
+        ctx.stroke(c.path);
+
+        // Diagonal military hatching on warring territories
+        if (warPattern && (tint.isAtWar || (curMode === 'diplomacy' && allBelligerents.has(c.isoNum)))) {
+          ctx.fillStyle = warPattern;
+          ctx.fill(c.path, 'evenodd');
+        }
+
+        ctx.restore();
+      }
+    }
+
+    // 4. Directional NW->SE 3D Topographic Hillshade Relief composited RIGHT OVER political tints
+    for (const sx of [-MAP_W, 0, MAP_W]) {
+      ctx.save();
+      ctx.translate(sx, 0);
+      ctx.clip(allLandPath, 'evenodd');
+      ctx.globalCompositeOperation = 'soft-light';
+      ctx.globalAlpha = 0.72;
+      ctx.drawImage(textures.hillshadeCanvas, -sx, 0);
+      // Subtle extra contrast pass on mountain ridges
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = 0.24;
+      ctx.drawImage(textures.hillshadeCanvas, -sx, 0);
+      ctx.restore();
+    }
+
+    // 5. Crisp dark ink national frontiers & coastal outline baked cleanly at 4096px
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(14, 18, 23, 0.80)';
+    ctx.lineWidth = 1.65;
+    for (let i = 0; i < countries.length; i++) {
+      const c = countries[i];
+      for (let sIdx = 0; sIdx < c.wrapShifts.length; sIdx++) {
+        const sx = c.wrapShifts[sIdx];
+        if (sx === 0) {
+          ctx.stroke(c.path);
+        } else {
+          ctx.save();
+          ctx.translate(sx, 0);
+          ctx.stroke(c.path);
+          ctx.restore();
+        }
+      }
+    }
+    ctx.restore();
+  };
+
+  // Re-bake offscreen HOI4 composite when map mode or structural state changes
+  useEffect(() => {
+    rebakeCompositeRef.current();
+  }, [bakeFingerprint]);
+
+  // Smooth pan+zoom tween whenever focusTarget changes
+  useEffect(() => {
+    if (!focusTarget) return;
+    if (lastFocusNonceRef.current === focusTarget.nonce) return;
+    lastFocusNonceRef.current = focusTarget.nonce;
+
+    const cam = cameraRef.current;
+    // Offset slightly right while start menu occupies left side so selected country sits cleanly visible
+    const menuLonOffset = inMenuRef.current ? -14 : 0;
+    const targetCx = ((lonToMapX(focusTarget.lon + menuLonOffset) % MAP_W) + MAP_W) % MAP_W;
+    const targetCy = latToMapY(focusTarget.lat);
+    const dx = shortestWrappedDx(cam.cx, targetCx);
+
+    const targetZoom = inMenuRef.current
+      ? Math.max(1.5, Math.min(2.15, cam.zoom))
+      : Math.max(2.1, Math.min(3.4, cam.zoom));
+
+    tweenRef.current = {
+      startCx: cam.cx,
+      startCy: cam.cy,
+      startZoom: cam.zoom,
+      endCx: cam.cx + dx,
+      endCy: targetCy,
+      endZoom: targetZoom,
+      startTime: performance.now(),
+      duration: 780,
+    };
+    cam.vx = 0;
+    cam.vy = 0;
+  }, [focusTarget]);
+
+  // Main setup, input handlers & 60fps viewport render loop
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+
+    const { countries, allLandPath } = prepareCountriesAndPaths();
+    countriesRef.current = countries;
+    allLandPathRef.current = allLandPath;
+
+    const compCanvas = document.createElement('canvas');
+    compCanvas.width = MAP_W;
+    compCanvas.height = MAP_H;
+    compositeCanvasRef.current = compCanvas;
+
+    // Initial HOI4 bake
+    rebakeCompositeRef.current();
+
+    const ctx = canvas.getContext('2d', { alpha: false })!;
+    let viewW = container.clientWidth || window.innerWidth;
+    let viewH = container.clientHeight || window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const resizeCanvas = (w: number, h: number) => {
+      viewW = Math.max(1, Math.floor(w));
+      viewH = Math.max(1, Math.floor(h));
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(viewW * dpr);
+      canvas.height = Math.floor(viewH * dpr);
+    };
+    resizeCanvas(viewW, viewH);
+
+    // Camera coordinate conversion helpers
+    const getBaseScale = () => Math.max(viewW / MAP_W, viewH / MAP_H);
+    const getEffectiveScale = (zoom: number) => getBaseScale() * zoom;
+
+    const clampCamera = (cam: CameraState) => {
+      cam.zoom = Math.max(1.0, Math.min(9.5, cam.zoom));
+      cam.cx = ((cam.cx % MAP_W) + MAP_W) % MAP_W;
+      const eff = getEffectiveScale(cam.zoom);
+      const halfVisH = viewH / (2 * eff);
+      const minCy = Math.min(MAP_H * 0.5, halfVisH);
+      const maxCy = Math.max(MAP_H * 0.5, MAP_H - halfVisH);
+      cam.cy = Math.max(minCy, Math.min(maxCy, cam.cy));
+    };
+
+    const screenToMap = (sx: number, sy: number): { mx: number; my: number } => {
+      const cam = cameraRef.current;
+      const eff = getEffectiveScale(cam.zoom);
+      const mx = cam.cx + (sx - viewW * 0.5) / eff;
+      const my = cam.cy + (sy - viewH * 0.5) / eff;
+      return { mx: ((mx % MAP_W) + MAP_W) % MAP_W, my };
+    };
+
+    const pickCountryAtScreen = (clientX: number, clientY: number): string | null => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const { mx, my } = screenToMap(sx, sy);
+      if (my < 0 || my > MAP_H) return null;
+
+      const lon = mapXToLon(mx);
+      const lat = mapYToLat(my);
+      const curNations = nationsRef.current;
+
+      for (let i = 0; i < countries.length; i++) {
+        const c = countries[i];
+        if (!curNations[c.isoNum]) continue;
+        if (pointInPreparedCountry(lon, lat, c)) {
+          return c.isoNum;
+        }
+      }
+      return null;
+    };
+
+    // Pointer interaction (smooth pan, zoom-to-cursor, click-select, hover)
+    let isDragging = false;
+    let pointerButton = 0;
+    let downX = 0;
+    let downY = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let lastHoverTs = 0;
+
+    canvas.style.cursor = 'grab';
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
+      isDragging = true;
+      pointerButton = e.button;
+      downX = e.clientX;
+      downY = e.clientY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      tweenRef.current = null;
+      cameraRef.current.vx = 0;
+      cameraRef.current.vy = 0;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (isDragging) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+
+        const cam = cameraRef.current;
+        const eff = getEffectiveScale(cam.zoom);
+        cam.cx -= dx / eff;
+        cam.cy -= dy / eff;
+        cam.vx = (-dx / eff) * 0.55;
+        cam.vy = (-dy / eff) * 0.55;
+        clampCamera(cam);
+        return;
+      }
+
+      const now = performance.now();
+      if (now - lastHoverTs < 24) {
+        if (hoveredIsoRef.current && onHoverRef.current) {
+          onHoverRef.current(hoveredIsoRef.current, { x: e.clientX, y: e.clientY });
+        }
+        return;
+      }
+      lastHoverTs = now;
+
+      const hit = pickCountryAtScreen(e.clientX, e.clientY);
+      const prev = hoveredIsoRef.current;
+      hoveredIsoRef.current = hit;
+      canvas.style.cursor = hit ? 'pointer' : 'grab';
+
+      if (onHoverRef.current) {
+        if (hit) {
+          onHoverRef.current(hit, { x: e.clientX, y: e.clientY });
+        } else if (prev !== null) {
+          onHoverRef.current(null);
+        }
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!isDragging) return;
+      isDragging = false;
+      try {
+        canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture already lost
+      }
+
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (pointerButton === 0 && moved < 6) {
+        const hit = pickCountryAtScreen(e.clientX, e.clientY);
+        if (hit) {
+          onSelectRef.current(hit);
+        }
+      }
+      canvas.style.cursor = hoveredIsoRef.current ? 'pointer' : 'grab';
+    };
+
+    const onPointerLeave = () => {
+      if (!isDragging && hoveredIsoRef.current !== null) {
+        hoveredIsoRef.current = null;
+        if (onHoverRef.current) onHoverRef.current(null);
+      }
+      if (!isDragging) canvas.style.cursor = 'grab';
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      tweenRef.current = null;
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      const cam = cameraRef.current;
+      const oldEff = getEffectiveScale(cam.zoom);
+      const anchorX = cam.cx + (sx - viewW * 0.5) / oldEff;
+      const anchorY = cam.cy + (sy - viewH * 0.5) / oldEff;
+
+      const factor = Math.exp(-e.deltaY * 0.00145);
+      const nextZoom = Math.max(1.0, Math.min(9.5, cam.zoom * factor));
+      cam.zoom = nextZoom;
+
+      const newEff = getEffectiveScale(cam.zoom);
+      // Keep the map point under the mouse cursor fixed as you zoom (exact HOI4 feel!)
+      cam.cx = anchorX - (sx - viewW * 0.5) / newEff;
+      cam.cy = anchorY - (sy - viewH * 0.5) / newEff;
+      clampCamera(cam);
+    };
+
+    const onDoubleClick = (e: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const { mx, my } = screenToMap(sx, sy);
+      const cam = cameraRef.current;
+      const dx = shortestWrappedDx(cam.cx, mx);
+      tweenRef.current = {
+        startCx: cam.cx,
+        startCy: cam.cy,
+        startZoom: cam.zoom,
+        endCx: cam.cx + dx,
+        endCy: Math.max(0, Math.min(MAP_H, my)),
+        endZoom: Math.min(8.0, cam.zoom * 1.75),
+        startTime: performance.now(),
+        duration: 420,
+      };
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    // WASD / Arrow camera pan (authentic HOI4 map navigation)
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        keysHeldRef.current.add(k);
+        tweenRef.current = null;
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysHeldRef.current.delete(e.key.toLowerCase());
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointerleave', onPointerLeave);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('dblclick', onDoubleClick);
+    canvas.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      resizeCanvas(entry.contentRect.width, entry.contentRect.height);
+      clampCamera(cameraRef.current);
+    });
+    resizeObserver.observe(container);
+
+    // Pre-build quick ISO lookup for countries
+    const countryByIso = new Map<string, PreparedCountry>();
+    for (const c of countries) {
+      countryByIso.set(c.isoNum, c);
+    }
+
+    // 60FPS render loop
+    let animId = 0;
+    let lastFrameMs = performance.now();
+
+    const render = (nowMs: number) => {
+      animId = requestAnimationFrame(render);
+      const dt = Math.min(0.05, (nowMs - lastFrameMs) * 0.001);
+      lastFrameMs = nowMs;
+      const tSec = nowMs * 0.001;
+
+      const cam = cameraRef.current;
+
+      // 1. Update tween / keyboard pan / inertia
+      const tween = tweenRef.current;
+      if (tween) {
+        const rawT = Math.max(0, Math.min(1, (nowMs - tween.startTime) / tween.duration));
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        cam.cx = tween.startCx + (tween.endCx - tween.startCx) * ease;
+        cam.cy = tween.startCy + (tween.endCy - tween.startCy) * ease;
+        cam.zoom = tween.startZoom + (tween.endZoom - tween.startZoom) * ease;
+        if (rawT >= 1) tweenRef.current = null;
+      } else {
+        const keys = keysHeldRef.current;
+        if (keys.size > 0) {
+          const panSpeed = (920 / getEffectiveScale(cam.zoom)) * dt;
+          if (keys.has('a') || keys.has('arrowleft')) cam.cx -= panSpeed;
+          if (keys.has('d') || keys.has('arrowright')) cam.cx += panSpeed;
+          if (keys.has('w') || keys.has('arrowup')) cam.cy -= panSpeed;
+          if (keys.has('s') || keys.has('arrowdown')) cam.cy += panSpeed;
+        } else if (!isDragging && (Math.abs(cam.vx) > 0.05 || Math.abs(cam.vy) > 0.05)) {
+          cam.cx += cam.vx;
+          cam.cy += cam.vy;
+          cam.vx *= 0.88;
+          cam.vy *= 0.88;
+        }
+      }
+      clampCamera(cam);
+
+      const eff = getEffectiveScale(cam.zoom);
+
+      // Visible world coordinates
+      const visLeft = cam.cx - viewW / (2 * eff);
+      const visRight = cam.cx + viewW / (2 * eff);
+      const visTop = cam.cy - viewH / (2 * eff);
+      const visBottom = cam.cy + viewH / (2 * eff);
+
+      // Clear & set DPR transform
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = HOI4_MAP_COLORS.oceanDeep;
+      ctx.fillRect(0, 0, viewW, viewH);
+
+      // Compute horizontal wrap tiles needed (handles seamless Pacific/Atlantic wrap)
+      const tileStart = Math.floor(visLeft / MAP_W);
+      const tileEnd = Math.floor(visRight / MAP_W);
+
+      // 2. Blit baked HOI4 terrain + political wash + inner border bands
+      ctx.save();
+      ctx.translate(viewW * 0.5, viewH * 0.5);
+      ctx.scale(eff, eff);
+      ctx.translate(-cam.cx, -cam.cy);
+      ctx.imageSmoothingEnabled = true;
+
+      for (let tile = tileStart; tile <= tileEnd; tile++) {
+        ctx.drawImage(compCanvas, tile * MAP_W, 0);
+      }
+
+      // 3. When zoomed in closely, draw crisp viewport-culled vector borders at native DPR
+      if (cam.zoom >= 2.2) {
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(13, 17, 22, 0.72)';
+        ctx.lineWidth = Math.max(0.65, 1.15 / eff);
+
+        for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+          const offsetX = tile * MAP_W;
+          ctx.save();
+          ctx.translate(offsetX, 0);
+          for (let i = 0; i < countries.length; i++) {
+            const c = countries[i];
+            if (c.maxY < visTop || c.minY > visBottom) continue;
+            if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) continue;
+            ctx.stroke(c.path);
+          }
+          ctx.restore();
+        }
+      }
+
+      // 4. Instant Vector Highlights for Hovered, Player, and Selected Countries
+      const curPlayerIso = playerIsoRef.current;
+      const curSelectedIso = selectedIsoRef.current;
+      const curHoveredIso = hoveredIsoRef.current;
+      const curNations = nationsRef.current;
+
+      const drawCountryHighlight = (
+        iso: string | null,
+        fillStyle: string | null,
+        strokeStyle: string,
+        strokePx: number,
+        outerDarkPx = 0
+      ) => {
+        if (!iso) return;
+        const c = countryByIso.get(iso);
+        if (!c) return;
+
+        for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+          const offsetX = tile * MAP_W;
+          if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) {
+            continue;
+          }
+          ctx.save();
+          ctx.translate(offsetX, 0);
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          if (fillStyle) {
+            ctx.fillStyle = fillStyle;
+            ctx.fill(c.path, 'evenodd');
+          }
+          if (outerDarkPx > 0) {
+            ctx.strokeStyle = 'rgba(10, 14, 18, 0.72)';
+            ctx.lineWidth = (strokePx + outerDarkPx) / eff;
+            ctx.stroke(c.path);
+          }
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = strokePx / eff;
+          ctx.stroke(c.path);
+          ctx.restore();
+        }
+      };
+
+      // Hovered country subtle warm parchment illumination
+      if (curHoveredIso && curHoveredIso !== curSelectedIso) {
+        drawCountryHighlight(
+          curHoveredIso,
+          'rgba(238, 232, 214, 0.14)',
+          'rgba(235, 228, 208, 0.78)',
+          1.45,
+          1.2
+        );
+      }
+
+      // Player nation crisp warm antique-brass military border
+      drawCountryHighlight(
+        curPlayerIso,
+        null,
+        HOI4_MAP_COLORS.borderPlayer,
+        2.15,
+        2.0
+      );
+
+      // Selected foreign nation crisp ivory-gold border
+      if (curSelectedIso && curSelectedIso !== curPlayerIso) {
+        drawCountryHighlight(
+          curSelectedIso,
+          'rgba(235, 225, 195, 0.13)',
+          HOI4_MAP_COLORS.borderSelected,
+          2.1,
+          1.8
+        );
+      }
+
+      ctx.restore(); // Back to screen-space DPR coordinates
+
+      // Helper to project a world map coordinate into screen coordinates across visible wrap tiles
+      const forEachScreenPos = (
+        mx: number,
+        my: number,
+        fn: (sx: number, sy: number) => void
+      ) => {
+        const sy = (my - cam.cy) * eff + viewH * 0.5;
+        if (sy < -60 || sy > viewH + 60) return;
+        for (let tile = tileStart; tile <= tileEnd; tile++) {
+          const sx = (mx + tile * MAP_W - cam.cx) * eff + viewW * 0.5;
+          if (sx >= -180 && sx <= viewW + 180) {
+            fn(sx, sy);
+          }
+        }
+      };
+
+      // 5. Subtle Military Logistics / Trade / Energy / War Routes (curved dashed staff-map arcs)
+      const player = curNations[curPlayerIso];
+      const curWars = activeWarsRef.current;
+
+      const drawTacticalArc = (
+        lat1: number,
+        lon1: number,
+        lat2: number,
+        lon2: number,
+        strokeColor: string,
+        dotColor: string,
+        dash: number[],
+        speed: number,
+        phaseOffset: number,
+        curveSign: number,
+        lineW: number
+      ) => {
+        const x1 = lonToMapX(lon1);
+        const y1 = latToMapY(lat1);
+        const rawX2 = lonToMapX(lon2);
+        const y2 = latToMapY(lat2);
+        const dx = shortestWrappedDx(x1, rawX2);
+        const x2 = x1 + dx;
+
+        for (let tile = tileStart; tile <= tileEnd; tile++) {
+          const sx1 = (x1 + tile * MAP_W - cam.cx) * eff + viewW * 0.5;
+          const sy1 = (y1 - cam.cy) * eff + viewH * 0.5;
+          const sx2 = (x2 + tile * MAP_W - cam.cx) * eff + viewW * 0.5;
+          const sy2 = (y2 - cam.cy) * eff + viewH * 0.5;
+
+          const minSx = Math.min(sx1, sx2);
+          const maxSx = Math.max(sx1, sx2);
+          const minSy = Math.min(sy1, sy2);
+          const maxSy = Math.max(sy1, sy2);
+          if (maxSx < -80 || minSx > viewW + 80 || maxSy < -80 || minSy > viewH + 80) continue;
+
+          const dist = Math.hypot(sx2 - sx1, sy2 - sy1);
+          const lift = Math.min(72, dist * 0.16) * curveSign;
+          const midX = (sx1 + sx2) * 0.5;
+          const midY = (sy1 + sy2) * 0.5 - lift;
+
+          ctx.save();
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = lineW;
+          ctx.setLineDash(dash);
+          ctx.lineDashOffset = -tSec * speed * 18;
+          ctx.beginPath();
+          ctx.moveTo(sx1, sy1);
+          ctx.quadraticCurveTo(midX, midY, sx2, sy2);
+          ctx.stroke();
+
+          // Subtle moving convoy pip along route
+          const u = (tSec * speed + phaseOffset) % 1;
+          const inv = 1 - u;
+          const px = inv * inv * sx1 + 2 * inv * u * midX + u * u * sx2;
+          const py = inv * inv * sy1 + 2 * inv * u * midY + u * u * sy2;
+
+          ctx.setLineDash([]);
+          ctx.fillStyle = dotColor;
+          ctx.beginPath();
+          ctx.arc(px, py, lineW + 1.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      };
+
+      if (player && !inMenuRef.current) {
+        player.tradePartners.forEach((partnerIso, idx) => {
+          const partner = curNations[partnerIso];
+          if (!partner || partnerIso === curPlayerIso) return;
+          drawTacticalArc(
+            player.lat,
+            player.lon,
+            partner.lat,
+            partner.lon,
+            'rgba(122, 160, 184, 0.42)',
+            'rgba(176, 206, 224, 0.78)',
+            [5, 6],
+            0.14 + (idx % 3) * 0.02,
+            (idx * 0.29) % 1,
+            1,
+            1.25
+          );
+        });
+
+        player.energyPartners.forEach((partnerIso, idx) => {
+          const partner = curNations[partnerIso];
+          if (!partner || partnerIso === curPlayerIso) return;
+          drawTacticalArc(
+            player.lat,
+            player.lon,
+            partner.lat,
+            partner.lon,
+            'rgba(196, 155, 86, 0.54)',
+            'rgba(226, 194, 128, 0.85)',
+            [7, 5],
+            0.18 + (idx % 3) * 0.03,
+            (idx * 0.37 + 0.4) % 1,
+            1.35,
+            1.45
+          );
+        });
+      }
+
+      // Active war front-line arcs
+      const warIsos = new Set<string>();
+      curWars.forEach((w, idx) => {
+        const atk = curNations[w.attackerIso];
+        const def = curNations[w.defenderIso];
+        if (atk) warIsos.add(atk.isoNum);
+        if (def) warIsos.add(def.isoNum);
+        if (atk && def) {
+          drawTacticalArc(
+            atk.lat,
+            atk.lon,
+            def.lat,
+            def.lon,
+            'rgba(184, 75, 75, 0.72)',
+            'rgba(224, 118, 114, 0.92)',
+            [6, 4],
+            0.26,
+            (idx * 0.31) % 1,
+            1.15,
+            1.75
+          );
+        }
+      });
+
+      // 6. HOI4 Serif Country Names directly on the map with collision avoidance (zero overlap!)
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+
+      // Compact map-friendly names for long official labels
+      const SHORT_MAP_LABELS: Record<string, string> = {
+        '203': 'REP. CECA',
+        '784': 'EMIRATI',
+        '070': 'BOSNIA',
+        '807': 'MACEDONIA',
+        '140': 'CENTRAFRICA',
+        '732': 'SAHARA OCC.',
+        '214': 'REP. DOMINICANA',
+        '180': 'RD CONGO',
+        '178': 'CONGO',
+        '728': 'SUD SUDAN',
+        '598': 'PAPUA N.G.',
+        '554': 'N. ZELANDA',
+      };
+
+      // Sort priority: player/selected/hovered first, then major powers & largest areaWeight
+      const labelOrder = [...countries].sort((a, b) => {
+        const score = (c: PreparedCountry) => {
+          if (c.isoNum === curHoveredIso) return 1e9;
+          if (c.isoNum === curPlayerIso) return 9e8;
+          if (c.isoNum === curSelectedIso) return 8e8;
+          const n = curNations[c.isoNum];
+          return (n?.isMajor ? 1e6 : 0) + c.areaWeight * 100;
+        };
+        return score(b) - score(a);
+      });
+
+      const placedBoxes: Array<[number, number, number, number]> = [];
+
+      for (let i = 0; i < labelOrder.length; i++) {
+        const c = labelOrder[i];
+        const nation = curNations[c.isoNum];
+        if (!nation) continue;
+
+        const screenSpan = c.labelSpanX * eff;
+        const isHighlighted =
+          c.isoNum === curPlayerIso ||
+          c.isoNum === curSelectedIso ||
+          c.isoNum === curHoveredIso;
+        const isImportant = nation.isMajor || isHighlighted;
+        const minSpan = isHighlighted ? 18 : isImportant ? 28 : 48;
+        if (screenSpan < minSpan) continue;
+
+        const alpha = Math.max(0, Math.min(1, (screenSpan - minSpan) / 26));
+        const labelText = (SHORT_MAP_LABELS[c.isoNum] ?? nation.name).toUpperCase();
+        const rawFontSize = Math.sqrt(Math.max(1, c.areaWeight)) * eff * 1.15;
+        const maxFitFont = (screenSpan * 0.84) / Math.max(3.5, labelText.length * 0.68);
+        const fontSize = Math.max(
+          8.5,
+          Math.min(22, Math.min(rawFontSize, maxFitFont))
+        );
+
+        ctx.font = `700 ${fontSize.toFixed(1)}px Georgia, "Palatino Linotype", "Book Antiqua", serif`;
+        const halfW = ctx.measureText(labelText).width * 0.5 + 4;
+        const halfH = fontSize * 0.58 + 3;
+
+        forEachScreenPos(c.labelX, c.labelY, (sx, sy) => {
+          const x0 = sx - halfW;
+          const y0 = sy - halfH;
+          const x1 = sx + halfW;
+          const y1 = sy + halfH;
+
+          // Skip colliding lower-priority labels at current zoom (zooming in reveals them cleanly!)
+          if (!isHighlighted) {
+            let collides = false;
+            for (let b = 0; b < placedBoxes.length; b++) {
+              const box = placedBoxes[b];
+              if (x0 < box[2] && x1 > box[0] && y0 < box[3] && y1 > box[1]) {
+                collides = true;
+                break;
+              }
+            }
+            if (collides) return;
+          }
+
+          placedBoxes.push([x0, y0, x1, y1]);
+
+          ctx.globalAlpha = alpha * (isHighlighted ? 0.96 : 0.8);
+          ctx.strokeStyle = HOI4_MAP_COLORS.labelStroke;
+          ctx.lineWidth = Math.max(2.3, fontSize * 0.24);
+          ctx.strokeText(labelText, sx, sy);
+
+          ctx.fillStyle = isHighlighted ? '#f4ebd0' : HOI4_MAP_COLORS.labelFill;
+          ctx.fillText(labelText, sx, sy);
+        });
+      }
+      ctx.restore();
+
+      // 7. Tactical Map Icons: Capital Stars, War Conflict Rings, Unrest Markers & Zoomed Power Plants
+      // Conflict beacons
+      warIsos.forEach((iso) => {
+        const n = curNations[iso];
+        if (!n) return;
+        const mx = lonToMapX(n.lon);
+        const my = latToMapY(n.lat);
+        const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.2);
+        forEachScreenPos(mx, my, (sx, sy) => {
+          ctx.save();
+          ctx.strokeStyle = `rgba(194, 78, 78, ${0.42 + pulse * 0.45})`;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 8 + pulse * 6, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#a83c3c';
+          ctx.strokeStyle = '#14171c';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        });
+      });
+
+      // Unrest warning markers (subtle amber ring)
+      Object.values(curNations).forEach((n) => {
+        if (n.unrestPct <= 58 || warIsos.has(n.isoNum)) return;
+        const mx = lonToMapX(n.lon);
+        const my = latToMapY(n.lat);
+        const pulse = 0.5 + 0.5 * Math.sin(tSec * 3.0);
+        forEachScreenPos(mx, my, (sx, sy) => {
+          ctx.save();
+          ctx.strokeStyle = `rgba(196, 147, 74, ${0.38 + pulse * 0.42})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6 + pulse * 4, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        });
+      });
+
+      // Player capital star & tactical power plant icons when zoomed in
+      if (player) {
+        const capX = lonToMapX(player.lon);
+        const capY = latToMapY(player.lat);
+        forEachScreenPos(capX, capY, (sx, sy) => {
+          ctx.save();
+          // Subtle command ring
+          ctx.fillStyle = 'rgba(18, 22, 28, 0.78)';
+          ctx.strokeStyle = HOI4_MAP_COLORS.capitalGold;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = HOI4_MAP_COLORS.capitalGold;
+          drawStar(ctx, sx, sy, 4.4, 1.9);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        // Show compact military-style power plant pips when zoomed into homeland
+        if (!inMenuRef.current && cam.zoom >= 2.15) {
+          const used: Array<{ lat: number; lon: number }> = [];
+          player.powerPlants.forEach((plant) => {
+            let pLat = plant.lat;
+            let pLon = plant.lon;
+            let col = 0;
+            for (const prev of used) {
+              if (Math.hypot(prev.lat - pLat, prev.lon - pLon) < 0.25) col++;
+            }
+            if (col > 0) {
+              const a = col * 2.39996;
+              pLat += Math.sin(a) * (0.32 + col * 0.12);
+              pLon += Math.cos(a) * (0.38 + col * 0.14);
+            }
+            used.push({ lat: pLat, lon: pLon });
+
+            const bp = PLANT_BLUEPRINTS[plant.type];
+            const building = plant.buildDaysLeft > 0;
+            const px = lonToMapX(pLon);
+            const py = latToMapY(pLat);
+
+            forEachScreenPos(px, py, (sx, sy) => {
+              ctx.save();
+              ctx.fillStyle = 'rgba(17, 21, 26, 0.86)';
+              ctx.strokeStyle = building ? '#c9a04c' : bp?.color ?? '#8ba5b8';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(sx, sy, 4.2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = building ? '#d8b566' : '#d8dde3';
+              ctx.beginPath();
+              ctx.arc(sx, sy, 1.6, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            });
+          });
+        }
+      }
+
+      // Selected foreign nation capital pip
+      if (curSelectedIso && curSelectedIso !== curPlayerIso) {
+        const sel = curNations[curSelectedIso];
+        if (sel) {
+          const sx0 = lonToMapX(sel.lon);
+          const sy0 = latToMapY(sel.lat);
+          forEachScreenPos(sx0, sy0, (sx, sy) => {
+            ctx.save();
+            ctx.fillStyle = 'rgba(16, 20, 25, 0.85)';
+            ctx.strokeStyle = HOI4_MAP_COLORS.borderSelected;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 4.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = HOI4_MAP_COLORS.borderSelected;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          });
+        }
+      }
+
+      // 8. Subtle War-Room Corner Vignette (grounds the tactical map nicely behind HUD panels)
+      const vig = ctx.createRadialGradient(
+        viewW * 0.5,
+        viewH * 0.5,
+        Math.min(viewW, viewH) * 0.34,
+        viewW * 0.5,
+        viewH * 0.5,
+        Math.max(viewW, viewH) * 0.74
+      );
+      vig.addColorStop(0, 'rgba(8, 12, 16, 0)');
+      vig.addColorStop(1, 'rgba(8, 12, 16, 0.38)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, viewW, viewH);
+    };
+
+    animId = requestAnimationFrame(render);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      resizeObserver.disconnect();
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('dblclick', onDoubleClick);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      compositeCanvasRef.current = null;
+    };
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      className="globe-container hoi4-map-container"
+      style={{
+        width: '100%',
+        height: '100%',
+        position: 'relative',
+        overflow: 'hidden',
+        touchAction: 'none',
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        style={{
+          display: 'block',
+          width: '100%',
+          height: '100%',
+        }}
+      />
+    </div>
+  );
+};
+
+export default WorldMapHOI4;
