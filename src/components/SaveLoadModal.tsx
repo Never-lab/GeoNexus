@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FolderOpen, Save, Trash2, X } from 'lucide-react';
 import { SaveMeta, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
+import { isDesktopEnv } from '../engine/storage';
 
 interface SaveLoadModalProps {
   world: WorldState | null;
@@ -26,10 +27,20 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
 }) => {
   const [slotName, setSlotName] = useState('partita_1');
   const [busy, setBusy] = useState(false);
+  const [savesLocation, setSavesLocation] = useState(isDesktopEnv() ? 'saves' : 'browser');
 
   useEffect(() => {
     onRefreshSaves();
   }, [onRefreshSaves]);
+
+  useEffect(() => {
+    if (!isDesktopEnv() || !window.geoNexusDesktop) return;
+    window.geoNexusDesktop.getAppInfo().then((info) => {
+      if (info.savesDir) setSavesLocation(info.savesDir);
+    }).catch(() => {
+      // Keep the relative saves label if the desktop bridge is unavailable.
+    });
+  }, []);
 
   const handleSave = async () => {
     if (!slotName.trim()) return;
@@ -45,8 +56,8 @@ export const SaveLoadModal: React.FC<SaveLoadModalProps> = ({
     <div className="modal-backdrop">
       <div className="modal-panel" style={{ maxWidth: 520, width: '92%' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#f8fafc' }}>
-            Salvataggi Locali (D:\giochi\geonexus-2026\saves)
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#f8fafc', overflowWrap: 'anywhere', paddingRight: 8 }}>
+            Salvataggi Locali ({savesLocation})
           </h3>
           <button className="btn btn-ghost" style={{ padding: 4 }} onClick={onClose}>
             <X size={16} />

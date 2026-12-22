@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$projectRoot = 'D:\giochi\geonexus-2026'
+$projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot '_runtime'
 $nodeDir = Join-Path $runtimeDir 'node'
 $cacheDir = Join-Path $projectRoot '_cache'

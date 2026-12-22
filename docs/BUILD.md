@@ -44,21 +44,23 @@ $exe = "release\win-unpacked\GeoNexus 2026.exe"
 
 Workflow: `.github/workflows/build-windows.yml`.
 
-Parte su push a `main`, sulle pull request e con `workflow_dispatch`. Il job `windows-exe` gira su `windows-latest`:
+Parte su push a `main`, sulle pull request, sui tag `v*` e con `workflow_dispatch`. Il job `windows-exe` gira su `windows-latest`:
 
 1. `npm ci`
 2. typecheck e test
 3. `npm run dist:win`
-4. smoke test sull'EXE unpacked
+4. smoke test sull'EXE unpacked e sul portable
 5. upload dell'artefatto `geonexus-windows-exe` con i due EXE, conservazione 14 giorni
+6. se il run parte da un tag `v*` uguale alla versione in `package.json`, pubblica portable e setup nella GitHub Release
 
-Gli artefatti si scaricano dalla pagina della run, sezione Artifacts.
+Gli artefatti si scaricano dalla pagina della run, sezione Artifacts. La Release resta la pagina da cui un utente scarica l'EXE.
 
 ## Avvio locale senza CI
 
+- Windows, senza Node: scarica il portable dalla GitHub Release e fai doppio clic.
 - Browser: `npm run dev:web`, poi `http://localhost:5173`.
 - Desktop da sorgente: `npm run dev`.
-- I launcher `Avvia GeoNexus 2026.bat` e `.vbs` puntano ancora a `D:\giochi\geonexus-2026`. Su questo clone usare npm, oppure l'EXE prodotto da `dist:win`.
+- Il server Vite non osserva `_userdata/`, `_cache/`, `_runtime/`, `saves/` e `release/`, così Electron può scrivere il profilo mentre `dev:web` è acceso.
 
 ## Node 26 e extract-zip
 

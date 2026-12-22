@@ -13,5 +13,8 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    watch: {
+      ignored: ['**/_userdata/**', '**/_cache/**', '**/_runtime/**', '**/saves/**', '**/release/**'],
+    },
   },
 });

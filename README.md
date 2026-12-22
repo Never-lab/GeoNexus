@@ -2,8 +2,11 @@
 
 Simulatore geopolitico, economico, energetico e parlamentare ambientato nel 2026, con **mappa strategica piana in stile Hearts of Iron IV** e **Globo 3D cartografico** selezionabile con un clic.
 
-## Avvio Rapido (da sorgente)
-Richiede **Node.js 20+**:
+## Avvio
+
+Su Windows scarica `GeoNexus-2026-<versione>-portable.exe` dalla [pagina Releases](https://github.com/andreimariocojocaru/GeoNexus/releases/latest) e fai doppio clic. Non serve Node, npm né uno script di avvio.
+
+Per sviluppare dal sorgente serve **Node.js 20+**:
 
 ```bash
 npm install
@@ -11,9 +14,6 @@ npm run dev:web   # Avvia nel browser (http://localhost:5173)
 # oppure:
 npm run dev       # Compila e avvia come app desktop Electron
 ```
-
-Su Windows (installazione portatile locale):
-- Doppio clic su **`Avvia GeoNexus 2026.vbs`** oppure **`Avvia GeoNexus 2026.bat`**.
 
 ## Comandi Rapidi in Gioco
 - **Trascina col mouse** (o `WASD` / frecce) per spostarti sulla mappa, **rotella** per zoomare sul cursore.
@@ -45,4 +45,4 @@ Gli eseguibili non sono firmati. Su Windows SmartScreen può chiedere conferma a
 - [Build e CI](docs/BUILD.md)
 - [Grafo del progetto](docs/GRAPH.md)
 
-La Action `Build Windows EXE` produce gli artefatti `geonexus-windows-exe` su push a `main`, sulle pull request e su avvio manuale.
+La Action `Build Windows EXE` produce gli artefatti `geonexus-windows-exe` su push a `main`, sulle pull request e su avvio manuale. Un tag `v*` uguale alla versione in `package.json` pubblica gli stessi EXE nella GitHub Release.
