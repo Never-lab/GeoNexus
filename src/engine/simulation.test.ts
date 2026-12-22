@@ -11,12 +11,21 @@ import {
 import {
   advanceSimulationDay,
   buildPowerPlant,
+  cropConditions,
   decommissionPowerPlant,
+  ensureWorldClimate,
+  ensureWorldSystems,
   recalculateNationEconomy,
   resolveCrisisChoice,
   updateBudget,
   updateTaxes,
 } from './simulation';
+import {
+  advanceResearch,
+  reviewBlocs,
+  warFrontFactor,
+  withSanctionPressure,
+} from './systems';
 import {
   GlobalMarket,
   Nation,
@@ -350,6 +359,7 @@ function makeMockWorldState(overrides: Partial<WorldState> = {}): WorldState {
       '276': germany,
       '643': rival,
     },
+    climate: { co2Ppm: 427.2, warmingC: 0 },
     market: makeDefaultMarket(),
     news: [],
     pendingEvent: null,
@@ -749,5 +759,132 @@ describe('GeoNexus 2026 — Simulation Engine', () => {
     const afterBuild = buildPowerPlant(bigWorld, '380', 'solar');
     expect(afterBuild.ok).toBe(true);
     expect(afterBuild.state.news.length).toBeLessThanOrEqual(80);
+  });
+
+  it('Climate: CO2 rises, crop yield follows drought, and a weak harvest cuts farm output', () => {
+    let state = makeMockWorldState();
+    const startPpm = state.climate.co2Ppm;
+    for (let i = 0; i < 30; i++) state = advanceSimulationDay(state);
+
+    expect(state.climate.co2Ppm).toBeGreaterThan(startPpm);
+    expect(state.climate.warmingC).toBeGreaterThan(0);
+    const italy = state.nations['380'];
+    expect(italy.cropYield).toBeGreaterThanOrEqual(0.55);
+    expect(italy.cropYield).toBeLessThanOrEqual(1.06);
+    expect(italy.droughtSeverity).toBeGreaterThanOrEqual(0);
+
+    const dry = cropConditions({ isoNum: '818', lat: 26 }, state.climate, 180);
+    const mild = cropConditions({ isoNum: '578', lat: 62 }, state.climate, 180);
+    expect(dry.droughtSeverity).toBeGreaterThan(mild.droughtSeverity);
+
+    const normal = recalculateNationEconomy({ ...italy, cropYield: 1 }, state.market, state.day);
+    const weak = recalculateNationEconomy({ ...italy, cropYield: 0.6 }, state.market, state.day);
+    expect(weak.resources.agriculture.production).toBeLessThan(normal.resources.agriculture.production);
+
+    const legacy = ensureWorldClimate({ ...makeMockWorldState(), climate: undefined as never });
+    expect(legacy.climate.co2Ppm).toBe(427.2);
+  });
+
+  it('Imported systems: sanction instruments, blocs, research, fronts, and solar storms', () => {
+    const base = makeMockWorldState();
+    base.nations['380'] = {
+      ...base.nations['380'],
+      tradePartners: ['276', '643'],
+      energyPartners: ['643'],
+    };
+    base.nations['643'] = {
+      ...base.nations['643'],
+      tradePartners: ['380'],
+      energyPartners: ['380'],
+    };
+
+    const tradeHit = performDiplomaticAction(base, '643', 'sanction', { instruments: ['trade'] });
+    expect(tradeHit.ok).toBe(true);
+    expect(tradeHit.state.nations['380'].sanctionInstruments?.['643']).toEqual(['trade']);
+    expect(tradeHit.state.nations['380'].tradePartners).not.toContain('643');
+    expect(tradeHit.state.nations['380'].energyPartners).toContain('643');
+
+    const financeHit = performDiplomaticAction(tradeHit.state, '643', 'sanction', { instruments: ['finance'] });
+    expect(financeHit.ok).toBe(true);
+    expect(financeHit.state.nations['380'].sanctionInstruments?.['643']).toEqual(['trade', 'finance']);
+    const pressed = withSanctionPressure(financeHit.state.nations);
+    expect(pressed['643'].sanctionTrade).toBe(1);
+    expect(pressed['643'].sanctionFinance).toBe(1);
+    expect(pressed['643'].sanctionEnergy).toBe(0);
+
+    const clean = recalculateNationEconomy(
+      makeMockNation({ sanctionTrade: 0, sanctionFinance: 0, sanctionEnergy: 0 }),
+      base.market,
+      0
+    );
+    const financed = recalculateNationEconomy(
+      makeMockNation({ sanctionedBy: ['643'], sanctionTrade: 0, sanctionFinance: 1, sanctionEnergy: 0 }),
+      base.market,
+      0
+    );
+    expect(financed.spreadBps).toBeGreaterThan(clean.spreadBps);
+
+    const reviewed = reviewBlocs(makeMockWorldState(), 0);
+    expect(reviewed.nations['380'].bloc).toBe('western');
+    expect(reviewed.nations['643'].bloc).toBe('eastern');
+
+    let researched = makeMockNation({
+      budget: { ...makeMockNation().budget, researchGreen: 8 },
+    });
+    for (let month = 0; month < 4; month++) researched = advanceResearch(researched).nation;
+    expect(researched.researchCompleted).toContain('field_medicine');
+
+    const italy = makeMockNation();
+    const france = makeMockNation({ isoNum: '250', lat: 48.85, lon: 2.35 });
+    const australia = makeMockNation({ isoNum: '036', lat: -25.3, lon: 133.8 });
+    expect(warFrontFactor(italy, france)).toBeGreaterThan(warFrontFactor(italy, australia));
+
+    const calm = makeMockNation({
+      powerPlants: [makePowerPlant('only_solar', 'solar', 40)],
+      gridShock: false,
+    });
+    const shocked = recalculateNationEconomy({ ...calm, gridShock: true }, base.market, 0);
+    expect(shocked.energySupplyGW).toBeLessThan(calm.energySupplyGW);
+
+    let storm = makeMockWorldState({ solarStormDays: 2 });
+    storm = advanceSimulationDay(storm);
+    expect(storm.solarStormDays).toBe(1);
+    expect(storm.nations['380'].gridShock).toBe(true);
+    storm = advanceSimulationDay(storm);
+    expect(storm.solarStormDays).toBe(0);
+    expect(storm.nations['380'].gridShock).toBe(false);
+
+    const pending = makeMockWorldState({
+      pendingEvent: {
+        id: 'evt_solar_test',
+        title: 'Tempesta solare sulla rete',
+        category: 'energy',
+        description: 'Test',
+        triggeredDay: 60,
+        choices: [
+          {
+            id: 'storm_ride',
+            label: 'Assorbi',
+            description: 'Test',
+            effectsPreview: 'Tempesta 10 giorni',
+            solarStormDays: 10,
+          },
+        ],
+      },
+    });
+    const resolved = resolveCrisisChoice(pending, 'storm_ride');
+    expect(resolved.solarStormDays).toBe(10);
+    expect(resolved.nations['380'].gridShock).toBe(true);
+    expect(resolved.nations['380'].energySupplyGW).toBeLessThan(pending.nations['380'].energySupplyGW);
+
+    const legacySystems = ensureWorldSystems({
+      ...makeMockWorldState(),
+      climate: undefined as never,
+      solarStormDays: undefined,
+    });
+    expect(legacySystems.climate.co2Ppm).toBe(427.2);
+    expect(legacySystems.solarStormDays).toBe(0);
+    expect(legacySystems.nations['380'].researchCompleted).toEqual([]);
+    expect(legacySystems.nations['380'].bloc).toBe('western');
   });
 });

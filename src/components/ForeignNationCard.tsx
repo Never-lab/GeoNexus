@@ -13,11 +13,18 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { Nation, WorldState } from '../engine/types';
+import { Nation, SanctionInstrument, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
+import { BLOC_LABEL, instrumentsFrom, SANCTION_INSTRUMENTS } from '../engine/systems';
 import { getCabinetMap, getHeadOfGovernment } from '../data/politicians';
 import { FlagBadge } from './FlagBadge';
 import { PoliticianPortrait } from './PoliticianPortrait';
+
+const SANCTION_LABEL: Record<SanctionInstrument, string> = {
+  trade: 'Comm.',
+  finance: 'Finanza',
+  energy: 'Energia',
+};
 
 interface ForeignNationCardProps {
   world: WorldState;
@@ -37,7 +44,8 @@ interface ForeignNationCardProps {
       | 'aid'
       | 'declare_war'
       | 'propose_peace'
-      | 'push_eu_federation'
+      | 'push_eu_federation',
+    instruments?: SanctionInstrument[]
   ) => void;
   onMinisterialMission?: (
     targetIso: string,
@@ -58,6 +66,8 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
   const hasTrade = player.tradePartners.includes(target.isoNum);
   const hasEnergy = player.energyPartners.includes(target.isoNum);
   const isSanctioned = player.sanctionsAgainst.includes(target.isoNum);
+  const activeInstruments = instrumentsFrom(player, target.isoNum);
+  const openInstruments = SANCTION_INSTRUMENTS.filter((item) => !activeInstruments.includes(item));
   const canGovAct = world.playerRole === 'government';
   const bothEU = player.alliances.includes('UE') && target.alliances.includes('UE');
   const foreignLeader = getHeadOfGovernment(target);
@@ -96,6 +106,7 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
             <div style={{ fontSize: 16, fontWeight: 700, color: '#ece7da' }}>{target.name}</div>
             <div style={{ fontSize: 11, color: '#9ea8b3' }}>
               {target.capital} · {target.governmentType}
+              {target.bloc ? ` · ${BLOC_LABEL[target.bloc]}` : ''}
             </div>
           </div>
         </div>
@@ -250,7 +261,7 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
         )}
         {isSanctioned && (
           <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(194,93,93,0.2)', color: '#dfa0a0' }}>
-            Sanzionata
+            Sanzionata{activeInstruments.length > 0 ? `: ${activeInstruments.map((item) => SANCTION_LABEL[item]).join(', ')}` : ''}
           </span>
         )}
       </div>
@@ -343,21 +354,23 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
           >
             <Shield size={13} color="#8ba8be" /> Aiuti ($4B)
           </button>
-          {isSanctioned ? (
+          {openInstruments.map((instrument) => (
+            <button
+              key={instrument}
+              className="btn btn-ghost"
+              disabled={!canGovAct}
+              onClick={() => onDiplomaticAction(target.isoNum, 'sanction', [instrument])}
+            >
+              <Ban size={13} color="#c25d5d" /> Sanz. {SANCTION_LABEL[instrument]}
+            </button>
+          ))}
+          {isSanctioned && (
             <button
               className="btn btn-ghost"
               disabled={!canGovAct}
               onClick={() => onDiplomaticAction(target.isoNum, 'lift_sanction')}
             >
               <Ban size={13} color="#74a882" /> Revoca Sanzioni
-            </button>
-          ) : (
-            <button
-              className="btn btn-ghost"
-              disabled={!canGovAct}
-              onClick={() => onDiplomaticAction(target.isoNum, 'sanction')}
-            >
-              <Ban size={13} color="#c25d5d" /> Sanzioni
             </button>
           )}
           {bothEU && !world.euFederated && (

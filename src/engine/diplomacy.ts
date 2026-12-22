@@ -1,7 +1,8 @@
 import { getCabinetMap } from '../data/politicians';
 import { computeCabinetModifiers } from './cabinet';
 import { applyEuFederationMilestone, computeWeightedApproval, prependNews } from './politics';
-import { AllianceId, Nation, WarRecord, WorldState } from './types';
+import { AllianceId, Nation, SanctionInstrument, WarRecord, WorldState } from './types';
+import { SANCTION_INSTRUMENTS } from './systems';
 
 export type DiplomaticActionId =
   | 'improve'
@@ -64,7 +65,8 @@ function shiftGroups(
 export function performDiplomaticAction(
   state: WorldState,
   targetIso: string,
-  action: DiplomaticActionId
+  action: DiplomaticActionId,
+  options?: { instruments?: SanctionInstrument[] }
 ): { state: WorldState; ok: boolean; message: string } {
   const playerIso = state.playerNationIso;
   if (targetIso === playerIso) {
@@ -433,14 +435,23 @@ export function performDiplomaticAction(
     }
 
     case 'sanction': {
-      const cost = 8;
-      if (isSanctioning) {
+      const requested = (options?.instruments?.length ? options.instruments : SANCTION_INSTRUMENTS).filter(
+        (item, index, list) => SANCTION_INSTRUMENTS.includes(item) && list.indexOf(item) === index
+      );
+      const current = isSanctioning
+        ? player.sanctionInstruments?.[targetIso]?.length
+          ? player.sanctionInstruments[targetIso]
+          : [...SANCTION_INSTRUMENTS]
+        : [];
+      const added = requested.filter((item) => !current.includes(item));
+      if (added.length === 0) {
         return {
           state,
           ok: false,
-          message: `Hai già imposto sanzioni economiche contro ${target.name}.`,
+          message: `Queste sanzioni sono già attive contro ${target.name}.`,
         };
       }
+      const cost = isSanctioning ? 4 : 8;
       if (player.politicalCapital < cost) {
         return {
           state,
@@ -449,14 +460,21 @@ export function performDiplomaticAction(
         };
       }
 
-      const nextRel = clamp(rel - 35, -100, 100);
+      const nextInstruments = [...current, ...added];
+      const cutTrade = added.includes('trade');
+      const cutEnergy = added.includes('energy');
+      const nextRel = clamp(rel - (isSanctioning ? 8 : 35), -100, 100);
       const nextPlayer = withUpdatedRelation(
         {
           ...player,
           politicalCapital: round2(player.politicalCapital - cost),
           sanctionsAgainst: addUnique(player.sanctionsAgainst, targetIso),
-          tradePartners: removeItem(player.tradePartners, targetIso),
-          energyPartners: removeItem(player.energyPartners, targetIso),
+          sanctionInstruments: {
+            ...(player.sanctionInstruments ?? {}),
+            [targetIso]: nextInstruments,
+          },
+          tradePartners: cutTrade ? removeItem(player.tradePartners, targetIso) : player.tradePartners,
+          energyPartners: cutEnergy ? removeItem(player.energyPartners, targetIso) : player.energyPartners,
         },
         targetIso,
         nextRel
@@ -465,20 +483,23 @@ export function performDiplomaticAction(
         {
           ...target,
           sanctionedBy: addUnique(target.sanctionedBy, playerIso),
-          tradePartners: removeItem(target.tradePartners, playerIso),
-          energyPartners: removeItem(target.energyPartners, playerIso),
+          tradePartners: cutTrade ? removeItem(target.tradePartners, playerIso) : target.tradePartners,
+          energyPartners: cutEnergy ? removeItem(target.energyPartners, playerIso) : target.energyPartners,
         },
         playerIso,
         nextRel
       );
 
+      const labels = added
+        .map((item) => (item === 'trade' ? 'commerciali' : item === 'finance' ? 'finanziarie' : 'energetiche'))
+        .join(', ');
       return commit(
         nextPlayer,
         nextTarget,
-        `Sanzioni economiche imposte contro ${target.name}. Gli accordi bilaterali sono sospesi.`,
+        `Sanzioni ${labels} imposte contro ${target.name}.`,
         {
-          newsTitle: `${player.name} impone sanzioni economiche a ${target.name}`,
-          newsBody: `Bloccati gli scambi strategici e le forniture energetiche bilaterali: forte pressione sull’economia di ${target.name}.`,
+          newsTitle: `${player.name} impone sanzioni ${labels} a ${target.name}`,
+          newsBody: `Il pacchetto colpisce ${labels}. Gli strumenti già attivi restano in vigore.`,
           newsSeverity: 'warning',
         }
       );
@@ -502,11 +523,14 @@ export function performDiplomaticAction(
       }
 
       const nextRel = clamp(rel + 15, -100, 100);
+      const nextInstruments = { ...(player.sanctionInstruments ?? {}) };
+      delete nextInstruments[targetIso];
       const nextPlayer = withUpdatedRelation(
         {
           ...player,
           politicalCapital: round2(player.politicalCapital - cost),
           sanctionsAgainst: removeItem(player.sanctionsAgainst, targetIso),
+          sanctionInstruments: nextInstruments,
         },
         targetIso,
         nextRel

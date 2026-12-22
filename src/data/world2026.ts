@@ -4,6 +4,7 @@ import {
   SOCIAL_GROUP_META,
   formatSimDate,
 } from '../engine/constants';
+import { reviewBlocs } from '../engine/systems';
 import {
   AllianceId,
   BudgetPolicy,
@@ -4399,20 +4400,25 @@ export function createInitialWorldState(
   const market = computeInitialMarket(nations);
   const news = buildInitialNews();
 
-  return {
-    version: '1.0.0',
-    day: 0,
-    paused: true,
-    speed: 1,
-    playerNationIso: resolvedPlayerIso,
-    playerRole,
-    euFederationProgress: 22,
-    euFederated: false,
-    nations,
-    market,
-    news,
-    pendingEvent: null,
-    activeWars,
-    lastEventDay: 0,
-  };
+  return reviewBlocs(
+    {
+      version: '1.0.0',
+      day: 0,
+      paused: true,
+      speed: 1,
+      playerNationIso: resolvedPlayerIso,
+      playerRole,
+      euFederationProgress: 22,
+      euFederated: false,
+      nations,
+      climate: { co2Ppm: 427.2, warmingC: 0 },
+      solarStormDays: 0,
+      market,
+      news,
+      pendingEvent: null,
+      activeWars,
+      lastEventDay: 0,
+    },
+    0
+  );
 }
