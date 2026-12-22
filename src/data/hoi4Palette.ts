@@ -334,7 +334,8 @@ export function resolveHoi4NationTint(
   player: Nation | undefined,
   mapMode: MapMode,
   isPlayer: boolean,
-  warEnemies: Set<string>
+  warEnemies: Set<string>,
+  controllerNation?: Nation
 ): Hoi4NationTint {
   if (!nation) {
     const neutral = hexToRgb(HOI4_MAP_COLORS.terrainNeutral);
@@ -350,8 +351,9 @@ export function resolveHoi4NationTint(
 
   switch (mapMode) {
     case 'political': {
-      base = hexToRgb(getHoi4BaseColor(isoNum));
-      if (isPlayer) {
+      const heldByOther = Boolean(controllerNation && controllerNation.isoNum !== isoNum);
+      base = hexToRgb(getHoi4BaseColor(heldByOther && controllerNation ? controllerNation.isoNum : isoNum));
+      if (isPlayer || controllerNation?.isoNum === player?.isoNum) {
         // Subtle refinement so the player's territory reads crisply without looking neon
         base = lerpRgb(base, { r: 215, g: 205, b: 175 }, 0.08);
       }

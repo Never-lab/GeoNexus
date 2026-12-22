@@ -128,7 +128,7 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
                   {att.flag} {att.name} vs {def.flag} {def.name}
                 </span>
                 <span className="num" style={{ fontSize: 10.5, color: '#fda4af' }}>
-                  Intensità {Math.round(w.intensity)}%
+                  Fronte {w.attackerProgress > 0 ? '+' : ''}{Math.round(w.attackerProgress)} · {Math.round(w.intensity)}%
                 </span>
               </div>
             );

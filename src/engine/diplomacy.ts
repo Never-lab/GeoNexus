@@ -3,6 +3,7 @@ import { computeCabinetModifiers } from './cabinet';
 import { applyEuFederationMilestone, computeWeightedApproval, prependNews } from './politics';
 import { AllianceId, Nation, SanctionInstrument, WarRecord, WorldState } from './types';
 import { SANCTION_INSTRUMENTS } from './systems';
+import { ceasefireRefusal, defaultCommit, PEACE_COST, WAR_DECLARE_COST } from './war';
 
 export type DiplomaticActionId =
   | 'improve'
@@ -612,7 +613,22 @@ export function performDiplomaticAction(
     }
 
     case 'declare_war': {
-      const cost = 25;
+      const cost = WAR_DECLARE_COST;
+      if (player.occupation === 'annexed') {
+        return {
+          state,
+          ok: false,
+          message: `${player.name} è un territorio annesso: non può dichiarare guerra.`,
+        };
+      }
+      if (target.controllerIso && target.controllerIso !== target.isoNum) {
+        const holder = state.nations[target.controllerIso];
+        return {
+          state,
+          ok: false,
+          message: `${target.name} è sotto controllo di ${holder?.name ?? target.controllerIso}. Dichiara guerra a quello Stato.`,
+        };
+      }
       if (isAtWar) {
         return {
           state,
@@ -624,7 +640,7 @@ export function performDiplomaticAction(
         return {
           state,
           ok: false,
-          message: `Capitale Politico insufficiente per dichiarare guerra (servono ${cost} punti).`,
+          message: `Capitale Politico insufficiente per dichiarare guerra (servono ${cost} punti, ne hai ${Math.round(player.politicalCapital)}).`,
         };
       }
 
@@ -662,12 +678,15 @@ export function performDiplomaticAction(
         startDay: state.day,
         intensity: 65,
         attackerProgress: 0,
+        attackerCommit: defaultCommit(),
+        defenderCommit: defaultCommit(),
+        phase: 'fighting',
       };
 
       return commit(
         nextPlayer,
         nextTarget,
-        `Stato di guerra dichiarato contro ${target.name}! Mobilitazione militare avviata.`,
+        `Stato di guerra dichiarato contro ${target.name}. Costo: ${cost} Capitale Politico. Schiera terra, aria e mare dalla sezione Guerra.`,
         {
           newsTitle: `ULTIMA ORA: ${player.name} dichiara guerra a ${target.name}!`,
           newsBody: `Le borse crollano e i mercati energetici entrano in tensione dopo l’apertura delle ostilità tra ${player.name} e ${target.name}.`,
@@ -679,7 +698,7 @@ export function performDiplomaticAction(
     }
 
     case 'propose_peace': {
-      const cost = 10;
+      const cost = PEACE_COST;
       if (!isAtWar) {
         return {
           state,
@@ -687,11 +706,15 @@ export function performDiplomaticAction(
           message: `Non sei in guerra con ${target.name}.`,
         };
       }
+      const refusal = ceasefireRefusal(state, targetIso);
+      if (refusal) {
+        return { state, ok: false, message: refusal };
+      }
       if (player.politicalCapital < cost) {
         return {
           state,
           ok: false,
-          message: `Capitale Politico insufficiente per negoziare la pace (servono ${cost} punti).`,
+          message: `Capitale Politico insufficiente per negoziare la pace (servono ${cost} punti, ne hai ${Math.round(player.politicalCapital)}).`,
         };
       }
 

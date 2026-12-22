@@ -11,6 +11,7 @@ import {
   Play,
   Save,
   Scale,
+  Swords,
   X,
   Zap,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ import {
   PlayerRole,
   SaveMeta,
   TaxPolicy,
+  TreatyTerm,
   WorldState,
 } from './engine/types';
 import {
@@ -44,6 +46,7 @@ import {
   proposeLaw,
 } from './engine/politics';
 import { DiplomaticActionId, performDiplomaticAction } from './engine/diplomacy';
+import { setWarCommit, settleWarTreaty } from './engine/war';
 import { SanctionInstrument } from './engine/types';
 import {
   appointMinister,
@@ -70,13 +73,14 @@ import { EconomyPanel } from './components/EconomyPanel';
 import { EnergyPanel } from './components/EnergyPanel';
 import { PoliticsPanel } from './components/PoliticsPanel';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
+import { WarPanel } from './components/WarPanel';
 import { NewsPanel } from './components/NewsPanel';
 import { ForeignNationCard } from './components/ForeignNationCard';
 import { CrisisModal } from './components/CrisisModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
 import { FlagBadge } from './components/FlagBadge';
 
-type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news';
+type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'news';
 type MapViewMode = 'hoi4' | 'globe3d';
 
 const MAP_MODES: Array<{ id: MapMode; label: string; legend: string }> = [
@@ -340,6 +344,36 @@ export default function App() {
     [showToast]
   );
 
+  const handleWarCommit = useCallback(
+    (warId: string, commit: { land: number; air: number; sea: number }) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = setWarCommit(prev, warId, commit);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      if (!ok) setTimeout(() => showToast(msg, 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleWarTreaty = useCallback(
+    (warId: string, term: TreatyTerm) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = settleWarTreaty(prev, warId, term);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
   // Government & Cabinet handlers
   const handleAppointMinister = useCallback(
     (ministryId: MinistryId, politicianId: string) => {
@@ -507,6 +541,8 @@ export default function App() {
         return 'Politica';
       case 'diplomacy':
         return 'Mondo';
+      case 'war':
+        return 'Guerra';
       case 'news':
         return 'Notizie';
       default:
@@ -773,7 +809,8 @@ export default function App() {
               { id: 'economy' as const, label: 'Economia', icon: <BarChart3 size={18} />, alert: false },
               { id: 'energy' as const, label: 'Energia', icon: <Zap size={18} />, alert: energyWarning },
               { id: 'politics' as const, label: 'Politica', icon: <Scale size={18} />, alert: politicsWarning },
-              { id: 'diplomacy' as const, label: 'Mondo', icon: <Globe2 size={18} />, alert: playerNation.atWarWith.length > 0 },
+              { id: 'diplomacy' as const, label: 'Mondo', icon: <Globe2 size={18} />, alert: false },
+              { id: 'war' as const, label: 'Guerra', icon: <Swords size={18} />, alert: playerNation.atWarWith.length > 0 },
               { id: 'news' as const, label: 'Notizie', icon: <Newspaper size={18} />, alert: false },
             ].map((item) => {
               const isActive = activeTab === item.id;
@@ -856,6 +893,19 @@ export default function App() {
                     getVoteForecast={forecastLawVote}
                     onProposeLaw={handleProposeLaw}
                     onOppositionAction={handleOppositionAction}
+                  />
+                )}
+                {activeTab === 'war' && (
+                  <WarPanel
+                    world={world}
+                    player={playerNation}
+                    onCommit={handleWarCommit}
+                    onTreaty={handleWarTreaty}
+                    onInspectNation={(iso) => {
+                      setActiveTab(null);
+                      setSelectedForeignIso(iso);
+                      focusOnNation(iso);
+                    }}
                   />
                 )}
                 {activeTab === 'diplomacy' && (

@@ -505,7 +505,8 @@ function computeNationVisualColor(
   player: Nation | undefined,
   mapMode: MapMode,
   isPlayer: boolean,
-  warEnemies: Set<string>
+  warEnemies: Set<string>,
+  controllerNation?: Nation
 ): { color: THREE.Color; emissive: THREE.Color; emissiveIntensity: number } {
   if (!nation) {
     return {
@@ -515,7 +516,7 @@ function computeNationVisualColor(
     };
   }
 
-  const tint = resolveHoi4NationTint(isoNum, nation, player, mapMode, isPlayer, warEnemies);
+  const tint = resolveHoi4NationTint(isoNum, nation, player, mapMode, isPlayer, warEnemies, controllerNation);
   const baseColor = new THREE.Color(tint.fill.r / 255, tint.fill.g / 255, tint.fill.b / 255);
   const emissive = baseColor.clone();
   let emissiveIntensity = 0.06;
@@ -682,7 +683,8 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         player,
         curMode,
         isPlayer,
-        warEnemies
+        warEnemies,
+        nation?.controllerIso ? curNations[nation.controllerIso] : undefined
       );
 
       let finalEmissive = emissive;

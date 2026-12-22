@@ -427,6 +427,8 @@
   align-items: center;
   gap: 6px;
   padding: 8px 6px;
+  max-height: calc(100vh - var(--hud-height) - 28px);
+  overflow-y: auto;
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
   backdrop-filter: var(--blur-glass);

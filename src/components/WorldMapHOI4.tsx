@@ -880,7 +880,12 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
   const bakeFingerprint = useMemo(() => {
     const warsKey = activeWars.map((w) => `${w.attackerIso}-${w.defenderIso}`).join('|');
     if (mapMode === 'political') {
-      return `pol#${playerNationIso}#${warsKey}`;
+      const held = Object.values(nations)
+        .filter((n) => n.controllerIso && n.controllerIso !== n.isoNum)
+        .map((n) => `${n.isoNum}>${n.controllerIso}`)
+        .sort()
+        .join(',');
+      return `pol#${playerNationIso}#${warsKey}#${held}`;
     }
     if (mapMode === 'diplomacy') {
       const p = nations[playerNationIso];
@@ -975,7 +980,8 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         player,
         curMode,
         isPlayer,
-        warEnemies
+        warEnemies,
+        nation?.controllerIso ? curNations[nation.controllerIso] : undefined
       );
 
       for (let sIdx = 0; sIdx < c.wrapShifts.length; sIdx++) {

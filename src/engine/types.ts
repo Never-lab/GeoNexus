@@ -311,6 +311,9 @@ export interface Nation {
   atWarWith: string[]; // isoNum[]
   militaryStrength: number; // 0..100
   warExhaustion: number; // 0..100
+  forces?: NationForces;
+  controllerIso?: string; // absent or self = independent
+  occupation?: 'occupied' | 'annexed';
   relations: Record<string, number>; // isoNum -> -100..100
 
   // Telemetry & Explanations
@@ -403,6 +406,22 @@ export interface GlobalMarket {
   oilShockLevel: number;
 }
 
+export interface NationForces {
+  land: number; // 0..100
+  air: number;
+  sea: number;
+}
+
+export interface ForceCommit {
+  land: number; // 0..100, share of that branch sent to this front
+  air: number;
+  sea: number;
+}
+
+export type WarPhase = 'fighting' | 'capitulated';
+
+export type TreatyTerm = 'status_quo' | 'reparations' | 'occupation' | 'annexation';
+
 export interface WarRecord {
   id: string;
   attackerIso: string;
@@ -410,6 +429,11 @@ export interface WarRecord {
   startDay: number;
   intensity: number; // 0..100
   attackerProgress: number; // -100..100
+  attackerCommit?: ForceCommit;
+  defenderCommit?: ForceCommit;
+  phase?: WarPhase;
+  winnerIso?: string;
+  loserIso?: string;
 }
 
 export interface ClimateState {
