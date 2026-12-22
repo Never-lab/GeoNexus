@@ -126,7 +126,12 @@ export default function App() {
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(
     { lat: 41.9, lon: 12.5, nonce: 1 }
   );
-  const [hoverInfo, setHoverInfo] = useState<{ isoNum: string; x: number; y: number } | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{
+    isoNum: string;
+    x: number;
+    y: number;
+    province?: string;
+  } | null>(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [saves, setSaves] = useState<SaveMeta[]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
