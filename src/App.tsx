@@ -259,11 +259,11 @@ export default function App() {
   );
 
   const handleGlobeHover = useCallback(
-    (isoNum: string | null, pos?: { x: number; y: number }) => {
+    (isoNum: string | null, pos?: { x: number; y: number }, provinceName?: string | null) => {
       if (!isoNum || !pos) {
         setHoverInfo(null);
       } else {
-        setHoverInfo({ isoNum, x: pos.x, y: pos.y });
+        setHoverInfo({ isoNum, x: pos.x, y: pos.y, province: provinceName ?? undefined });
       }
     },
     []
@@ -629,6 +629,9 @@ export default function App() {
             <FlagBadge iso2={hoveredNation.iso2} size={18} />
             <div>
               <div style={{ fontWeight: 700, fontSize: 13, color: '#ece7da' }}>{hoveredNation.name}</div>
+              {hoverInfo.province && (
+                <div style={{ fontSize: 11, color: '#e0dcd0' }}>{hoverInfo.province}</div>
+              )}
               <div style={{ fontSize: 10.5, color: '#9aa4ae' }}>
                 {hoveredNation.alliances.join(' · ') || hoveredNation.continent}
               </div>

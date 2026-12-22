@@ -32,6 +32,7 @@ GeoNexus 2026 è un simulatore geopolitico client-side. Non c'è un server di gi
 
 - `countries-110m` per la simulazione e il globo, 173 stati sovrani.
 - `countries-50m` per la mappa strategica.
+- `src/data/admin1.json` per i confini provinciali della mappa strategica, ricavati da Natural Earth 10m admin-1 (pubblico dominio) con `scripts/build-admin1.mjs`.
 
 Vite incorpora questi JSON nel bundle. L'EXE non deve leggere `node_modules` a runtime.
 
