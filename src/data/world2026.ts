@@ -5,6 +5,7 @@ import {
   formatSimDate,
 } from '../engine/constants';
 import { reviewBlocs } from '../engine/systems';
+import { ensureWorldWar } from '../engine/war';
 import {
   AllianceId,
   BudgetPolicy,
@@ -4400,25 +4401,27 @@ export function createInitialWorldState(
   const market = computeInitialMarket(nations);
   const news = buildInitialNews();
 
-  return reviewBlocs(
-    {
-      version: '1.0.0',
-      day: 0,
-      paused: true,
-      speed: 1,
-      playerNationIso: resolvedPlayerIso,
-      playerRole,
-      euFederationProgress: 22,
-      euFederated: false,
-      nations,
-      climate: { co2Ppm: 427.2, warmingC: 0 },
-      solarStormDays: 0,
-      market,
-      news,
-      pendingEvent: null,
-      activeWars,
-      lastEventDay: 0,
-    },
-    0
+  return ensureWorldWar(
+    reviewBlocs(
+      {
+        version: '1.0.0',
+        day: 0,
+        paused: true,
+        speed: 1,
+        playerNationIso: resolvedPlayerIso,
+        playerRole,
+        euFederationProgress: 22,
+        euFederated: false,
+        nations,
+        climate: { co2Ppm: 427.2, warmingC: 0 },
+        solarStormDays: 0,
+        market,
+        news,
+        pendingEvent: null,
+        activeWars,
+        lastEventDay: 0,
+      },
+      0
+    )
   );
 }

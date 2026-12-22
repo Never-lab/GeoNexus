@@ -431,6 +431,8 @@
   align-items: center;
   gap: 6px;
   padding: 8px 6px;
+  max-height: calc(100vh - var(--hud-height) - 28px);
+  overflow-y: auto;
   border-radius: var(--radius-lg);
   background: rgba(18, 23, 29, 0.96);
   border: 1px solid var(--border-subtle);

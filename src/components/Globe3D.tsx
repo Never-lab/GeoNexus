@@ -546,6 +546,7 @@ function computeNationVisualColorInto(
   mapMode: MapMode,
   isPlayer: boolean,
   warEnemies: Set<string>,
+  controllerNation: Nation | undefined,
   outColor: THREE.Color,
   outEmissive: THREE.Color
 ): number {
@@ -555,7 +556,7 @@ function computeNationVisualColorInto(
     return 0;
   }
 
-  const tint = resolveHoi4NationTint(isoNum, nation, player, mapMode, isPlayer, warEnemies);
+  const tint = resolveHoi4NationTint(isoNum, nation, player, mapMode, isPlayer, warEnemies, controllerNation);
   outColor.setRGB(tint.fill.r / 255, tint.fill.g / 255, tint.fill.b / 255);
   outEmissive.copy(outColor);
 
@@ -733,6 +734,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         curMode,
         isPlayer,
         warEnemies,
+        nation?.controllerIso ? curNations[nation.controllerIso] : undefined,
         SCRATCH_FILL_COLOR,
         SCRATCH_EMISSIVE_COLOR
       );

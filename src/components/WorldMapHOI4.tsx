@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { MapMode, Nation, WarRecord } from '../engine/types';
 import { PLANT_BLUEPRINTS } from '../engine/constants';
 import { GeoCountryFeature, loadDetailedMapGeography } from '../data/geoLoader';
+import { loadMapProvinces } from '../data/provinceLoader';
 import { HOI4_MAP_COLORS, resolveHoi4NationTint } from '../data/hoi4Palette';
 
 export type MapGraphicsQuality = 'high' | 'balanced' | 'performance';
@@ -63,7 +64,11 @@ export interface WorldMapHOI4Props {
   graphicsSettings?: MapGraphicsSettings;
   onFpsUpdate?: (fps: number) => void;
   onSelectNation: (isoNum: string) => void;
-  onHoverNation?: (isoNum: string | null, screenPos?: { x: number; y: number }) => void;
+  onHoverNation?: (
+    isoNum: string | null,
+    screenPos?: { x: number; y: number },
+    provinceName?: string | null
+  ) => void;
 }
 
 const DEG2RAD = Math.PI / 180;
@@ -358,6 +363,75 @@ interface TerrainTextures {
 let cachedTerrainTextures: TerrainTextures | null = null;
 let cachedPreparedCountries: PreparedCountry[] | null = null;
 let cachedAllLandPath: Path2D | null = null;
+let cachedPreparedProvinces: PreparedProvince[] | null = null;
+
+interface PreparedProvince {
+  name: string;
+  path: Path2D;
+  rings: Array<Array<[number, number]>>;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minLon: number;
+  maxLon: number;
+  minLat: number;
+  maxLat: number;
+}
+
+function prepareMapProvinces(): PreparedProvince[] {
+  if (cachedPreparedProvinces) return cachedPreparedProvinces;
+  const prepared: PreparedProvince[] = [];
+  for (const province of loadMapProvinces()) {
+    const path = new Path2D();
+    const rings: Array<Array<[number, number]>> = [];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (const ringRaw of province.rings) {
+      const ring = unwrapRingLon(ringRaw);
+      if (ring.length < 3) continue;
+      rings.push(ring);
+      for (let i = 0; i < ring.length; i++) {
+        const [lon, lat] = ring[i];
+        const x = lonToMapX(lon);
+        const y = latToMapY(lat);
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+      path.closePath();
+    }
+    if (rings.length === 0) continue;
+    prepared.push({ name: province.name, path, rings, minX, maxX, minY, maxY, minLon, maxLon, minLat, maxLat });
+  }
+  cachedPreparedProvinces = prepared;
+  return prepared;
+}
+
+function pointInPreparedProvince(lon: number, lat: number, province: PreparedProvince): boolean {
+  if (lat < province.minLat || lat > province.maxLat) return false;
+  const candidates = [lon, lon + 360, lon - 360];
+  for (const ring of province.rings) {
+    for (const testLon of candidates) {
+      if (testLon < province.minLon || testLon > province.maxLon) continue;
+      if (pointInRing(testLon, lat, ring)) return true;
+    }
+  }
+  return false;
+}
 
 function prepareCountriesAndPaths(): {
   countries: PreparedCountry[];
@@ -1124,7 +1198,12 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
   const bakeFingerprint = useMemo(() => {
     const warsKey = activeWars.map((w) => `${w.attackerIso}-${w.defenderIso}`).join('|');
     if (mapMode === 'political') {
-      return `pol#${playerNationIso}#${warsKey}`;
+      const held = Object.values(nations)
+        .filter((n) => n.controllerIso && n.controllerIso !== n.isoNum)
+        .map((n) => `${n.isoNum}>${n.controllerIso}`)
+        .sort()
+        .join(',');
+      return `pol#${playerNationIso}#${warsKey}#${held}`;
     }
     if (mapMode === 'diplomacy') {
       const p = nations[playerNationIso];
@@ -1219,7 +1298,8 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         player,
         curMode,
         isPlayer,
-        warEnemies
+        warEnemies,
+        nation?.controllerIso ? curNations[nation.controllerIso] : undefined
       );
 
       for (let sIdx = 0; sIdx < c.wrapShifts.length; sIdx++) {
@@ -1336,6 +1416,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
     if (!container || !canvas) return;
 
     const { countries, allLandPath } = prepareCountriesAndPaths();
+    const provinces = prepareMapProvinces();
     countriesRef.current = countries;
     allLandPathRef.current = allLandPath;
 
@@ -1429,6 +1510,21 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       return null;
     };
 
+    const pickProvinceAtScreen = (clientX: number, clientY: number): string | null => {
+      if (cameraRef.current.zoom < 1.35) return null;
+      const rect = canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const { mx, my } = screenToMap(sx, sy);
+      if (my < 0 || my > MAP_H) return null;
+      const lon = mapXToLon(mx);
+      const lat = mapYToLat(my);
+      for (let i = 0; i < provinces.length; i++) {
+        if (pointInPreparedProvince(lon, lat, provinces[i])) return provinces[i].name;
+      }
+      return null;
+    };
+
     // Pointer interaction (smooth pan, silky wheel zoom-to-cursor, click-select, hover)
     let isDragging = false;
     let pointerButton = 0;
@@ -1482,7 +1578,11 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       const now = performance.now();
       if (now - lastHoverTs < 24) {
         if (hoveredIsoRef.current && onHoverRef.current) {
-          onHoverRef.current(hoveredIsoRef.current, { x: e.clientX, y: e.clientY });
+          onHoverRef.current(
+            hoveredIsoRef.current,
+            { x: e.clientX, y: e.clientY },
+            pickProvinceAtScreen(e.clientX, e.clientY)
+          );
         }
         return;
       }
@@ -1495,7 +1595,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
 
       if (onHoverRef.current) {
         if (hit) {
-          onHoverRef.current(hit, { x: e.clientX, y: e.clientY });
+          onHoverRef.current(hit, { x: e.clientX, y: e.clientY }, pickProvinceAtScreen(e.clientX, e.clientY));
         } else if (prev !== null) {
           onHoverRef.current(null);
         }
@@ -1867,6 +1967,26 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
             if (c.maxY < visTop || c.minY > visBottom) continue;
             if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) continue;
             ctx.stroke(c.path);
+          }
+          ctx.restore();
+        }
+      }
+
+      // Province borders from Natural Earth admin-1, drawn live so they stay sharp when zoomed
+      if (cam.zoom >= 1.35) {
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(18, 22, 28, 0.46)';
+        ctx.lineWidth = Math.max(0.4, 0.8 / eff);
+        for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+          const offsetX = tile * MAP_W;
+          ctx.save();
+          ctx.translate(offsetX, 0);
+          for (let i = 0; i < provinces.length; i++) {
+            const province = provinces[i];
+            if (province.maxY < visTop || province.minY > visBottom) continue;
+            if (province.maxX + offsetX < visLeft || province.minX + offsetX > visRight) continue;
+            ctx.stroke(province.path);
           }
           ctx.restore();
         }

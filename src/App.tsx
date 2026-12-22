@@ -14,6 +14,7 @@ import {
   Save,
   Scale,
   Square,
+  Swords,
   X,
   Zap,
 } from 'lucide-react';
@@ -26,6 +27,9 @@ import {
   PlayerRole,
   SaveMeta,
   TaxPolicy,
+  CampaignDirective,
+  ReinforcementPriority,
+  TreatyTerm,
   WorldState,
 } from './engine/types';
 import {
@@ -61,6 +65,7 @@ import {
   proposeLaw,
 } from './engine/politics';
 import { DiplomaticActionId, performDiplomaticAction } from './engine/diplomacy';
+import { setWarDirective, setWarPriority, settleWarTreaty } from './engine/war';
 import { SanctionInstrument } from './engine/types';
 import {
   appointMinister,
@@ -91,6 +96,7 @@ import { EconomyPanel } from './components/EconomyPanel';
 import { EnergyPanel } from './components/EnergyPanel';
 import { PoliticsPanel } from './components/PoliticsPanel';
 import { DiplomacyPanel } from './components/DiplomacyPanel';
+import { WarPanel } from './components/WarPanel';
 import { NewsPanel } from './components/NewsPanel';
 import { ForeignNationCard } from './components/ForeignNationCard';
 import { CrisisModal } from './components/CrisisModal';
@@ -99,7 +105,7 @@ import { PauseMenuModal } from './components/PauseMenuModal';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import { FlagBadge } from './components/FlagBadge';
 
-type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news';
+type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'news';
 type MapViewMode = 'hoi4' | 'globe3d';
 
 const MAP_MODES: Array<{ id: MapMode; label: string; legend: string }> = [
@@ -146,10 +152,11 @@ export default function App() {
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(
     { lat: 41.9, lon: 12.5, nonce: 1 }
   );
-
   // Zero-stutter hover tooltip (DOM ref coordinates, React state ONLY when hovered country changes)
   const [hoveredIso, setHoveredIso] = useState<string | null>(null);
+  const [hoveredProvince, setHoveredProvince] = useState<string | null>(null);
   const hoveredIsoRef = useRef<string | null>(null);
+  const hoveredProvinceRef = useRef<string | null>(null);
   const hoverPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const tooltipRef = useRef<HTMLDivElement | null>(null);
 
@@ -271,6 +278,10 @@ export default function App() {
     if (hoveredIsoRef.current !== null) {
       hoveredIsoRef.current = null;
       setHoveredIso(null);
+    }
+    if (hoveredProvinceRef.current !== null) {
+      hoveredProvinceRef.current = null;
+      setHoveredProvince(null);
     }
   }, []);
 
@@ -525,11 +536,15 @@ export default function App() {
 
   // Zero-stutter pointer-move tooltip handler: updates DOM transform directly without React re-renders
   const handleGlobeHover = useCallback(
-    (isoNum: string | null, pos?: { x: number; y: number }) => {
+    (isoNum: string | null, pos?: { x: number; y: number }, provinceName?: string | null) => {
       if (!isoNum || !pos) {
         if (hoveredIsoRef.current !== null) {
           hoveredIsoRef.current = null;
           setHoveredIso(null);
+        }
+        if (hoveredProvinceRef.current !== null) {
+          hoveredProvinceRef.current = null;
+          setHoveredProvince(null);
         }
         return;
       }
@@ -546,6 +561,12 @@ export default function App() {
       if (hoveredIsoRef.current !== isoNum) {
         hoveredIsoRef.current = isoNum;
         setHoveredIso(isoNum);
+      }
+
+      const nextProvince = provinceName ?? null;
+      if (hoveredProvinceRef.current !== nextProvince) {
+        hoveredProvinceRef.current = nextProvince;
+        setHoveredProvince(nextProvince);
       }
     },
     []
@@ -619,6 +640,57 @@ export default function App() {
       let ok = false;
       setWorld((prev) => {
         const res = performDiplomaticAction(prev, targetIso, action, instruments ? { instruments } : undefined);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => {
+        showToast(msg, ok ? 'success' : 'warning');
+        if (ok && action === 'declare_war') {
+          setSelectedForeignIso(null);
+          setActiveTab('war');
+        }
+      }, 0);
+    },
+    [showToast]
+  );
+
+  const handleWarDirective = useCallback(
+    (warId: string, directive: CampaignDirective) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = setWarDirective(prev, warId, directive);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleWarPriority = useCallback(
+    (warId: string, priority: ReinforcementPriority) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = setWarPriority(prev, warId, priority);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleWarTreaty = useCallback(
+    (warId: string, term: TreatyTerm) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = settleWarTreaty(prev, warId, term);
         msg = res.message;
         ok = res.ok;
         return res.state;
@@ -805,6 +877,8 @@ export default function App() {
         return 'Politica';
       case 'diplomacy':
         return 'Mondo';
+      case 'war':
+        return 'Guerra';
       case 'news':
         return 'Notizie';
       default:
@@ -878,6 +952,9 @@ export default function App() {
             <FlagBadge iso2={hoveredNation.iso2} size={18} />
             <div>
               <div style={{ fontWeight: 700, fontSize: 13, color: '#ece7da' }}>{hoveredNation.name}</div>
+              {hoveredProvince && (
+                <div style={{ fontSize: 11, color: '#e0dcd0' }}>{hoveredProvince}</div>
+              )}
               <div style={{ fontSize: 10.5, color: '#9aa4ae' }}>
                 {hoveredNation.alliances.join(' · ') || hoveredNation.continent}
               </div>
@@ -1192,7 +1269,8 @@ export default function App() {
               { id: 'economy' as const, label: 'Economia', icon: <BarChart3 size={18} />, alert: false },
               { id: 'energy' as const, label: 'Energia', icon: <Zap size={18} />, alert: energyWarning },
               { id: 'politics' as const, label: 'Politica', icon: <Scale size={18} />, alert: politicsWarning },
-              { id: 'diplomacy' as const, label: 'Mondo', icon: <Globe2 size={18} />, alert: playerNation.atWarWith.length > 0 },
+              { id: 'diplomacy' as const, label: 'Mondo', icon: <Globe2 size={18} />, alert: false },
+              { id: 'war' as const, label: 'Guerra', icon: <Swords size={18} />, alert: playerNation.atWarWith.length > 0 },
               { id: 'news' as const, label: 'Notizie', icon: <Newspaper size={18} />, alert: false },
             ].map((item) => {
               const isActive = activeTab === item.id;
@@ -1279,6 +1357,20 @@ export default function App() {
                     getVoteForecast={forecastLawVote}
                     onProposeLaw={handleProposeLaw}
                     onOppositionAction={handleOppositionAction}
+                  />
+                )}
+                {activeTab === 'war' && (
+                  <WarPanel
+                    world={world}
+                    player={playerNation}
+                    onDirective={handleWarDirective}
+                    onPriority={handleWarPriority}
+                    onTreaty={handleWarTreaty}
+                    onInspectNation={(iso) => {
+                      setActiveTab(null);
+                      setSelectedForeignIso(iso);
+                      focusOnNation(iso);
+                    }}
                   />
                 )}
                 {activeTab === 'diplomacy' && (

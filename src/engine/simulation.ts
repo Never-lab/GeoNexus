@@ -10,14 +10,13 @@ import {
 import { computeCabinetModifiers, settleCabinetMonthly } from './cabinet';
 import {
   advanceResearch,
-  allyDefenseBonus,
   RESEARCH_NODES,
   researchDone,
   reviewBlocs,
-  warFrontFactor,
   withSanctionPressure,
 } from './systems';
 import { computeWeightedApproval, prependNews, runElection } from './politics';
+import { advanceWars, ensureWorldWar, recoverForces } from './war';
 import {
   ActiveStrike,
   BudgetPolicy,
@@ -33,7 +32,6 @@ import {
   ResourceId,
   SocialGroupState,
   TaxPolicy,
-  WarRecord,
   WorldState,
 } from './types';
 
@@ -66,10 +64,10 @@ export function ensureWorldSystems(state: WorldState): WorldState {
     };
   }
   const reviewed = reviewBlocs({ ...withClimate, nations, news: withClimate.news ?? [] }, withClimate.day ?? 0);
-  return {
+  return ensureWorldWar({
     ...reviewed,
     solarStormDays: withClimate.solarStormDays ?? 0,
-  };
+  });
 }
 
 function sumWorldEmissionsMt(nations: Record<string, Nation>): number {
@@ -1460,6 +1458,7 @@ function settleNationMonthly(
     fresh.atWarWith.length > 0
       ? fresh.warExhaustion
       : round2(Math.max(0, fresh.warExhaustion - 4));
+  const recovered = recoverForces({ ...fresh, militaryStrength: nextMil, warExhaustion: nextWarExhaustion });
 
   // Recalculate fresh economic ratios with updated GDP/debt/inflation/stability
   let settled = recalculateNationEconomy(
@@ -1482,6 +1481,7 @@ function settleNationMonthly(
       stabilityPct: nextStability,
       militaryStrength: nextMil,
       warExhaustion: nextWarExhaustion,
+      forces: recovered.forces,
     },
     state.market,
     nextDay
@@ -1717,64 +1717,11 @@ export function advanceSimulationDay(state: WorldState): WorldState {
   const nextNations: Record<string, Nation> = withSanctionPressure(shockedNations);
 
   // 1. Daily war progression
-  const nextWars: WarRecord[] = [];
-  for (const war of state.activeWars) {
-    const atk = nextNations[war.attackerIso];
-    const def = nextNations[war.defenderIso];
-    if (!atk || !def) continue;
-
-    const atkPower =
-      atk.militaryStrength *
-      (1 - atk.warExhaustion * 0.004) *
-      (0.75 + Math.min(0.4, atk.energyReserveRatio * 0.25));
-    const defPower =
-      def.militaryStrength *
-      (1 - def.warExhaustion * 0.004) *
-      (0.75 + Math.min(0.4, def.energyReserveRatio * 0.25)) *
-      (1 + allyDefenseBonus(def, nextNations));
-
-    const deltaProgress = clamp(
-      (atkPower - defPower) * 0.045 * warFrontFactor(atk, def),
-      -1.8,
-      1.8
-    );
-    const updatedWar: WarRecord = {
-      ...war,
-      attackerProgress: round2(clamp(war.attackerProgress + deltaProgress, -100, 100)),
-      intensity: round2(clamp(war.intensity * 0.999 + 0.05, 25, 100)),
-    };
-
-    const nextAtkExh = round2(clamp(atk.warExhaustion + 0.25, 0, 100));
-    const nextDefExh = round2(clamp(def.warExhaustion + 0.25, 0, 100));
-    nextNations[war.attackerIso] = { ...atk, warExhaustion: nextAtkExh };
-    nextNations[war.defenderIso] = { ...def, warExhaustion: nextDefExh };
-
-    const involvesPlayer =
-      war.attackerIso === state.playerNationIso || war.defenderIso === state.playerNationIso;
-    if (
-      !involvesPlayer &&
-      (Math.abs(updatedWar.attackerProgress) >= 95 ||
-        (nextAtkExh > 88 && nextDefExh > 88))
-    ) {
-      // Conclude AI-vs-AI war
-      nextNations[war.attackerIso] = {
-        ...nextNations[war.attackerIso],
-        atWarWith: nextNations[war.attackerIso].atWarWith.filter((id) => id !== war.defenderIso),
-      };
-      nextNations[war.defenderIso] = {
-        ...nextNations[war.defenderIso],
-        atWarWith: nextNations[war.defenderIso].atWarWith.filter((id) => id !== war.attackerIso),
-      };
-      nextNews = prependNews(nextNews, {
-        day: nextDay,
-        category: 'war',
-        severity: 'warning',
-        title: `Armistizio firmato tra ${atk.name} e ${def.name}`,
-        body: `Dopo mesi di logoramento bellico, le parti siglano il cessate il fuoco internazionale.`,
-      });
-    } else {
-      nextWars.push(updatedWar);
-    }
+  const warStep = advanceWars(state.activeWars, nextNations, state.playerNationIso, nextDay, nextNews);
+  const nextWars = warStep.wars;
+  nextNews = warStep.news;
+  for (const [iso, nation] of Object.entries(warStep.nations)) {
+    nextNations[iso] = nation;
   }
 
   // 2. Daily market drift

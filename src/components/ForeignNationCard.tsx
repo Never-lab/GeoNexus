@@ -16,6 +16,7 @@ import {
 import { Nation, SanctionInstrument, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
 import { BLOC_LABEL, instrumentsFrom, SANCTION_INSTRUMENTS } from '../engine/systems';
+import { findWar, playerFrontProgress, WAR_DECLARE_COST } from '../engine/war';
 import { getCabinetMap, getHeadOfGovernment } from '../data/politicians';
 import { FlagBadge } from './FlagBadge';
 import { PoliticianPortrait } from './PoliticianPortrait';
@@ -63,6 +64,11 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
 }) => {
   const rel = Math.round(player.relations[target.isoNum] ?? 0);
   const atWar = player.atWarWith.includes(target.isoNum);
+  const war = atWar ? findWar(world, player.isoNum, target.isoNum) : undefined;
+  const front = war ? playerFrontProgress(war, player.isoNum) : 0;
+  const holder = target.controllerIso && target.controllerIso !== target.isoNum
+    ? world.nations[target.controllerIso]
+    : undefined;
   const hasTrade = player.tradePartners.includes(target.isoNum);
   const hasEnergy = player.energyPartners.includes(target.isoNum);
   const isSanctioned = player.sanctionsAgainst.includes(target.isoNum);
@@ -107,6 +113,7 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
             <div style={{ fontSize: 11, color: '#9ea8b3' }}>
               {target.capital} · {target.governmentType}
               {target.bloc ? ` · ${BLOC_LABEL[target.bloc]}` : ''}
+              {holder ? ` · ${target.occupation === 'annexed' ? 'Territorio di' : 'Occupato da'} ${holder.name}` : ''}
             </div>
           </div>
         </div>
@@ -185,7 +192,7 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
               color: atWar ? '#c25d5d' : rel >= 35 ? '#6ea87d' : rel >= -10 ? '#c8ced4' : '#c97272',
             }}
           >
-            {atWar ? 'IN GUERRA' : `${rel >= 0 ? '+' : ''}${rel} / 100`}
+            {atWar ? `IN GUERRA · fronte ${front > 0 ? '+' : ''}${Math.round(front)}` : `${rel >= 0 ? '+' : ''}${rel} / 100`}
           </span>
         </div>
         <div style={{ height: 5, borderRadius: 2, background: 'rgba(154,165,177,0.18)', marginTop: 5, overflow: 'hidden' }}>
@@ -387,19 +394,20 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
             <button
               className="btn btn-primary"
               style={{ gridColumn: 'span 2', justifyContent: 'center' }}
-              disabled={!canGovAct}
+              disabled={!canGovAct || war?.phase === 'capitulated'}
               onClick={() => onDiplomaticAction(target.isoNum, 'propose_peace')}
             >
-              Proponi Trattato di Pace
+              {war?.phase === 'capitulated' ? 'Trattato dalla sezione Guerra' : 'Chiedi cessate il fuoco · 10 CP'}
             </button>
           ) : (
             <button
               className="btn btn-danger"
               style={{ gridColumn: 'span 2', justifyContent: 'center' }}
-              disabled={!canGovAct}
+              disabled={!canGovAct || player.politicalCapital < WAR_DECLARE_COST}
               onClick={() => onDiplomaticAction(target.isoNum, 'declare_war')}
             >
-              <Swords size={13} /> Dichiara Guerra
+              <Swords size={13} /> Dichiara Guerra · {WAR_DECLARE_COST} CP
+              {player.politicalCapital < WAR_DECLARE_COST ? ` (ne hai ${Math.round(player.politicalCapital)})` : ''}
             </button>
           )}
         </div>
