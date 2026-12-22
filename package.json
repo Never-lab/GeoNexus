@@ -3,14 +3,56 @@
   "productName": "GeoNexus 2026",
   "version": "1.0.0",
   "description": "Simulatore geopolitico, economico e parlamentare su globo 3D — App Desktop locale",
+  "author": "Never-lab",
   "main": "electron/main.cjs",
   "scripts": {
     "dev:web": "vite",
     "build:web": "vite build",
     "start": "electron .",
     "dev": "vite build && electron .",
+    "dist:win": "npm run build:web && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "build": {
+    "appId": "lab.never.geonexus",
+    "productName": "GeoNexus 2026",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "GeoNexus-2026-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "GeoNexus-2026-${version}-setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
   },
   "dependencies": {
     "earcut": "^3.0.1",
@@ -29,8 +71,13 @@
     "@types/topojson-client": "^3.1.4",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.0",
     "vitest": "^2.1.8"
+  },
+  "allowScripts": {
+    "electron": true,
+    "esbuild": true
   }
 }

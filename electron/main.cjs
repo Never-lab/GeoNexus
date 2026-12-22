@@ -3,7 +3,10 @@ const path = require('path');
 const fs = require('fs');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
-const PORTABLE_BASE = app.isPackaged ? path.dirname(process.execPath) : PROJECT_ROOT;
+// Portable builds extract to a temp folder; saves must sit next to the downloaded exe.
+const PORTABLE_BASE = app.isPackaged
+  ? process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath)
+  : PROJECT_ROOT;
 const USER_DATA_DIR = path.join(PORTABLE_BASE, '_userdata');
 const SAVES_DIR = path.join(PORTABLE_BASE, 'saves');
 

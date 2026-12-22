@@ -35,4 +35,14 @@ Su Windows (installazione portatile locale):
 npm run typecheck  # Controllo TypeScript
 npm test           # Suite test Vitest
 npm run build:web  # Build di produzione in dist/
+npm run dist:win   # EXE Windows: portable e installer NSIS in release/
 ```
+
+Gli eseguibili non sono firmati. Su Windows SmartScreen può chiedere conferma al primo avvio.
+
+## Documentazione
+- [Architettura](docs/ARCHITECTURE.md)
+- [Build e CI](docs/BUILD.md)
+- [Grafo del progetto](docs/GRAPH.md)
+
+La Action `Build Windows EXE` produce gli artefatti `geonexus-windows-exe` su push a `main`, sulle pull request e su avvio manuale.
