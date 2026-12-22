@@ -1,0 +1,222 @@
+{
+  "electron/main.cjs": {
+    "mtime": 1797959196.895069,
+    "ast_hash": "d1db2128f0fa0bc270906a2ae56302a4",
+    "semantic_hash": "d1db2128f0fa0bc270906a2ae56302a4"
+  },
+  "electron/preload.cjs": {
+    "mtime": 1797958710.7418928,
+    "ast_hash": "03ee5dc252cd5c8787e55edf2cbda35c",
+    "semantic_hash": "03ee5dc252cd5c8787e55edf2cbda35c"
+  },
+  "package.json": {
+    "mtime": 1797959232.4364626,
+    "ast_hash": "60186c34698b9674d60486716a602e83",
+    "semantic_hash": "60186c34698b9674d60486716a602e83"
+  },
+  "scripts/install-deps.ps1": {
+    "mtime": 1797958710.7428935,
+    "ast_hash": "fb6937494ed89f7b6f07f1464dab9e08",
+    "semantic_hash": "fb6937494ed89f7b6f07f1464dab9e08"
+  },
+  "scripts/setup-node.ps1": {
+    "mtime": 1797958710.7428935,
+    "ast_hash": "c2e5def95063eff7cba14e800b43a161",
+    "semantic_hash": "c2e5def95063eff7cba14e800b43a161"
+  },
+  "src/App.tsx": {
+    "mtime": 1797958710.7428935,
+    "ast_hash": "ddb41ab41e039483661e7c9c3495d8af",
+    "semantic_hash": "ddb41ab41e039483661e7c9c3495d8af"
+  },
+  "src/components/CrisisModal.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "fe26869ec74e62ddbced08fa38b4741e",
+    "semantic_hash": "fe26869ec74e62ddbced08fa38b4741e"
+  },
+  "src/components/DiplomacyPanel.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "d027012b671c7f48ad4417dbaec45cd2",
+    "semantic_hash": "d027012b671c7f48ad4417dbaec45cd2"
+  },
+  "src/components/EconomyPanel.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "f19e49da03d24667e738c7087a79dfeb",
+    "semantic_hash": "f19e49da03d24667e738c7087a79dfeb"
+  },
+  "src/components/EnergyPanel.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "ac2d0a04a65a7df0590069ea06d2d799",
+    "semantic_hash": "ac2d0a04a65a7df0590069ea06d2d799"
+  },
+  "src/components/FlagBadge.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "197aa4b84b0716c8ef748212e79f5dd6",
+    "semantic_hash": "197aa4b84b0716c8ef748212e79f5dd6"
+  },
+  "src/components/ForeignNationCard.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "a7314ef8f5844dde8378c0e1e6879099",
+    "semantic_hash": "a7314ef8f5844dde8378c0e1e6879099"
+  },
+  "src/components/Globe3D.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "4db9e1f7e60d652a6a03cbe82bdcaa10",
+    "semantic_hash": "4db9e1f7e60d652a6a03cbe82bdcaa10"
+  },
+  "src/components/NewsPanel.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "1cb86c395eb8eb05b913ad1a3cbb957b",
+    "semantic_hash": "1cb86c395eb8eb05b913ad1a3cbb957b"
+  },
+  "src/components/OverviewPanel.tsx": {
+    "mtime": 1797958710.7438931,
+    "ast_hash": "836026b983bff398cfd0117bdad7b25c",
+    "semantic_hash": "836026b983bff398cfd0117bdad7b25c"
+  },
+  "src/components/ParliamentHemicycle.tsx": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "707dec319372f89ba38131fe36aa3ab2",
+    "semantic_hash": "707dec319372f89ba38131fe36aa3ab2"
+  },
+  "src/components/PoliticsPanel.tsx": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "75bc92bbd5b6c7cfae1a0df201ac3594",
+    "semantic_hash": "75bc92bbd5b6c7cfae1a0df201ac3594"
+  },
+  "src/components/SaveLoadModal.tsx": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "d419bf3aae1ee1b9e6d0c742539d3f0e",
+    "semantic_hash": "d419bf3aae1ee1b9e6d0c742539d3f0e"
+  },
+  "src/components/SparklineChart.tsx": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "7baa17db9bbd78817cd46f3901bb695a",
+    "semantic_hash": "7baa17db9bbd78817cd46f3901bb695a"
+  },
+  "src/components/StartScreen.tsx": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "05fc877d0c8ac5e18125eef92d04cabe",
+    "semantic_hash": "05fc877d0c8ac5e18125eef92d04cabe"
+  },
+  "src/components/WorldMapHOI4.tsx": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "03b797cb3fdc2dd7baa4ba439122e601",
+    "semantic_hash": "03b797cb3fdc2dd7baa4ba439122e601"
+  },
+  "src/data/countryCatalog.ts": {
+    "mtime": 1797958710.7453964,
+    "ast_hash": "d3a60e62e53a87adb433f65343c5b0ce",
+    "semantic_hash": "d3a60e62e53a87adb433f65343c5b0ce"
+  },
+  "src/data/events.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "bda3462e5237a8abe0cab85fe835a1f3",
+    "semantic_hash": "bda3462e5237a8abe0cab85fe835a1f3"
+  },
+  "src/data/geoLoader.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "ccc5f086f0a7c5960bb79954bc47243c",
+    "semantic_hash": "ccc5f086f0a7c5960bb79954bc47243c"
+  },
+  "src/data/hoi4Palette.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "d5b02208ff2633812eb4336dd4f4f794",
+    "semantic_hash": "d5b02208ff2633812eb4336dd4f4f794"
+  },
+  "src/data/laws.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "cd980f375b734a5f25e802d1f895d63a",
+    "semantic_hash": "cd980f375b734a5f25e802d1f895d63a"
+  },
+  "src/data/world2026.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "024b6fb1d610ecae7d45e649ee9cd679",
+    "semantic_hash": "024b6fb1d610ecae7d45e649ee9cd679"
+  },
+  "src/engine/constants.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "5edef0bea3f697f4b9199346bbd772d9",
+    "semantic_hash": "5edef0bea3f697f4b9199346bbd772d9"
+  },
+  "src/engine/diplomacy.ts": {
+    "mtime": 1797958710.7463999,
+    "ast_hash": "7fa895a3642bc5035ad9ea5658938d68",
+    "semantic_hash": "7fa895a3642bc5035ad9ea5658938d68"
+  },
+  "src/engine/integration.test.ts": {
+    "mtime": 1797958710.7479024,
+    "ast_hash": "f6443daad79ec69274f9ba5c528c1d5e",
+    "semantic_hash": "f6443daad79ec69274f9ba5c528c1d5e"
+  },
+  "src/engine/politics.ts": {
+    "mtime": 1797958710.7479024,
+    "ast_hash": "4c0b942b2d7a5d4fa2d05347a35e94d9",
+    "semantic_hash": "4c0b942b2d7a5d4fa2d05347a35e94d9"
+  },
+  "src/engine/simulation.test.ts": {
+    "mtime": 1797958710.7479024,
+    "ast_hash": "edfdc1d878b25b115172b390c36efba7",
+    "semantic_hash": "edfdc1d878b25b115172b390c36efba7"
+  },
+  "src/engine/simulation.ts": {
+    "mtime": 1797958710.7479024,
+    "ast_hash": "ff1c06f051e1a47de3a839a760e0524e",
+    "semantic_hash": "ff1c06f051e1a47de3a839a760e0524e"
+  },
+  "src/engine/storage.ts": {
+    "mtime": 1797958710.7479024,
+    "ast_hash": "cfe2f8381c9fc6c233d2f0f920bbf096",
+    "semantic_hash": "cfe2f8381c9fc6c233d2f0f920bbf096"
+  },
+  "src/engine/types.ts": {
+    "mtime": 1797958710.7489078,
+    "ast_hash": "60ef8606152b1ab77022931a3185d963",
+    "semantic_hash": "60ef8606152b1ab77022931a3185d963"
+  },
+  "src/main.tsx": {
+    "mtime": 1797958710.7489078,
+    "ast_hash": "6d50fc146522954c160b5b985a6d04e4",
+    "semantic_hash": "6d50fc146522954c160b5b985a6d04e4"
+  },
+  "tsconfig.json": {
+    "mtime": 1797958710.7489078,
+    "ast_hash": "f32157d684dee328bc316f733e8e4183",
+    "semantic_hash": "f32157d684dee328bc316f733e8e4183"
+  },
+  "vite.config.ts": {
+    "mtime": 1797958710.7489078,
+    "ast_hash": "820cd8f13838552d7422e25993bec595",
+    "semantic_hash": "820cd8f13838552d7422e25993bec595"
+  },
+  ".github/workflows/build-windows.yml": {
+    "mtime": 1797959196.3918257,
+    "ast_hash": "d1941df3543c1d9e9c5c6070492d044b",
+    "semantic_hash": "d1941df3543c1d9e9c5c6070492d044b"
+  },
+  "README.md": {
+    "mtime": 1797959198.0752907,
+    "ast_hash": "8f45472e72baaf5f57bd2f44365057fa",
+    "semantic_hash": "8f45472e72baaf5f57bd2f44365057fa"
+  },
+  "docs/ARCHITECTURE.md": {
+    "mtime": 1797959202.162185,
+    "ast_hash": "d1684df824e684878f4a696e59bc5fe7",
+    "semantic_hash": "d1684df824e684878f4a696e59bc5fe7"
+  },
+  "docs/BUILD.md": {
+    "mtime": 1797959232.6151004,
+    "ast_hash": "004cfa870a762f56808af44f15419ba4",
+    "semantic_hash": "004cfa870a762f56808af44f15419ba4"
+  },
+  "docs/GRAPH.md": {
+    "mtime": 1797959208.5408792,
+    "ast_hash": "15c488c3ac8219e5b22051bcb3fe742f",
+    "semantic_hash": "15c488c3ac8219e5b22051bcb3fe742f"
+  },
+  "index.html": {
+    "mtime": 1797958710.7418928,
+    "ast_hash": "fe36d70b726a5404b5e50a63e891c24b",
+    "semantic_hash": "fe36d70b726a5404b5e50a63e891c24b"
+  }
+}
