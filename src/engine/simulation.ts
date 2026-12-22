@@ -1533,6 +1533,51 @@ function runAutonomousMajorAI(state: WorldState, nextDay: number): WorldState {
   return nextState;
 }
 
+function publishPlayerEnergyNews(
+  news: WorldState['news'],
+  prev: Nation,
+  next: Nation,
+  day: number
+): WorldState['news'] {
+  const prevRatio = prev.energyReserveRatio;
+  const nextRatio = next.energyReserveRatio;
+  const pct = Math.round(nextRatio * 100);
+  const supply = next.energySupplyGW.toFixed(1);
+  const demand = next.energyDemandGW.toFixed(1);
+
+  if (prevRatio >= 0.96 && nextRatio < 0.96) {
+    return prependNews(news, {
+      day,
+      category: 'energy',
+      severity: 'critical',
+      title: `${next.name}: rete elettrica al ${pct}%`,
+      body: `La copertura è scesa sotto la soglia critica del 96%. Produzione ${supply} GW, domanda ${demand} GW.`,
+      nationIso: next.isoNum,
+    });
+  }
+  if (prevRatio >= 1 && nextRatio < 1) {
+    return prependNews(news, {
+      day,
+      category: 'energy',
+      severity: 'warning',
+      title: `${next.name}: margine elettrico sotto il 100%`,
+      body: `La rete è in tensione al ${pct}%. Produzione ${supply} GW, domanda ${demand} GW.`,
+      nationIso: next.isoNum,
+    });
+  }
+  if (prevRatio < 0.96 && nextRatio >= 0.96) {
+    return prependNews(news, {
+      day,
+      category: 'energy',
+      severity: 'info',
+      title: `${next.name}: rete elettrica di nuovo sopra il 96%`,
+      body: `La copertura è risalita al ${pct}%. Produzione ${supply} GW, domanda ${demand} GW.`,
+      nationIso: next.isoNum,
+    });
+  }
+  return news;
+}
+
 export function advanceSimulationDay(state: WorldState): WorldState {
   const nextDay = state.day + 1;
   const isMonthEnd = nextDay % 30 === 0;
@@ -1678,6 +1723,12 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     }
 
     nextNations[iso] = updatedNation;
+  }
+
+  const prevPlayer = state.nations[state.playerNationIso];
+  const nextPlayer = nextNations[state.playerNationIso];
+  if (prevPlayer && nextPlayer) {
+    nextNews = publishPlayerEnergyNews(nextNews, prevPlayer, nextPlayer, nextDay);
   }
 
   let nextState: WorldState = {

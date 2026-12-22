@@ -27,7 +27,6 @@ import {
 } from './engine/types';
 import {
   formatBillions,
-  formatSignedBillions,
   formatSimDate,
 } from './engine/constants';
 import { createInitialWorldState, FEATURED_NATIONS } from './data/world2026';
@@ -113,7 +112,7 @@ export default function App() {
   );
 
   // UI state
-  const [activeTab, setActiveTab] = useState<DrawerTab | null>('overview');
+  const [activeTab, setActiveTab] = useState<DrawerTab | null>(null);
   const [mapMode, setMapMode] = useState<MapMode>('political');
   const [mapView, setMapView] = useState<MapViewMode>('hoi4');
   const [selectedForeignIso, setSelectedForeignIso] = useState<string | null>(null);
@@ -198,11 +197,12 @@ export default function App() {
       } else if (e.key === 'Escape') {
         if (showSaveModal) setShowSaveModal(false);
         else if (selectedForeignIso) setSelectedForeignIso(null);
+        else if (activeTab) setActiveTab(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inMenu, showSaveModal, selectedForeignIso]);
+  }, [inMenu, showSaveModal, selectedForeignIso, activeTab]);
 
   // Start Screen handlers
   const handleMenuSelectNation = useCallback(
@@ -218,7 +218,7 @@ export default function App() {
     fresh.paused = false;
     setWorld(fresh);
     setSelectedForeignIso(null);
-    setActiveTab('overview');
+    setActiveTab(null);
     setMapMode('political');
     setInMenu(false);
     focusOnNation(menuNationIso, fresh.nations);
@@ -243,6 +243,7 @@ export default function App() {
         setActiveTab((prev) => prev ?? 'overview');
         focusOnNation(isoNum);
       } else {
+        setActiveTab(null);
         setSelectedForeignIso(isoNum);
         focusOnNation(isoNum);
       }
@@ -468,7 +469,7 @@ export default function App() {
         setWorld(loaded);
         setSelectedForeignIso(null);
         setInMenu(false);
-        setActiveTab('overview');
+        setActiveTab(null);
         focusOnNation(loaded.playerNationIso, loaded.nations);
         showToast(`Partita "${slot}" caricata (in pausa).`, 'success');
       } else {
@@ -494,19 +495,19 @@ export default function App() {
   const drawerTitle = useMemo(() => {
     switch (activeTab) {
       case 'overview':
-        return 'Panoramica Nazionale';
+        return 'Stato';
       case 'government':
-        return 'Governo, Ministri & Funzionari';
+        return 'Governo';
       case 'economy':
-        return 'Economia, Fisco & Filiere';
+        return 'Economia';
       case 'energy':
-        return 'Rete Elettrica & Centrali';
+        return 'Energia';
       case 'politics':
-        return 'Parlamento, Leggi & Società';
+        return 'Politica';
       case 'diplomacy':
-        return 'Diplomazia & Mondo';
+        return 'Mondo';
       case 'news':
-        return 'Agenzia Stampa Globale';
+        return 'Notizie';
       default:
         return '';
     }
@@ -658,7 +659,10 @@ export default function App() {
             <div className="hud-kpis">
               <div
                 className="hud-kpi-chip"
-                onClick={() => setActiveTab('economy')}
+                onClick={() => {
+                  setSelectedForeignIso(null);
+                  setActiveTab('economy');
+                }}
                 style={{ cursor: 'pointer' }}
               >
                 <span className="kpi-label">PIL</span>
@@ -673,48 +677,57 @@ export default function App() {
 
               <div
                 className={`hud-kpi-chip ${playerNation.monthlyBalanceB < -4 ? 'state-warn' : ''}`}
-                onClick={() => setActiveTab('economy')}
+                onClick={() => {
+                  setSelectedForeignIso(null);
+                  setActiveTab('economy');
+                }}
                 style={{ cursor: 'pointer' }}
               >
-                <span className="kpi-label">Cassa / Mese</span>
+                <span className="kpi-label">Cassa</span>
                 <span className="kpi-value num">
-                  {formatBillions(playerNation.treasuryB)}{' '}
-                  <small style={{ color: playerNation.monthlyBalanceB >= 0 ? '#74a882' : '#c76868' }}>
-                    ({formatSignedBillions(playerNation.monthlyBalanceB)})
-                  </small>
+                  {formatBillions(playerNation.treasuryB)}
                 </span>
               </div>
 
               <div
                 className={`hud-kpi-chip ${playerNation.spreadBps > 220 ? 'state-danger' : ''}`}
-                onClick={() => setActiveTab('economy')}
+                onClick={() => {
+                  setSelectedForeignIso(null);
+                  setActiveTab('economy');
+                }}
                 style={{ cursor: 'pointer' }}
               >
-                <span className="kpi-label">Debito · Spread</span>
+                <span className="kpi-label">Debito</span>
                 <span className="kpi-value num">
-                  {playerNation.debtToGdpPct.toFixed(0)}% · {Math.round(playerNation.spreadBps)}
+                  {playerNation.debtToGdpPct.toFixed(0)}%
                 </span>
               </div>
 
               <div
                 className={`hud-kpi-chip ${energyWarning ? 'state-danger' : 'state-ok'}`}
-                onClick={() => setActiveTab('energy')}
+                onClick={() => {
+                  setSelectedForeignIso(null);
+                  setActiveTab('energy');
+                }}
                 style={{ cursor: 'pointer' }}
               >
                 <span className="kpi-label">Energia</span>
                 <span className="kpi-value num">
-                  {Math.round(playerNation.energyReserveRatio * 100)}% ({playerNation.energySupplyGW.toFixed(0)} GW)
+                  {Math.round(playerNation.energyReserveRatio * 100)}%
                 </span>
               </div>
 
               <div
                 className={`hud-kpi-chip ${playerNation.approvalPct < 38 ? 'state-danger' : playerNation.approvalPct < 48 ? 'state-warn' : 'state-ok'}`}
-                onClick={() => setActiveTab('politics')}
+                onClick={() => {
+                  setSelectedForeignIso(null);
+                  setActiveTab('politics');
+                }}
                 style={{ cursor: 'pointer' }}
               >
-                <span className="kpi-label">Consenso · CP</span>
+                <span className="kpi-label">Consenso</span>
                 <span className="kpi-value num">
-                  {Math.round(playerNation.approvalPct)}% · {Math.round(playerNation.politicalCapital)} CP
+                  {Math.round(playerNation.approvalPct)}%
                 </span>
               </div>
             </div>
@@ -746,6 +759,7 @@ export default function App() {
                 title="Salva / Carica / Menu"
               >
                 <Save size={14} />
+                Salva
               </button>
             </div>
           </header>
@@ -766,7 +780,10 @@ export default function App() {
                 <button
                   key={item.id}
                   className={`nav-rail-btn ${isActive ? 'active' : ''}`}
-                  onClick={() => setActiveTab((prev) => (prev === item.id ? null : item.id))}
+                  onClick={() => {
+                    setSelectedForeignIso(null);
+                    setActiveTab((prev) => (prev === item.id ? null : item.id));
+                  }}
                 >
                   {item.icon}
                   <span className="nav-rail-label">{item.label}</span>
@@ -845,6 +862,7 @@ export default function App() {
                     world={world}
                     player={playerNation}
                     onInspectNation={(iso) => {
+                      setActiveTab(null);
                       setSelectedForeignIso(iso);
                       focusOnNation(iso);
                     }}
@@ -855,7 +873,10 @@ export default function App() {
                   <NewsPanel
                     news={world.news}
                     onFocusNation={(iso) => {
-                      if (iso !== playerNation.isoNum) setSelectedForeignIso(iso);
+                      if (iso !== playerNation.isoNum) {
+                        setActiveTab(null);
+                        setSelectedForeignIso(iso);
+                      }
                       focusOnNation(iso);
                     }}
                   />
@@ -903,17 +924,21 @@ export default function App() {
                   <span>Globo 3D</span>
                 </button>
               </div>
-              <div className="map-mode-pill">
-                {MAP_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    className={`map-mode-btn ${mapMode === m.id ? 'active' : ''}`}
-                    onClick={() => setMapMode(m.id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
+              <label className="map-mode-pill map-mode-select-wrap">
+                <span className="map-mode-select-label">Colori</span>
+                <select
+                  className="map-mode-select"
+                  value={mapMode}
+                  onChange={(e) => setMapMode(e.target.value as MapMode)}
+                  aria-label="Colorazione della mappa"
+                >
+                  {MAP_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           </div>
 
@@ -921,27 +946,20 @@ export default function App() {
           <footer className="news-ticker">
             <div className="ticker-label">LIVE</div>
             <div className="ticker-viewport">
-              {world.news.slice(0, 6).map((item) => (
+              {world.news[0] && (
                 <button
-                  key={item.id}
-                  className={`ticker-item severity-${item.severity}`}
+                  className={`ticker-item severity-${world.news[0].severity}`}
                   onClick={() => {
-                    if (item.nationIso) {
-                      if (item.nationIso !== playerNation.isoNum) {
-                        setSelectedForeignIso(item.nationIso);
-                      }
-                      focusOnNation(item.nationIso);
-                    } else {
-                      setActiveTab('news');
-                    }
+                    setSelectedForeignIso(null);
+                    setActiveTab('news');
                   }}
                 >
                   <span className="num" style={{ opacity: 0.7, marginRight: 5 }}>
-                    [{item.dateStr}]
+                    [{world.news[0].dateStr}]
                   </span>
-                  {item.title}
+                  {world.news[0].title}
                 </button>
-              ))}
+              )}
             </div>
           </footer>
         </div>
