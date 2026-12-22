@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Nation, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
+import { BLOC_LABEL, RESEARCH_NODES } from '../engine/systems';
 import { FlagBadge } from './FlagBadge';
 
 interface DiplomacyPanelProps {
@@ -135,6 +136,29 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
         </div>
       )}
 
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7 }}>
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 9, padding: '8px 10px' }}>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>BLOCCO</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#e0dcd0' }}>
+            {player.bloc ? BLOC_LABEL[player.bloc] : 'In revisione'}
+          </div>
+        </div>
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 9, padding: '8px 10px' }}>
+          <div style={{ fontSize: 10, color: '#94a3b8' }}>RICERCA</div>
+          <div style={{ fontSize: 11, color: '#cbd5e1', marginTop: 3, lineHeight: 1.45 }}>
+            {RESEARCH_NODES.map((node) => {
+              const done = player.researchCompleted?.includes(node.id);
+              const progress = player.researchProgress?.[node.id] ?? 0;
+              return (
+                <div key={node.id}>
+                  {node.label}: {done ? 'completata' : `${Math.round(progress)}/${node.threshold}`}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       {/* Active Partnerships Summary */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
         <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 9, padding: '8px 10px' }}>
@@ -245,7 +269,7 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{n.name}</div>
                     <div className="num" style={{ fontSize: 10.5, color: '#94a3b8' }}>
-                      PIL {formatBillions(n.gdpB)} · {n.alliances.join(', ') || n.continent}
+                      PIL {formatBillions(n.gdpB)} · {n.bloc ? BLOC_LABEL[n.bloc] : n.alliances.join(', ') || n.continent}
                     </div>
                   </div>
                 </div>

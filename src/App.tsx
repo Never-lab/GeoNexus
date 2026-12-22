@@ -44,6 +44,7 @@ import {
   proposeLaw,
 } from './engine/politics';
 import { DiplomaticActionId, performDiplomaticAction } from './engine/diplomacy';
+import { SanctionInstrument } from './engine/types';
 import {
   appointMinister,
   computeCabinetModifiers,
@@ -325,11 +326,11 @@ export default function App() {
   );
 
   const handleDiplomaticAction = useCallback(
-    (targetIso: string, action: DiplomaticActionId) => {
+    (targetIso: string, action: DiplomaticActionId, instruments?: SanctionInstrument[]) => {
       let msg = '';
       let ok = false;
       setWorld((prev) => {
-        const res = performDiplomaticAction(prev, targetIso, action);
+        const res = performDiplomaticAction(prev, targetIso, action, instruments ? { instruments } : undefined);
         msg = res.message;
         ok = res.ok;
         return res.state;
