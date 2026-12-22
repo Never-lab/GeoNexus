@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Briefcase,
+  Eye,
   Globe2,
   Landmark,
   Map as MapIcon,
@@ -21,15 +22,23 @@ import {
 import {
   BudgetPolicy,
   CabinetDirectiveId,
+  CampaignActionId,
+  CampaignDirective,
+  CampaignPlankId,
+  CareerStartConfig,
+  CounterIntelPosture,
+  CovertOpType,
+  IntelBudgetLevel,
   MapMode,
   MinistryId,
   PlantType,
   PlayerRole,
-  SaveMeta,
-  TaxPolicy,
-  CampaignDirective,
   ReinforcementPriority,
+  SaveMeta,
+  SummitTrack,
+  TaxPolicy,
   TreatyTerm,
+  TreatyType,
   WorldState,
 } from './engine/types';
 import {
@@ -64,7 +73,21 @@ import {
   performOppositionAction,
   proposeLaw,
 } from './engine/politics';
+import {
+  callSnapElection,
+  executeCampaignAction,
+  getCareerRankMeta,
+  toggleCampaignPlank,
+} from './engine/campaign';
 import { DiplomaticActionId, performDiplomaticAction } from './engine/diplomacy';
+import {
+  ensureWorldDiplomacy,
+  holdOfficialSummit,
+  proposeDetailedTreaty,
+  renewTreaty,
+  respondToDiplomaticProposal,
+  revokeTreaty,
+} from './engine/diplomacyAdvanced';
 import { setWarDirective, setWarPriority, settleWarTreaty } from './engine/war';
 import { SanctionInstrument } from './engine/types';
 import {
@@ -76,6 +99,17 @@ import {
   resolveMinisterScandal,
   sendMinisterialMission,
 } from './engine/cabinet';
+import {
+  assignAgentToNetwork,
+  exfiltrateNetwork,
+  exploitDossier,
+  getIntelWarningStatus,
+  launchCovertOperation,
+  recruitAgent,
+  runCounterIntelSweep,
+  setBudgetLevel,
+  setCounterIntelPosture,
+} from './engine/intelligence';
 import { ensureNationPoliticians } from './data/politicians';
 import {
   applyDesktopDisplayMode,
@@ -95,17 +129,19 @@ import { GovernmentPanel } from './components/GovernmentPanel';
 import { EconomyPanel } from './components/EconomyPanel';
 import { EnergyPanel } from './components/EnergyPanel';
 import { PoliticsPanel } from './components/PoliticsPanel';
-import { DiplomacyPanel } from './components/DiplomacyPanel';
+import { DiplomacyPanel, DiplomacySubTab } from './components/DiplomacyPanel';
 import { WarPanel } from './components/WarPanel';
+import { IntelligencePanel } from './components/IntelligencePanel';
 import { NewsPanel } from './components/NewsPanel';
 import { ForeignNationCard } from './components/ForeignNationCard';
 import { CrisisModal } from './components/CrisisModal';
+import { ElectionResultModal } from './components/ElectionResultModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
 import { PauseMenuModal } from './components/PauseMenuModal';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import { FlagBadge } from './components/FlagBadge';
 
-type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'news';
+type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'intelligence' | 'news';
 type MapViewMode = 'hoi4' | 'globe3d';
 
 const MAP_MODES: Array<{ id: MapMode; label: string; legend: string }> = [
@@ -135,6 +171,18 @@ export default function App() {
   const [inMenu, setInMenu] = useState(true);
   const [menuNationIso, setMenuNationIso] = useState('380'); // Italia default!
   const [menuRole, setMenuRole] = useState<PlayerRole>('government');
+  const [careerConfig, setCareerConfig] = useState<CareerStartConfig>({
+    enabled: false,
+    firstName: 'Lorenzo',
+    lastName: 'Conti',
+    gender: 'M',
+    portraitKey: 'pool_m_1',
+    partyId: 'it_pd',
+    initialPlanks: ['salario_welfare', 'scudo_bollette', 'giovani_digitale'],
+  });
+  const [politicsSubTab, setPoliticsSubTab] = useState<
+    'situation' | 'laws' | 'groups' | 'elections' | undefined
+  >(undefined);
 
   // Preview world for start screen background map & live world once playing
   const [world, setWorld] = useState<WorldState>(() =>
@@ -149,6 +197,10 @@ export default function App() {
   const [mapMode, setMapMode] = useState<MapMode>('political');
   const [mapView, setMapView] = useState<MapViewMode>('hoi4');
   const [selectedForeignIso, setSelectedForeignIso] = useState<string | null>(null);
+  const [intelTargetIso, setIntelTargetIso] = useState<string | null>(null);
+  const [diplomacySubTab, setDiplomacySubTab] = useState<DiplomacySubTab | undefined>(undefined);
+  const [diplomacyTargetIso, setDiplomacyTargetIso] = useState<string | null>(null);
+  const [diplomacyNavNonce, setDiplomacyNavNonce] = useState(0);
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(
     { lat: 41.9, lon: 12.5, nonce: 1 }
   );
@@ -175,6 +227,14 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const wasPausedBeforePauseMenuRef = useRef<boolean>(false);
   const lastAlertEventIdRef = useRef<string | null>(null);
+
+  // Live refs keep map & drawer callbacks referentially stable across 8x simulation ticks
+  const worldRef = useRef<WorldState>(world);
+  worldRef.current = world;
+  const inMenuRef = useRef<boolean>(inMenu);
+  inMenuRef.current = inMenu;
+  const showPauseMenuRef = useRef<boolean>(showPauseMenu);
+  showPauseMenuRef.current = showPauseMenu;
 
   // Initialize offline Web Audio engine once on mount
   useEffect(() => {
@@ -288,7 +348,7 @@ export default function App() {
   const focusOnNation = useCallback(
     (isoNum: string, nationsMap?: Record<string, WorldState['nations'][string]>) => {
       clearHover();
-      const map = nationsMap ?? world.nations;
+      const map = nationsMap ?? worldRef.current.nations;
       const target = map[isoNum];
       if (!target) return;
       setFocusTarget((prev) => ({
@@ -297,18 +357,18 @@ export default function App() {
         nonce: (prev?.nonce ?? 0) + 1,
       }));
     },
-    [world.nations, clearHover]
+    [clearHover]
   );
 
   // Pause Menu open / close with clean automatic simulation pause & restore
   const handleOpenPauseMenu = useCallback(() => {
-    if (showPauseMenu) return;
+    if (showPauseMenuRef.current) return;
     clearHover();
-    wasPausedBeforePauseMenuRef.current = world.paused;
+    wasPausedBeforePauseMenuRef.current = worldRef.current.paused;
     setWorld((prev) => (prev.paused ? prev : { ...prev, paused: true }));
     setShowPauseMenu(true);
     playPauseToggle(true);
-  }, [showPauseMenu, world.paused, clearHover]);
+  }, [clearHover]);
 
   const handleClosePauseMenu = useCallback(() => {
     setShowPauseMenu(false);
@@ -322,12 +382,35 @@ export default function App() {
     setShowSettingsModal(true);
   }, []);
 
+  const handleOpenAudioSettings = useCallback(() => {
+    handleOpenSettings('audio');
+  }, [handleOpenSettings]);
+
+  const handleOpenControlsSettings = useCallback(() => {
+    handleOpenSettings('controls');
+  }, [handleOpenSettings]);
+
+  const handleCloseSettingsModal = useCallback(() => {
+    setShowSettingsModal(false);
+  }, []);
+
+  const handleOpenSaveModal = useCallback(() => {
+    setShowSaveModal(true);
+  }, []);
+
+  const handleCloseSaveModal = useCallback(() => {
+    setShowSaveModal(false);
+  }, []);
+
   const handleReturnToMainMenu = useCallback(() => {
     clearHover();
     setShowPauseMenu(false);
     setShowSaveModal(false);
     setShowSettingsModal(false);
     setSelectedForeignIso(null);
+    setIntelTargetIso(null);
+    setDiplomacySubTab(undefined);
+    setDiplomacyTargetIso(null);
     setActiveTab(null);
     setWorld((prev) => ({ ...prev, paused: true }));
     setInMenu(true);
@@ -372,6 +455,7 @@ export default function App() {
       inMenu ||
       world.paused ||
       world.pendingEvent ||
+      world.pendingElectionResult ||
       showSaveModal ||
       showPauseMenu ||
       showSettingsModal
@@ -381,7 +465,7 @@ export default function App() {
     const ms = SPEED_INTERVALS[world.speed];
     const timer = window.setInterval(() => {
       setWorld((prev) => {
-        if (prev.paused || prev.pendingEvent) return prev;
+        if (prev.paused || prev.pendingEvent || prev.pendingElectionResult) return prev;
         return advanceSimulationDay(prev);
       });
     }, ms);
@@ -391,6 +475,7 @@ export default function App() {
     world.paused,
     world.speed,
     world.pendingEvent,
+    world.pendingElectionResult,
     showSaveModal,
     showPauseMenu,
     showSettingsModal,
@@ -436,13 +521,20 @@ export default function App() {
         } else if (!inMenu && activeTab) {
           playUiClick();
           setActiveTab(null);
-        } else if (!inMenu && !world.pendingEvent) {
+        } else if (!inMenu && !world.pendingEvent && !world.pendingElectionResult) {
           handleOpenPauseMenu();
         }
         return;
       }
 
-      if (inMenu || showPauseMenu || showSettingsModal || showSaveModal || world.pendingEvent) {
+      if (
+        inMenu ||
+        showPauseMenu ||
+        showSettingsModal ||
+        showSaveModal ||
+        world.pendingEvent ||
+        world.pendingElectionResult
+      ) {
         return;
       }
 
@@ -477,6 +569,7 @@ export default function App() {
     selectedForeignIso,
     activeTab,
     world.pendingEvent,
+    world.pendingElectionResult,
     handleOpenPauseMenu,
     handleClosePauseMenu,
   ]);
@@ -492,11 +585,21 @@ export default function App() {
 
   const handleStartGame = useCallback(() => {
     clearHover();
-    const fresh = createInitialWorldState(menuNationIso, menuRole);
+    const isCareer = careerConfig.enabled;
+    const effectiveRole: PlayerRole = isCareer ? 'opposition' : menuRole;
+    const fresh = createInitialWorldState(
+      menuNationIso,
+      effectiveRole,
+      isCareer ? careerConfig : undefined
+    );
     fresh.paused = false;
     setWorld(fresh);
     setSelectedForeignIso(null);
-    setActiveTab(null);
+    setIntelTargetIso(null);
+    setDiplomacySubTab(undefined);
+    setDiplomacyTargetIso(null);
+    setActiveTab(isCareer ? 'politics' : null);
+    setPoliticsSubTab(isCareer ? 'elections' : undefined);
     setShowPauseMenu(false);
     setShowSettingsModal(false);
     setShowSaveModal(false);
@@ -505,23 +608,26 @@ export default function App() {
     focusOnNation(menuNationIso, fresh.nations);
     const n = fresh.nations[menuNationIso];
     showToast(
-      `Simulazione avviata: ${n?.flag ?? ''} ${n?.name ?? ''} (${menuRole === 'government' ? 'Governo' : 'Opposizione'})`,
+      isCareer
+        ? `Carriera Politica avviata in ${n?.name ?? ''}: elezioni tra 180 giorni!`
+        : `Simulazione avviata: ${n?.flag ?? ''} ${n?.name ?? ''} (${effectiveRole === 'government' ? 'Governo' : 'Opposizione'})`,
       'success'
     );
-  }, [menuNationIso, menuRole, focusOnNation, showToast, clearHover]);
+  }, [menuNationIso, menuRole, careerConfig, focusOnNation, showToast, clearHover]);
 
-  // Map / Globe interaction handlers
+  // Map / Globe interaction handlers (referentially stable across 8x ticks)
   const handleGlobeSelectNation = useCallback(
     (isoNum: string) => {
-      if (!world.nations[isoNum]) return;
+      const currentWorld = worldRef.current;
+      if (!currentWorld.nations[isoNum]) return;
       clearHover();
       playNationSelect();
-      if (inMenu) {
+      if (inMenuRef.current) {
         setMenuNationIso(isoNum);
         focusOnNation(isoNum);
         return;
       }
-      if (isoNum === world.playerNationIso) {
+      if (isoNum === currentWorld.playerNationIso) {
         setSelectedForeignIso(null);
         setActiveTab((prev) => prev ?? 'overview');
         focusOnNation(isoNum);
@@ -531,7 +637,7 @@ export default function App() {
         focusOnNation(isoNum);
       }
     },
-    [inMenu, world.nations, world.playerNationIso, focusOnNation, clearHover]
+    [focusOnNation, clearHover]
   );
 
   // Zero-stutter pointer-move tooltip handler: updates DOM transform directly without React re-renders
@@ -654,6 +760,202 @@ export default function App() {
     },
     [showToast]
   );
+
+  // Modulo 4 Advanced Diplomacy handlers
+  const handleProposeDetailedTreaty = useCallback(
+    (targetIso: string, treatyType: TreatyType) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = proposeDetailedTreaty(prev, targetIso, treatyType);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleRevokeTreaty = useCallback(
+    (treatyId: string) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = revokeTreaty(prev, treatyId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'info' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleRenewTreaty = useCallback(
+    (treatyId: string) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = renewTreaty(prev, treatyId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleHoldOfficialSummit = useCallback(
+    (targetIso: string, track: SummitTrack) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = holdOfficialSummit(prev, targetIso, track);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleRespondDiplomaticProposal = useCallback(
+    (proposalId: string, accept: boolean) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = respondToDiplomaticProposal(prev, proposalId, accept);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? (accept ? 'success' : 'info') : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  // Stable drawer & foreign-card navigation callbacks (prevent child re-renders on 8x ticks)
+  const handleNavigateTab = useCallback((t: DrawerTab) => {
+    setActiveTab(t);
+  }, []);
+
+  const handleInspectNationFromDrawer = useCallback(
+    (iso: string) => {
+      playNationSelect();
+      setActiveTab(null);
+      setSelectedForeignIso(iso);
+      focusOnNation(iso);
+    },
+    [focusOnNation]
+  );
+
+  const handleFocusNationFromNews = useCallback(
+    (iso: string) => {
+      playNationSelect();
+      if (iso !== worldRef.current.playerNationIso) {
+        setActiveTab(null);
+        setSelectedForeignIso(iso);
+      }
+      focusOnNation(iso);
+    },
+    [focusOnNation]
+  );
+
+  const handleCloseForeignCard = useCallback(() => {
+    playUiClick();
+    setSelectedForeignIso(null);
+  }, []);
+
+  const handleOpenIntelligenceFromCard = useCallback((iso: string) => {
+    playUiClick();
+    setSelectedForeignIso(null);
+    setIntelTargetIso(iso);
+    setActiveTab('intelligence');
+  }, []);
+
+  const handleOpenDiplomacyTreatyFromCard = useCallback((iso: string) => {
+    playUiClick();
+    setSelectedForeignIso(null);
+    setDiplomacyTargetIso(iso);
+    setDiplomacySubTab('treaties');
+    setDiplomacyNavNonce((n) => n + 1);
+    setActiveTab('diplomacy');
+  }, []);
+
+  const handleOpenDiplomacySummitFromCard = useCallback((iso: string) => {
+    playUiClick();
+    setSelectedForeignIso(null);
+    setDiplomacyTargetIso(iso);
+    setDiplomacySubTab('summits');
+    setDiplomacyNavNonce((n) => n + 1);
+    setActiveTab('diplomacy');
+  }, []);
+
+  const handleToggleCampaignPlank = useCallback(
+    (plankId: CampaignPlankId) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = toggleCampaignPlank(prev, plankId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'info' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleExecuteCampaignAction = useCallback(
+    (actionId: CampaignActionId) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = executeCampaignAction(prev, actionId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleCallSnapElection = useCallback(() => {
+    playUiClick();
+    let msg = '';
+    let ok = false;
+    setWorld((prev) => {
+      const res = callSnapElection(prev);
+      msg = res.message;
+      ok = res.ok;
+      return res.state;
+    });
+    setTimeout(() => showToast(msg, ok ? 'warning' : 'danger'), 0);
+  }, [showToast]);
+
+  const handleContinueElectionResult = useCallback(() => {
+    playUiClick();
+    const won = worldRef.current.pendingElectionResult?.playerWon;
+    setWorld((prev) => ({
+      ...prev,
+      pendingElectionResult: null,
+      paused: false,
+    }));
+    if (won) {
+      showToast('Nuovo mandato avviato: controlla Governo e Promesse Elettorali!', 'success');
+    }
+  }, [showToast]);
 
   const handleWarDirective = useCallback(
     (warId: string, directive: CampaignDirective) => {
@@ -791,6 +1093,129 @@ export default function App() {
     [showToast]
   );
 
+  // Intelligence handlers
+  const handleSetIntelBudget = useCallback(
+    (level: IntelBudgetLevel) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = setBudgetLevel(prev, prev.playerNationIso, level);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleSetIntelPosture = useCallback(
+    (posture: CounterIntelPosture) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = setCounterIntelPosture(prev, prev.playerNationIso, posture);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleRunCounterIntelSweep = useCallback(() => {
+    playUiClick();
+    let msg = '';
+    let ok = false;
+    setWorld((prev) => {
+      const res = runCounterIntelSweep(prev, prev.playerNationIso);
+      msg = res.message;
+      ok = res.ok;
+      return res.state;
+    });
+    setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+  }, [showToast]);
+
+  const handleRecruitAgent = useCallback(() => {
+    playUiClick();
+    let msg = '';
+    let ok = false;
+    setWorld((prev) => {
+      const res = recruitAgent(prev, prev.playerNationIso);
+      msg = res.message;
+      ok = res.ok;
+      return res.state;
+    });
+    setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+  }, [showToast]);
+
+  const handleAssignAgent = useCallback(
+    (targetIso: string, agentId: string) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = assignAgentToNetwork(prev, prev.playerNationIso, targetIso, agentId);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleExfiltrateNetwork = useCallback(
+    (targetIso: string) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = exfiltrateNetwork(prev, prev.playerNationIso, targetIso);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'info' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleExploitDossier = useCallback(
+    (targetIso: string) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = exploitDossier(prev, prev.playerNationIso, targetIso);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
+  const handleLaunchCovertOp = useCallback(
+    (targetIso: string, opType: CovertOpType) => {
+      playUiClick();
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = launchCovertOperation(prev, prev.playerNationIso, targetIso, opType);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
+    },
+    [showToast]
+  );
+
   const handleResolveCrisis = useCallback(
     (choiceId: string) => {
       playUiClick();
@@ -803,7 +1228,7 @@ export default function App() {
   // Save / Load handlers
   const handleSaveSlot = useCallback(
     async (slot: string) => {
-      const res = await saveGameSlot(slot, world);
+      const res = await saveGameSlot(slot, worldRef.current);
       if (res.ok) {
         await refreshSaves();
         showToast(`Partita salvata nello slot "${slot}" su disco D:!`, 'success');
@@ -811,14 +1236,14 @@ export default function App() {
         showToast(`Errore salvataggio: ${res.error ?? 'sconosciuto'}`, 'danger');
       }
     },
-    [world, refreshSaves, showToast]
+    [refreshSaves, showToast]
   );
 
   const handleLoadSlot = useCallback(
     async (slot: string) => {
       const res = await loadGameSlot(slot);
       if (res.ok && res.state) {
-        // Hydrate legacy saves without politicians cleanly
+        // Hydrate legacy saves without politicians or Modulo 4 diplomacy cleanly
         const hydratedNations = Object.fromEntries(
           Object.entries(res.state.nations).map(([iso, n]) => [
             iso,
@@ -827,9 +1252,16 @@ export default function App() {
               : { ...n, politicians: ensureNationPoliticians(n) },
           ])
         );
-        const loaded = { ...res.state, nations: hydratedNations, paused: true };
+        const loaded = ensureWorldDiplomacy({
+          ...res.state,
+          nations: hydratedNations,
+          paused: true,
+        });
         setWorld(loaded);
         setSelectedForeignIso(null);
+        setIntelTargetIso(null);
+        setDiplomacySubTab(undefined);
+        setDiplomacyTargetIso(null);
         setShowPauseMenu(false);
         setShowSettingsModal(false);
         setInMenu(false);
@@ -852,7 +1284,8 @@ export default function App() {
     [refreshSaves, showToast]
   );
 
-  const anyModalBlockingTooltip = showPauseMenu || showSettingsModal || showSaveModal;
+  const anyModalBlockingTooltip =
+    showPauseMenu || showSettingsModal || showSaveModal || Boolean(world.pendingElectionResult);
 
   // Clear stale map hover tooltip whenever major overlays, inspected nation, or screen modes change
   useEffect(() => {
@@ -879,6 +1312,8 @@ export default function App() {
         return 'Mondo';
       case 'war':
         return 'Guerra';
+      case 'intelligence':
+        return 'Intelligence';
       case 'news':
         return 'Notizie';
       default:
@@ -888,7 +1323,10 @@ export default function App() {
 
   const energyWarning = playerNation && playerNation.energyReserveRatio < 0.96;
   const politicsWarning =
-    playerNation && (playerNation.activeStrikes.length > 0 || playerNation.unrestPct > 50);
+    playerNation &&
+    (playerNation.activeStrikes.length > 0 ||
+      playerNation.unrestPct > 50 ||
+      Math.max(0, playerNation.nextElectionDay - world.day) <= 180);
   const cabinetMods = useMemo(
     () => (playerNation ? computeCabinetModifiers(playerNation) : null),
     [playerNation]
@@ -897,6 +1335,24 @@ export default function App() {
     cabinetMods &&
       (cabinetMods.activeScandals > 0 || cabinetMods.filledMinistries < cabinetMods.totalMinistries)
   );
+  const intelWarningStatus = useMemo(
+    () => (playerNation ? getIntelWarningStatus(world, playerNation.isoNum) : null),
+    [world, playerNation]
+  );
+  const intelligenceWarning = Boolean(intelWarningStatus?.hasWarning);
+  const diplomacyProposals = world.diplomacy?.proposals;
+  const pendingDiplomacyProposalsCount = useMemo(() => {
+    if (!playerNation || !diplomacyProposals || diplomacyProposals.length === 0) return 0;
+    let count = 0;
+    for (let i = 0; i < diplomacyProposals.length; i++) {
+      const p = diplomacyProposals[i];
+      if (p.toIso === playerNation.isoNum && p.expiresDay > world.day) {
+        count++;
+      }
+    }
+    return count;
+  }, [diplomacyProposals, playerNation, world.day]);
+  const diplomacyWarning = pendingDiplomacyProposalsCount > 0;
 
   const fpsBadgeRight =
     !inMenu && inspectedNation && inspectedNation.isoNum !== playerNation.isoNum ? 356 : 14;
@@ -1083,15 +1539,17 @@ export default function App() {
           featuredIsos={FEATURED_NATIONS}
           selectedIso={menuNationIso}
           selectedRole={menuRole}
+          careerConfig={careerConfig}
           saves={saves}
           audioMuted={settings.audio.muted}
           onToggleMute={handleToggleMute}
           onSelectNation={handleMenuSelectNation}
           onSelectRole={setMenuRole}
+          onChangeCareerConfig={setCareerConfig}
           onStartGame={handleStartGame}
-          onOpenLoadModal={() => setShowSaveModal(true)}
-          onOpenSettings={() => handleOpenSettings('audio')}
-          onOpenControls={() => handleOpenSettings('controls')}
+          onOpenLoadModal={handleOpenSaveModal}
+          onOpenSettings={handleOpenAudioSettings}
+          onOpenControls={handleOpenControlsSettings}
           onQuitGame={handleQuitGame}
         />
       ) : (
@@ -1121,7 +1579,11 @@ export default function App() {
                       color: world.playerRole === 'government' ? '#74a882' : '#c9a359',
                     }}
                   >
-                    {world.playerRole === 'government' ? 'Governo' : 'Opposizione'}
+                    {world.playerRole === 'government'
+                      ? 'Governo'
+                      : world.career?.enabled
+                        ? `Carriera · ${getCareerRankMeta(world.career.rank).title}`
+                        : 'Opposizione'}
                   </div>
                 </div>
               </button>
@@ -1269,8 +1731,20 @@ export default function App() {
               { id: 'economy' as const, label: 'Economia', icon: <BarChart3 size={18} />, alert: false },
               { id: 'energy' as const, label: 'Energia', icon: <Zap size={18} />, alert: energyWarning },
               { id: 'politics' as const, label: 'Politica', icon: <Scale size={18} />, alert: politicsWarning },
-              { id: 'diplomacy' as const, label: 'Mondo', icon: <Globe2 size={18} />, alert: false },
+              {
+                id: 'diplomacy' as const,
+                label: 'Mondo',
+                icon: <Globe2 size={18} />,
+                alert: diplomacyWarning,
+                title:
+                  pendingDiplomacyProposalsCount > 0
+                    ? `Mondo — ${pendingDiplomacyProposalsCount} propost${
+                        pendingDiplomacyProposalsCount === 1 ? 'a' : 'e'
+                      } diplomatic${pendingDiplomacyProposalsCount === 1 ? 'a' : 'he'} in arrivo`
+                    : 'Mondo, Trattati & Vertici',
+              },
               { id: 'war' as const, label: 'Guerra', icon: <Swords size={18} />, alert: playerNation.atWarWith.length > 0 },
+              { id: 'intelligence' as const, label: 'Intelligence', icon: <Eye size={18} />, alert: intelligenceWarning },
               { id: 'news' as const, label: 'Notizie', icon: <Newspaper size={18} />, alert: false },
             ].map((item) => {
               const isActive = activeTab === item.id;
@@ -1278,9 +1752,13 @@ export default function App() {
                 <button
                   key={item.id}
                   className={`nav-rail-btn ${isActive ? 'active' : ''}`}
+                  title={'title' in item ? item.title : item.label}
                   onClick={() => {
                     playUiClick();
                     setSelectedForeignIso(null);
+                    if (item.id === 'diplomacy') {
+                      setDiplomacySubTab(undefined);
+                    }
                     setActiveTab((prev) => (prev === item.id ? null : item.id));
                   }}
                 >
@@ -1319,7 +1797,7 @@ export default function App() {
                   <OverviewPanel
                     world={world}
                     nation={playerNation}
-                    onNavigateTab={(t) => setActiveTab(t)}
+                    onNavigateTab={handleNavigateTab}
                   />
                 )}
                 {activeTab === 'government' && (
@@ -1354,9 +1832,13 @@ export default function App() {
                   <PoliticsPanel
                     world={world}
                     nation={playerNation}
+                    initialSubTab={politicsSubTab}
                     getVoteForecast={forecastLawVote}
                     onProposeLaw={handleProposeLaw}
                     onOppositionAction={handleOppositionAction}
+                    onToggleCampaignPlank={handleToggleCampaignPlank}
+                    onExecuteCampaignAction={handleExecuteCampaignAction}
+                    onCallSnapElection={handleCallSnapElection}
                   />
                 )}
                 {activeTab === 'war' && (
@@ -1366,37 +1848,45 @@ export default function App() {
                     onDirective={handleWarDirective}
                     onPriority={handleWarPriority}
                     onTreaty={handleWarTreaty}
-                    onInspectNation={(iso) => {
-                      setActiveTab(null);
-                      setSelectedForeignIso(iso);
-                      focusOnNation(iso);
-                    }}
+                    onInspectNation={handleInspectNationFromDrawer}
+                  />
+                )}
+                {activeTab === 'intelligence' && (
+                  <IntelligencePanel
+                    world={world}
+                    nation={playerNation}
+                    initialTargetIso={intelTargetIso}
+                    onSetBudgetLevel={handleSetIntelBudget}
+                    onSetCounterIntelPosture={handleSetIntelPosture}
+                    onRunCounterIntelSweep={handleRunCounterIntelSweep}
+                    onRecruitAgent={handleRecruitAgent}
+                    onAssignAgent={handleAssignAgent}
+                    onExfiltrateNetwork={handleExfiltrateNetwork}
+                    onExploitDossier={handleExploitDossier}
+                    onLaunchCovertOp={handleLaunchCovertOp}
+                    onInspectNation={handleInspectNationFromDrawer}
                   />
                 )}
                 {activeTab === 'diplomacy' && (
                   <DiplomacyPanel
                     world={world}
                     player={playerNation}
-                    onInspectNation={(iso) => {
-                      playNationSelect();
-                      setActiveTab(null);
-                      setSelectedForeignIso(iso);
-                      focusOnNation(iso);
-                    }}
+                    initialSubTab={diplomacySubTab}
+                    initialTargetIso={diplomacyTargetIso}
+                    navNonce={diplomacyNavNonce}
+                    onInspectNation={handleInspectNationFromDrawer}
                     onDiplomaticAction={handleDiplomaticAction}
+                    onProposeTreaty={handleProposeDetailedTreaty}
+                    onRevokeTreaty={handleRevokeTreaty}
+                    onRenewTreaty={handleRenewTreaty}
+                    onHoldSummit={handleHoldOfficialSummit}
+                    onRespondProposal={handleRespondDiplomaticProposal}
                   />
                 )}
                 {activeTab === 'news' && (
                   <NewsPanel
                     news={world.news}
-                    onFocusNation={(iso) => {
-                      playNationSelect();
-                      if (iso !== playerNation.isoNum) {
-                        setActiveTab(null);
-                        setSelectedForeignIso(iso);
-                      }
-                      focusOnNation(iso);
-                    }}
+                    onFocusNation={handleFocusNationFromNews}
                   />
                 )}
               </div>
@@ -1409,12 +1899,13 @@ export default function App() {
               world={world}
               player={playerNation}
               target={inspectedNation}
-              onClose={() => {
-                playUiClick();
-                setSelectedForeignIso(null);
-              }}
+              onClose={handleCloseForeignCard}
               onDiplomaticAction={handleDiplomaticAction}
               onMinisterialMission={handleMinisterialMission}
+              onLaunchCovertOp={handleLaunchCovertOp}
+              onOpenIntelligence={handleOpenIntelligenceFromCard}
+              onOpenDiplomacyTreaty={handleOpenDiplomacyTreatyFromCard}
+              onOpenDiplomacySummit={handleOpenDiplomacySummitFromCard}
             />
           )}
 
@@ -1535,8 +2026,18 @@ export default function App() {
       )}
 
       {/* Crisis Event Modal */}
-      {!inMenu && world.pendingEvent && (
+      {!inMenu && world.pendingEvent && !world.pendingElectionResult && (
         <CrisisModal event={world.pendingEvent} onChoose={handleResolveCrisis} />
+      )}
+
+      {/* Election Night Results Modal */}
+      {!inMenu && world.pendingElectionResult && (
+        <ElectionResultModal
+          report={world.pendingElectionResult}
+          nation={playerNation}
+          career={world.career}
+          onContinue={handleContinueElectionResult}
+        />
       )}
 
       {/* In-Game Pause Menu Modal */}
@@ -1548,9 +2049,9 @@ export default function App() {
           playerRole={world.playerRole}
           savesCount={saves.length}
           onResume={handleClosePauseMenu}
-          onOpenSaveLoad={() => setShowSaveModal(true)}
-          onOpenSettings={() => handleOpenSettings('audio')}
-          onOpenControls={() => handleOpenSettings('controls')}
+          onOpenSaveLoad={handleOpenSaveModal}
+          onOpenSettings={handleOpenAudioSettings}
+          onOpenControls={handleOpenControlsSettings}
           onReturnToMainMenu={handleReturnToMainMenu}
           onQuitGame={handleQuitGame}
         />
@@ -1563,7 +2064,7 @@ export default function App() {
           initialTab={settingsInitialTab}
           onChangeSettings={handleChangeSettings}
           onResetDefaults={handleResetSettings}
-          onClose={() => setShowSettingsModal(false)}
+          onClose={handleCloseSettingsModal}
         />
       )}
 
@@ -1577,7 +2078,7 @@ export default function App() {
           onLoad={handleLoadSlot}
           onDelete={handleDeleteSlot}
           onReturnToMenu={inMenu ? undefined : handleReturnToMainMenu}
-          onClose={() => setShowSaveModal(false)}
+          onClose={handleCloseSaveModal}
         />
       )}
     </div>

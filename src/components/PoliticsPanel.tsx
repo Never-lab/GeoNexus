@@ -1,73 +1,133 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   FileText,
   Gavel,
-  Megaphone,
   Scale,
   Users,
   Vote,
   AlertOctagon,
 } from 'lucide-react';
-import { LawDefinition, Nation, VoteForecast, WorldState } from '../engine/types';
+import {
+  CampaignActionId,
+  CampaignPlankId,
+  LawDefinition,
+  Nation,
+  VoteForecast,
+  WorldState,
+} from '../engine/types';
 import { formatSimDate, SOCIAL_GROUP_META } from '../engine/constants';
 import { LAWS } from '../data/laws';
 import { ParliamentHemicycle } from './ParliamentHemicycle';
+import { CampaignPanel } from './CampaignPanel';
 
 interface PoliticsPanelProps {
   world: WorldState;
   nation: Nation;
+  initialSubTab?: 'situation' | 'laws' | 'groups' | 'elections';
   getVoteForecast: (nation: Nation, law: LawDefinition, concessionsBoost?: number) => VoteForecast;
   onProposeLaw: (lawId: string, useConcessions: boolean) => void;
   onOppositionAction: (action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget') => void;
+  onToggleCampaignPlank: (plankId: CampaignPlankId) => void;
+  onExecuteCampaignAction: (actionId: CampaignActionId) => void;
+  onCallSnapElection: () => void;
 }
 
-export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
+const POLITICS_TABS: Array<{
+  id: 'situation' | 'laws' | 'groups' | 'elections';
+  label: string;
+  Icon: typeof Scale;
+}> = [
+  { id: 'situation', label: 'Aula', Icon: Scale },
+  { id: 'laws', label: 'Leggi', Icon: FileText },
+  { id: 'groups', label: 'Società', Icon: Users },
+  { id: 'elections', label: 'Campagna', Icon: Vote },
+];
+
+const LAW_CATEGORIES = [
+  { id: 'all', label: 'Tutte' },
+  { id: 'energy', label: 'Energia' },
+  { id: 'economy', label: 'Economia' },
+  { id: 'social', label: 'Sociale' },
+  { id: 'institutions', label: 'Istituzioni' },
+  { id: 'diplomacy', label: 'UE / Estero' },
+] as const;
+
+const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
   world,
   nation,
+  initialSubTab,
   getVoteForecast,
   onProposeLaw,
   onOppositionAction,
+  onToggleCampaignPlank,
+  onExecuteCampaignAction,
+  onCallSnapElection,
 }) => {
-  const [tab, setTab] = useState<'situation' | 'laws' | 'groups' | 'elections'>('situation');
+  const [tab, setTab] = useState<'situation' | 'laws' | 'groups' | 'elections'>(
+    initialSubTab ?? (world.playerRole === 'opposition' ? 'elections' : 'situation')
+  );
   const [selectedLawId, setSelectedLawId] = useState<string>(LAWS[0].id);
   const [useConcessions, setUseConcessions] = useState<boolean>(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
-  const selectedLaw = LAWS.find((l) => l.id === selectedLawId) ?? LAWS[0];
-  const forecast =
-    tab === 'laws'
-      ? getVoteForecast(nation, selectedLaw, useConcessions ? 0.28 : 0)
-      : null;
+  useEffect(() => {
+    if (initialSubTab) {
+      setTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  const selectedLaw = useMemo(
+    () => LAWS.find((l) => l.id === selectedLawId) ?? LAWS[0],
+    [selectedLawId]
+  );
+  const forecast = useMemo(
+    () =>
+      tab === 'laws'
+        ? getVoteForecast(nation, selectedLaw, useConcessions ? 0.28 : 0)
+        : null,
+    [tab, getVoteForecast, nation, selectedLaw, useConcessions]
+  );
 
   const isGov = world.playerRole === 'government';
   const daysToElection = Math.max(0, nation.nextElectionDay - world.day);
 
-  const filteredLaws = LAWS.filter((l) => categoryFilter === 'all' || l.category === categoryFilter);
+  const filteredLaws = useMemo(
+    () => LAWS.filter((l) => categoryFilter === 'all' || l.category === categoryFilter),
+    [categoryFilter]
+  );
 
-  const isLawActive = (id: string) => nation.activeLawIds.includes(id);
+  const sortedParties = useMemo(
+    () => [...nation.parties].sort((a, b) => b.seats - a.seats),
+    [nation.parties]
+  );
+
+  const activeLawSet = useMemo(() => new Set(nation.activeLawIds), [nation.activeLawIds]);
+  const allianceSet = useMemo(() => new Set(nation.alliances), [nation.alliances]);
+
+  const isLawActive = (id: string) => activeLawSet.has(id);
   const isLawBlockedByExclusive = (law: LawDefinition) =>
-    (law.exclusiveWith ?? []).some((ex) => nation.activeLawIds.includes(ex));
+    (law.exclusiveWith ?? []).some((ex) => activeLawSet.has(ex));
   const isLawBlockedByAlliance = (law: LawDefinition) =>
-    law.requiresAlliance ? !nation.alliances.includes(law.requiresAlliance) : false;
+    law.requiresAlliance ? !allianceSet.has(law.requiresAlliance) : false;
+
+  const handleNoConfidence = useCallback(
+    () => onOppositionAction('no_confidence'),
+    [onOppositionAction]
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* Political Sub-Tabs (Geoplanetical inspired) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
-        {[
-          { id: 'situation', label: 'Aula', icon: <Scale size={13} /> },
-          { id: 'laws', label: 'Leggi', icon: <FileText size={13} /> },
-          { id: 'groups', label: 'Società', icon: <Users size={13} /> },
-          { id: 'elections', label: isGov ? 'Elezioni' : 'Opposizione', icon: <Vote size={13} /> },
-        ].map((t) => (
+        {POLITICS_TABS.map(({ id, label, Icon }) => (
           <button
-            key={t.id}
-            className={`btn ${tab === t.id ? 'btn-primary' : 'btn-ghost'}`}
+            key={id}
+            className={`btn ${tab === id ? 'btn-primary' : 'btn-ghost'}`}
             style={{ justifyContent: 'center', fontSize: 11.5, padding: '6px 6px' }}
-            onClick={() => setTab(t.id as typeof tab)}
+            onClick={() => setTab(id)}
           >
-            {t.icon} {t.label}
+            <Icon size={13} /> {label}
           </button>
         ))}
       </div>
@@ -109,9 +169,7 @@ export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
               Partiti in Parlamento
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              {[...nation.parties]
-                .sort((a, b) => b.seats - a.seats)
-                .map((p) => (
+              {sortedParties.map((p) => (
                   <div
                     key={p.id}
                     style={{
@@ -234,14 +292,7 @@ export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
 
           {/* Category Filter */}
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-            {[
-              { id: 'all', label: 'Tutte' },
-              { id: 'energy', label: 'Energia' },
-              { id: 'economy', label: 'Economia' },
-              { id: 'social', label: 'Sociale' },
-              { id: 'institutions', label: 'Istituzioni' },
-              { id: 'diplomacy', label: 'UE / Estero' },
-            ].map((c) => (
+            {LAW_CATEGORIES.map((c) => (
               <button
                 key={c.id}
                 className={`btn ${categoryFilter === c.id ? 'btn-primary' : 'btn-ghost'}`}
@@ -262,6 +313,7 @@ export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
               return (
                 <div
                   key={law.id}
+                  className="perf-list-card"
                   onClick={() => setSelectedLawId(law.id)}
                   style={{
                     cursor: 'pointer',
@@ -322,6 +374,7 @@ export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
             return (
               <div
                 key={g.id}
+                className="perf-list-card"
                 style={{
                   background: 'var(--bg-card)',
                   border: '1px solid var(--border-subtle)',
@@ -372,81 +425,17 @@ export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
       )}
 
       {tab === 'elections' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div
-            style={{
-              background: 'var(--bg-card)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 12,
-              padding: '12px 14px',
-            }}
-          >
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
-              {isGov ? 'Agenda Elettorale & Tenuta del Governo' : 'Quartier Generale dell’Opposizione'}
-            </div>
-            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4, lineHeight: 1.45 }}>
-              {isGov
-                ? `Prossime elezioni previste il ${formatSimDate(nation.nextElectionDay)} (tra ${daysToElection} giorni). Se perdi la maggioranza in Parlamento passerai automaticamente all’Opposizione e potrai organizzare la rimonta!`
-                : `Attualmente guidi l’opposizione parlamentare. Costruisci consenso tra i gruppi sociali, smaschera gli errori dell’esecutivo e presenta una Mozione di Sfiducia quando il consenso del governo crolla sotto il 42%!`}
-            </div>
-          </div>
-
-          {!isGov && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
-              {[
-                {
-                  id: 'rally' as const,
-                  title: 'Manifestazione Nazionale & Comizi',
-                  desc: 'Aumenta il consenso del tuo partito (+3.5%) e mette sotto pressione l’esecutivo (-3% consenso governo). Costo: 10 CP.',
-                },
-                {
-                  id: 'media_campaign' as const,
-                  title: 'Campagna Media su Bollette & Carovita',
-                  desc: 'Sposta Operai, Giovani e Ceto Medio verso l’opposizione (+2.5% sondaggi, -4% governo). Costo: 12 CP.',
-                },
-                {
-                  id: 'shadow_budget' as const,
-                  title: 'Presenta Legge di Bilancio Ombra',
-                  desc: 'Guadagna credibilità presso Imprenditori e Ceto Medio (+3% sondaggi, +8 CP futuro). Costo: 8 CP.',
-                },
-                {
-                  id: 'no_confidence' as const,
-                  title: 'Mozione di Sfiducia in Parlamento!',
-                  desc: 'Tenta di far cadere il governo e andare subito a Elezioni Anticipate! Riesce se il consenso del governo è < 42% o stabilità < 45%. Costo: 20 CP.',
-                },
-              ].map((act) => (
-                <div
-                  key={act.id}
-                  style={{
-                    background: 'rgba(5, 9, 20, 0.55)',
-                    border:
-                      act.id === 'no_confidence'
-                        ? '1px solid rgba(194, 93, 93, 0.48)'
-                        : '1px solid rgba(200, 174, 116, 0.28)',
-                    borderRadius: 10,
-                    padding: '10px 12px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#f1f5f9' }}>{act.title}</div>
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{act.desc}</div>
-                  </div>
-                  <button
-                    className={`btn ${act.id === 'no_confidence' ? 'btn-danger' : 'btn-primary'}`}
-                    onClick={() => onOppositionAction(act.id)}
-                  >
-                    <Megaphone size={13} /> Esegui
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <CampaignPanel
+          world={world}
+          nation={nation}
+          onTogglePlank={onToggleCampaignPlank}
+          onExecuteAction={onExecuteCampaignAction}
+          onCallSnapElection={onCallSnapElection}
+          onNoConfidence={handleNoConfidence}
+        />
       )}
     </div>
   );
 };
+
+export const PoliticsPanel = React.memo(PoliticsPanelInner);

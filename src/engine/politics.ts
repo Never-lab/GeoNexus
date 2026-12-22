@@ -1,5 +1,9 @@
 import { LAWS } from '../data/laws';
 import { computeCabinetModifiers, realignCabinetAfterElection } from './cabinet';
+import {
+  applyElectionToCareerAndCampaign,
+  evaluateManifestoSynergy,
+} from './campaign';
 import { formatSimDate } from './constants';
 import {
   LawDefinition,
@@ -470,10 +474,15 @@ function partyIdeologyDistance(a: PoliticalParty, b: PoliticalParty): number {
   return Math.sqrt(de * de + ds * ds + dg * dg);
 }
 
-export function runElection(state: WorldState, nationIso: string): WorldState {
+export function runElection(
+  state: WorldState,
+  nationIso: string,
+  wasSnapElection = false
+): WorldState {
   const nation = state.nations[nationIso];
   if (!nation || nation.parties.length === 0) return state;
 
+  const isPlayerNation = nationIso === state.playerNationIso;
   const groupMap = new Map<SocialGroupId, number>();
   for (const g of nation.socialGroups) {
     groupMap.set(g.id, g.approval);
@@ -492,6 +501,24 @@ export function runElection(state: WorldState, nationIso: string): WorldState {
     (nation.gdpGrowthPct - 1.2) * 1.5 -
     Math.max(0, nation.unrestPct - 35) * 0.16;
 
+  // Campaign propaganda bonus for player party on Election Day
+  let playerCampaignBoost = 0;
+  if (isPlayerNation && state.campaign && state.career) {
+    const playerPartyObj = nation.parties.find((p) => p.isPlayerParty);
+    const synergy = evaluateManifestoSynergy(
+      nation,
+      playerPartyObj,
+      state.campaign.selectedPlanks
+    );
+    playerCampaignBoost = clamp(
+      state.campaign.momentum * 0.24 +
+        synergy.weightedAppeal * 0.55 * (synergy.coherencePct / 100) +
+        (state.career.credibility - 65) * 0.06,
+      -5,
+      11
+    );
+  }
+
   // Deterministic subtle noise seeded by day & party index so results feel organic yet stable
   const rawSupports = nation.parties.map((party, idx) => {
     const perfSwing = party.inCoalition ? govPerf * 0.5 : -govPerf * 0.42;
@@ -501,7 +528,12 @@ export function runElection(state: WorldState, nationIso: string): WorldState {
         : marketMood * Math.abs(party.econAxis);
     const greenSwing = greenMood * party.greenAxis;
     const microShift = Math.sin((state.day + 17) * (idx + 1) * 0.73) * 1.1;
-    return clamp(party.supportPct + perfSwing + moodSwing + greenSwing + microShift, 3, 62);
+    const campaignSwing = isPlayerNation && party.isPlayerParty ? playerCampaignBoost : 0;
+    return clamp(
+      party.supportPct + perfSwing + moodSwing + greenSwing + microShift + campaignSwing,
+      3,
+      64
+    );
   });
 
   const rawTotal = rawSupports.reduce((a, b) => a + b, 0);
@@ -598,10 +630,31 @@ export function runElection(state: WorldState, nationIso: string): WorldState {
     unrestPct: round2(clamp(nation.unrestPct - 8, 0, 100)),
     politicalCapital: round2(nextPoliticalCapital),
   };
-  const updatedNation: Nation =
+  let updatedNation: Nation =
     baseUpdatedNation.politicians && baseUpdatedNation.politicians.length > 0
       ? realignCabinetAfterElection(baseUpdatedNation)
       : baseUpdatedNation;
+
+  let nextCareer = state.career;
+  let nextCampaign = state.campaign;
+  let nextPendingElectionResult = state.pendingElectionResult ?? null;
+  let nextPaused = state.paused;
+
+  if (isPlayer) {
+    const careerApplied = applyElectionToCareerAndCampaign(
+      state,
+      nation,
+      updatedNation,
+      state.playerRole,
+      nextRole,
+      wasSnapElection
+    );
+    updatedNation = careerApplied.nation;
+    nextCareer = careerApplied.career;
+    nextCampaign = careerApplied.campaign;
+    nextPendingElectionResult = careerApplied.report;
+    nextPaused = true;
+  }
 
   let nextNews = state.news;
   if (isPlayer) {
@@ -631,11 +684,15 @@ export function runElection(state: WorldState, nationIso: string): WorldState {
 
   return {
     ...state,
+    paused: nextPaused,
     playerRole: nextRole,
     nations: {
       ...state.nations,
       [nationIso]: updatedNation,
     },
+    career: nextCareer,
+    campaign: nextCampaign,
+    pendingElectionResult: nextPendingElectionResult,
     news: nextNews,
   };
 }
@@ -854,7 +911,7 @@ export function performOppositionAction(
     }),
   };
 
-  const postElectionState = runElection(preElectionState, nation.isoNum);
+  const postElectionState = runElection(preElectionState, nation.isoNum, true);
   const wonBack = postElectionState.playerRole === 'government';
 
   return {

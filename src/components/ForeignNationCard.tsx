@@ -1,21 +1,39 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Ban,
   Briefcase,
+  Clock,
+  Eye,
+  FileCheck2,
+  FileSearch,
   Flame,
   Globe2,
   Handshake,
   HeartHandshake,
+  Inbox,
   Landmark,
+  Network,
   Shield,
   Sparkles,
   Swords,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
-import { Nation, SanctionInstrument, WorldState } from '../engine/types';
+import { CovertOpType, Nation, SanctionInstrument, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
 import { BLOC_LABEL, instrumentsFrom, SANCTION_INSTRUMENTS } from '../engine/systems';
+import {
+  DOSSIER_TIER_LABELS_IT,
+  computeCovertOpPreview,
+  ensureWorldIntelligence,
+} from '../engine/intelligence';
+import {
+  TREATY_CATALOG,
+  ensureWorldDiplomacy,
+  getIncomingProposals,
+  getTreatiesBetween,
+} from '../engine/diplomacyAdvanced';
 import { findWar, playerFrontProgress, WAR_DECLARE_COST } from '../engine/war';
 import { getCabinetMap, getHeadOfGovernment } from '../data/politicians';
 import { FlagBadge } from './FlagBadge';
@@ -52,15 +70,23 @@ interface ForeignNationCardProps {
     targetIso: string,
     ministryId: 'foreign' | 'economy' | 'energy' | 'defense'
   ) => void;
+  onLaunchCovertOp?: (targetIso: string, opType: CovertOpType) => void;
+  onOpenIntelligence?: (targetIso: string) => void;
+  onOpenDiplomacyTreaty?: (targetIso: string) => void;
+  onOpenDiplomacySummit?: (targetIso: string) => void;
 }
 
-export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
+const ForeignNationCardInner: React.FC<ForeignNationCardProps> = ({
   world,
   player,
   target,
   onClose,
   onDiplomaticAction,
   onMinisterialMission,
+  onLaunchCovertOp,
+  onOpenIntelligence,
+  onOpenDiplomacyTreaty,
+  onOpenDiplomacySummit,
 }) => {
   const rel = Math.round(player.relations[target.isoNum] ?? 0);
   const atWar = player.atWarWith.includes(target.isoNum);
@@ -76,13 +102,72 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
   const openInstruments = SANCTION_INSTRUMENTS.filter((item) => !activeInstruments.includes(item));
   const canGovAct = world.playerRole === 'government';
   const bothEU = player.alliances.includes('UE') && target.alliances.includes('UE');
-  const foreignLeader = getHeadOfGovernment(target);
-  const foreignCab = getCabinetMap(target);
-  const keyCounterparts = [
-    { label: 'Esteri', pol: foreignCab.foreign },
-    { label: 'Economia', pol: foreignCab.economy },
-    { label: 'Difesa', pol: foreignCab.defense },
-  ].filter((x) => Boolean(x.pol));
+  const foreignLeader = useMemo(() => getHeadOfGovernment(target), [target]);
+  const foreignCab = useMemo(() => getCabinetMap(target), [target]);
+  const keyCounterparts = useMemo(
+    () =>
+      [
+        { label: 'Esteri', pol: foreignCab.foreign },
+        { label: 'Economia', pol: foreignCab.economy },
+        { label: 'Difesa', pol: foreignCab.defense },
+      ].filter((x) => Boolean(x.pol)),
+    [foreignCab]
+  );
+
+  const effectiveDipWorld = useMemo(
+    () => (world.diplomacy ? world : ensureWorldDiplomacy(world)),
+    [world]
+  );
+  const bilateralTreaties = useMemo(
+    () => getTreatiesBetween(effectiveDipWorld, player.isoNum, target.isoNum),
+    [effectiveDipWorld, player.isoNum, target.isoNum]
+  );
+  const incomingProposalsFromTarget = useMemo(
+    () =>
+      getIncomingProposals(effectiveDipWorld, player.isoNum).filter(
+        (p) => p.fromIso === target.isoNum
+      ),
+    [effectiveDipWorld, player.isoNum, target.isoNum]
+  );
+
+  const showIntelSection =
+    player.isMajor && canGovAct && target.occupation !== 'annexed';
+  const effectiveIntelWorld = useMemo(
+    () =>
+      showIntelSection
+        ? world.intelligence
+          ? world
+          : ensureWorldIntelligence(world)
+        : null,
+    [showIntelSection, world]
+  );
+  const playerAgency = effectiveIntelWorld?.intelligence?.agencies[player.isoNum];
+  const targetNetwork = playerAgency?.networks[target.isoNum];
+  const targetDossier = playerAgency?.dossiers[target.isoNum];
+  const infiltratePreview = useMemo(
+    () =>
+      showIntelSection && effectiveIntelWorld
+        ? computeCovertOpPreview(
+            effectiveIntelWorld,
+            player.isoNum,
+            target.isoNum,
+            'infiltrate_network'
+          )
+        : null,
+    [showIntelSection, effectiveIntelWorld, player.isoNum, target.isoNum]
+  );
+  const extractPreview = useMemo(
+    () =>
+      showIntelSection && effectiveIntelWorld
+        ? computeCovertOpPreview(
+            effectiveIntelWorld,
+            player.isoNum,
+            target.isoNum,
+            'extract_dossier'
+          )
+        : null,
+    [showIntelSection, effectiveIntelWorld, player.isoNum, target.isoNum]
+  );
 
   return (
     <div
@@ -94,8 +179,7 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
         width: 340,
         maxHeight: 'calc(100vh - 150px)',
         overflowY: 'auto',
-        background: 'rgba(20, 25, 31, 0.94)',
-        backdropFilter: 'blur(12px)',
+        background: 'var(--bg-panel, rgba(18, 23, 29, 0.96))',
         border: atWar
           ? '1px solid rgba(194, 93, 93, 0.62)'
           : '1px solid rgba(200, 174, 116, 0.42)',
@@ -273,6 +357,148 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
         )}
       </div>
 
+      {/* Modulo 4: Trattati & Vertice Bilaterale */}
+      {target.occupation !== 'annexed' && (onOpenDiplomacyTreaty || onOpenDiplomacySummit) && (
+        <div style={{ marginTop: 11, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 6,
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 10.5,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                color: '#c8ae74',
+              }}
+            >
+              <FileCheck2 size={12} /> Trattati & Vertice Bilaterale
+            </span>
+            <span className="num" style={{ fontSize: 10, color: '#9ea8b3' }}>
+              {bilateralTreaties.length} attiv{bilateralTreaties.length === 1 ? 'o' : 'i'}
+            </span>
+          </div>
+
+          {bilateralTreaties.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 7 }}>
+              {bilateralTreaties.map((t) => {
+                const meta = TREATY_CATALOG[t.type];
+                const daysLeft = Math.max(0, t.expiresDay - effectiveDipWorld.day);
+                return (
+                  <div
+                    key={t.id}
+                    style={{
+                      background: 'rgba(13, 17, 21, 0.78)',
+                      border: '1px solid rgba(200, 174, 116, 0.24)',
+                      borderLeft: '2px solid #6ea87d',
+                      borderRadius: 5,
+                      padding: '5px 8px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                    title={`${t.title} — ${t.monthlyBonusSummary}`}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: '#ece7da',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {meta.shortLabel}{' '}
+                        <span className="num" style={{ fontSize: 9.5, color: '#dfd0a6' }}>
+                          Liv.{t.level}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 9.5,
+                          color: '#9ea8b3',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {t.monthlyBonusSummary}
+                      </div>
+                    </div>
+                    <span
+                      className="num"
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: daysLeft <= 120 ? '#dec084' : '#a6cfb0',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Clock size={10} />
+                      {daysLeft}g
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ fontSize: 10.5, color: '#8b96a3', marginBottom: 7 }}>
+              Nessun trattato bilaterale dettagliato attivo con {target.name}.
+            </div>
+          )}
+
+          {incomingProposalsFromTarget.length > 0 && onOpenDiplomacySummit && (
+            <button
+              type="button"
+              className="btn btn-amber btn-sm btn-block"
+              style={{ marginBottom: 6, justifyContent: 'center' }}
+              onClick={() => onOpenDiplomacySummit(target.isoNum)}
+            >
+              <Inbox size={12} /> Proposta Diplomatica in Arrivo ({incomingProposalsFromTarget.length})
+            </button>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+            {onOpenDiplomacyTreaty && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={atWar}
+                onClick={() => onOpenDiplomacyTreaty(target.isoNum)}
+                title={`Apri il negoziatore trattati con ${target.name}`}
+              >
+                <FileCheck2 size={12} color="#c8ae74" /> Negozia Trattato
+              </button>
+            )}
+            {onOpenDiplomacySummit && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={atWar}
+                onClick={() => onOpenDiplomacySummit(target.isoNum)}
+                title={`Convoca un vertice bilaterale tra funzionari con ${target.name}`}
+              >
+                <Users size={12} color="#7d9cb5" /> Vertice Funzionari
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bilateral Ministerial Missions */}
       {onMinisterialMission && !atWar && (
         <div style={{ marginTop: 11, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
@@ -312,6 +538,147 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
             >
               <Shield size={12} color="#9588a8" /> Vertice Difesa
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Intelligence & Dossier Summary (Major Power Government Only) */}
+      {showIntelSection && playerAgency && (
+        <div
+          style={{
+            marginTop: 11,
+            borderTop: '1px solid rgba(154,165,177,0.16)',
+            paddingTop: 9,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 6,
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 10.5,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                color: '#c8ae74',
+              }}
+            >
+              <Eye size={12} /> Intelligence & Dossier
+            </span>
+            <span className="num" style={{ fontSize: 10.5, color: '#9ea8b3' }}>
+              {playerAgency.acronym} · {Math.floor(playerAgency.intelPoints)} IP
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 6,
+              marginBottom: 7,
+            }}
+          >
+            <div
+              style={{
+                background: 'rgba(13, 17, 21, 0.78)',
+                border: '1px solid rgba(154, 165, 177, 0.14)',
+                borderRadius: 5,
+                padding: '5px 8px',
+              }}
+            >
+              <div style={{ fontSize: 9.5, color: '#9ea8b3', textTransform: 'uppercase' }}>
+                Livello Dossier
+              </div>
+              <div className="num" style={{ fontSize: 12, fontWeight: 700, color: '#ece7da' }}>
+                {DOSSIER_TIER_LABELS_IT[targetDossier?.tier ?? 'none']} ·{' '}
+                {Math.round(targetDossier?.intelLevel ?? 0)}/100
+              </div>
+            </div>
+            <div
+              style={{
+                background: 'rgba(13, 17, 21, 0.78)',
+                border: targetNetwork?.compromised
+                  ? '1px solid rgba(194, 93, 93, 0.45)'
+                  : '1px solid rgba(154, 165, 177, 0.14)',
+                borderRadius: 5,
+                padding: '5px 8px',
+              }}
+            >
+              <div style={{ fontSize: 9.5, color: '#9ea8b3', textTransform: 'uppercase' }}>
+                Rete Clandestina
+              </div>
+              <div
+                className="num"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: targetNetwork?.compromised
+                    ? '#dfa0a0'
+                    : targetNetwork
+                      ? '#a6cfb0'
+                      : '#9ea8b3',
+                }}
+              >
+                {targetNetwork
+                  ? `${Math.round(targetNetwork.infiltration)}%${
+                      targetNetwork.compromised ? ' (Esposta)' : ''
+                    }`
+                  : 'Assente'}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+            {onLaunchCovertOp && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={!infiltratePreview?.canLaunch}
+                onClick={() => onLaunchCovertOp(target.isoNum, 'infiltrate_network')}
+                title={
+                  infiltratePreview?.reason ??
+                  `Infiltra Rete (10 IP, $0.2B, 2 CP · ${Math.round(
+                    infiltratePreview?.successPct ?? 82
+                  )}% successo)`
+                }
+              >
+                <Network size={12} color="#7d9cb5" /> Infiltra Rete
+              </button>
+            )}
+            {onLaunchCovertOp && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={!extractPreview?.canLaunch}
+                onClick={() => onLaunchCovertOp(target.isoNum, 'extract_dossier')}
+                title={
+                  extractPreview?.reason ??
+                  `Raccolta Dossier (12 IP, $0.2B, 2 CP · ${Math.round(
+                    extractPreview?.successPct ?? 78
+                  )}% successo)`
+                }
+              >
+                <FileSearch size={12} color="#c8ae74" /> Raccogli Dossier
+              </button>
+            )}
+            {onOpenIntelligence && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+                onClick={() => onOpenIntelligence(target.isoNum)}
+              >
+                <Eye size={12} color="#c8ae74" /> Apri Sala Intelligence su {target.name}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -415,3 +782,6 @@ export const ForeignNationCard: React.FC<ForeignNationCardProps> = ({
     </div>
   );
 };
+
+export const ForeignNationCard = React.memo(ForeignNationCardInner);
+ForeignNationCard.displayName = 'ForeignNationCard';

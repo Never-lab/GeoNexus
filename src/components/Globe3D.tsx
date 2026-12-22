@@ -61,11 +61,31 @@ const MAX_ARC_DEG = 6.0;
 const MAX_SUBDIV_DEPTH = 5;
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const REF_AXIS_Z = new THREE.Vector3(0, 0, 1);
+const ORIGIN_VEC = new THREE.Vector3(0, 0, 0);
+const GLOBE_COUNTRY_SPHERE = new THREE.Sphere(ORIGIN_VEC, COUNTRY_RADIUS + 0.02);
+const GLOBE_OCEAN_SPHERE = new THREE.Sphere(ORIGIN_VEC, OCEAN_RADIUS);
+
+// Module-level scratch vectors to eliminate GC churn during geometry build & raycasting
+const TRI_VA = new THREE.Vector3();
+const TRI_VB = new THREE.Vector3();
+const TRI_VC = new THREE.Vector3();
+const SCRATCH_RAY_HIT = new THREE.Vector3();
+const SCRATCH_OCEAN_HIT = new THREE.Vector3();
+const SCRATCH_RING_POS = new THREE.Vector3();
+const SCRATCH_RING_LOOK = new THREE.Vector3();
+const SCRATCH_OVERLAY_NORMAL = new THREE.Vector3();
 
 interface CountryMeshRecord {
   isoNum: string;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhongMaterial>;
   borderPositions: Float32Array;
+  baseColor: THREE.Color;
+  baseEmissive: THREE.Color;
+  baseIntensity: number;
+  colorSig: string;
+  appliedSelected: boolean;
+  appliedHovered: boolean;
 }
 
 interface AnimatedPulseDot {
@@ -129,9 +149,9 @@ function emitSphericalTriangle(
   positions: number[],
   normals: number[]
 ): void {
-  const vA = latLonToVec3(aLat, aLon, radius);
-  const vB = latLonToVec3(bLat, bLon, radius);
-  const vC = latLonToVec3(cLat, cLon, radius);
+  const vA = latLonToVec3(aLat, aLon, radius, TRI_VA);
+  const vB = latLonToVec3(bLat, bLon, radius, TRI_VB);
+  const vC = latLonToVec3(cLat, cLon, radius, TRI_VC);
 
   const abX = vB.x - vA.x;
   const abY = vB.y - vA.y;
@@ -569,19 +589,104 @@ function computeNationVisualColorInto(
   return 0.06;
 }
 
+function computeCountryColorSig(
+  isoNum: string,
+  nation: Nation | undefined,
+  player: Nation | undefined,
+  mapMode: MapMode,
+  isPlayer: boolean,
+  isWarEnemy: boolean,
+  controllerIso: string,
+  playerSanctions: Set<string>,
+  playerAlliances: Set<string>
+): string {
+  if (!nation) {
+    return isoNum === '010' ? 'none:ant' : 'none:un';
+  }
+  const flags = (isPlayer ? 1 : 0) | (isWarEnemy ? 2 : 0);
+  switch (mapMode) {
+    case 'political': {
+      const ctrlIsPlayer = player && controllerIso === player.isoNum ? 1 : 0;
+      return `p|${controllerIso}|${flags}|${ctrlIsPlayer}`;
+    }
+    case 'gdp': {
+      const gdpPerCap = Math.round((nation.gdpB * 1000) / Math.max(0.05, nation.populationM));
+      return `g|${gdpPerCap}|${flags}`;
+    }
+    case 'energy':
+      return `e|${Math.round(nation.energyReserveRatio * 200)}|${flags}`;
+    case 'stability':
+      return `s|${Math.round((nation.stabilityPct * 0.65 + (100 - nation.unrestPct) * 0.35) * 4)}|${flags}`;
+    case 'diplomacy': {
+      const sanctioned = playerSanctions.has(isoNum) ? 1 : 0;
+      let allied = 0;
+      if (playerAlliances.size > 0) {
+        for (let i = 0; i < nation.alliances.length; i++) {
+          if (playerAlliances.has(nation.alliances[i])) {
+            allied = 1;
+            break;
+          }
+        }
+      }
+      const rel = Math.round(player?.relations[isoNum] ?? 0);
+      return `d|${flags}|${sanctioned}|${allied}|${rel}`;
+    }
+    case 'inflation':
+      return `i|${Math.round(nation.inflationPct * 20)}|${flags}`;
+  }
+}
+
+function applyCountryMaterialState(
+  rec: CountryMeshRecord,
+  isSelected: boolean,
+  isHovered: boolean
+): void {
+  SCRATCH_FILL_COLOR.copy(rec.baseColor);
+  SCRATCH_EMISSIVE_COLOR.copy(rec.baseEmissive);
+  let finalIntensity = rec.baseIntensity;
+
+  if (isSelected) {
+    SCRATCH_FILL_COLOR.lerp(COLOR_SELECTED_TINT, 0.16);
+    SCRATCH_EMISSIVE_COLOR.copy(COLOR_SELECTED_EMISSIVE);
+    finalIntensity = Math.max(finalIntensity, 0.22);
+  }
+
+  if (isHovered) {
+    SCRATCH_FILL_COLOR.lerp(COLOR_HOVERED_TINT, 0.15);
+    SCRATCH_EMISSIVE_COLOR.lerp(COLOR_HOVERED_EMISSIVE, 0.35);
+    finalIntensity = Math.min(0.38, finalIntensity + 0.12);
+  }
+
+  rec.mesh.material.color.copy(SCRATCH_FILL_COLOR);
+  rec.mesh.material.emissive.copy(SCRATCH_EMISSIVE_COLOR);
+  rec.mesh.material.emissiveIntensity = finalIntensity;
+  rec.appliedSelected = isSelected;
+  rec.appliedHovered = isHovered;
+}
+
 function disposeObjectTree(root: THREE.Object3D): void {
+  const disposedGeoms = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
   root.traverse((obj) => {
     const anyObj = obj as {
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
     };
-    if (anyObj.geometry) {
+    if (anyObj.geometry && !disposedGeoms.has(anyObj.geometry)) {
+      disposedGeoms.add(anyObj.geometry);
       anyObj.geometry.dispose();
     }
     if (anyObj.material) {
       if (Array.isArray(anyObj.material)) {
-        anyObj.material.forEach((m) => m.dispose());
-      } else {
+        for (let i = 0; i < anyObj.material.length; i++) {
+          const m = anyObj.material[i];
+          if (!disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.dispose();
+          }
+        }
+      } else if (!disposedMats.has(anyObj.material)) {
+        disposedMats.add(anyObj.material);
         anyObj.material.dispose();
       }
     }
@@ -629,14 +734,15 @@ function createSurfaceRing(
     depthWrite: false,
   });
   const mesh = new THREE.Mesh(geom, mat);
-  const pos = latLonToVec3(lat, lon, altitude);
+  const pos = latLonToVec3(lat, lon, altitude, SCRATCH_RING_POS);
   mesh.position.copy(pos);
   // Orient ring tangent to globe surface (+Z of RingGeometry aligned with outward normal)
-  mesh.lookAt(pos.clone().multiplyScalar(2));
+  SCRATCH_RING_LOOK.copy(pos).multiplyScalar(2);
+  mesh.lookAt(SCRATCH_RING_LOOK);
   return { mesh, material: mat };
 }
 
-export const Globe3D: React.FC<Globe3DProps> = ({
+const Globe3DInner: React.FC<Globe3DProps> = ({
   nations,
   playerNationIso,
   selectedNationIso,
@@ -691,12 +797,35 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
   const hoveredIsoRef = useRef<string | null>(null);
   const warPulseRecordsRef = useRef<CountryMeshRecord[]>([]);
+  const warEnemiesSetRef = useRef<Set<string>>(new Set());
+  const playerSanctionsSetRef = useRef<Set<string>>(new Set());
+  const playerAlliancesSetRef = useRef<Set<string>>(new Set());
   const pulseDotsRef = useRef<AnimatedPulseDot[]>([]);
   const pulsingItemsRef = useRef<PulsingOverlayItem[]>([]);
+  const overlaysDirtyForReducedRef = useRef<boolean>(true);
   const cameraTweenRef = useRef<CameraTween | null>(null);
   const lastFocusNonceRef = useRef<number | null>(null);
 
-  // Recolor all country materials (fast in-place mutation using pre-allocated scratch colors)
+  // O(1) hover material delta update (updates ONLY previous & next hovered country — zero 177-mesh scan!)
+  const applyHoverDeltaRef = useRef<(prevIso: string | null, nextIso: string | null) => void>(() => {});
+  applyHoverDeltaRef.current = (prevIso: string | null, nextIso: string | null) => {
+    const records = countryRecordsRef.current;
+    const curSelectedIso = selectedIsoRef.current;
+    if (prevIso) {
+      const prevRec = records.get(prevIso);
+      if (prevRec) {
+        applyCountryMaterialState(prevRec, prevIso === curSelectedIso, false);
+      }
+    }
+    if (nextIso) {
+      const nextRec = records.get(nextIso);
+      if (nextRec) {
+        applyCountryMaterialState(nextRec, nextIso === curSelectedIso, true);
+      }
+    }
+  };
+
+  // Recolor country materials incrementally (skips unchanged countries via per-country signature cache)
   const applyCountryColorsRef = useRef<() => void>(() => {});
   applyCountryColorsRef.current = () => {
     const records = countryRecordsRef.current;
@@ -710,57 +839,86 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     const curWars = activeWarsRef.current;
     const player = curNations[curPlayerIso];
 
-    const warEnemies = new Set<string>();
+    const warEnemies = warEnemiesSetRef.current;
+    warEnemies.clear();
     if (player) {
-      player.atWarWith.forEach((iso) => warEnemies.add(iso));
+      for (let i = 0; i < player.atWarWith.length; i++) {
+        warEnemies.add(player.atWarWith[i]);
+      }
     }
-    curWars.forEach((w) => {
+    for (let i = 0; i < curWars.length; i++) {
+      const w = curWars[i];
       if (w.attackerIso === curPlayerIso) warEnemies.add(w.defenderIso);
       if (w.defenderIso === curPlayerIso) warEnemies.add(w.attackerIso);
-    });
+    }
 
-    const pulsingWarRecords: CountryMeshRecord[] = [];
+    const playerSanctions = playerSanctionsSetRef.current;
+    const playerAlliances = playerAlliancesSetRef.current;
+    if (curMode === 'diplomacy') {
+      playerSanctions.clear();
+      playerAlliances.clear();
+      if (player) {
+        for (let i = 0; i < player.sanctionsAgainst.length; i++) {
+          playerSanctions.add(player.sanctionsAgainst[i]);
+        }
+        for (let i = 0; i < player.sanctionedBy.length; i++) {
+          playerSanctions.add(player.sanctionedBy[i]);
+        }
+        for (let i = 0; i < player.alliances.length; i++) {
+          playerAlliances.add(player.alliances[i]);
+        }
+      }
+    }
+
+    const pulsingWarRecords = warPulseRecordsRef.current;
+    pulsingWarRecords.length = 0;
 
     records.forEach((rec, isoNum) => {
       const nation = curNations[isoNum];
       const isPlayer = isoNum === curPlayerIso;
       const isSelected = isoNum === curSelectedIso;
       const isHovered = isoNum === curHoveredIso;
+      const isWarEnemy = warEnemies.has(isoNum);
+      const controllerIso = nation?.controllerIso ?? '';
 
-      let finalIntensity = computeNationVisualColorInto(
+      const nextSig = computeCountryColorSig(
         isoNum,
         nation,
         player,
         curMode,
         isPlayer,
-        warEnemies,
-        nation?.controllerIso ? curNations[nation.controllerIso] : undefined,
-        SCRATCH_FILL_COLOR,
-        SCRATCH_EMISSIVE_COLOR
+        isWarEnemy,
+        controllerIso,
+        playerSanctions,
+        playerAlliances
       );
 
-      if (isSelected) {
-        SCRATCH_FILL_COLOR.lerp(COLOR_SELECTED_TINT, 0.16);
-        SCRATCH_EMISSIVE_COLOR.copy(COLOR_SELECTED_EMISSIVE);
-        finalIntensity = Math.max(finalIntensity, 0.22);
+      if (nextSig !== rec.colorSig) {
+        rec.baseIntensity = computeNationVisualColorInto(
+          isoNum,
+          nation,
+          player,
+          curMode,
+          isPlayer,
+          warEnemies,
+          controllerIso ? curNations[controllerIso] : undefined,
+          rec.baseColor,
+          rec.baseEmissive
+        );
+        rec.colorSig = nextSig;
+        applyCountryMaterialState(rec, isSelected, isHovered);
+      } else if (rec.appliedSelected !== isSelected || rec.appliedHovered !== isHovered) {
+        applyCountryMaterialState(rec, isSelected, isHovered);
       }
 
-      if (isHovered) {
-        SCRATCH_FILL_COLOR.lerp(COLOR_HOVERED_TINT, 0.15);
-        SCRATCH_EMISSIVE_COLOR.lerp(COLOR_HOVERED_EMISSIVE, 0.35);
-        finalIntensity = Math.min(0.38, finalIntensity + 0.12);
-      }
-
-      rec.mesh.material.color.copy(SCRATCH_FILL_COLOR);
-      rec.mesh.material.emissive.copy(SCRATCH_EMISSIVE_COLOR);
-      rec.mesh.material.emissiveIntensity = finalIntensity;
-
-      if (curMode === 'diplomacy' && warEnemies.has(isoNum)) {
+      if (curMode === 'diplomacy' && isWarEnemy) {
         pulsingWarRecords.push(rec);
       }
     });
 
-    warPulseRecordsRef.current = pulsingWarRecords;
+    if (pulsingWarRecords.length > 0) {
+      overlaysDirtyForReducedRef.current = true;
+    }
 
     // Update crisp highlighted outlines only when player/selected target actually changes
     const updateOutline = (
@@ -809,24 +967,37 @@ export const Globe3D: React.FC<Globe3DProps> = ({
   // Structural fingerprint for 3D overlays so daily ticks don't needlessly rebuild meshes
   const overlayFingerprint = useMemo(() => {
     const player = nations[playerNationIso];
-    const plantsPart = player
-      ? player.powerPlants
-          .map(
-            (p) =>
-              `${p.id}:${p.type}:${p.lat.toFixed(2)}:${p.lon.toFixed(2)}:${p.buildDaysLeft > 0 ? 1 : 0}`
-          )
-          .join('|')
-      : '';
+    let plantsPart = '';
+    if (player && player.powerPlants.length > 0) {
+      const parts: string[] = [];
+      for (let i = 0; i < player.powerPlants.length; i++) {
+        const p = player.powerPlants[i];
+        parts.push(
+          `${p.id}:${p.type}:${p.lat.toFixed(2)}:${p.lon.toFixed(2)}:${p.buildDaysLeft > 0 ? 1 : 0}`
+        );
+      }
+      plantsPart = parts.join('|');
+    }
     const tradePart = player ? player.tradePartners.join(',') : '';
     const energyPart = player ? player.energyPartners.join(',') : '';
-    const warsPart = activeWars.map((w) => `${w.attackerIso}-${w.defenderIso}`).join('|');
-    const unrestPart = Object.values(nations)
-      .filter((n) => n.unrestPct > 58)
-      .map((n) => n.isoNum)
-      .sort()
-      .join(',');
+    let warsPart = '';
+    if (activeWars.length > 0) {
+      const wParts: string[] = [];
+      for (let i = 0; i < activeWars.length; i++) {
+        const w = activeWars[i];
+        wParts.push(`${w.attackerIso}-${w.defenderIso}`);
+      }
+      warsPart = wParts.join('|');
+    }
+    const unrestIsos: string[] = [];
+    for (const iso in nations) {
+      if (nations[iso].unrestPct > 58) {
+        unrestIsos.push(iso);
+      }
+    }
+    unrestIsos.sort();
 
-    return `${playerNationIso}#${plantsPart}#${tradePart}#${energyPart}#${warsPart}#${unrestPart}`;
+    return `${playerNationIso}#${plantsPart}#${tradePart}#${energyPart}#${warsPart}#${unrestIsos.join(',')}`;
   }, [nations, playerNationIso, activeWars]);
 
   // One-time Three.js scene initialization & geometry construction
@@ -949,6 +1120,12 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         isoNum: feature.isoNum,
         mesh,
         borderPositions,
+        baseColor: new THREE.Color(0x5c625a),
+        baseEmissive: new THREE.Color(0x0c1014),
+        baseIntensity: 0.06,
+        colorSig: '',
+        appliedSelected: false,
+        appliedHovered: false,
       });
       pickableMeshes.push(mesh);
 
@@ -1015,9 +1192,11 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     // Apply initial nation colors right away
     applyCountryColorsRef.current();
 
-    // Pointer interaction: click vs drag + throttled hover raycast
+    // Pointer interaction: click vs drag + analytical-sphere-accelerated throttled hover raycast
     const raycaster = new THREE.Raycaster();
     const pointerNDC = new THREE.Vector2();
+    const raycastHits: THREE.Intersection[] = [];
+    const hoverScreenPos = { x: 0, y: 0 };
     let isPointerDown = false;
     let pointerDownX = 0;
     let pointerDownY = 0;
@@ -1026,25 +1205,42 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
     const domEl = renderer.domElement;
     domEl.style.cursor = 'grab';
+    let cachedRect = domEl.getBoundingClientRect();
+
+    const refreshRect = () => {
+      cachedRect = domEl.getBoundingClientRect();
+    };
 
     const raycastCountry = (clientX: number, clientY: number): string | null => {
-      const rect = domEl.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (cachedRect.width <= 0 || cachedRect.height <= 0) {
+        refreshRect();
+        if (cachedRect.width <= 0 || cachedRect.height <= 0) return null;
+      }
 
-      pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      pointerNDC.x = ((clientX - cachedRect.left) / cachedRect.width) * 2 - 1;
+      pointerNDC.y = -((clientY - cachedRect.top) / cachedRect.height) * 2 + 1;
 
       raycaster.setFromCamera(pointerNDC, camera);
-      const hits = raycaster.intersectObjects(countryMeshesRef.current, false);
-      if (hits.length === 0) return null;
 
-      // Ensure hit is on the front hemisphere of the globe (not occluded by the ocean)
-      const oceanHits = raycaster.intersectObject(oceanMesh, false);
-      if (oceanHits.length > 0 && oceanHits[0].distance < hits[0].distance - 0.025) {
+      // O(1) analytical globe sphere cull: skip all 177 country meshes when cursor is over space
+      if (!raycaster.ray.intersectSphere(GLOBE_COUNTRY_SPHERE, SCRATCH_RAY_HIT)) {
         return null;
       }
 
-      const isoNum = hits[0].object.userData?.isoNum;
+      raycastHits.length = 0;
+      raycaster.intersectObjects(countryMeshesRef.current, false, raycastHits);
+      if (raycastHits.length === 0) return null;
+
+      // Analytical front-hemisphere occlusion against ocean sphere (avoids raycasting 12,288 ocean triangles!)
+      const oceanPt = raycaster.ray.intersectSphere(GLOBE_OCEAN_SPHERE, SCRATCH_OCEAN_HIT);
+      if (oceanPt !== null) {
+        const oceanDist = raycaster.ray.origin.distanceTo(oceanPt);
+        if (oceanDist < raycastHits[0].distance - 0.025) {
+          return null;
+        }
+      }
+
+      const isoNum = raycastHits[0].object.userData?.isoNum;
       return typeof isoNum === 'string' ? isoNum : null;
     };
 
@@ -1060,10 +1256,14 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       if (isPointerDown) return;
 
       const now = performance.now();
-      if (now - lastHoverCheck < 28) {
+      const quality = graphicsRef.current.quality;
+      const hoverIntervalMs = quality === 'performance' ? 56 : quality === 'balanced' ? 40 : 28;
+      if (now - lastHoverCheck < hoverIntervalMs) {
         // Still update screen coordinates smoothly if already hovering a country
         if (hoveredIsoRef.current && onHoverRef.current) {
-          onHoverRef.current(hoveredIsoRef.current, { x: e.clientX, y: e.clientY });
+          hoverScreenPos.x = e.clientX;
+          hoverScreenPos.y = e.clientY;
+          onHoverRef.current(hoveredIsoRef.current, hoverScreenPos);
         }
         return;
       }
@@ -1074,14 +1274,16 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
       if (hitIso !== prevHover) {
         hoveredIsoRef.current = hitIso;
-        applyCountryColorsRef.current();
+        applyHoverDeltaRef.current(prevHover, hitIso);
       }
 
       domEl.style.cursor = hitIso ? 'pointer' : 'grab';
 
       if (onHoverRef.current) {
         if (hitIso) {
-          onHoverRef.current(hitIso, { x: e.clientX, y: e.clientY });
+          hoverScreenPos.x = e.clientX;
+          hoverScreenPos.y = e.clientY;
+          onHoverRef.current(hitIso, hoverScreenPos);
         } else if (prevHover !== null) {
           onHoverRef.current(null);
         }
@@ -1106,8 +1308,9 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     const onPointerLeave = () => {
       isPointerDown = false;
       if (hoveredIsoRef.current !== null) {
+        const prevHover = hoveredIsoRef.current;
         hoveredIsoRef.current = null;
-        applyCountryColorsRef.current();
+        applyHoverDeltaRef.current(prevHover, null);
       }
       if (onHoverRef.current) {
         onHoverRef.current(null);
@@ -1115,10 +1318,12 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       domEl.style.cursor = 'grab';
     };
 
+    domEl.addEventListener('pointerenter', refreshRect);
     domEl.addEventListener('pointerdown', onPointerDown);
     domEl.addEventListener('pointermove', onPointerMove);
     domEl.addEventListener('pointerup', onPointerUp);
     domEl.addEventListener('pointerleave', onPointerLeave);
+    window.addEventListener('resize', refreshRect, { passive: true });
 
     // ResizeObserver for crisp responsive viewport
     const resizeObserver = new ResizeObserver((entries) => {
@@ -1129,15 +1334,17 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      refreshRect();
     });
     resizeObserver.observe(container);
 
-    // Animation loop with clamped delta-time, reduced-animations support & rolling 500ms FPS meter
+    // Animation loop with clamped delta-time, zero per-frame allocations & rolling 500ms FPS meter
     let animFrameId = 0;
     let lastFrameMs = performance.now();
     let animTimeSec = 0;
     let fpsFrameCount = 0;
     let fpsWindowStart = lastFrameMs;
+    let appliedReducedStatic = false;
     const tempQuat = new THREE.Quaternion();
     const tempDir = new THREE.Vector3();
     const tempPos = new THREE.Vector3();
@@ -1184,35 +1391,49 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         }
       }
 
-      // Delta-time starfield drift (paused when reducedAnimations is active)
-      if (!reduced) {
-        stars.rotation.y += dt * 0.006;
-      }
+      if (reduced) {
+        // Apply static resting state once when reducedAnimations is active (or after overlay rebuild)
+        if (!appliedReducedStatic || overlaysDirtyForReducedRef.current) {
+          const dots = pulseDotsRef.current;
+          for (let i = 0; i < dots.length; i++) {
+            dots[i].mesh.visible = false;
+          }
+          const pulsing = pulsingItemsRef.current;
+          for (let i = 0; i < pulsing.length; i++) {
+            const item = pulsing[i];
+            item.object.scale.setScalar(item.baseScale);
+            if (item.material && item.baseOpacity !== undefined) {
+              item.material.opacity = item.baseOpacity * 0.85;
+            }
+          }
+          const warRecords = warPulseRecordsRef.current;
+          for (let i = 0; i < warRecords.length; i++) {
+            warRecords[i].mesh.material.emissiveIntensity = 0.42;
+          }
+          appliedReducedStatic = true;
+          overlaysDirtyForReducedRef.current = false;
+        }
+      } else {
+        appliedReducedStatic = false;
+        overlaysDirtyForReducedRef.current = false;
 
-      // Animate trade/energy route pulse particles (hidden/static when reducedAnimations is active)
-      const dots = pulseDotsRef.current;
-      for (let i = 0; i < dots.length; i++) {
-        const d = dots[i];
-        if (reduced) {
-          d.mesh.visible = false;
-        } else {
+        // Delta-time starfield drift
+        stars.rotation.y += dt * 0.006;
+
+        // Animate trade/energy/war route pulse particles
+        const dots = pulseDotsRef.current;
+        for (let i = 0; i < dots.length; i++) {
+          const d = dots[i];
           d.mesh.visible = true;
           const u = (animTimeSec * d.speed + d.offset) % 1;
           d.curve.getPoint(u, tempPos);
           d.mesh.position.copy(tempPos);
         }
-      }
 
-      // Animate pulsing war/unrest/construction beacons
-      const pulsing = pulsingItemsRef.current;
-      for (let i = 0; i < pulsing.length; i++) {
-        const item = pulsing[i];
-        if (reduced) {
-          item.object.scale.setScalar(item.baseScale);
-          if (item.material && item.baseOpacity !== undefined) {
-            item.material.opacity = item.baseOpacity * 0.85;
-          }
-        } else {
+        // Animate pulsing war/unrest/construction beacons
+        const pulsing = pulsingItemsRef.current;
+        for (let i = 0; i < pulsing.length; i++) {
+          const item = pulsing[i];
           const wave = 0.5 + 0.5 * Math.sin(animTimeSec * item.speed + item.phase);
           const s = item.baseScale * (1 + wave * item.amp);
           item.object.scale.setScalar(s);
@@ -1220,16 +1441,14 @@ export const Globe3D: React.FC<Globe3DProps> = ({
             item.material.opacity = item.baseOpacity * (0.45 + 0.55 * (1 - wave * 0.65));
           }
         }
-      }
 
-      // Pulsing crimson glow for belligerent nations in Diplomacy map mode
-      const warRecords = warPulseRecordsRef.current;
-      if (warRecords.length > 0) {
-        const pulseIntensity = reduced
-          ? 0.42
-          : 0.34 + 0.28 * (0.5 + 0.5 * Math.sin(animTimeSec * 4.2));
-        for (let i = 0; i < warRecords.length; i++) {
-          warRecords[i].mesh.material.emissiveIntensity = pulseIntensity;
+        // Pulsing crimson glow for belligerent nations in Diplomacy map mode
+        const warRecords = warPulseRecordsRef.current;
+        if (warRecords.length > 0) {
+          const pulseIntensity = 0.34 + 0.28 * (0.5 + 0.5 * Math.sin(animTimeSec * 4.2));
+          for (let i = 0; i < warRecords.length; i++) {
+            warRecords[i].mesh.material.emissiveIntensity = pulseIntensity;
+          }
         }
       }
 
@@ -1243,10 +1462,12 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       cancelAnimationFrame(animFrameId);
       resizeObserver.disconnect();
       controls.removeEventListener('start', handleControlsStart);
+      domEl.removeEventListener('pointerenter', refreshRect);
       domEl.removeEventListener('pointerdown', onPointerDown);
       domEl.removeEventListener('pointermove', onPointerMove);
       domEl.removeEventListener('pointerup', onPointerUp);
       domEl.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('resize', refreshRect);
 
       controls.dispose();
       disposeObjectTree(scene);
@@ -1315,7 +1536,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
     if (player) {
       // 0. Subtle antique-brass capital marker for the player nation
-      const capNormal = latLonToVec3(player.lat, player.lon, 1).normalize();
+      const capNormal = latLonToVec3(player.lat, player.lon, 1, SCRATCH_OVERLAY_NORMAL).normalize();
       const capRing = createSurfaceRing(player.lat, player.lon, 0.015, 0.023, HOI4_MAP_COLORS.capitalGold, 0.78, 2.017);
       group.add(capRing.mesh);
       nextPulsingItems.push({
@@ -1335,7 +1556,9 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       capGem.position.copy(capNormal).multiplyScalar(2.038);
       group.add(capGem);
 
-      // 1. Power Plant 3D Beacons on the player nation
+      // 1. Power Plant 3D Beacons on the player nation (shared geometries to cut GPU buffer count)
+      const sharedPlantCapGeom = player.powerPlants.length > 0 ? new THREE.SphereGeometry(0.0105, 8, 8) : null;
+      let sharedConstructRingGeom: THREE.RingGeometry | null = null;
       const usedCoords: Array<{ lat: number; lon: number }> = [];
       player.powerPlants.forEach((plant, idx) => {
         let pLat = plant.lat;
@@ -1359,7 +1582,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         const plantColor = blueprint?.color ?? '#38bdf8';
         const underConstruction = plant.buildDaysLeft > 0;
 
-        const normal = latLonToVec3(pLat, pLon, 1).normalize();
+        const normal = latLonToVec3(pLat, pLon, 1, SCRATCH_OVERLAY_NORMAL).normalize();
         const plantHolder = new THREE.Group();
         plantHolder.position.copy(normal).multiplyScalar(2.012);
         plantHolder.quaternion.setFromUnitVectors(UP_AXIS, normal);
@@ -1376,17 +1599,19 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         cylMesh.position.y = height * 0.5;
         plantHolder.add(cylMesh);
 
-        const capGeom = new THREE.SphereGeometry(0.0105, 8, 8);
         const capMat = new THREE.MeshBasicMaterial({
           color: underConstruction ? '#fbbf24' : plantColor,
         });
-        const capMesh = new THREE.Mesh(capGeom, capMat);
+        const capMesh = new THREE.Mesh(sharedPlantCapGeom!, capMat);
         capMesh.position.y = height + 0.006;
         plantHolder.add(capMesh);
 
         if (underConstruction) {
+          if (!sharedConstructRingGeom) {
+            sharedConstructRingGeom = new THREE.RingGeometry(0.014, 0.022, 16);
+          }
           const haloRing = new THREE.Mesh(
-            new THREE.RingGeometry(0.014, 0.022, 16),
+            sharedConstructRingGeom,
             new THREE.MeshBasicMaterial({
               color: '#f59e0b',
               side: THREE.DoubleSide,
@@ -1411,26 +1636,28 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         group.add(plantHolder);
       });
 
-      // 2. Trade Route Arcs (muted steel-blue curves + subtle moving convoy pips)
-      const dotGeom = new THREE.SphereGeometry(0.01, 8, 8);
-      const tradeDotMat = new THREE.MeshBasicMaterial({ color: '#a8c2d4' });
+      // 2. Trade & Energy Route Arcs (shared dot geometry & materials, safely deduplicated in disposeObjectTree)
+      const sharedDotGeom = new THREE.SphereGeometry(0.01, 8, 8);
+      const sharedTradeDotMat = new THREE.MeshBasicMaterial({ color: '#a8c2d4' });
+      const sharedTradeLineMat = new THREE.LineBasicMaterial({
+        color: HOI4_MAP_COLORS.tradeRoute,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      });
+      let tradeUsed = false;
 
       player.tradePartners.forEach((partnerIso, idx) => {
         const partner = nations[partnerIso];
         if (!partner || partnerIso === playerNationIso) return;
+        tradeUsed = true;
 
         const curve = buildArcCurve(player.lat, player.lon, partner.lat, partner.lon, 2.015, 0);
         const pts = curve.getPoints(36);
         const lineGeom = new THREE.BufferGeometry().setFromPoints(pts);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: HOI4_MAP_COLORS.tradeRoute,
-          transparent: true,
-          opacity: 0.38,
-          depthWrite: false,
-        });
-        group.add(new THREE.Line(lineGeom, lineMat));
+        group.add(new THREE.Line(lineGeom, sharedTradeLineMat));
 
-        const dot = new THREE.Mesh(dotGeom.clone(), tradeDotMat.clone());
+        const dot = new THREE.Mesh(sharedDotGeom, sharedTradeDotMat);
         group.add(dot);
         nextPulseDots.push({
           mesh: dot,
@@ -1441,24 +1668,26 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       });
 
       // 3. Energy Route Arcs (muted brass-amber curves)
-      const energyDotMat = new THREE.MeshBasicMaterial({ color: '#d9be82' });
+      const sharedEnergyDotMat = new THREE.MeshBasicMaterial({ color: '#d9be82' });
+      const sharedEnergyLineMat = new THREE.LineBasicMaterial({
+        color: HOI4_MAP_COLORS.energyRoute,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      });
+      let energyUsed = false;
 
       player.energyPartners.forEach((partnerIso, idx) => {
         const partner = nations[partnerIso];
         if (!partner || partnerIso === playerNationIso) return;
+        energyUsed = true;
 
         const curve = buildArcCurve(player.lat, player.lon, partner.lat, partner.lon, 2.015, 0.06);
         const pts = curve.getPoints(36);
         const lineGeom = new THREE.BufferGeometry().setFromPoints(pts);
-        const lineMat = new THREE.LineBasicMaterial({
-          color: HOI4_MAP_COLORS.energyRoute,
-          transparent: true,
-          opacity: 0.52,
-          depthWrite: false,
-        });
-        group.add(new THREE.Line(lineGeom, lineMat));
+        group.add(new THREE.Line(lineGeom, sharedEnergyLineMat));
 
-        const dot = new THREE.Mesh(dotGeom.clone(), energyDotMat.clone());
+        const dot = new THREE.Mesh(sharedDotGeom, sharedEnergyDotMat);
         group.add(dot);
         nextPulseDots.push({
           mesh: dot,
@@ -1468,35 +1697,48 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         });
       });
 
-      dotGeom.dispose();
-      tradeDotMat.dispose();
-      energyDotMat.dispose();
+      if (!tradeUsed) {
+        sharedTradeDotMat.dispose();
+        sharedTradeLineMat.dispose();
+      }
+      if (!energyUsed) {
+        sharedEnergyDotMat.dispose();
+        sharedEnergyLineMat.dispose();
+      }
+      if (!tradeUsed && !energyUsed) {
+        sharedDotGeom.dispose();
+      }
     }
 
     // 4. Conflict Beacons & War Arcs for activeWars
     const warBeaconIsos = new Set<string>();
+    const sharedWarDotGeom = activeWars.length > 0 ? new THREE.SphereGeometry(0.012, 8, 8) : null;
+    const sharedWarDotMat = activeWars.length > 0 ? new THREE.MeshBasicMaterial({ color: '#d47874' }) : null;
+    const sharedWarLineMat =
+      activeWars.length > 0
+        ? new THREE.LineBasicMaterial({
+            color: HOI4_MAP_COLORS.warRoute,
+            transparent: true,
+            opacity: 0.68,
+            depthWrite: false,
+          })
+        : null;
+    let warArcUsed = false;
+
     activeWars.forEach((war, idx) => {
       const attacker = nations[war.attackerIso];
       const defender = nations[war.defenderIso];
       if (attacker) warBeaconIsos.add(attacker.isoNum);
       if (defender) warBeaconIsos.add(defender.isoNum);
 
-      if (attacker && defender) {
+      if (attacker && defender && sharedWarDotGeom && sharedWarDotMat && sharedWarLineMat) {
+        warArcUsed = true;
         const curve = buildArcCurve(attacker.lat, attacker.lon, defender.lat, defender.lon, 2.016, 0.1);
         const pts = curve.getPoints(36);
         const warLineGeom = new THREE.BufferGeometry().setFromPoints(pts);
-        const warLineMat = new THREE.LineBasicMaterial({
-          color: HOI4_MAP_COLORS.warRoute,
-          transparent: true,
-          opacity: 0.68,
-          depthWrite: false,
-        });
-        group.add(new THREE.Line(warLineGeom, warLineMat));
+        group.add(new THREE.Line(warLineGeom, sharedWarLineMat));
 
-        const warDot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.012, 8, 8),
-          new THREE.MeshBasicMaterial({ color: '#d47874' })
-        );
+        const warDot = new THREE.Mesh(sharedWarDotGeom, sharedWarDotMat);
         group.add(warDot);
         nextPulseDots.push({
           mesh: warDot,
@@ -1506,6 +1748,12 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         });
       }
     });
+
+    if (!warArcUsed) {
+      sharedWarDotGeom?.dispose();
+      sharedWarDotMat?.dispose();
+      sharedWarLineMat?.dispose();
+    }
 
     let warBeaconIdx = 0;
     warBeaconIsos.forEach((isoNum) => {
@@ -1556,6 +1804,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
     pulseDotsRef.current = nextPulseDots;
     pulsingItemsRef.current = nextPulsingItems;
+    overlaysDirtyForReducedRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overlayFingerprint]);
 
@@ -1573,13 +1822,12 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     const startDir = startVec.normalize();
     const endDir = latLonToVec3(focusTarget.lat, focusTarget.lon, 1).normalize();
 
-    const refAxis = new THREE.Vector3(0, 0, 1);
     const makeDirQuat = (dir: THREE.Vector3): THREE.Quaternion => {
       const q = new THREE.Quaternion();
-      if (refAxis.dot(dir) < -0.9995) {
+      if (REF_AXIS_Z.dot(dir) < -0.9995) {
         q.setFromAxisAngle(UP_AXIS, Math.PI);
       } else {
-        q.setFromUnitVectors(refAxis, dir);
+        q.setFromUnitVectors(REF_AXIS_Z, dir);
       }
       return q;
     };
@@ -1609,4 +1857,5 @@ export const Globe3D: React.FC<Globe3DProps> = ({
   );
 };
 
+export const Globe3D = React.memo(Globe3DInner);
 export default Globe3D;

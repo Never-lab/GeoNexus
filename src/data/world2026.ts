@@ -6,9 +6,13 @@ import {
 } from '../engine/constants';
 import { reviewBlocs } from '../engine/systems';
 import { ensureWorldWar } from '../engine/war';
+import { ensureWorldIntelligence } from '../engine/intelligence';
+import { ensureWorldDiplomacy } from '../engine/diplomacyAdvanced';
+import { initializeCareerAndCampaign } from '../engine/campaign';
 import {
   AllianceId,
   BudgetPolicy,
+  CareerStartConfig,
   CausalInsight,
   GlobalMarket,
   HistoryPoint,
@@ -4375,8 +4379,10 @@ function buildInitialNews(): NewsItem[] {
 
 export function createInitialWorldState(
   playerNationIso: string,
-  playerRole: PlayerRole
+  playerRole: PlayerRole,
+  careerConfig?: CareerStartConfig
 ): WorldState {
+  const effectiveRole: PlayerRole = careerConfig?.enabled ? 'opposition' : playerRole;
   const geoFeatures = loadWorldGeography();
   const validIsos = new Set(geoFeatures.map((g) => g.isoNum));
   const resolvedPlayerIso = validIsos.has(playerNationIso)
@@ -4391,9 +4397,9 @@ export function createInitialWorldState(
     const isPlayer = geo.isoNum === resolvedPlayerIso;
     const majorSeed = MAJOR_NATION_SEEDS[geo.isoNum];
     if (majorSeed) {
-      nations[geo.isoNum] = createMajorNation(geo, majorSeed, isPlayer, playerRole);
+      nations[geo.isoNum] = createMajorNation(geo, majorSeed, isPlayer, effectiveRole);
     } else {
-      nations[geo.isoNum] = createMinorNation(geo, isPlayer, playerRole);
+      nations[geo.isoNum] = createMinorNation(geo, isPlayer, effectiveRole);
     }
   }
 
@@ -4401,27 +4407,34 @@ export function createInitialWorldState(
   const market = computeInitialMarket(nations);
   const news = buildInitialNews();
 
-  return ensureWorldWar(
-    reviewBlocs(
-      {
-        version: '1.1.0',
-        day: 0,
-        paused: true,
-        speed: 1,
-        playerNationIso: resolvedPlayerIso,
-        playerRole,
-        euFederationProgress: 22,
-        euFederated: false,
-        nations,
-        climate: { co2Ppm: 427.2, warmingC: 0 },
-        solarStormDays: 0,
-        market,
-        news,
-        pendingEvent: null,
-        activeWars,
-        lastEventDay: 0,
-      },
-      0
+  const baseWorld = ensureWorldDiplomacy(
+    ensureWorldIntelligence(
+      ensureWorldWar(
+        reviewBlocs(
+          {
+            version: '1.1.0',
+            day: 0,
+            paused: true,
+            speed: 1,
+            playerNationIso: resolvedPlayerIso,
+            playerRole: effectiveRole,
+            euFederationProgress: 22,
+            euFederated: false,
+            nations,
+            climate: { co2Ppm: 427.2, warmingC: 0 },
+            solarStormDays: 0,
+            market,
+            news,
+            pendingEvent: null,
+            pendingElectionResult: null,
+            activeWars,
+            lastEventDay: 0,
+          },
+          0
+        )
+      )
     )
   );
+
+  return initializeCareerAndCampaign(baseWorld, careerConfig);
 }

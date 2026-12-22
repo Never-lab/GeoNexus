@@ -1,28 +1,44 @@
-import React, { useState } from 'react';
-import { AlertCircle, Flame, Newspaper, Zap } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AlertCircle, Eye, Flame, Newspaper, Zap } from 'lucide-react';
 import { NewsItem } from '../engine/types';
+
+const CATEGORY_LABEL_IT: Record<NewsItem['category'], string> = {
+  economy: 'Economia',
+  energy: 'Energia',
+  politics: 'Politica',
+  diplomacy: 'Diplomazia',
+  war: 'Conflitti',
+  crisis: 'Crisi',
+  intelligence: 'Intelligence',
+};
+
+const NEWS_FILTERS = [
+  { id: 'all', label: 'Tutte' },
+  { id: 'economy', label: 'Economia' },
+  { id: 'energy', label: 'Energia' },
+  { id: 'politics', label: 'Politica' },
+  { id: 'diplomacy', label: 'Diplomazia' },
+  { id: 'war', label: 'Conflitti' },
+  { id: 'intelligence', label: 'Intelligence' },
+] as const;
 
 interface NewsPanelProps {
   news: NewsItem[];
   onFocusNation: (isoNum: string) => void;
 }
 
-export const NewsPanel: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => {
+const NewsPanelInner: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => {
   const [filter, setFilter] = useState<string>('all');
 
-  const filtered = news.filter((n) => filter === 'all' || n.category === filter);
+  const filtered = useMemo(
+    () => (filter === 'all' ? news : news.filter((n) => n.category === filter)),
+    [news, filter]
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {[
-          { id: 'all', label: 'Tutte' },
-          { id: 'economy', label: 'Economia' },
-          { id: 'energy', label: 'Energia' },
-          { id: 'politics', label: 'Politica' },
-          { id: 'diplomacy', label: 'Diplomazia' },
-          { id: 'war', label: 'Conflitti' },
-        ].map((f) => (
+        {NEWS_FILTERS.map((f) => (
           <button
             key={f.id}
             className={`btn ${filter === f.id ? 'btn-primary' : 'btn-ghost'}`}
@@ -52,6 +68,7 @@ export const NewsPanel: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => 
           return (
             <div
               key={item.id}
+              className="perf-list-card"
               onClick={() => item.nationIso && onFocusNation(item.nationIso)}
               style={{
                 cursor: item.nationIso ? 'pointer' : 'default',
@@ -68,12 +85,14 @@ export const NewsPanel: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => 
                     <Flame size={12} />
                   ) : item.category === 'energy' ? (
                     <Zap size={12} />
+                  ) : item.category === 'intelligence' ? (
+                    <Eye size={12} />
                   ) : item.severity === 'critical' ? (
                     <AlertCircle size={12} />
                   ) : (
                     <Newspaper size={12} />
                   )}
-                  {item.category}
+                  {CATEGORY_LABEL_IT[item.category] ?? item.category}
                 </span>
                 <span className="num" style={{ fontSize: 10.5, color: '#64748b' }}>
                   {item.dateStr}
@@ -92,3 +111,5 @@ export const NewsPanel: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => 
     </div>
   );
 };
+
+export const NewsPanel = React.memo(NewsPanelInner);

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -24,12 +24,28 @@ interface OverviewPanelProps {
   ) => void;
 }
 
-export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onNavigateTab }) => {
+const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNavigateTab }) => {
   const gdpPerCapita = (nation.gdpB * 1000) / Math.max(0.1, nation.populationM);
-  const hist = nation.history;
-  const labels = hist.map((h) => h.label);
-  const headOfGov = getHeadOfGovernment(nation);
-  const cabMods = computeCabinetModifiers(nation);
+  const headOfGov = useMemo(() => getHeadOfGovernment(nation), [nation]);
+  const cabMods = useMemo(() => computeCabinetModifiers(nation), [nation]);
+  const historySeries = useMemo(() => {
+    const hist = nation.history;
+    const len = hist.length;
+    const labels = new Array<string>(len);
+    const gdpB = new Array<number>(len);
+    const approvalPct = new Array<number>(len);
+    const energyRatioPct = new Array<number>(len);
+    const inflationPct = new Array<number>(len);
+    for (let i = 0; i < len; i++) {
+      const h = hist[i];
+      labels[i] = h.label;
+      gdpB[i] = h.gdpB;
+      approvalPct[i] = h.approvalPct;
+      energyRatioPct[i] = h.energyRatioPct;
+      inflationPct[i] = h.inflationPct;
+    }
+    return { labels, gdpB, approvalPct, energyRatioPct, inflationPct };
+  }, [nation.history]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -272,6 +288,7 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
               return (
                 <div
                   key={item.id}
+                  className="perf-list-card"
                   style={{
                     borderLeft: `3px solid ${iconColor}`,
                     borderTop: `1px solid ${borderColor}`,
@@ -338,29 +355,29 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
         <SparklineChart
           title="PIL ($ Mld)"
-          values={hist.map((h) => h.gdpB)}
-          labels={labels}
+          values={historySeries.gdpB}
+          labels={historySeries.labels}
           color="#c8ae74"
-          formatValue={(v) => formatBillions(v)}
+          formatValue={formatBillions}
         />
         <SparklineChart
           title="Consenso (%)"
-          values={hist.map((h) => h.approvalPct)}
-          labels={labels}
+          values={historySeries.approvalPct}
+          labels={historySeries.labels}
           color="#6ea87d"
           unit="%"
         />
         <SparklineChart
           title="Copertura Energia (%)"
-          values={hist.map((h) => h.energyRatioPct)}
-          labels={labels}
+          values={historySeries.energyRatioPct}
+          labels={historySeries.labels}
           color="#c99d50"
           unit="%"
         />
         <SparklineChart
           title="Inflazione (%)"
-          values={hist.map((h) => h.inflationPct)}
-          labels={labels}
+          values={historySeries.inflationPct}
+          labels={historySeries.labels}
           color="#c25d5d"
           unit="%"
         />
@@ -368,3 +385,5 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
     </div>
   );
 };
+
+export const OverviewPanel = React.memo(OverviewPanelInner);

@@ -8,6 +8,129 @@ export type MapMode =
 
 export type PlayerRole = 'government' | 'opposition';
 
+export type PlayerCareerRank =
+  | 'activist'
+  | 'deputy'
+  | 'party_leader'
+  | 'opposition_chief'
+  | 'head_of_government'
+  | 'statesman';
+
+export type CampaignPlankId =
+  | 'flat_tax_imprese'
+  | 'salario_welfare'
+  | 'sicurezza_confini'
+  | 'transizione_verde'
+  | 'nucleare_industria'
+  | 'scudo_bollette'
+  | 'europa_forte'
+  | 'sovranita_agricola'
+  | 'giovani_digitale'
+  | 'mani_pulite';
+
+export type CampaignActionId =
+  | 'piazza_rally'
+  | 'tv_debate'
+  | 'social_blitz'
+  | 'regional_tour'
+  | 'opponent_dossier'
+  | 'fundraiser_convention';
+
+export interface CareerStartConfig {
+  enabled: boolean;
+  firstName: string;
+  lastName: string;
+  gender: 'M' | 'F';
+  portraitKey: string;
+  partyId: string;
+  initialPlanks: CampaignPlankId[];
+}
+
+export interface ElectionPromise {
+  plankId: CampaignPlankId;
+  title: string;
+  targetSummary: string;
+  madeOnDay: number;
+  deadlineDay: number;
+  status: 'active' | 'fulfilled' | 'broken';
+}
+
+export interface CampaignLogEntry {
+  id: string;
+  day: number;
+  dateStr: string;
+  actionId: CampaignActionId | 'milestone' | 'election' | 'promise';
+  headline: string;
+  detail: string;
+  pollDelta: number;
+  tone: 'positive' | 'neutral' | 'negative';
+}
+
+export interface PollSnapshot {
+  day: number;
+  label: string;
+  playerSupportPct: number;
+  coalitionProjectedSeats: number;
+}
+
+export interface PlayerCareerState {
+  enabled: boolean;
+  politicianId: string;
+  partyId: string;
+  rank: PlayerCareerRank;
+  careerXp: number;
+  campaignFundsM: number; // Campaign war chest in millions USD/EUR
+  credibility: number; // 0..100
+  electionsWon: number;
+  electionsContested: number;
+  promises: ElectionPromise[];
+}
+
+export interface ElectionCampaignState {
+  active: boolean;
+  selectedPlanks: CampaignPlankId[]; // up to 3 core manifesto ideas
+  momentum: number; // -20..+30
+  turnoutBoost: number; // -5..+12
+  actionCooldowns: Partial<Record<CampaignActionId, number>>; // day when action is ready again
+  pollHistory: PollSnapshot[];
+  log: CampaignLogEntry[];
+  announcedElectionDay?: number;
+}
+
+export interface ElectionPartyOutcome {
+  partyId: string;
+  partyName: string;
+  shortName: string;
+  color: string;
+  prevSupportPct: number;
+  supportPct: number;
+  prevSeats: number;
+  seats: number;
+  inCoalition: boolean;
+  isPlayerParty: boolean;
+}
+
+export interface ElectionResultReport {
+  day: number;
+  dateStr: string;
+  nationIso: string;
+  nationName: string;
+  totalSeats: number;
+  majorityNeeded: number;
+  turnoutPct: number;
+  prevRole: PlayerRole;
+  nextRole: PlayerRole;
+  playerWon: boolean;
+  wasSnapElection: boolean;
+  coalitionSeats: number;
+  winningCoalitionNames: string;
+  newLeaderName: string;
+  newLeaderId?: string;
+  careerXpEarned: number;
+  partyOutcomes: ElectionPartyOutcome[];
+  activatedPromises: string[];
+}
+
 export type ResourceId =
   | 'energy'
   | 'oilGas'
@@ -308,6 +431,8 @@ export interface Nation {
   researchProgress?: Partial<Record<ResearchNodeId, number>>;
   researchCompleted?: ResearchNodeId[];
   gridShock?: boolean;
+  intelGridSabotageDays?: number;
+  intelCyberSabotageDays?: number;
   atWarWith: string[]; // isoNum[]
   militaryStrength: number; // 0..100
   warExhaustion: number; // 0..100
@@ -393,7 +518,7 @@ export interface NewsItem {
   id: string;
   day: number;
   dateStr: string;
-  category: 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'crisis';
+  category: 'economy' | 'energy' | 'politics' | 'diplomacy' | 'war' | 'crisis' | 'intelligence';
   severity: 'info' | 'warning' | 'critical';
   title: string;
   body: string;
@@ -450,6 +575,180 @@ export interface ClimateState {
   referenceEmissionMt?: number;
 }
 
+export type IntelligenceSpecialty = 'humint' | 'sigint' | 'sabotage' | 'counterintel';
+export type IntelBudgetLevel = 'minimal' | 'standard' | 'expanded' | 'wartime';
+export type CounterIntelPosture = 'passive' | 'vigilant' | 'lockdown';
+export type DossierTier = 'none' | 'basic' | 'detailed' | 'compromat';
+
+export type CovertOpType =
+  | 'infiltrate_network'
+  | 'extract_dossier'
+  | 'grid_sabotage'
+  | 'industrial_cyber_sabotage'
+  | 'disinformation_unrest'
+  | 'military_sabotage'
+  | 'leak_compromat';
+
+export interface IntelligenceAgent {
+  id: string;
+  codename: string;          // Fictional codename (e.g. "VESPRO-01")
+  firstName: string;         // Fictional name generated from cultural pool
+  lastName: string;
+  specialty: IntelligenceSpecialty;
+  skill: number;             // 40..98
+  stealth: number;           // 40..98
+  status: 'ready' | 'deployed' | 'compromised' | 'arrested';
+  assignedTargetIso?: string;
+  operationsCompleted: number;
+  recruitedDay: number;
+}
+
+export interface AgentNetwork {
+  targetIso: string;
+  strength: number;          // 0..100 (operative footprint)
+  cover: number;             // 0..100 (100 = deep cover, 0 = blown)
+  infiltration: number;      // 0..100 (penetration of target institutions)
+  compromised: boolean;
+  establishedDay: number;
+  lastActiveDay: number;
+  assignedAgentId?: string;
+}
+
+export interface SecretDossier {
+  targetIso: string;
+  intelLevel: number;        // 0..100
+  tier: DossierTier;         // <25 none, 25..49 basic, 50..79 detailed, >=80 compromat
+  lastUpdatedDay: number;
+  targetLeaderId?: string;
+  findings: string[];        // Capped Italian intel bullets (max 6)
+  vulnerabilities: string[]; // Detected structural weaknesses (energy, debt, scandal, unrest)
+  lastLeakedDay?: number;
+}
+
+export interface CovertOperation {
+  id: string;
+  type: CovertOpType;
+  attackerIso: string;
+  targetIso: string;
+  startDay: number;
+  durationDays: number;
+  daysLeft: number;
+  status: 'running' | 'completed' | 'detected' | 'aborted';
+  assignedAgentId?: string;
+  rollOverride?: number;
+  detectionRollOverride?: number;
+}
+
+export interface IntelligenceAgencyState {
+  nationIso: string;
+  agencyId: string;
+  acronym: string;
+  fullName: string;
+  headquarters: string;
+  specialty: IntelligenceSpecialty;
+  budgetLevel: IntelBudgetLevel;
+  intelPoints: number;       // 0..100 operational currency
+  counterIntelPosture: CounterIntelPosture;
+  lastSweepDay: number;
+  agents: IntelligenceAgent[];
+  networks: Record<string, AgentNetwork>;    // keyed by targetIso
+  dossiers: Record<string, SecretDossier>;   // keyed by targetIso
+  activeOperations: CovertOperation[];
+  opCooldowns: Partial<Record<string, number>>; // `${opType}:${targetIso}` -> readyDay
+}
+
+export interface IntelligenceIncident {
+  id: string;
+  day: number;
+  dateStr: string;
+  actorIso?: string;         // Hidden/undefined in player-facing log if unattributed
+  targetIso: string;
+  opType: CovertOpType | 'counterintel_sweep';
+  outcome: 'success' | 'detected' | 'neutralized' | 'failed';
+  attributed: boolean;
+  headline: string;
+  detail: string;
+}
+
+export interface IntelligenceWorldState {
+  agencies: Record<string, IntelligenceAgencyState>; // Strictly ONLY isMajor nations!
+  incidents: IntelligenceIncident[];                 // Capped at 60 latest entries
+}
+
+export type TreatyType =
+  | 'preferential_trade'
+  | 'energy_corridor'
+  | 'defense_pact'
+  | 'tech_exchange'
+  | 'intel_sharing'
+  | 'non_aggression';
+
+export interface DiplomaticTreaty {
+  id: string;
+  type: TreatyType;
+  title: string;
+  signatoryA: string; // isoNum
+  signatoryB: string; // isoNum
+  signedDay: number;
+  expiresDay: number;
+  active: boolean;
+  level: 1 | 2 | 3; // intensity/level (1 = base, 2 = rafforzato, 3 = strategico)
+  monthlyBonusSummary: string;
+  terminationReason?: string;
+}
+
+export type SummitTrack =
+  | 'heads_of_government'
+  | 'foreign'
+  | 'economy'
+  | 'energy'
+  | 'defense'
+  | 'intelligence';
+
+export type ExchangeOutcome = 'breakthrough' | 'positive' | 'stalled';
+
+export interface OfficialExchangeRecord {
+  id: string;
+  day: number;
+  dateStr: string;
+  hostIso: string;
+  guestIso: string;
+  track: SummitTrack;
+  hostOfficialId: string;
+  guestOfficialId: string;
+  hostOfficialName: string;
+  guestOfficialName: string;
+  outcome: ExchangeOutcome;
+  headline: string;
+  effectsSummary: string;
+}
+
+export type DiplomaticProposalKind = 'treaty' | 'summit' | 'aid_exchange';
+
+export interface DiplomaticProposal {
+  id: string;
+  fromIso: string;
+  toIso: string;
+  createdDay: number;
+  expiresDay: number;
+  kind: DiplomaticProposalKind;
+  treatyType?: TreatyType;
+  summitTrack?: SummitTrack;
+  title: string;
+  message: string;
+  effectsPreview: string;
+  proposerOfficialName: string;
+  proposerOfficialRole?: string;
+  aidAmountB?: number;
+}
+
+export interface DiplomacyAdvancedState {
+  treaties: DiplomaticTreaty[];
+  exchanges: OfficialExchangeRecord[];
+  proposals: DiplomaticProposal[];
+  summitCooldowns: Record<string, number>; // `${track}:${targetIso}` -> readyDay
+}
+
 export interface WorldState {
   version: string;
   day: number; // 0 = 1 Gennaio 2026
@@ -465,7 +764,12 @@ export interface WorldState {
   market: GlobalMarket;
   news: NewsItem[];
   pendingEvent: CrisisEvent | null;
+  pendingElectionResult?: ElectionResultReport | null;
+  career?: PlayerCareerState;
+  campaign?: ElectionCampaignState;
   activeWars: WarRecord[];
+  intelligence?: IntelligenceWorldState;
+  diplomacy?: DiplomacyAdvancedState;
   lastEventDay: number;
 }
 

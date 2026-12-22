@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Flame, Hammer, Lock, Trash2, Wind, Zap } from 'lucide-react';
 import { Nation, PlantType, PlayerRole } from '../engine/types';
 import { formatBillions, PLANT_BLUEPRINTS } from '../engine/constants';
@@ -12,7 +12,7 @@ interface EnergyPanelProps {
 
 const PLANT_TYPES: PlantType[] = ['nuclear', 'solar', 'wind', 'hydro', 'gas', 'coal'];
 
-export const EnergyPanel: React.FC<EnergyPanelProps> = ({
+const EnergyPanelInner: React.FC<EnergyPanelProps> = ({
   nation,
   playerRole,
   onBuildPlant,
@@ -23,8 +23,19 @@ export const EnergyPanel: React.FC<EnergyPanelProps> = ({
   const deficitGW = nation.energySupplyGW - nation.energyDemandGW;
   const nuclearLocked = nation.isoNum === '380' && !nation.activeLawIds.includes('nuclear_revival');
 
-  const operationalPlants = nation.powerPlants.filter((p) => p.buildDaysLeft <= 0);
-  const buildingPlants = nation.powerPlants.filter((p) => p.buildDaysLeft > 0);
+  const { operationalPlants, buildingPlants } = useMemo(() => {
+    const operational: typeof nation.powerPlants = [];
+    const building: typeof nation.powerPlants = [];
+    for (let i = 0; i < nation.powerPlants.length; i++) {
+      const p = nation.powerPlants[i];
+      if (p.buildDaysLeft <= 0) {
+        operational.push(p);
+      } else {
+        building.push(p);
+      }
+    }
+    return { operationalPlants: operational, buildingPlants: building };
+  }, [nation.powerPlants]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -208,6 +219,7 @@ export const EnergyPanel: React.FC<EnergyPanelProps> = ({
             return (
               <div
                 key={p.id}
+                className="perf-list-card"
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -250,3 +262,5 @@ export const EnergyPanel: React.FC<EnergyPanelProps> = ({
     </div>
   );
 };
+
+export const EnergyPanel = React.memo(EnergyPanelInner);

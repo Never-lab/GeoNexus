@@ -47,7 +47,16 @@ const BUDGET_SLIDERS: Array<{
   { key: 'security', label: 'Ordine Pubblico & Giustizia', min: 0.5, max: 5, hint: 'Riduce disordini e stabilizza le istituzioni.' },
 ];
 
-export const EconomyPanel: React.FC<EconomyPanelProps> = ({
+const RESOURCE_INPUT_NAMES: Record<string, string> = Object.fromEntries(
+  RESOURCE_ORDER.map((resId) => [
+    resId,
+    Object.keys(RESOURCE_META[resId].inputs)
+      .map((k) => RESOURCE_META[k as keyof typeof RESOURCE_META].name)
+      .join(', '),
+  ])
+);
+
+const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
   nation,
   market,
   playerRole,
@@ -275,12 +284,11 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
             const bal = nation.resources[resId];
             const globalPrice = market.prices[resId] ?? 100;
             const ratio = bal.demand > 0 ? bal.production / bal.demand : 1;
-            const inputNames = Object.keys(meta.inputs)
-              .map((k) => RESOURCE_META[k as keyof typeof RESOURCE_META].name)
-              .join(', ');
+            const inputNames = RESOURCE_INPUT_NAMES[resId] ?? '';
             return (
               <div
                 key={resId}
+                className="perf-list-card"
                 style={{
                   background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
                   border:
@@ -376,3 +384,5 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
     </div>
   );
 };
+
+export const EconomyPanel = React.memo(EconomyPanelInner);

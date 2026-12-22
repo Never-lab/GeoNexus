@@ -363,10 +363,47 @@ interface TerrainTextures {
 let cachedTerrainTextures: TerrainTextures | null = null;
 let cachedPreparedCountries: PreparedCountry[] | null = null;
 let cachedAllLandPath: Path2D | null = null;
-let cachedPreparedProvinces: PreparedProvince[] | null = null;
+// Compact cartographic abbreviations for extra-long regional labels at medium zoom
+const SHORT_REGION_LABELS: Record<string, string> = {
+  'IT-32': 'TRENTINO-A.A.',
+  'IT-36': 'FRIULI-V.G.',
+  'IT-45': 'EMILIA-ROM.',
+  'FR-ARA': 'AUVERGNE-R.A.',
+  'FR-NAQ': 'N.-AQUITAINE',
+  'FR-PAC': 'PROVENZA-ALPI',
+  'FR-BFC': 'BORGOGNA-F.C.',
+  'FR-CVL': 'CENTRO-LOIRA',
+  'FR-PDL': 'PAESI LOIRA',
+  'ES-CL': 'CASTIGLIA-LEÓN',
+  'ES-CM': 'CASTIGLIA-MANCIA',
+  'ES-MD': 'MADRID',
+  'ES-MC': 'MURCIA',
+  'ES-VC': 'VALENCIA',
+  'GB-UKE': 'YORKSHIRE',
+  'GB-UKF': 'MIDLANDS EST',
+  'GB-UKG': 'MIDLANDS OV.',
+  'GB-UKH': 'EST INGHILT.',
+  'GB-UKI': 'LONDRA',
+  'GB-NIR': 'IRLANDA NORD',
+  'BE-BRU': 'BRUXELLES',
+  'DE-NW': 'RENANIA-VEST.',
+  'DE-MV': 'MECLEMBURGO',
+  'DE-BW': 'BADEN-WÜRTT.',
+  'DE-RP': 'RENANIA-PAL.',
+  'DE-SH': 'SCHLESWIG-H.',
+  'DE-ST': 'SASSONIA-ANH.',
+};
+
+const PROV_GRID_STEP = 4; // 4 deg x 4 deg spatial buckets for O(1) regional hit-testing
+const PROV_GRID_COLS = Math.ceil(360 / PROV_GRID_STEP); // 90
+const PROV_GRID_ROWS = Math.ceil(180 / PROV_GRID_STEP); // 45
 
 interface PreparedProvince {
+  id: string;
+  iso2: string;
   name: string;
+  upperName: string;
+  shortUpperName: string;
   path: Path2D;
   rings: Array<Array<[number, number]>>;
   minX: number;
@@ -377,11 +414,57 @@ interface PreparedProvince {
   maxLon: number;
   minLat: number;
   maxLat: number;
+  labelX: number;
+  labelY: number;
+  labelSpanX: number;
+  areaScore: number;
 }
 
-function prepareMapProvinces(): PreparedProvince[] {
-  if (cachedPreparedProvinces) return cachedPreparedProvinces;
+interface PreparedProvinceIndex {
+  provinces: PreparedProvince[];
+  grid: Array<PreparedProvince[] | null>;
+}
+
+let cachedPreparedProvinceIndex: PreparedProvinceIndex | null = null;
+let cachedRegionalBordersCanvas: HTMLCanvasElement | null = null;
+
+function getRegionalBordersCanvas(provinces: PreparedProvince[]): HTMLCanvasElement {
+  if (cachedRegionalBordersCanvas) return cachedRegionalBordersCanvas;
+  const c = document.createElement('canvas');
+  c.width = MAP_W;
+  c.height = MAP_H;
+  const bCtx = c.getContext('2d')!;
+  bCtx.lineJoin = 'round';
+  bCtx.lineCap = 'round';
+  bCtx.strokeStyle = 'rgba(16, 20, 26, 0.54)';
+  bCtx.lineWidth = 0.72;
+
+  for (let i = 0; i < provinces.length; i++) {
+    const p = provinces[i];
+    bCtx.stroke(p.path);
+    if (p.maxX > MAP_W) {
+      bCtx.save();
+      bCtx.translate(-MAP_W, 0);
+      bCtx.stroke(p.path);
+      bCtx.restore();
+    }
+    if (p.minX < 0) {
+      bCtx.save();
+      bCtx.translate(MAP_W, 0);
+      bCtx.stroke(p.path);
+      bCtx.restore();
+    }
+  }
+  cachedRegionalBordersCanvas = c;
+  return c;
+}
+
+function prepareMapProvinces(): PreparedProvinceIndex {
+  if (cachedPreparedProvinceIndex) return cachedPreparedProvinceIndex;
+
   const prepared: PreparedProvince[] = [];
+  const grid: Array<PreparedProvince[] | null> = new Array(PROV_GRID_COLS * PROV_GRID_ROWS).fill(null);
+
   for (const province of loadMapProvinces()) {
     const path = new Path2D();
     const rings: Array<Array<[number, number]>> = [];
@@ -393,16 +476,28 @@ function prepareMapProvinces(): PreparedProvince[] {
     let maxLon = -Infinity;
     let minLat = Infinity;
     let maxLat = -Infinity;
-    for (const ringRaw of province.rings) {
-      const ring = unwrapRingLon(ringRaw);
+    let primarySpanX = 12;
+    let primarySpanY = 12;
+
+    for (let rIdx = 0; rIdx < province.rings.length; rIdx++) {
+      const ring = unwrapRingLon(province.rings[rIdx]);
       if (ring.length < 3) continue;
       rings.push(ring);
+
+      let rMinX = Infinity;
+      let rMaxX = -Infinity;
+      let rMinY = Infinity;
+      let rMaxY = -Infinity;
       for (let i = 0; i < ring.length; i++) {
         const [lon, lat] = ring[i];
         const x = lonToMapX(lon);
         const y = latToMapY(lat);
         if (i === 0) path.moveTo(x, y);
         else path.lineTo(x, y);
+        if (x < rMinX) rMinX = x;
+        if (x > rMaxX) rMaxX = x;
+        if (y < rMinY) rMinY = y;
+        if (y > rMaxY) rMaxY = y;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -413,24 +508,118 @@ function prepareMapProvinces(): PreparedProvince[] {
         if (lat > maxLat) maxLat = lat;
       }
       path.closePath();
+      // rings[0] is sorted largest landmass first -> size regional label to main landmass
+      if (rIdx === 0) {
+        primarySpanX = Math.max(4, rMaxX - rMinX);
+        primarySpanY = Math.max(4, rMaxY - rMinY);
+      }
     }
     if (rings.length === 0) continue;
-    prepared.push({ name: province.name, path, rings, minX, maxX, minY, maxY, minLon, maxLon, minLat, maxLat });
+
+    const anchorLon = province.center ? province.center[0] : (minLon + maxLon) * 0.5;
+    const anchorLat = province.center ? province.center[1] : (minLat + maxLat) * 0.5;
+    const labelX = ((lonToMapX(anchorLon) % MAP_W) + MAP_W) % MAP_W;
+    const labelY = latToMapY(anchorLat);
+    const upperName = province.name.toUpperCase();
+    const shortUpperName = SHORT_REGION_LABELS[province.id] ?? upperName;
+    const areaScore = Math.max(0.05, province.areaDeg2 ?? (maxLon - minLon) * (maxLat - minLat) * 0.6);
+    const labelSpan = Math.max(primarySpanX, primarySpanY * 0.82);
+
+    const item: PreparedProvince = {
+      id: province.id,
+      iso2: province.iso2,
+      name: province.name,
+      upperName,
+      shortUpperName,
+      path,
+      rings,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      minLon,
+      maxLon,
+      minLat,
+      maxLat,
+      labelX,
+      labelY,
+      labelSpanX: labelSpan,
+      areaScore,
+    };
+    prepared.push(item);
+
+    // Populate O(1) 4x4 deg spatial grid for instant hover hit-testing
+    const r0 = Math.max(0, Math.min(PROV_GRID_ROWS - 1, Math.floor((minLat + 90) / PROV_GRID_STEP)));
+    const r1 = Math.max(0, Math.min(PROV_GRID_ROWS - 1, Math.floor((maxLat + 90) / PROV_GRID_STEP)));
+    if (maxLon - minLon <= 180) {
+      let cMin = Math.floor((minLon + 180) / PROV_GRID_STEP);
+      let cMax = Math.floor((maxLon + 180) / PROV_GRID_STEP);
+      for (let r = r0; r <= r1; r++) {
+        const rowOff = r * PROV_GRID_COLS;
+        for (let cRaw = cMin; cRaw <= cMax; cRaw++) {
+          const c = ((cRaw % PROV_GRID_COLS) + PROV_GRID_COLS) % PROV_GRID_COLS;
+          let cell = grid[rowOff + c];
+          if (!cell) {
+            cell = [];
+            grid[rowOff + c] = cell;
+          }
+          cell.push(item);
+        }
+      }
+    } else {
+      for (let r = r0; r <= r1; r++) {
+        const rowOff = r * PROV_GRID_COLS;
+        for (let c = 0; c < PROV_GRID_COLS; c++) {
+          let cell = grid[rowOff + c];
+          if (!cell) {
+            cell = [];
+            grid[rowOff + c] = cell;
+          }
+          cell.push(item);
+        }
+      }
+    }
   }
-  cachedPreparedProvinces = prepared;
-  return prepared;
+
+  // Sort largest regions first so prominent regional labels always get collision priority
+  prepared.sort((a, b) => b.areaScore - a.areaScore);
+
+  cachedPreparedProvinceIndex = { provinces: prepared, grid };
+  return cachedPreparedProvinceIndex;
 }
 
 function pointInPreparedProvince(lon: number, lat: number, province: PreparedProvince): boolean {
   if (lat < province.minLat || lat > province.maxLat) return false;
-  const candidates = [lon, lon + 360, lon - 360];
-  for (const ring of province.rings) {
-    for (const testLon of candidates) {
-      if (testLon < province.minLon || testLon > province.maxLon) continue;
-      if (pointInRing(testLon, lat, ring)) return true;
+  for (let i = 0; i < province.rings.length; i++) {
+    const ring = province.rings[i];
+    if (
+      (lon >= province.minLon && lon <= province.maxLon && pointInRing(lon, lat, ring)) ||
+      (lon + 360 >= province.minLon && lon + 360 <= province.maxLon && pointInRing(lon + 360, lat, ring)) ||
+      (lon - 360 >= province.minLon && lon - 360 <= province.maxLon && pointInRing(lon - 360, lat, ring))
+    ) {
+      return true;
     }
   }
   return false;
+}
+
+function pickPreparedProvinceAt(
+  lon: number,
+  lat: number,
+  grid: Array<PreparedProvince[] | null>
+): PreparedProvince | null {
+  if (lat < -90 || lat > 90) return null;
+  let normLon = lon;
+  while (normLon > 180) normLon -= 360;
+  while (normLon < -180) normLon += 360;
+  const col = Math.max(0, Math.min(PROV_GRID_COLS - 1, Math.floor((normLon + 180) / PROV_GRID_STEP)));
+  const row = Math.max(0, Math.min(PROV_GRID_ROWS - 1, Math.floor((lat + 90) / PROV_GRID_STEP)));
+  const cell = grid[row * PROV_GRID_COLS + col];
+  if (!cell) return null;
+  for (let i = 0; i < cell.length; i++) {
+    if (pointInPreparedProvince(normLon, lat, cell[i])) return cell[i];
+  }
+  return null;
 }
 
 function prepareCountriesAndPaths(): {
@@ -978,7 +1167,7 @@ interface CameraTween {
   duration: number;
 }
 
-export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
+export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = React.memo(({
   nations,
   playerNationIso,
   selectedNationIso,
@@ -1024,6 +1213,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
   const countriesRef = useRef<PreparedCountry[]>([]);
   const allLandPathRef = useRef<Path2D | null>(null);
   const hoveredIsoRef = useRef<string | null>(null);
+  const hoveredProvinceRef = useRef<PreparedProvince | null>(null);
   const lastFocusNonceRef = useRef<number | null>(null);
   const keysHeldRef = useRef<Set<string>>(new Set());
   const applyDprResizeRef = useRef<() => void>(() => {});
@@ -1416,7 +1606,8 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
     if (!container || !canvas) return;
 
     const { countries, allLandPath } = prepareCountriesAndPaths();
-    const provinces = prepareMapProvinces();
+    const { provinces, grid: provinceGrid } = prepareMapProvinces();
+    const regionalBordersCanvas = getRegionalBordersCanvas(provinces);
     countriesRef.current = countries;
     allLandPathRef.current = allLandPath;
 
@@ -1424,6 +1615,19 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
     compCanvas.width = MAP_W;
     compCanvas.height = MAP_H;
     compositeCanvasRef.current = compCanvas;
+
+    // Viewport-sized offscreen caches eliminate per-frame Skia Path2D / strokeText tessellation when stationary!
+    const borderOverlayCanvas = document.createElement('canvas');
+    const borderOverlayCtx = borderOverlayCanvas.getContext('2d')!;
+    let lastBorderCacheKey = '';
+
+    const highlightOverlayCanvas = document.createElement('canvas');
+    const highlightOverlayCtx = highlightOverlayCanvas.getContext('2d')!;
+    let lastHighlightCacheKey = '';
+
+    const labelOverlayCanvas = document.createElement('canvas');
+    const labelOverlayCtx = labelOverlayCanvas.getContext('2d')!;
+    let lastLabelCacheKey = '';
 
     // Initial HOI4 bake
     rebakeCompositeRef.current();
@@ -1452,8 +1656,19 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       viewW = Math.max(1, Math.floor(w));
       viewH = Math.max(1, Math.floor(h));
       dpr = computeMapDpr(graphicsRef.current);
-      canvas.width = Math.max(1, Math.floor(viewW * dpr));
-      canvas.height = Math.max(1, Math.floor(viewH * dpr));
+      const pw = Math.max(1, Math.floor(viewW * dpr));
+      const ph = Math.max(1, Math.floor(viewH * dpr));
+      canvas.width = pw;
+      canvas.height = ph;
+      borderOverlayCanvas.width = pw;
+      borderOverlayCanvas.height = ph;
+      highlightOverlayCanvas.width = pw;
+      highlightOverlayCanvas.height = ph;
+      labelOverlayCanvas.width = pw;
+      labelOverlayCanvas.height = ph;
+      lastBorderCacheKey = '';
+      lastHighlightCacheKey = '';
+      lastLabelCacheKey = '';
       buildVignetteGradient();
     };
     resizeCanvas(viewW, viewH);
@@ -1510,7 +1725,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       return null;
     };
 
-    const pickProvinceAtScreen = (clientX: number, clientY: number): string | null => {
+    const pickProvinceAtScreen = (clientX: number, clientY: number): PreparedProvince | null => {
       if (cameraRef.current.zoom < 1.35) return null;
       const rect = canvas.getBoundingClientRect();
       const sx = clientX - rect.left;
@@ -1519,10 +1734,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       if (my < 0 || my > MAP_H) return null;
       const lon = mapXToLon(mx);
       const lat = mapYToLat(my);
-      for (let i = 0; i < provinces.length; i++) {
-        if (pointInPreparedProvince(lon, lat, provinces[i])) return provinces[i].name;
-      }
-      return null;
+      return pickPreparedProvinceAt(lon, lat, provinceGrid);
     };
 
     // Pointer interaction (smooth pan, silky wheel zoom-to-cursor, click-select, hover)
@@ -1552,7 +1764,11 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       cam.vy = 0;
       cam.targetZoom = cam.zoom;
       cam.hasZoomAnchor = false;
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic/non-capturable pointer events
+      }
       canvas.style.cursor = 'grabbing';
     };
 
@@ -1581,7 +1797,7 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
           onHoverRef.current(
             hoveredIsoRef.current,
             { x: e.clientX, y: e.clientY },
-            pickProvinceAtScreen(e.clientX, e.clientY)
+            hoveredProvinceRef.current?.name ?? null
           );
         }
         return;
@@ -1591,11 +1807,13 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       const hit = pickCountryAtScreen(e.clientX, e.clientY);
       const prev = hoveredIsoRef.current;
       hoveredIsoRef.current = hit;
+      const hitProv = hit ? pickProvinceAtScreen(e.clientX, e.clientY) : null;
+      hoveredProvinceRef.current = hitProv;
       canvas.style.cursor = hit ? 'pointer' : 'grab';
 
       if (onHoverRef.current) {
         if (hit) {
-          onHoverRef.current(hit, { x: e.clientX, y: e.clientY }, pickProvinceAtScreen(e.clientX, e.clientY));
+          onHoverRef.current(hit, { x: e.clientX, y: e.clientY }, hitProv?.name ?? null);
         } else if (prev !== null) {
           onHoverRef.current(null);
         }
@@ -1628,8 +1846,9 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
     };
 
     const onPointerLeave = () => {
-      if (!isDragging && hoveredIsoRef.current !== null) {
+      if (!isDragging && (hoveredIsoRef.current !== null || hoveredProvinceRef.current !== null)) {
         hoveredIsoRef.current = null;
+        hoveredProvinceRef.current = null;
         if (onHoverRef.current) onHoverRef.current(null);
       }
       if (!isDragging) canvas.style.cursor = 'grab';
@@ -1792,9 +2011,10 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
     // Cached text width measurements & font strings (eliminates 100+ measureText calls/frame!)
     const textWidthCache = new Map<string, number>();
     const fontStringCache = new Map<number, string>();
+    const regionFontStringCache = new Map<number, string>();
 
     // Reusable flat buffer for label collision boxes (zero tuple allocation per frame!)
-    const MAX_PLACED_BOXES = 512;
+    const MAX_PLACED_BOXES = 1024;
     const placedBoxes = new Float32Array(MAX_PLACED_BOXES * 4);
 
     // High-FPS render loop + rolling 500ms FPS meter
@@ -1936,14 +2156,6 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         }
       }
 
-      // World-space vector overlay pass
-      ctx.save();
-      ctx.translate(halfViewW, halfViewH);
-      ctx.scale(eff, eff);
-      ctx.translate(-cam.cx, -cam.cy);
-
-      // 3. Smart High-Zoom Borders: baked 4096px borders handle all panning/balanced/performance;
-      // stroke extra crisp vector borders ONLY in 'high' quality when zoomed in AND stationary!
       const isStationary =
         !isDragging &&
         !tweenRef.current &&
@@ -1952,120 +2164,214 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         Math.abs(cam.vy) < 0.2 &&
         Math.abs(cam.targetZoom - cam.zoom) < 0.005;
 
-      if (isHighQuality && cam.zoom >= 2.6 && isStationary) {
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = 'rgba(13, 17, 22, 0.72)';
-        ctx.lineWidth = Math.max(0.65, 1.15 / eff);
+      const camKey = `${cam.cx.toFixed(2)}|${cam.cy.toFixed(2)}|${cam.zoom.toFixed(4)}|${viewW}|${viewH}|${dpr}`;
 
-        for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
-          const offsetX = tile * MAP_W;
-          ctx.save();
-          ctx.translate(offsetX, 0);
-          for (let i = 0; i < countries.length; i++) {
-            const c = countries[i];
-            if (c.maxY < visTop || c.minY > visBottom) continue;
-            if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) continue;
-            ctx.stroke(c.path);
-          }
-          ctx.restore();
-        }
-      }
-
-      // Province borders from Natural Earth admin-1, drawn live so they stay sharp when zoomed
+      // 3. Refined HOI4 Regional & High-Zoom National Borders (zero per-frame Path2D tessellation!)
+      // - Stationary (balanced/high): rasterize razor-sharp vector borders ONCE into borderOverlayCanvas, then blit!
+      // - Moving or performance mode: cropped blit from pre-baked 4096px regionalBordersCanvas at 144 FPS!
       if (cam.zoom >= 1.35) {
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = 'rgba(18, 22, 28, 0.46)';
-        ctx.lineWidth = Math.max(0.4, 0.8 / eff);
-        for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
-          const offsetX = tile * MAP_W;
+        const regAlpha = Math.min(1, (cam.zoom - 1.35) / 0.85) * 0.44;
+        if (isStationary && !isPerfMode) {
+          const borderKey = `${camKey}|${gfx.quality}`;
+          if (borderKey !== lastBorderCacheKey) {
+            lastBorderCacheKey = borderKey;
+            borderOverlayCtx.setTransform(1, 0, 0, 1, 0, 0);
+            borderOverlayCtx.clearRect(0, 0, borderOverlayCanvas.width, borderOverlayCanvas.height);
+
+            borderOverlayCtx.save();
+            borderOverlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            borderOverlayCtx.translate(halfViewW, halfViewH);
+            borderOverlayCtx.scale(eff, eff);
+            borderOverlayCtx.translate(-cam.cx, -cam.cy);
+            borderOverlayCtx.lineJoin = 'round';
+            borderOverlayCtx.lineCap = 'round';
+
+            // 3a. Individual per-province bbox-culled regional borders (never pulls in off-screen territories!)
+            borderOverlayCtx.strokeStyle = `rgba(16, 20, 26, ${regAlpha.toFixed(3)})`;
+            borderOverlayCtx.lineWidth = Math.max(0.32, Math.min(0.88, 0.82 / eff));
+
+            for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+              const offsetX = tile * MAP_W;
+              borderOverlayCtx.save();
+              borderOverlayCtx.translate(offsetX, 0);
+              for (let i = 0; i < provinces.length; i++) {
+                const p = provinces[i];
+                if (p.maxY < visTop || p.minY > visBottom) continue;
+                if (p.maxX + offsetX < visLeft || p.minX + offsetX > visRight) continue;
+                borderOverlayCtx.stroke(p.path);
+              }
+              borderOverlayCtx.restore();
+            }
+
+            // 3b. Crisp vector national frontiers ON TOP of regional borders in high quality when zoomed in
+            if (isHighQuality && cam.zoom >= 2.2) {
+              borderOverlayCtx.strokeStyle = 'rgba(13, 17, 22, 0.78)';
+              borderOverlayCtx.lineWidth = Math.max(0.7, 1.25 / eff);
+              for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+                const offsetX = tile * MAP_W;
+                borderOverlayCtx.save();
+                borderOverlayCtx.translate(offsetX, 0);
+                for (let i = 0; i < countries.length; i++) {
+                  const c = countries[i];
+                  if (c.maxY < visTop || c.minY > visBottom) continue;
+                  if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) continue;
+                  borderOverlayCtx.stroke(c.path);
+                }
+                borderOverlayCtx.restore();
+              }
+            }
+
+            borderOverlayCtx.restore();
+          }
+
+          ctx.drawImage(borderOverlayCanvas, 0, 0, viewW, viewH);
+        } else if (sh > 0) {
+          // Ultra-fast cropped blit from pre-baked regionalBordersCanvas during pan/zoom/performance mode
+          const dy = (sy0 - cam.cy) * eff + halfViewH;
+          const dh = sh * eff;
           ctx.save();
-          ctx.translate(offsetX, 0);
-          for (let i = 0; i < provinces.length; i++) {
-            const province = provinces[i];
-            if (province.maxY < visTop || province.minY > visBottom) continue;
-            if (province.maxX + offsetX < visLeft || province.minX + offsetX > visRight) continue;
-            ctx.stroke(province.path);
+          ctx.globalAlpha = Math.min(1, regAlpha / 0.54);
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const tileOriginX = tile * MAP_W;
+            const sx0 = Math.max(0, Math.floor(visLeft - tileOriginX) - 1);
+            const sx1 = Math.min(MAP_W, Math.ceil(visRight - tileOriginX) + 1);
+            const sw = sx1 - sx0;
+            if (sw <= 0) continue;
+            const dx = (tileOriginX + sx0 - cam.cx) * eff + halfViewW;
+            const dw = sw * eff;
+            ctx.drawImage(regionalBordersCanvas, sx0, sy0, sw, sh, dx, dy, dw, dh);
           }
           ctx.restore();
         }
       }
 
-      // 4. Instant Vector Highlights for Hovered, Player, and Selected Countries
+      // 4. Cached Vector Highlights for Hovered Country, Hovered Region, Player, and Selected Countries
       const curPlayerIso = playerIsoRef.current;
       const curSelectedIso = selectedIsoRef.current;
       const curHoveredIso = hoveredIsoRef.current;
+      const curHoveredProvince = hoveredProvinceRef.current;
       const curNations = nationsRef.current;
 
-      const drawCountryHighlight = (
-        iso: string | null,
-        fillStyle: string | null,
-        strokeStyle: string,
-        strokePx: number,
-        outerDarkPx = 0
-      ) => {
-        if (!iso) return;
-        const c = countryByIso.get(iso);
-        if (!c || c.maxY < visTop || c.minY > visBottom) return;
+      const drawHighlightsTo = (targetCtx: CanvasRenderingContext2D, includeHover: boolean) => {
+        const drawCountryHighlight = (
+          iso: string | null,
+          fillStyle: string | null,
+          strokeStyle: string,
+          strokePx: number,
+          outerDarkPx = 0
+        ) => {
+          if (!iso) return;
+          const c = countryByIso.get(iso);
+          if (!c || c.maxY < visTop || c.minY > visBottom) return;
 
-        ctx.lineJoin = 'round';
-        ctx.lineCap = 'round';
-        for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
-          const offsetX = tile * MAP_W;
-          if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) {
-            continue;
+          targetCtx.lineJoin = 'round';
+          targetCtx.lineCap = 'round';
+          for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+            const offsetX = tile * MAP_W;
+            if (c.maxX + offsetX < visLeft || c.minX + offsetX > visRight) {
+              continue;
+            }
+            targetCtx.save();
+            targetCtx.translate(offsetX, 0);
+            if (fillStyle) {
+              targetCtx.fillStyle = fillStyle;
+              targetCtx.fill(c.path, 'evenodd');
+            }
+            if (outerDarkPx > 0) {
+              targetCtx.strokeStyle = 'rgba(10, 14, 18, 0.72)';
+              targetCtx.lineWidth = (strokePx + outerDarkPx) / eff;
+              targetCtx.stroke(c.path);
+            }
+            targetCtx.strokeStyle = strokeStyle;
+            targetCtx.lineWidth = strokePx / eff;
+            targetCtx.stroke(c.path);
+            targetCtx.restore();
           }
-          ctx.save();
-          ctx.translate(offsetX, 0);
-          if (fillStyle) {
-            ctx.fillStyle = fillStyle;
-            ctx.fill(c.path, 'evenodd');
+        };
+
+        // Hovered country subtle warm parchment illumination
+        if (includeHover && curHoveredIso && curHoveredIso !== curSelectedIso) {
+          drawCountryHighlight(
+            curHoveredIso,
+            cam.zoom >= 2.2 ? 'rgba(238, 232, 214, 0.08)' : 'rgba(238, 232, 214, 0.14)',
+            'rgba(235, 228, 208, 0.78)',
+            1.45,
+            1.2
+          );
+        }
+
+        // Tactile brass/parchment hover highlight on hovered real-world region when zoomed in (zoom >= 2.2)
+        if (includeHover && cam.zoom >= 2.2 && curHoveredProvince) {
+          if (!(curHoveredProvince.maxY < visTop || curHoveredProvince.minY > visBottom)) {
+            const vis = Math.min(1, 0.65 + ((cam.zoom - 2.2) / 0.8) * 0.35);
+            targetCtx.lineJoin = 'round';
+            targetCtx.lineCap = 'round';
+            for (let tile = tileStart - 1; tile <= tileEnd + 1; tile++) {
+              const offsetX = tile * MAP_W;
+              if (curHoveredProvince.maxX + offsetX < visLeft || curHoveredProvince.minX + offsetX > visRight) {
+                continue;
+              }
+              targetCtx.save();
+              targetCtx.translate(offsetX, 0);
+              targetCtx.fillStyle = `rgba(232, 206, 146, ${(0.22 * vis).toFixed(3)})`;
+              targetCtx.fill(curHoveredProvince.path);
+              targetCtx.strokeStyle = `rgba(14, 18, 24, ${(0.55 * vis).toFixed(3)})`;
+              targetCtx.lineWidth = 2.2 / eff;
+              targetCtx.stroke(curHoveredProvince.path);
+              targetCtx.strokeStyle = `rgba(228, 196, 126, ${(0.88 * vis).toFixed(3)})`;
+              targetCtx.lineWidth = 1.35 / eff;
+              targetCtx.stroke(curHoveredProvince.path);
+              targetCtx.restore();
+            }
           }
-          if (outerDarkPx > 0) {
-            ctx.strokeStyle = 'rgba(10, 14, 18, 0.72)';
-            ctx.lineWidth = (strokePx + outerDarkPx) / eff;
-            ctx.stroke(c.path);
-          }
-          ctx.strokeStyle = strokeStyle;
-          ctx.lineWidth = strokePx / eff;
-          ctx.stroke(c.path);
-          ctx.restore();
+        }
+
+        // Player nation crisp warm antique-brass military border
+        drawCountryHighlight(
+          curPlayerIso,
+          null,
+          HOI4_MAP_COLORS.borderPlayer,
+          2.15,
+          2.0
+        );
+
+        // Selected foreign nation crisp ivory-gold border
+        if (curSelectedIso && curSelectedIso !== curPlayerIso) {
+          drawCountryHighlight(
+            curSelectedIso,
+            'rgba(235, 225, 195, 0.13)',
+            HOI4_MAP_COLORS.borderSelected,
+            2.1,
+            1.8
+          );
         }
       };
 
-      // Hovered country subtle warm parchment illumination
-      if (curHoveredIso && curHoveredIso !== curSelectedIso) {
-        drawCountryHighlight(
-          curHoveredIso,
-          'rgba(238, 232, 214, 0.14)',
-          'rgba(235, 228, 208, 0.78)',
-          1.45,
-          1.2
-        );
+      if (isStationary) {
+        const highlightKey = `${camKey}|${curPlayerIso}|${curSelectedIso ?? ''}|${curHoveredIso ?? ''}|${
+          cam.zoom >= 2.2 ? (curHoveredProvince?.id ?? '') : ''
+        }`;
+        if (highlightKey !== lastHighlightCacheKey) {
+          lastHighlightCacheKey = highlightKey;
+          highlightOverlayCtx.setTransform(1, 0, 0, 1, 0, 0);
+          highlightOverlayCtx.clearRect(0, 0, highlightOverlayCanvas.width, highlightOverlayCanvas.height);
+          highlightOverlayCtx.save();
+          highlightOverlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          highlightOverlayCtx.translate(halfViewW, halfViewH);
+          highlightOverlayCtx.scale(eff, eff);
+          highlightOverlayCtx.translate(-cam.cx, -cam.cy);
+          drawHighlightsTo(highlightOverlayCtx, true);
+          highlightOverlayCtx.restore();
+        }
+        ctx.drawImage(highlightOverlayCanvas, 0, 0, viewW, viewH);
+      } else {
+        ctx.save();
+        ctx.translate(halfViewW, halfViewH);
+        ctx.scale(eff, eff);
+        ctx.translate(-cam.cx, -cam.cy);
+        drawHighlightsTo(ctx, !isDragging && !isPerfMode);
+        ctx.restore();
       }
-
-      // Player nation crisp warm antique-brass military border
-      drawCountryHighlight(
-        curPlayerIso,
-        null,
-        HOI4_MAP_COLORS.borderPlayer,
-        2.15,
-        2.0
-      );
-
-      // Selected foreign nation crisp ivory-gold border
-      if (curSelectedIso && curSelectedIso !== curPlayerIso) {
-        drawCountryHighlight(
-          curSelectedIso,
-          'rgba(235, 225, 195, 0.13)',
-          HOI4_MAP_COLORS.borderSelected,
-          2.1,
-          1.8
-        );
-      }
-
-      ctx.restore(); // Back to screen-space DPR coordinates
 
       // 5. Subtle Military Logistics / Trade / Energy / War Routes (pre-projected cached arcs)
       const useDashedArcs = !isPerfMode && !reducedAnim;
@@ -2161,118 +2467,254 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
         1.75
       );
 
-      // 6. HOI4 Serif Country Names directly on the map with zero-allocation collision avoidance
-      ensureSortedLabels(curNations, curPlayerIso, curSelectedIso, curHoveredIso);
-      const upperMap = upperLabelMapRef.current;
+      // 6 & 6b. HOI4 Serif Country & Regional Name Labels (cached to labelOverlayCanvas when stationary!)
+      const drawLabelsTo = (targetCtx: CanvasRenderingContext2D) => {
+        ensureSortedLabels(curNations, curPlayerIso, curSelectedIso, curHoveredIso);
+        const upperMap = upperLabelMapRef.current;
 
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = HOI4_MAP_COLORS.labelStroke;
+        targetCtx.save();
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'middle';
+        targetCtx.lineJoin = 'round';
+        targetCtx.strokeStyle = HOI4_MAP_COLORS.labelStroke;
 
-      let placedBoxCount = 0;
-      let lastFontBucket = -1;
+        let placedBoxCount = 0;
+        let lastFontBucket = -1;
 
-      for (let i = 0; i < sortedLabels.length; i++) {
-        const c = sortedLabels[i];
-        const nation = curNations[c.isoNum];
-        if (!nation) continue;
+        for (let i = 0; i < sortedLabels.length; i++) {
+          const c = sortedLabels[i];
+          const nation = curNations[c.isoNum];
+          if (!nation) continue;
 
-        const sy = (c.labelY - cam.cy) * eff + halfViewH;
-        if (sy < -40 || sy > viewH + 40) continue;
+          const sy = (c.labelY - cam.cy) * eff + halfViewH;
+          if (sy < -40 || sy > viewH + 40) continue;
 
-        const screenSpan = c.labelSpanX * eff;
-        const isHighlighted =
-          c.isoNum === curPlayerIso ||
-          c.isoNum === curSelectedIso ||
-          c.isoNum === curHoveredIso;
-        const isImportant = nation.isMajor || isHighlighted;
-        const minSpan = isHighlighted ? 18 : isImportant ? 28 : 48;
-        if (screenSpan < minSpan) continue;
+          const screenSpan = c.labelSpanX * eff;
+          const isHighlighted =
+            c.isoNum === curPlayerIso ||
+            c.isoNum === curSelectedIso ||
+            c.isoNum === curHoveredIso;
+          const isImportant = nation.isMajor || isHighlighted;
+          const minSpan = isHighlighted ? 18 : isImportant ? 28 : 48;
+          if (screenSpan < minSpan) continue;
 
-        let labelText = upperMap.get(c.isoNum);
-        if (!labelText) {
-          labelText = (SHORT_MAP_LABELS[c.isoNum] ?? nation.name).toUpperCase();
-          upperMap.set(c.isoNum, labelText);
-        }
-
-        const rawFontSize = Math.sqrt(Math.max(1, c.areaWeight)) * eff * 1.15;
-        const maxFitFont = (screenSpan * 0.84) / Math.max(3.5, labelText.length * 0.68);
-        const fontSize = Math.max(8.5, Math.min(22, Math.min(rawFontSize, maxFitFont)));
-        const fontBucket = Math.round(fontSize * 2); // 0.5px quantized bucket
-        const bucketPx = fontBucket * 0.5;
-
-        if (fontBucket !== lastFontBucket) {
-          let fontStr = fontStringCache.get(fontBucket);
-          if (!fontStr) {
-            fontStr = `700 ${bucketPx.toFixed(1)}px Georgia, "Palatino Linotype", "Book Antiqua", serif`;
-            fontStringCache.set(fontBucket, fontStr);
+          let labelText = upperMap.get(c.isoNum);
+          if (!labelText) {
+            labelText = (SHORT_MAP_LABELS[c.isoNum] ?? nation.name).toUpperCase();
+            upperMap.set(c.isoNum, labelText);
           }
-          ctx.font = fontStr;
-          lastFontBucket = fontBucket;
-        }
 
-        const widthKey = `${fontBucket}:${labelText}`;
-        let measuredW = textWidthCache.get(widthKey);
-        if (measuredW === undefined) {
-          if (textWidthCache.size > 6000) textWidthCache.clear();
-          measuredW = ctx.measureText(labelText).width;
-          textWidthCache.set(widthKey, measuredW);
-        }
+          const rawFontSize = Math.sqrt(Math.max(1, c.areaWeight)) * eff * 1.15;
+          const maxFitFont = (screenSpan * 0.84) / Math.max(3.5, labelText.length * 0.68);
+          const fontSize = Math.max(8.5, Math.min(22, Math.min(rawFontSize, maxFitFont)));
+          const fontBucket = Math.round(fontSize * 2); // 0.5px quantized bucket
+          const bucketPx = fontBucket * 0.5;
 
-        const halfW = measuredW * 0.5 + 4;
-        const halfH = bucketPx * 0.58 + 3;
-        const alpha = Math.max(0, Math.min(1, (screenSpan - minSpan) / 26));
-        const labelAlpha = alpha * (isHighlighted ? 0.96 : 0.8);
-        const strokeW = Math.max(2.3, bucketPx * 0.24);
-        const fillCol = isHighlighted ? '#f4ebd0' : HOI4_MAP_COLORS.labelFill;
-
-        for (let tile = tileStart; tile <= tileEnd; tile++) {
-          const sx = (c.labelX + tile * MAP_W - cam.cx) * eff + halfViewW;
-          if (sx < -180 || sx > viewW + 180) continue;
-
-          const x0 = sx - halfW;
-          const y0 = sy - halfH;
-          const x1 = sx + halfW;
-          const y1 = sy + halfH;
-
-          // Skip colliding lower-priority labels at current zoom (zooming in reveals them cleanly!)
-          if (!isHighlighted) {
-            let collides = false;
-            const endIdx = placedBoxCount * 4;
-            for (let b = 0; b < endIdx; b += 4) {
-              if (
-                x0 < placedBoxes[b + 2] &&
-                x1 > placedBoxes[b] &&
-                y0 < placedBoxes[b + 3] &&
-                y1 > placedBoxes[b + 1]
-              ) {
-                collides = true;
-                break;
-              }
+          if (fontBucket !== lastFontBucket) {
+            let fontStr = fontStringCache.get(fontBucket);
+            if (!fontStr) {
+              fontStr = `700 ${bucketPx.toFixed(1)}px Georgia, "Palatino Linotype", "Book Antiqua", serif`;
+              fontStringCache.set(fontBucket, fontStr);
             }
-            if (collides) continue;
+            targetCtx.font = fontStr;
+            lastFontBucket = fontBucket;
           }
 
-          if (placedBoxCount < MAX_PLACED_BOXES) {
-            const off = placedBoxCount * 4;
-            placedBoxes[off] = x0;
-            placedBoxes[off + 1] = y0;
-            placedBoxes[off + 2] = x1;
-            placedBoxes[off + 3] = y1;
-            placedBoxCount++;
+          const widthKey = `${fontBucket}:${labelText}`;
+          let measuredW = textWidthCache.get(widthKey);
+          if (measuredW === undefined) {
+            if (textWidthCache.size > 6000) textWidthCache.clear();
+            measuredW = targetCtx.measureText(labelText).width;
+            textWidthCache.set(widthKey, measuredW);
           }
 
-          ctx.globalAlpha = labelAlpha;
-          ctx.lineWidth = strokeW;
-          ctx.strokeText(labelText, sx, sy);
+          const halfW = measuredW * 0.5 + 4;
+          const halfH = bucketPx * 0.58 + 3;
+          const alpha = Math.max(0, Math.min(1, (screenSpan - minSpan) / 26));
+          const labelAlpha = alpha * (isHighlighted ? 0.96 : 0.8);
+          const strokeW = Math.max(2.3, bucketPx * 0.24);
+          const fillCol = isHighlighted ? '#f4ebd0' : HOI4_MAP_COLORS.labelFill;
 
-          ctx.fillStyle = fillCol;
-          ctx.fillText(labelText, sx, sy);
+          for (let tile = tileStart; tile <= tileEnd; tile++) {
+            const sx = (c.labelX + tile * MAP_W - cam.cx) * eff + halfViewW;
+            if (sx < -180 || sx > viewW + 180) continue;
+
+            const x0 = sx - halfW;
+            const y0 = sy - halfH;
+            const x1 = sx + halfW;
+            const y1 = sy + halfH;
+
+            // Skip colliding lower-priority labels at current zoom (zooming in reveals them cleanly!)
+            if (!isHighlighted) {
+              let collides = false;
+              const endIdx = placedBoxCount * 4;
+              for (let b = 0; b < endIdx; b += 4) {
+                if (
+                  x0 < placedBoxes[b + 2] &&
+                  x1 > placedBoxes[b] &&
+                  y0 < placedBoxes[b + 3] &&
+                  y1 > placedBoxes[b + 1]
+                ) {
+                  collides = true;
+                  break;
+                }
+              }
+              if (collides) continue;
+            }
+
+            if (placedBoxCount < MAX_PLACED_BOXES) {
+              const off = placedBoxCount * 4;
+              placedBoxes[off] = x0;
+              placedBoxes[off + 1] = y0;
+              placedBoxes[off + 2] = x1;
+              placedBoxes[off + 3] = y1;
+              placedBoxCount++;
+            }
+
+            targetCtx.globalAlpha = labelAlpha;
+            targetCtx.lineWidth = strokeW;
+            targetCtx.strokeText(labelText, sx, sy);
+
+            targetCtx.fillStyle = fillCol;
+            targetCtx.fillText(labelText, sx, sy);
+          }
         }
+        targetCtx.restore();
+
+        // 6b. Crisp HOI4 Regional Name Labels at medium/high zoom (zoom >= 3.0)
+        // Shares placedBoxes collision buffer with country labels so regional names NEVER overlap country names!
+        if (cam.zoom >= 3.0) {
+          const regVis = Math.min(1, 0.62 + ((cam.zoom - 3.0) / 1.4) * 0.38);
+          targetCtx.save();
+          targetCtx.textAlign = 'center';
+          targetCtx.textBaseline = 'middle';
+          targetCtx.lineJoin = 'round';
+          targetCtx.strokeStyle = 'rgba(11, 15, 20, 0.88)';
+
+          let lastRegFontBucket = -1;
+
+          const drawRegionLabel = (p: PreparedProvince, isHoveredReg: boolean) => {
+            const sy = (p.labelY - cam.cy) * eff + halfViewH;
+            if (sy < -28 || sy > viewH + 28) return;
+
+            const screenSpan = p.labelSpanX * eff;
+            const minRegSpan = isHoveredReg ? 14 : 20;
+            if (screenSpan < minRegSpan) return;
+
+            // Choose full uppercase name when it fits cleanly, otherwise compact cartographic abbreviation
+            let labelText = p.upperName;
+            const fullFit = (screenSpan * 1.1) / Math.max(3.5, labelText.length * 0.58);
+            if (fullFit < 8.6 && p.shortUpperName !== p.upperName) {
+              labelText = p.shortUpperName;
+            }
+
+            const rawSize = 7.2 + Math.sqrt(p.areaScore) * eff * 1.35;
+            const maxFit = (screenSpan * 1.15) / Math.max(3.5, labelText.length * 0.58);
+            const fontSize = Math.max(8.2, Math.min(12.5, Math.min(rawSize, maxFit)));
+            if (!isHoveredReg && maxFit < 6.8 && screenSpan < 28) return;
+
+            const fontBucket = Math.round(fontSize * 2);
+            const bucketPx = fontBucket * 0.5;
+            if (fontBucket !== lastRegFontBucket) {
+              let fontStr = regionFontStringCache.get(fontBucket);
+              if (!fontStr) {
+                fontStr = `600 ${bucketPx.toFixed(1)}px Georgia, "Palatino Linotype", "Book Antiqua", serif`;
+                regionFontStringCache.set(fontBucket, fontStr);
+              }
+              targetCtx.font = fontStr;
+              lastRegFontBucket = fontBucket;
+            }
+
+            const widthKey = `R${fontBucket}:${labelText}`;
+            let measuredW = textWidthCache.get(widthKey);
+            if (measuredW === undefined) {
+              if (textWidthCache.size > 8000) textWidthCache.clear();
+              measuredW = targetCtx.measureText(labelText).width;
+              textWidthCache.set(widthKey, measuredW);
+            }
+
+            const halfW = measuredW * 0.5 + 3;
+            const halfH = bucketPx * 0.58 + 2;
+            const spanFade = Math.max(0.45, Math.min(1, (screenSpan - minRegSpan) / 14));
+            const alpha = (isHoveredReg ? 0.98 : 0.84 * spanFade) * regVis;
+            const strokeW = Math.max(1.9, bucketPx * 0.23);
+            const fillCol = isHoveredReg ? '#f8ebc2' : '#ddd4bc';
+
+            for (let tile = tileStart; tile <= tileEnd; tile++) {
+              const sx = (p.labelX + tile * MAP_W - cam.cx) * eff + halfViewW;
+              if (sx < -140 || sx > viewW + 140) continue;
+
+              const x0 = sx - halfW;
+              const y0 = sy - halfH;
+              const x1 = sx + halfW;
+              const y1 = sy + halfH;
+
+              let collides = false;
+              const endIdx = placedBoxCount * 4;
+              for (let b = 0; b < endIdx; b += 4) {
+                if (
+                  x0 < placedBoxes[b + 2] &&
+                  x1 > placedBoxes[b] &&
+                  y0 < placedBoxes[b + 3] &&
+                  y1 > placedBoxes[b + 1]
+                ) {
+                  collides = true;
+                  break;
+                }
+              }
+              if (collides) continue;
+
+              if (placedBoxCount < MAX_PLACED_BOXES) {
+                const off = placedBoxCount * 4;
+                placedBoxes[off] = x0;
+                placedBoxes[off + 1] = y0;
+                placedBoxes[off + 2] = x1;
+                placedBoxes[off + 3] = y1;
+                placedBoxCount++;
+              }
+
+              targetCtx.globalAlpha = alpha;
+              targetCtx.lineWidth = strokeW;
+              targetCtx.strokeText(labelText, sx, sy);
+              targetCtx.fillStyle = fillCol;
+              targetCtx.fillText(labelText, sx, sy);
+            }
+          };
+
+          // Give hovered region top priority among regional labels
+          if (curHoveredProvince) {
+            drawRegionLabel(curHoveredProvince, true);
+          }
+
+          // Per-province bbox culling (provinces already sorted largest-first!)
+          for (let pIdx = 0; pIdx < provinces.length; pIdx++) {
+            const p = provinces[pIdx];
+            if (p === curHoveredProvince) continue;
+            if (p.maxY < visTop || p.minY > visBottom) continue;
+            drawRegionLabel(p, false);
+          }
+
+          targetCtx.restore();
+        }
+      };
+
+      if (isStationary) {
+        const labelKey = `${camKey}|${curPlayerIso}|${curSelectedIso ?? ''}|${curHoveredIso ?? ''}|${
+          cam.zoom >= 3.0 ? (curHoveredProvince?.id ?? '') : ''
+        }|${upperLabelMapRef.current.size}`;
+        if (labelKey !== lastLabelCacheKey) {
+          lastLabelCacheKey = labelKey;
+          labelOverlayCtx.setTransform(1, 0, 0, 1, 0, 0);
+          labelOverlayCtx.clearRect(0, 0, labelOverlayCanvas.width, labelOverlayCanvas.height);
+          labelOverlayCtx.save();
+          labelOverlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawLabelsTo(labelOverlayCtx);
+          labelOverlayCtx.restore();
+        }
+        ctx.drawImage(labelOverlayCanvas, 0, 0, viewW, viewH);
+      } else {
+        drawLabelsTo(ctx);
       }
-      ctx.restore();
 
       // 7. Tactical Map Icons: Conflict Rings, Cached Unrest Markers, Capital Stars & Power Plants
       // Conflict beacons
@@ -2432,6 +2874,12 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       window.removeEventListener('keyup', onKeyUp);
       applyDprResizeRef.current = () => {};
       compositeCanvasRef.current = null;
+      borderOverlayCanvas.width = 0;
+      borderOverlayCanvas.height = 0;
+      highlightOverlayCanvas.width = 0;
+      highlightOverlayCanvas.height = 0;
+      labelOverlayCanvas.width = 0;
+      labelOverlayCanvas.height = 0;
     };
   }, []);
 
@@ -2457,6 +2905,6 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = ({
       />
     </div>
   );
-};
+});
 
 export default WorldMapHOI4;

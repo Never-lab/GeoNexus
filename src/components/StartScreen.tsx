@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
+  CheckCircle2,
   Compass,
   FolderOpen,
   Globe2,
@@ -10,12 +12,24 @@ import {
   Search,
   Shield,
   SlidersHorizontal,
-  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { Nation, PlayerRole, SaveMeta } from '../engine/types';
+import {
+  CampaignPlankId,
+  CareerStartConfig,
+  Nation,
+  PlayerRole,
+  SaveMeta,
+} from '../engine/types';
 import { formatBillions } from '../engine/constants';
+import {
+  CAMPAIGN_PLANKS,
+  CAREER_PORTRAIT_PRESETS,
+  MAX_CAMPAIGN_PLANKS,
+  pickDefaultPlanksForParty,
+} from '../engine/campaign';
+import { PORTRAIT_ASSETS } from '../data/portraitRegistry';
 import { getHeadOfGovernment } from '../data/politicians';
 import { FlagBadge } from './FlagBadge';
 import { PoliticianPortrait } from './PoliticianPortrait';
@@ -26,11 +40,13 @@ export interface StartScreenProps {
   featuredIsos: string[];
   selectedIso: string;
   selectedRole: PlayerRole;
+  careerConfig: CareerStartConfig;
   saves: SaveMeta[];
   audioMuted: boolean;
   onToggleMute: () => void;
   onSelectNation: (isoNum: string) => void;
   onSelectRole: (role: PlayerRole) => void;
+  onChangeCareerConfig: (next: CareerStartConfig) => void;
   onStartGame: () => void;
   onOpenLoadModal: () => void;
   onOpenSettings: () => void;
@@ -80,11 +96,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   featuredIsos,
   selectedIso,
   selectedRole,
+  careerConfig,
   saves,
   audioMuted,
   onToggleMute,
   onSelectNation,
   onSelectRole,
+  onChangeCareerConfig,
   onStartGame,
   onOpenLoadModal,
   onOpenSettings,
@@ -99,6 +117,40 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const currentLeader = current ? getHeadOfGovernment(current) : null;
   const latestSave = saves[0] ?? null;
   const totalNations = useMemo(() => Object.keys(nations).length, [nations]);
+
+  // Keep chosen career party & suggested manifesto planks valid when switching nation
+  useEffect(() => {
+    if (!current || current.parties.length === 0) return;
+    const exists = current.parties.some((p) => p.id === careerConfig.partyId);
+    if (!exists) {
+      const defaultOpp =
+        current.parties.filter((p) => !p.inCoalition).sort((a, b) => b.supportPct - a.supportPct)[0] ??
+        current.parties[0];
+      if (defaultOpp) {
+        onChangeCareerConfig({
+          ...careerConfig,
+          partyId: defaultOpp.id,
+          initialPlanks: pickDefaultPlanksForParty(defaultOpp),
+        });
+      }
+    }
+  }, [current, careerConfig, onChangeCareerConfig]);
+
+  const toggleStartPlank = (plankId: CampaignPlankId) => {
+    const cur = careerConfig.initialPlanks;
+    if (cur.includes(plankId)) {
+      if (cur.length <= 1) return;
+      onChangeCareerConfig({
+        ...careerConfig,
+        initialPlanks: cur.filter((id) => id !== plankId),
+      });
+    } else if (cur.length < MAX_CAMPAIGN_PLANKS) {
+      onChangeCareerConfig({
+        ...careerConfig,
+        initialPlanks: [...cur, plankId],
+      });
+    }
+  };
 
   const displayedNations = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -707,7 +759,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         </div>
       )}
 
-      {/* Step 2: Role Selection */}
+      {/* Step 2: Role & Career Mode Selection */}
       <div>
         <div
           style={{
@@ -719,11 +771,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             marginBottom: 6,
           }}
         >
-          2. Ruolo
+          2. Come vuoi iniziare?
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           <button
-            className={`btn ${selectedRole === 'government' ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn ${selectedRole === 'government' && !careerConfig.enabled ? 'btn-primary' : 'btn-secondary'}`}
             style={{
               padding: '10px 10px',
               flexDirection: 'column',
@@ -735,17 +787,18 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             onClick={() => {
               playUiClick();
               onSelectRole('government');
+              onChangeCareerConfig({ ...careerConfig, enabled: false });
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
-              <Shield size={14} /> Governo
+              <Shield size={14} /> Governo Subito
             </div>
             <span style={{ fontSize: 10.5, fontWeight: 400, textAlign: 'left', lineHeight: 1.35 }}>
-              Bilancio, tasse, energia, leggi e diplomazia.
+              Comandi subito l’esecutivo: bilancio, tasse, energia, leggi e guerra.
             </span>
           </button>
           <button
-            className={`btn ${selectedRole === 'opposition' ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn ${careerConfig.enabled ? 'btn-primary' : 'btn-secondary'}`}
             style={{
               padding: '10px 10px',
               flexDirection: 'column',
@@ -757,16 +810,227 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             onClick={() => {
               playUiClick();
               onSelectRole('opposition');
+              onChangeCareerConfig({ ...careerConfig, enabled: true });
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5 }}>
-              <Users size={14} /> Opposizione
+              <Award size={14} /> Carriera da Politico
             </div>
             <span style={{ fontSize: 10.5, fontWeight: 400, textAlign: 'left', lineHeight: 1.35 }}>
-              Consenso, sfiducia e prossime elezioni.
+              Crea il tuo leader, scegli idee di propaganda e vinci le elezioni!
             </span>
           </button>
         </div>
+
+        {/* Political Career Customization Box */}
+        {careerConfig.enabled && current && (
+          <div
+            style={{
+              marginTop: 9,
+              background: 'rgba(20, 25, 32, 0.94)',
+              border: '1px solid rgba(200, 174, 116, 0.48)',
+              borderRadius: 8,
+              padding: '10px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 9,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: '#c8ae74', letterSpacing: '0.06em' }}>
+                Profilo del Tuo Politico
+              </span>
+              <span style={{ fontSize: 10, color: '#85be93', fontWeight: 700 }}>
+                Elezioni tra 180 giorni
+              </span>
+            </div>
+
+            {/* Fictional Name Inputs */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <input
+                type="text"
+                value={careerConfig.firstName}
+                onChange={(e) =>
+                  onChangeCareerConfig({ ...careerConfig, firstName: e.target.value })
+                }
+                placeholder="Nome (fittizio)"
+                aria-label="Nome del tuo politico"
+                style={{
+                  padding: '6px 9px',
+                  borderRadius: 5,
+                  background: 'rgba(13, 17, 22, 0.9)',
+                  border: '1px solid rgba(155, 166, 178, 0.24)',
+                  color: '#ece7da',
+                  fontSize: 12,
+                  outline: 'none',
+                }}
+              />
+              <input
+                type="text"
+                value={careerConfig.lastName}
+                onChange={(e) =>
+                  onChangeCareerConfig({ ...careerConfig, lastName: e.target.value })
+                }
+                placeholder="Cognome (fittizio)"
+                aria-label="Cognome del tuo politico"
+                style={{
+                  padding: '6px 9px',
+                  borderRadius: 5,
+                  background: 'rgba(13, 17, 22, 0.9)',
+                  border: '1px solid rgba(155, 166, 178, 0.24)',
+                  color: '#ece7da',
+                  fontSize: 12,
+                  outline: 'none',
+                }}
+              />
+            </div>
+
+            {/* HOI4 Portrait Picker */}
+            <div>
+              <div style={{ fontSize: 10, color: '#9aa4ae', marginBottom: 4 }}>
+                Volto Ufficiale (dipinto stile dossier)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 5 }}>
+                {CAREER_PORTRAIT_PRESETS.map((preset) => {
+                  const selected = careerConfig.portraitKey === preset.key;
+                  const imgUrl = PORTRAIT_ASSETS[preset.key];
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      title={preset.label}
+                      onClick={() => {
+                        playUiClick();
+                        onChangeCareerConfig({
+                          ...careerConfig,
+                          portraitKey: preset.key,
+                          gender: preset.gender,
+                        });
+                      }}
+                      style={{
+                        padding: 0,
+                        borderRadius: 5,
+                        overflow: 'hidden',
+                        aspectRatio: '1 / 1',
+                        border: selected
+                          ? '2px solid #c8ae74'
+                          : '1px solid rgba(155, 166, 178, 0.22)',
+                        cursor: 'pointer',
+                        background: '#141920',
+                      }}
+                    >
+                      {imgUrl && (
+                        <img
+                          src={imgUrl}
+                          alt={preset.label}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Party Picker */}
+            <div>
+              <div style={{ fontSize: 10, color: '#9aa4ae', marginBottom: 4 }}>
+                Partito & Ideologia in {current.name}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {current.parties.map((party) => {
+                  const active = careerConfig.partyId === party.id;
+                  return (
+                    <button
+                      key={party.id}
+                      type="button"
+                      onClick={() => {
+                        playUiClick();
+                        onChangeCareerConfig({
+                          ...careerConfig,
+                          partyId: party.id,
+                          initialPlanks: pickDefaultPlanksForParty(party),
+                        });
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '4px 8px',
+                        borderRadius: 5,
+                        fontSize: 11,
+                        fontWeight: active ? 700 : 500,
+                        color: active ? '#f2e8cc' : '#cbd5e1',
+                        background: active
+                          ? 'rgba(200, 174, 116, 0.2)'
+                          : 'rgba(13, 17, 22, 0.8)',
+                        border: active
+                          ? '1px solid rgba(200, 174, 116, 0.7)'
+                          : '1px solid rgba(155, 166, 178, 0.18)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: party.color,
+                        }}
+                      />
+                      {party.shortName}
+                      <span className="num" style={{ fontSize: 9.5, opacity: 0.75 }}>
+                        {party.supportPct.toFixed(0)}%
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Initial 3 Propaganda Ideas Picker */}
+            <div>
+              <div style={{ fontSize: 10, color: '#9aa4ae', marginBottom: 4 }}>
+                Idee di Propaganda Iniziali ({careerConfig.initialPlanks.length}/{MAX_CAMPAIGN_PLANKS})
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {CAMPAIGN_PLANKS.map((plank) => {
+                  const active = careerConfig.initialPlanks.includes(plank.id);
+                  return (
+                    <button
+                      key={plank.id}
+                      type="button"
+                      onClick={() => {
+                        playUiClick();
+                        toggleStartPlank(plank.id);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '3px 7px',
+                        borderRadius: 4,
+                        fontSize: 10.5,
+                        fontWeight: active ? 700 : 500,
+                        color: active ? '#f2e8cc' : '#9aa4ae',
+                        background: active
+                          ? 'rgba(110, 168, 125, 0.2)'
+                          : 'rgba(13, 17, 22, 0.72)',
+                        border: active
+                          ? '1px solid rgba(110, 168, 125, 0.65)'
+                          : '1px solid rgba(155, 166, 178, 0.16)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {active && <CheckCircle2 size={10} color="#85be93" />}
+                      {plank.shortTitle}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Prominent Start Button */}

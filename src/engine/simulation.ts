@@ -8,6 +8,7 @@ import {
   getSimDateParts,
 } from './constants';
 import { computeCabinetModifiers, settleCabinetMonthly } from './cabinet';
+import { ensureCareerAndCampaign, settleCampaignMonthly } from './campaign';
 import {
   advanceResearch,
   RESEARCH_NODES,
@@ -17,6 +18,18 @@ import {
 } from './systems';
 import { computeWeightedApproval, prependNews, runElection } from './politics';
 import { advanceWars, ensureWorldWar, recoverForces } from './war';
+import {
+  advanceIntelligenceDay,
+  ensureWorldIntelligence,
+  runAutonomousIntelligenceAI,
+  settleIntelligenceMonthly,
+} from './intelligence';
+import {
+  TreatyModifiers,
+  computeTreatyModifiers,
+  ensureWorldDiplomacy,
+  settleDiplomacyMonthly,
+} from './diplomacyAdvanced';
 import {
   ActiveStrike,
   BudgetPolicy,
@@ -28,6 +41,7 @@ import {
   Nation,
   PlantType,
   PowerPlant,
+  ResearchNodeId,
   ResourceBalance,
   ResourceId,
   SocialGroupState,
@@ -64,10 +78,11 @@ export function ensureWorldSystems(state: WorldState): WorldState {
     };
   }
   const reviewed = reviewBlocs({ ...withClimate, nations, news: withClimate.news ?? [] }, withClimate.day ?? 0);
-  return ensureWorldWar({
+  const withWar = ensureWorldWar({
     ...reviewed,
     solarStormDays: withClimate.solarStormDays ?? 0,
   });
+  return ensureWorldDiplomacy(ensureWorldIntelligence(ensureCareerAndCampaign(withWar)));
 }
 
 function sumWorldEmissionsMt(nations: Record<string, Nation>): number {
@@ -231,7 +246,8 @@ function deterministicPlantCoords(
 export function recalculateNationEconomy(
   nation: Nation,
   market: GlobalMarket,
-  day: number
+  day: number,
+  treatyMods?: TreatyModifiers
 ): Nation {
   const { month } = getSimDateParts(day);
   const lawEffects = getLawEffects(nation.activeLawIds);
@@ -324,7 +340,8 @@ export function recalculateNationEconomy(
     const oilImportCov = clamp(
       0.92 +
         nation.tradePartners.length * 0.02 +
-        nation.energyPartners.length * 0.045 -
+        nation.energyPartners.length * 0.045 +
+        ((treatyMods?.energyBonusGW ?? 0) > 0 ? 0.03 : 0) -
         sanctionEnergy * 0.17 -
         warCount * 0.16 -
         nation.taxes.tariffs * 0.004 -
@@ -377,8 +394,16 @@ export function recalculateNationEconomy(
     effectiveSupplyGW += output;
   }
 
+  if ((nation.intelGridSabotageDays ?? 0) > 0) {
+    effectiveSupplyGW *= 0.84;
+  }
+
   const energySupplyGW = round2(
-    Math.max(0, effectiveSupplyGW * strikeEnergyFactor * warEnergyFactor)
+    Math.max(
+      0,
+      effectiveSupplyGW * strikeEnergyFactor * warEnergyFactor +
+        (treatyMods?.energyBonusGW ?? 0)
+    )
   );
   const energyReserveRatio = round2(energyDemandGW > 0 ? energySupplyGW / energyDemandGW : 1.2);
   const deficitPct = Math.max(0, (energyDemandGW - energySupplyGW) / Math.max(0.1, energyDemandGW));
@@ -389,6 +414,10 @@ export function recalculateNationEconomy(
     (deficitPct > 0 ? deficitPct * 280 : -Math.min(18, surplusPct * 24)) +
     (nation.taxes.energyExcise - 15) * 0.42 +
     fossilShare * ((oilGasPriceIdx - 100) * 0.35);
+
+  if ((nation.intelGridSabotageDays ?? 0) > 0) {
+    rawElecPrice += 12;
+  }
 
   if (rawElecPrice > 105) {
     if (nation.activeLawIds.includes('energy_price_cap')) {
@@ -466,6 +495,11 @@ export function recalculateNationEconomy(
       resId === 'defense' && warCount > 0 ? 1.15 : 1 - warProdPenalty;
     const cropFactor =
       resId === 'agriculture' ? clamp(nation.cropYield ?? 1, 0.5, 1.15) : 1;
+    const cyberSabotageFactor =
+      (nation.intelCyberSabotageDays ?? 0) > 0 &&
+      (resId === 'manufacturing' || resId === 'tech')
+        ? 0.94
+        : 1;
 
     const endowment = nation.resourceEndowment[resId] ?? 0.85;
     const sectorProd = round2(
@@ -477,6 +511,7 @@ export function recalculateNationEconomy(
           (1 - strikeProdPenalty) *
           sectorWarMod *
           cropFactor *
+          cyberSabotageFactor *
           clamp(1 + infraBonus + eduBonus + corpTaxMod + lawBonus, 0.65, 1.45)
       )
     );
@@ -487,7 +522,8 @@ export function recalculateNationEconomy(
       const gap = -netExp;
       const importCov = clamp(
         0.9 +
-          nation.tradePartners.length * 0.025 -
+          nation.tradePartners.length * 0.025 +
+          (treatyMods?.tradeBonus ?? 0) * 0.25 -
           sanctionTrade * 0.16 -
           warCount * 0.15 -
           nation.taxes.tariffs * 0.0045 -
@@ -525,7 +561,8 @@ export function recalculateNationEconomy(
     const normNet = bal.netExport / normDenom;
     weightedNetRatio += normNet * (market.prices[resId] / 100) * TRADE_VALUE_WEIGHT[resId];
   }
-  const partnerBoost = 1 + Math.min(0.22, nation.tradePartners.length * 0.025);
+  const partnerBoost =
+    1 + Math.min(0.22, nation.tradePartners.length * 0.025) + (treatyMods?.tradeBonus ?? 0);
   const sanctionPenalty = Math.max(0.4, 1 - sanctionTrade * 0.14);
   const tariffExportDrag = Math.max(0.78, 1 - Math.max(0, nation.taxes.tariffs - 12) * 0.006);
   const tradeMultiplier = weightedNetRatio >= 0 ? partnerBoost * sanctionPenalty * tariffExportDrag : 1 / sanctionPenalty;
@@ -595,6 +632,9 @@ export function recalculateNationEconomy(
   if (nation.alliances.includes('UE')) spreadBps -= 25;
   if (nation.alliances.includes('G7')) spreadBps -= 15;
   if (cab) spreadBps += cab.spreadDeltaBps;
+  if (treatyMods && treatyMods.spreadReductionBps > 0) {
+    spreadBps -= treatyMods.spreadReductionBps;
+  }
   spreadBps = round2(clamp(spreadBps, 15, 1200));
 
   const effectiveYield = clamp((2.4 + nation.inflationPct * 0.25 + spreadBps / 100) / 100, 0.012, 0.16);
@@ -712,7 +752,12 @@ export function buildPowerPlant(
     approvalPct: computeWeightedApproval(updatedGroups),
   };
 
-  const recalculated = recalculateNationEconomy(rawUpdated, state.market, state.day);
+  const recalculated = recalculateNationEconomy(
+    rawUpdated,
+    state.market,
+    state.day,
+    computeTreatyModifiers(state, nationIso)
+  );
 
   const nextNews = isPlayer
     ? prependNews(state.news, {
@@ -773,7 +818,12 @@ export function decommissionPowerPlant(
     approvalPct: computeWeightedApproval(updatedGroups),
   };
 
-  const recalculated = recalculateNationEconomy(rawUpdated, state.market, state.day);
+  const recalculated = recalculateNationEconomy(
+    rawUpdated,
+    state.market,
+    state.day,
+    computeTreatyModifiers(state, nationIso)
+  );
   const nextNews = isPlayer
     ? prependNews(state.news, {
         day: state.day,
@@ -819,7 +869,8 @@ export function updateTaxes(
   const recalculated = recalculateNationEconomy(
     { ...nation, taxes: nextTaxes },
     state.market,
-    state.day
+    state.day,
+    computeTreatyModifiers(state, nationIso)
   );
 
   return {
@@ -853,7 +904,8 @@ export function updateBudget(
   const recalculated = recalculateNationEconomy(
     { ...nation, budget: nextBudget },
     state.market,
-    state.day
+    state.day,
+    computeTreatyModifiers(state, nationIso)
   );
 
   return {
@@ -929,7 +981,8 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
   const recalculated = recalculateNationEconomy(
     stormStarting ? { ...rawUpdated, gridShock: true } : rawUpdated,
     state.market,
-    state.day
+    state.day,
+    computeTreatyModifiers(state, nation.isoNum)
   );
 
   const nextNews = prependNews(state.news, {
@@ -1127,7 +1180,8 @@ function settleNationMonthly(
   nextDay: number,
   isDetailed: boolean
 ): { nation: Nation; newStrikeTriggered?: ActiveStrike } {
-  const fresh = recalculateNationEconomy(nation, state.market, nextDay);
+  const treatyMods = computeTreatyModifiers(state, nation.isoNum);
+  const fresh = recalculateNationEconomy(nation, state.market, nextDay, treatyMods);
   const lawEffects = getLawEffects(fresh.activeLawIds);
   const cab = fresh.politicians && fresh.politicians.length > 0 ? computeCabinetModifiers(fresh) : null;
   const strikeIntensity = computeTotalStrikeIntensity(fresh.activeStrikes);
@@ -1177,7 +1231,8 @@ function settleNationMonthly(
       spreadDrag +
       geoMod +
       lawEffects.gdpGrowthMod +
-      (cab ? cab.gdpGrowthDelta : 0),
+      (cab ? cab.gdpGrowthDelta : 0) +
+      treatyMods.gdpGrowthBonus,
     -9.5,
     11.0
   );
@@ -1436,7 +1491,8 @@ function settleNationMonthly(
       fresh.atWarWith.length * 14 -
       Math.max(0, fresh.spreadBps - 220) * 0.04 +
       lawEffects.stabilityMod * 0.6 +
-      (cab ? cab.stabilityDelta * 0.55 : 0),
+      (cab ? cab.stabilityDelta * 0.55 : 0) +
+      treatyMods.stabilityBonus,
     5,
     99
   );
@@ -1449,7 +1505,8 @@ function settleNationMonthly(
       fresh.budget.defense * 9.5 +
       (fresh.activeLawIds.includes('defense_modernization') ? 10 : 0) +
       Math.min(18, defCoverage * 12) +
-      (cab ? cab.militaryDelta * 0.5 : 0),
+      (cab ? cab.militaryDelta * 0.5 : 0) +
+      treatyMods.militaryBonus,
     10,
     100
   );
@@ -1484,7 +1541,8 @@ function settleNationMonthly(
       forces: recovered.forces,
     },
     state.market,
-    nextDay
+    nextDay,
+    treatyMods
   );
 
   if (isDetailed) {
@@ -1608,7 +1666,8 @@ function runAutonomousMajorAI(state: WorldState, nextDay: number): WorldState {
       const fiscalFixed = recalculateNationEconomy(
         { ...refreshed, budget: trimmedBudget, taxes: nudgedTaxes },
         nextState.market,
-        nextDay
+        nextDay,
+        computeTreatyModifiers(nextState, iso)
       );
       nextState = {
         ...nextState,
@@ -1734,6 +1793,10 @@ export function advanceSimulationDay(state: WorldState): WorldState {
 
   // 3. Daily progression across nations (detailed for player + major; lightweight for minor)
   const nextClimate = advanceClimate(state.climate, nextNations);
+  const treatyContextState =
+    state.diplomacy && state.diplomacy.treaties.length > 0
+      ? { ...state, nations: nextNations }
+      : state;
   for (const iso of Object.keys(nextNations)) {
     const nation = nextNations[iso];
     const isPlayer = iso === state.playerNationIso;
@@ -1791,13 +1854,32 @@ export function advanceSimulationDay(state: WorldState): WorldState {
         .filter((s) => s.daysLeft > 0);
     }
 
+    // Decrement active intelligence sabotage counters daily
+    const prevGridSabotage = croppedNation.intelGridSabotageDays ?? 0;
+    const prevCyberSabotage = croppedNation.intelCyberSabotageDays ?? 0;
+    const nextGridSabotage = prevGridSabotage > 0 ? Math.max(0, prevGridSabotage - 1) : prevGridSabotage;
+    const nextCyberSabotage = prevCyberSabotage > 0 ? Math.max(0, prevCyberSabotage - 1) : prevCyberSabotage;
+    const sabotageChanged =
+      nextGridSabotage !== prevGridSabotage || nextCyberSabotage !== prevCyberSabotage;
+
     let updatedNation =
-      plantsChanged || strikesChanged
-        ? { ...croppedNation, powerPlants: nextPlants, activeStrikes: nextStrikes }
+      plantsChanged || strikesChanged || sabotageChanged
+        ? {
+            ...croppedNation,
+            powerPlants: nextPlants,
+            activeStrikes: nextStrikes,
+            ...(prevGridSabotage > 0 ? { intelGridSabotageDays: nextGridSabotage } : {}),
+            ...(prevCyberSabotage > 0 ? { intelCyberSabotageDays: nextCyberSabotage } : {}),
+          }
         : croppedNation;
 
     if (isDetailed) {
-      updatedNation = recalculateNationEconomy(updatedNation, nextMarket, nextDay);
+      updatedNation = recalculateNationEconomy(
+        updatedNation,
+        nextMarket,
+        nextDay,
+        computeTreatyModifiers(treatyContextState, iso)
+      );
 
       // Daily live butterfly ripples when grid is in deficit
       if (updatedNation.energyReserveRatio < 1.0) {
@@ -1843,6 +1925,27 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     activeWars: nextWars,
   };
 
+  // Daily intelligence operations advancement & resolution
+  const preIntelNations = nextState.nations;
+  nextState = advanceIntelligenceDay(nextState);
+  if (nextState.nations !== preIntelNations) {
+    let refreshedNations: Record<string, Nation> | null = null;
+    for (const iso of Object.keys(nextState.nations)) {
+      if (nextState.nations[iso] !== preIntelNations[iso]) {
+        if (!refreshedNations) refreshedNations = { ...nextState.nations };
+        refreshedNations[iso] = recalculateNationEconomy(
+          nextState.nations[iso],
+          nextState.market,
+          nextDay,
+          computeTreatyModifiers(nextState, iso)
+        );
+      }
+    }
+    if (refreshedNations) {
+      nextState = { ...nextState, nations: refreshedNations };
+    }
+  }
+
   // 4. Monthly Settlement (every 30 days)
   if (isMonthEnd) {
     const settledNations: Record<string, Nation> = { ...nextState.nations };
@@ -1866,11 +1969,45 @@ export function advanceSimulationDay(state: WorldState): WorldState {
           monthNews = prependNews(monthNews, item);
         }
       }
+      const prevProgress = finalSettled.researchProgress ?? {};
+      const prevCompletedSet = new Set(finalSettled.researchCompleted ?? []);
+      const treatyModsForResearch = computeTreatyModifiers(nextState, iso);
       const researched = advanceResearch(finalSettled);
-      finalSettled = researched.nation;
+      let researchedCompleted = [...researched.completed];
+      const sabotageMult = (finalSettled.intelCyberSabotageDays ?? 0) > 0 ? 0.5 : 1.0;
+      const extraResearchPts = treatyModsForResearch.researchBonus * sabotageMult;
+      if ((finalSettled.intelCyberSabotageDays ?? 0) > 0 || extraResearchPts > 0) {
+        const adjustedProgress: Partial<Record<ResearchNodeId, number>> = {
+          ...(researched.nation.researchProgress ?? {}),
+        };
+        const keptCompleted = [...(finalSettled.researchCompleted ?? [])];
+        const newlyCompleted: ResearchNodeId[] = [];
+        for (const node of RESEARCH_NODES) {
+          if (prevCompletedSet.has(node.id)) continue;
+          const prevVal = prevProgress[node.id] ?? 0;
+          const baseNext = researched.nation.researchProgress?.[node.id] ?? prevVal;
+          const baseDelta = (baseNext - prevVal) * sabotageMult;
+          const nextVal = Math.round((prevVal + baseDelta + extraResearchPts) * 10) / 10;
+          if (nextVal >= node.threshold) {
+            adjustedProgress[node.id] = node.threshold;
+            keptCompleted.push(node.id);
+            newlyCompleted.push(node.id);
+          } else {
+            adjustedProgress[node.id] = nextVal;
+          }
+        }
+        finalSettled = {
+          ...researched.nation,
+          researchProgress: adjustedProgress,
+          researchCompleted: keptCompleted,
+        };
+        researchedCompleted = newlyCompleted;
+      } else {
+        finalSettled = researched.nation;
+      }
       settledNations[iso] = finalSettled;
       if (isPlayer) {
-        for (const nodeId of researched.completed) {
+        for (const nodeId of researchedCompleted) {
           const node = RESEARCH_NODES.find((item) => item.id === nodeId);
           monthNews = prependNews(monthNews, {
             day: nextDay,
@@ -1913,6 +2050,16 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     // Autonomous AI for major non-player nations
     nextState = runAutonomousMajorAI(nextState, nextDay);
 
+    // Monthly Modulo 4 diplomacy settlement (expiry, war auto-termination, monthly treaty bonuses & AI proposals)
+    nextState = settleDiplomacyMonthly(nextState, nextDay);
+
+    // Monthly intelligence settlement & autonomous AI
+    nextState = settleIntelligenceMonthly(nextState);
+    nextState = runAutonomousIntelligenceAI(nextState);
+
+    // Monthly campaign momentum, donations, polling drift & promise evaluation
+    nextState = settleCampaignMonthly(nextState, nextDay);
+
     // Check elections for all nations whose term expired
     for (const iso of Object.keys(nextState.nations)) {
       const n = nextState.nations[iso];
@@ -1921,9 +2068,9 @@ export function advanceSimulationDay(state: WorldState): WorldState {
       }
     }
 
-    // Dynamic Crisis Event check for player nation
+    // Dynamic Crisis Event check for player nation (skip if Election Night modal already opened)
     const player = nextState.nations[nextState.playerNationIso];
-    if (player && !nextState.pendingEvent) {
+    if (player && !nextState.pendingEvent && !nextState.pendingElectionResult) {
       const crisis = checkSolarStorm(nextState) ?? checkDynamicCrisisEvent(nextState, player);
       if (crisis) {
         nextState = {
@@ -1941,6 +2088,14 @@ export function advanceSimulationDay(state: WorldState): WorldState {
           }),
         };
       }
+    }
+  }
+
+  // Also trigger exact-day player election if scheduled on a non-month-end day (e.g. snap election)
+  if (!isMonthEnd) {
+    const playerDaily = nextState.nations[nextState.playerNationIso];
+    if (playerDaily && nextDay >= playerDaily.nextElectionDay && playerDaily.parties.length > 0) {
+      nextState = runElection(nextState, nextState.playerNationIso, true);
     }
   }
 

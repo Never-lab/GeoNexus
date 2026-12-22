@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -151,7 +151,7 @@ interface PartyResolution {
    Reusable Sub-Components
    ============================================================================ */
 
-const TraitPill: React.FC<{ traitId: PoliticianTraitId; compact?: boolean }> = ({
+const TraitPill: React.FC<{ traitId: PoliticianTraitId; compact?: boolean }> = React.memo(({
   traitId,
   compact = false,
 }) => {
@@ -178,13 +178,13 @@ const TraitPill: React.FC<{ traitId: PoliticianTraitId; compact?: boolean }> = (
       {meta.label}
     </span>
   );
-};
+});
 
 const MiniStatBar: React.FC<{
   label: string;
   value: number;
   neutral?: boolean;
-}> = ({ label, value, neutral = false }) => {
+}> = React.memo(({ label, value, neutral = false }) => {
   const v = Math.max(0, Math.min(100, Math.round(value)));
   const color = statColor(v, neutral);
   return (
@@ -223,14 +223,14 @@ const MiniStatBar: React.FC<{
       </div>
     </div>
   );
-};
+});
 
 const DossierStatRow: React.FC<{
   label: string;
   value: number;
   hint: string;
   neutral?: boolean;
-}> = ({ label, value, hint, neutral = false }) => {
+}> = React.memo(({ label, value, hint, neutral = false }) => {
   const v = Math.max(0, Math.min(100, Math.round(value)));
   const color = statColor(v, neutral);
   return (
@@ -275,13 +275,13 @@ const DossierStatRow: React.FC<{
       </div>
     </div>
   );
-};
+});
 
 /* ============================================================================
    Main GovernmentPanel Component
    ============================================================================ */
 
-export const GovernmentPanel: React.FC<GovernmentPanelProps> = ({
+const GovernmentPanelInner: React.FC<GovernmentPanelProps> = ({
   world,
   nation,
   onAppointMinister,
@@ -316,34 +316,37 @@ export const GovernmentPanel: React.FC<GovernmentPanelProps> = ({
     [nation.parties]
   );
 
-  const resolveParty = (p: Politician): PartyResolution => {
-    if (p.partyId === 'independent') {
+  const resolveParty = useCallback(
+    (p: Politician): PartyResolution => {
+      if (p.partyId === 'independent') {
+        return {
+          name: 'Tecnico Indipendente',
+          shortName: 'Tecnico',
+          color: '#7d9cb5',
+          kind: 'technocrat',
+          fitLabel: 'Tecnico',
+        };
+      }
+      const found = partyById.get(p.partyId);
+      if (!found) {
+        return {
+          name: 'Indipendente',
+          shortName: 'Indip.',
+          color: '#7d9cb5',
+          kind: 'technocrat',
+          fitLabel: 'Tecnico',
+        };
+      }
       return {
-        name: 'Tecnico Indipendente',
-        shortName: 'Tecnico',
-        color: '#7d9cb5',
-        kind: 'technocrat',
-        fitLabel: 'Tecnico',
+        name: found.name,
+        shortName: found.shortName,
+        color: found.color,
+        kind: found.inCoalition ? 'coalition' : 'opposition',
+        fitLabel: found.inCoalition ? 'Coalizione' : 'Opposizione',
       };
-    }
-    const found = partyById.get(p.partyId);
-    if (!found) {
-      return {
-        name: 'Indipendente',
-        shortName: 'Indip.',
-        color: '#7d9cb5',
-        kind: 'technocrat',
-        fitLabel: 'Tecnico',
-      };
-    }
-    return {
-      name: found.name,
-      shortName: found.shortName,
-      color: found.color,
-      kind: found.inCoalition ? 'coalition' : 'opposition',
-      fitLabel: found.inCoalition ? 'Coalizione' : 'Opposizione',
-    };
-  };
+    },
+    [partyById]
+  );
 
   // Close modals cleanly on Escape
   useEffect(() => {
@@ -485,12 +488,12 @@ export const GovernmentPanel: React.FC<GovernmentPanelProps> = ({
         return { politician: p, partyInfo: pr, score };
       })
       .sort((a, b) => b.score - a.score);
-  }, [appointMinistryId, cabinetMap, roster, partyById, candidateSearch]);
+  }, [appointMinistryId, cabinetMap, roster, partyById, candidateSearch, resolveParty]);
 
-  const openReplacementModal = (ministryId: MinistryId) => {
+  const openReplacementModal = useCallback((ministryId: MinistryId) => {
     setCandidateSearch('');
     setAppointMinistryId(ministryId);
-  };
+  }, []);
 
   // Scale fractional bonuses to intuitive percentage values
   const diplomacyPct = Math.round(modifiers.diplomacyBonus * 100);
@@ -1822,6 +1825,7 @@ export const GovernmentPanel: React.FC<GovernmentPanelProps> = ({
                 return (
                   <div
                     key={p.id}
+                    className="perf-list-card"
                     style={{
                       background: 'var(--bg-card)',
                       border: p.inScandal
@@ -2161,6 +2165,7 @@ export const GovernmentPanel: React.FC<GovernmentPanelProps> = ({
                         return (
                           <div
                             key={cand.id}
+                            className="perf-list-card"
                             style={{
                               background: 'rgba(27, 33, 41, 0.88)',
                               border: cand.inScandal
@@ -2932,3 +2937,5 @@ export const GovernmentPanel: React.FC<GovernmentPanelProps> = ({
     </div>
   );
 };
+
+export const GovernmentPanel = React.memo(GovernmentPanelInner);

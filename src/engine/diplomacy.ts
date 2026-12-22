@@ -3,6 +3,7 @@ import { computeCabinetModifiers } from './cabinet';
 import { applyEuFederationMilestone, computeWeightedApproval, prependNews } from './politics';
 import { AllianceId, Nation, SanctionInstrument, WarRecord, WorldState } from './types';
 import { SANCTION_INSTRUMENTS } from './systems';
+import { terminateTreatiesForWar } from './diplomacyAdvanced';
 import { allocatePlayerFronts, ceasefireRefusal, defaultCommit, PEACE_COST, WAR_DECLARE_COST } from './war';
 
 export type DiplomaticActionId =
@@ -699,7 +700,8 @@ export function performDiplomaticAction(
           activeWars: [...state.activeWars, newWar],
         }
       );
-      return { ...opened, state: allocatePlayerFronts(opened.state) };
+      const brokenTreatiesState = terminateTreatiesForWar(opened.state, playerIso, targetIso);
+      return { ...opened, state: allocatePlayerFronts(brokenTreatiesState) };
     }
 
     case 'propose_peace': {

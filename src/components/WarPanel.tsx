@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   CampaignDirective,
   Nation,
@@ -45,7 +45,7 @@ function frontLabel(progress: number): string {
   return 'Fronte fermo';
 }
 
-export const WarPanel: React.FC<WarPanelProps> = ({
+const WarPanelInner: React.FC<WarPanelProps> = ({
   world,
   player,
   onDirective,
@@ -54,14 +54,22 @@ export const WarPanel: React.FC<WarPanelProps> = ({
   onInspectNation,
 }) => {
   const canGovAct = world.playerRole === 'government';
-  const myWars = world.activeWars.filter(
-    (war) => war.attackerIso === player.isoNum || war.defenderIso === player.isoNum
+  const myWars = useMemo(
+    () =>
+      world.activeWars.filter(
+        (war) => war.attackerIso === player.isoNum || war.defenderIso === player.isoNum
+      ),
+    [world.activeWars, player.isoNum]
   );
   const forces = player.forces;
   const mobility = Math.round(landMobility(player.infrastructureQuality) * 100);
   const fuel = Math.round(fuelReadiness(player) * 100);
-  const held = Object.values(world.nations).filter(
-    (nation) => nation.controllerIso === player.isoNum && nation.isoNum !== player.isoNum
+  const held = useMemo(
+    () =>
+      Object.values(world.nations).filter(
+        (nation) => nation.controllerIso === player.isoNum && nation.isoNum !== player.isoNum
+      ),
+    [world.nations, player.isoNum]
   );
 
   return (
@@ -162,16 +170,18 @@ export const WarPanel: React.FC<WarPanelProps> = ({
   );
 };
 
-function Stat({ label, value }: { label: string; value: string | number }) {
+export const WarPanel = React.memo(WarPanelInner);
+
+const Stat = React.memo(function Stat({ label, value }: { label: string; value: string | number }) {
   return (
     <div style={{ background: 'rgba(5, 9, 20, 0.45)', borderRadius: 7, padding: '6px 8px' }}>
       <div style={{ fontSize: 10, color: '#94a3b8' }}>{label}</div>
       <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#e0dcd0' }}>{value}</div>
     </div>
   );
-}
+});
 
-function Meter({ label, value }: { label: string; value: number }) {
+const Meter = React.memo(function Meter({ label, value }: { label: string; value: number }) {
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#cbd5e1' }}>
@@ -183,9 +193,9 @@ function Meter({ label, value }: { label: string; value: number }) {
       </div>
     </div>
   );
-}
+});
 
-function WarCard({
+const WarCard = React.memo(function WarCard({
   war,
   world,
   player,
@@ -213,7 +223,10 @@ function WarCard({
   const days = Math.max(0, world.day - war.startDay);
   const capitulated = war.phase === 'capitulated';
   const playerWon = capitulated && war.winnerIso === player.isoNum;
-  const brief = enemy ? frontBrief(world, war, player.isoNum) : null;
+  const brief = useMemo(
+    () => (enemy ? frontBrief(world, war, player.isoNum) : null),
+    [enemy, world, war, player.isoNum]
+  );
 
   if (!enemy || !commit || !brief) return null;
 
@@ -326,4 +339,4 @@ function WarCard({
       )}
     </div>
   );
-}
+});
