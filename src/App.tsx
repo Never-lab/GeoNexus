@@ -6,6 +6,7 @@ import {
   Globe2,
   Landmark,
   Map as MapIcon,
+  Menu,
   Newspaper,
   Pause,
   Play,
@@ -29,6 +30,20 @@ import {
   formatBillions,
   formatSimDate,
 } from './engine/constants';
+import {
+  DEFAULT_SETTINGS,
+  GameSettings,
+  loadGameSettings,
+  saveGameSettings,
+} from './engine/settings';
+import {
+  applyAudioSettings,
+  initAudioEngine,
+  playAlert,
+  playNationSelect,
+  playPauseToggle,
+  playUiClick,
+} from './engine/audio';
 import { createInitialWorldState, FEATURED_NATIONS } from './data/world2026';
 import {
   advanceSimulationDay,
@@ -58,6 +73,7 @@ import {
   deleteSaveSlot,
   listSaveSlots,
   loadGameSlot,
+  quitDesktopApp,
   saveGameSlot,
 } from './engine/storage';
 import { Globe3D } from './components/Globe3D';
@@ -73,6 +89,8 @@ import { NewsPanel } from './components/NewsPanel';
 import { ForeignNationCard } from './components/ForeignNationCard';
 import { CrisisModal } from './components/CrisisModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
+import { PauseMenuModal } from './components/PauseMenuModal';
+import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import { FlagBadge } from './components/FlagBadge';
 
 type DrawerTab = 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy' | 'news';
@@ -106,10 +124,13 @@ export default function App() {
   const [menuNationIso, setMenuNationIso] = useState('380'); // Italia default!
   const [menuRole, setMenuRole] = useState<PlayerRole>('government');
 
-  // Preview world for start screen background globe & live world once playing
+  // Preview world for start screen background map & live world once playing
   const [world, setWorld] = useState<WorldState>(() =>
     createInitialWorldState('380', 'government')
   );
+
+  // Persistent audio & graphics settings
+  const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
 
   // UI state
   const [activeTab, setActiveTab] = useState<DrawerTab | null>(null);
@@ -119,11 +140,81 @@ export default function App() {
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(
     { lat: 41.9, lon: 12.5, nonce: 1 }
   );
-  const [hoverInfo, setHoverInfo] = useState<{ isoNum: string; x: number; y: number } | null>(null);
+
+  // Zero-stutter hover tooltip (DOM ref coordinates, React state ONLY when hovered country changes)
+  const [hoveredIso, setHoveredIso] = useState<string | null>(null);
+  const hoveredIsoRef = useRef<string | null>(null);
+  const hoverPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+
+  // Zero-lag live FPS badge refs (throttled ~2x/sec)
+  const fpsValueRef = useRef<HTMLSpanElement | null>(null);
+  const fpsDotRef = useRef<HTMLSpanElement | null>(null);
+  const lastFpsSampleRef = useRef<{ value: number | null; ts: number }>({ value: null, ts: 0 });
+
+  // Overlays & modals
+  const [showPauseMenu, setShowPauseMenu] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('audio');
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [saves, setSaves] = useState<SaveMeta[]>([]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const wasPausedBeforePauseMenuRef = useRef<boolean>(false);
+  const lastAlertEventIdRef = useRef<string | null>(null);
+
+  // Initialize offline Web Audio engine once on mount
+  useEffect(() => {
+    initAudioEngine(settings.audio);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sync audio settings smoothly in real time
+  useEffect(() => {
+    applyAudioSettings(settings.audio);
+  }, [settings.audio]);
+
+  // Play understated tactical alert when a new crisis event arrives
+  useEffect(() => {
+    const eventId = !inMenu && world.pendingEvent ? world.pendingEvent.id : null;
+    if (eventId && eventId !== lastAlertEventIdRef.current) {
+      lastAlertEventIdRef.current = eventId;
+      playAlert();
+    } else if (!eventId) {
+      lastAlertEventIdRef.current = null;
+    }
+  }, [inMenu, world.pendingEvent]);
+
+  const handleChangeSettings = useCallback((next: GameSettings) => {
+    setSettings(next);
+    saveGameSettings(next);
+    applyAudioSettings(next.audio);
+  }, []);
+
+  const handleResetSettings = useCallback(() => {
+    const defaults: GameSettings = {
+      audio: { ...DEFAULT_SETTINGS.audio },
+      graphics: { ...DEFAULT_SETTINGS.graphics },
+    };
+    setSettings(defaults);
+    saveGameSettings(defaults);
+    applyAudioSettings(defaults.audio);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setSettings((prev) => {
+      const next: GameSettings = {
+        ...prev,
+        audio: { ...prev.audio, muted: !prev.audio.muted },
+      };
+      saveGameSettings(next);
+      applyAudioSettings(next.audio);
+      if (!next.audio.muted) {
+        window.setTimeout(() => playUiClick(), 20);
+      }
+      return next;
+    });
+  }, []);
 
   const showToast = useCallback(
     (text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -148,8 +239,16 @@ export default function App() {
   const playerNation =
     world.nations[world.playerNationIso] ?? Object.values(world.nations)[0];
 
+  const clearHover = useCallback(() => {
+    if (hoveredIsoRef.current !== null) {
+      hoveredIsoRef.current = null;
+      setHoveredIso(null);
+    }
+  }, []);
+
   const focusOnNation = useCallback(
     (isoNum: string, nationsMap?: Record<string, WorldState['nations'][string]>) => {
+      clearHover();
       const map = nationsMap ?? world.nations;
       const target = map[isoNum];
       if (!target) return;
@@ -159,12 +258,85 @@ export default function App() {
         nonce: (prev?.nonce ?? 0) + 1,
       }));
     },
-    [world.nations]
+    [world.nations, clearHover]
   );
+
+  // Pause Menu open / close with clean automatic simulation pause & restore
+  const handleOpenPauseMenu = useCallback(() => {
+    if (showPauseMenu) return;
+    clearHover();
+    wasPausedBeforePauseMenuRef.current = world.paused;
+    setWorld((prev) => (prev.paused ? prev : { ...prev, paused: true }));
+    setShowPauseMenu(true);
+    playPauseToggle(true);
+  }, [showPauseMenu, world.paused, clearHover]);
+
+  const handleClosePauseMenu = useCallback(() => {
+    setShowPauseMenu(false);
+    const shouldStayPaused = wasPausedBeforePauseMenuRef.current;
+    setWorld((prev) => (prev.paused === shouldStayPaused ? prev : { ...prev, paused: shouldStayPaused }));
+    playPauseToggle(shouldStayPaused);
+  }, []);
+
+  const handleOpenSettings = useCallback((tab: SettingsTab = 'audio') => {
+    setSettingsInitialTab(tab);
+    setShowSettingsModal(true);
+  }, []);
+
+  const handleReturnToMainMenu = useCallback(() => {
+    clearHover();
+    setShowPauseMenu(false);
+    setShowSaveModal(false);
+    setShowSettingsModal(false);
+    setSelectedForeignIso(null);
+    setActiveTab(null);
+    setWorld((prev) => ({ ...prev, paused: true }));
+    setInMenu(true);
+  }, [clearHover]);
+
+  const handleQuitGame = useCallback(async () => {
+    const exited = await quitDesktopApp();
+    if (!exited) {
+      showToast('In modalità browser, chiudi la scheda per uscire da GeoNexus 2026.', 'info');
+    }
+  }, [showToast]);
+
+  // Live FPS receiver (throttled ~2x/sec directly via DOM refs so HUD causes zero React re-renders)
+  const handleFpsUpdate = useCallback((fps: number) => {
+    const now = performance.now();
+    const prev = lastFpsSampleRef.current;
+    if (prev.value !== null && now - prev.ts < 450) return;
+
+    const rounded = Math.max(0, Math.round(fps));
+    lastFpsSampleRef.current = { value: rounded, ts: now };
+
+    if (fpsValueRef.current) {
+      fpsValueRef.current.textContent = `${rounded} FPS`;
+    }
+    if (fpsDotRef.current) {
+      fpsDotRef.current.style.background =
+        rounded >= 50 ? '#6ea87d' : rounded >= 30 ? '#c99d50' : '#c25d5d';
+    }
+  }, []);
+
+  // Reset FPS readout when switching renderers or toggling FPS counter
+  useEffect(() => {
+    lastFpsSampleRef.current = { value: null, ts: 0 };
+    if (fpsValueRef.current) {
+      fpsValueRef.current.textContent = '-- FPS';
+    }
+  }, [mapView, settings.graphics.showFps]);
 
   // Simulation heartbeat
   useEffect(() => {
-    if (inMenu || world.paused || world.pendingEvent || showSaveModal) {
+    if (
+      inMenu ||
+      world.paused ||
+      world.pendingEvent ||
+      showSaveModal ||
+      showPauseMenu ||
+      showSettingsModal
+    ) {
       return;
     }
     const ms = SPEED_INTERVALS[world.speed];
@@ -175,34 +347,82 @@ export default function App() {
       });
     }, ms);
     return () => window.clearInterval(timer);
-  }, [inMenu, world.paused, world.speed, world.pendingEvent, showSaveModal]);
+  }, [
+    inMenu,
+    world.paused,
+    world.speed,
+    world.pendingEvent,
+    showSaveModal,
+    showPauseMenu,
+    showSettingsModal,
+  ]);
 
-  // Keyboard shortcuts (Space pause, 1-4 speed, Esc close overlays)
+  // Keyboard shortcuts (Space pause, 1-4 speed, Esc close overlays / toggle Pause Menu)
   useEffect(() => {
-    if (inMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (showSettingsModal) {
+          playUiClick();
+          setShowSettingsModal(false);
+        } else if (showSaveModal) {
+          playUiClick();
+          setShowSaveModal(false);
+        } else if (!inMenu && showPauseMenu) {
+          handleClosePauseMenu();
+        } else if (!inMenu && selectedForeignIso) {
+          playUiClick();
+          setSelectedForeignIso(null);
+        } else if (!inMenu && activeTab) {
+          playUiClick();
+          setActiveTab(null);
+        } else if (!inMenu && !world.pendingEvent) {
+          handleOpenPauseMenu();
+        }
+        return;
+      }
+
+      if (inMenu || showPauseMenu || showSettingsModal || showSaveModal || world.pendingEvent) {
+        return;
+      }
+
       if (e.code === 'Space') {
         e.preventDefault();
-        setWorld((prev) => ({ ...prev, paused: !prev.paused }));
+        setWorld((prev) => {
+          const nextPaused = !prev.paused;
+          playPauseToggle(nextPaused);
+          return { ...prev, paused: nextPaused };
+        });
       } else if (e.key === '1') {
+        playUiClick();
         setWorld((prev) => ({ ...prev, speed: 1, paused: false }));
       } else if (e.key === '2') {
+        playUiClick();
         setWorld((prev) => ({ ...prev, speed: 2, paused: false }));
       } else if (e.key === '3') {
+        playUiClick();
         setWorld((prev) => ({ ...prev, speed: 4, paused: false }));
       } else if (e.key === '4') {
+        playUiClick();
         setWorld((prev) => ({ ...prev, speed: 8, paused: false }));
-      } else if (e.key === 'Escape') {
-        if (showSaveModal) setShowSaveModal(false);
-        else if (selectedForeignIso) setSelectedForeignIso(null);
-        else if (activeTab) setActiveTab(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inMenu, showSaveModal, selectedForeignIso, activeTab]);
+  }, [
+    inMenu,
+    showSettingsModal,
+    showSaveModal,
+    showPauseMenu,
+    selectedForeignIso,
+    activeTab,
+    world.pendingEvent,
+    handleOpenPauseMenu,
+    handleClosePauseMenu,
+  ]);
 
   // Start Screen handlers
   const handleMenuSelectNation = useCallback(
@@ -214,11 +434,15 @@ export default function App() {
   );
 
   const handleStartGame = useCallback(() => {
+    clearHover();
     const fresh = createInitialWorldState(menuNationIso, menuRole);
     fresh.paused = false;
     setWorld(fresh);
     setSelectedForeignIso(null);
     setActiveTab(null);
+    setShowPauseMenu(false);
+    setShowSettingsModal(false);
+    setShowSaveModal(false);
     setMapMode('political');
     setInMenu(false);
     focusOnNation(menuNationIso, fresh.nations);
@@ -227,12 +451,14 @@ export default function App() {
       `Simulazione avviata: ${n?.flag ?? ''} ${n?.name ?? ''} (${menuRole === 'government' ? 'Governo' : 'Opposizione'})`,
       'success'
     );
-  }, [menuNationIso, menuRole, focusOnNation, showToast]);
+  }, [menuNationIso, menuRole, focusOnNation, showToast, clearHover]);
 
-  // Globe interaction handlers
+  // Map / Globe interaction handlers
   const handleGlobeSelectNation = useCallback(
     (isoNum: string) => {
       if (!world.nations[isoNum]) return;
+      clearHover();
+      playNationSelect();
       if (inMenu) {
         setMenuNationIso(isoNum);
         focusOnNation(isoNum);
@@ -248,15 +474,32 @@ export default function App() {
         focusOnNation(isoNum);
       }
     },
-    [inMenu, world.nations, world.playerNationIso, focusOnNation]
+    [inMenu, world.nations, world.playerNationIso, focusOnNation, clearHover]
   );
 
+  // Zero-stutter pointer-move tooltip handler: updates DOM transform directly without React re-renders
   const handleGlobeHover = useCallback(
     (isoNum: string | null, pos?: { x: number; y: number }) => {
       if (!isoNum || !pos) {
-        setHoverInfo(null);
-      } else {
-        setHoverInfo({ isoNum, x: pos.x, y: pos.y });
+        if (hoveredIsoRef.current !== null) {
+          hoveredIsoRef.current = null;
+          setHoveredIso(null);
+        }
+        return;
+      }
+
+      const left = Math.round(Math.min(window.innerWidth - 252, pos.x + 16));
+      const top = Math.round(Math.max(66, Math.min(window.innerHeight - 140, pos.y + 14)));
+      hoverPosRef.current.x = left;
+      hoverPosRef.current.y = top;
+
+      if (tooltipRef.current) {
+        tooltipRef.current.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      }
+
+      if (hoveredIsoRef.current !== isoNum) {
+        hoveredIsoRef.current = isoNum;
+        setHoveredIso(isoNum);
       }
     },
     []
@@ -432,6 +675,7 @@ export default function App() {
 
   const handleResolveCrisis = useCallback(
     (choiceId: string) => {
+      playUiClick();
       setWorld((prev) => resolveCrisisChoice(prev, choiceId));
       showToast('Decisione di crisi applicata.', 'info');
     },
@@ -468,6 +712,8 @@ export default function App() {
         const loaded = { ...res.state, nations: hydratedNations, paused: true };
         setWorld(loaded);
         setSelectedForeignIso(null);
+        setShowPauseMenu(false);
+        setShowSettingsModal(false);
         setInMenu(false);
         setActiveTab(null);
         focusOnNation(loaded.playerNationIso, loaded.nations);
@@ -488,7 +734,14 @@ export default function App() {
     [refreshSaves, showToast]
   );
 
-  const hoveredNation = hoverInfo ? world.nations[hoverInfo.isoNum] : null;
+  const anyModalBlockingTooltip = showPauseMenu || showSettingsModal || showSaveModal;
+
+  // Clear stale map hover tooltip whenever major overlays, inspected nation, or screen modes change
+  useEffect(() => {
+    clearHover();
+  }, [selectedForeignIso, activeTab, inMenu, anyModalBlockingTooltip, clearHover]);
+
+  const hoveredNation = !anyModalBlockingTooltip && hoveredIso ? world.nations[hoveredIso] : null;
   const inspectedNation = selectedForeignIso ? world.nations[selectedForeignIso] : null;
   const currentMapMeta = MAP_MODES.find((m) => m.id === mapMode) ?? MAP_MODES[0];
 
@@ -525,6 +778,9 @@ export default function App() {
       (cabinetMods.activeScandals > 0 || cabinetMods.filledMinistries < cabinetMods.totalMinistries)
   );
 
+  const fpsBadgeRight =
+    !inMenu && inspectedNation && inspectedNation.isoNum !== playerNation.isoNum ? 356 : 14;
+
   return (
     <div style={{ width: '100vw', height: '100vh', overflow: 'hidden', position: 'relative' }}>
       {/* Full-bleed Strategic World Map (HOI4 Default + Optional 3D Globe) */}
@@ -538,6 +794,8 @@ export default function App() {
             activeWars={world.activeWars}
             focusTarget={focusTarget}
             inMenu={inMenu}
+            graphicsSettings={settings.graphics}
+            onFpsUpdate={handleFpsUpdate}
             onSelectNation={handleGlobeSelectNation}
             onHoverNation={handleGlobeHover}
           />
@@ -550,19 +808,24 @@ export default function App() {
             activeWars={world.activeWars}
             focusTarget={focusTarget}
             autoRotate={inMenu}
+            graphicsSettings={settings.graphics}
+            onFpsUpdate={handleFpsUpdate}
             onSelectNation={handleGlobeSelectNation}
             onHoverNation={handleGlobeHover}
           />
         )}
       </div>
 
-      {/* Globe Hover Tooltip */}
-      {hoveredNation && hoverInfo && (
+      {/* Zero-Stutter Globe Hover Tooltip (DOM-ref GPU translate3d positioning) */}
+      {hoveredNation && (
         <div
+          ref={tooltipRef}
           className="globe-tooltip"
           style={{
-            left: Math.min(window.innerWidth - 240, hoverInfo.x + 16),
-            top: Math.max(66, Math.min(window.innerHeight - 130, hoverInfo.y + 14)),
+            left: 0,
+            top: 0,
+            transform: `translate3d(${hoverPosRef.current.x}px, ${hoverPosRef.current.y}px, 0)`,
+            willChange: 'transform',
           }}
         >
           <div className="tooltip-header">
@@ -611,6 +874,49 @@ export default function App() {
         </div>
       )}
 
+      {/* Optional Live FPS Counter Pill */}
+      {settings.graphics.showFps && (
+        <div
+          className="fps-badge num"
+          aria-label="Contatore FPS"
+          style={{
+            position: 'fixed',
+            top: inMenu ? 14 : 68,
+            right: fpsBadgeRight,
+            zIndex: 42,
+            pointerEvents: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 9px',
+            borderRadius: 5,
+            background: 'rgba(16, 21, 27, 0.92)',
+            border: '1px solid rgba(200, 174, 116, 0.36)',
+            color: '#ece7da',
+            fontSize: 11.5,
+            fontWeight: 700,
+            letterSpacing: '0.03em',
+            boxShadow: '0 4px 14px rgba(0, 0, 0, 0.45)',
+          }}
+        >
+          <span
+            ref={fpsDotRef}
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: '#6ea87d',
+              flexShrink: 0,
+            }}
+          />
+          <span ref={fpsValueRef}>
+            {lastFpsSampleRef.current.value !== null
+              ? `${lastFpsSampleRef.current.value} FPS`
+              : '-- FPS'}
+          </span>
+        </div>
+      )}
+
       {/* Start Screen vs In-Game HUD */}
       {inMenu ? (
         <StartScreen
@@ -619,23 +925,29 @@ export default function App() {
           selectedIso={menuNationIso}
           selectedRole={menuRole}
           saves={saves}
+          audioMuted={settings.audio.muted}
+          onToggleMute={handleToggleMute}
           onSelectNation={handleMenuSelectNation}
           onSelectRole={setMenuRole}
           onStartGame={handleStartGame}
           onOpenLoadModal={() => setShowSaveModal(true)}
+          onOpenSettings={() => handleOpenSettings('audio')}
+          onOpenControls={() => handleOpenSettings('controls')}
+          onQuitGame={handleQuitGame}
         />
       ) : (
         <div className="app-shell">
           {/* Top Telemetry HUD */}
-          <header className="top-hud">
+          <header className="top-hud" onPointerEnter={clearHover}>
             <div className="hud-left">
               <button
                 className="hud-nation-btn"
                 onClick={() => {
+                  playUiClick();
                   setSelectedForeignIso(null);
                   focusOnNation(playerNation.isoNum);
                 }}
-                title="Centra il globo sulla tua nazione"
+                title="Centra la mappa sulla tua nazione"
               >
                 <FlagBadge iso2={playerNation.iso2} size={20} />
                 <div style={{ textAlign: 'left' }}>
@@ -660,6 +972,7 @@ export default function App() {
               <div
                 className="hud-kpi-chip"
                 onClick={() => {
+                  playUiClick();
                   setSelectedForeignIso(null);
                   setActiveTab('economy');
                 }}
@@ -678,6 +991,7 @@ export default function App() {
               <div
                 className={`hud-kpi-chip ${playerNation.monthlyBalanceB < -4 ? 'state-warn' : ''}`}
                 onClick={() => {
+                  playUiClick();
                   setSelectedForeignIso(null);
                   setActiveTab('economy');
                 }}
@@ -692,6 +1006,7 @@ export default function App() {
               <div
                 className={`hud-kpi-chip ${playerNation.spreadBps > 220 ? 'state-danger' : ''}`}
                 onClick={() => {
+                  playUiClick();
                   setSelectedForeignIso(null);
                   setActiveTab('economy');
                 }}
@@ -706,6 +1021,7 @@ export default function App() {
               <div
                 className={`hud-kpi-chip ${energyWarning ? 'state-danger' : 'state-ok'}`}
                 onClick={() => {
+                  playUiClick();
                   setSelectedForeignIso(null);
                   setActiveTab('energy');
                 }}
@@ -720,6 +1036,7 @@ export default function App() {
               <div
                 className={`hud-kpi-chip ${playerNation.approvalPct < 38 ? 'state-danger' : playerNation.approvalPct < 48 ? 'state-warn' : 'state-ok'}`}
                 onClick={() => {
+                  playUiClick();
                   setSelectedForeignIso(null);
                   setActiveTab('politics');
                 }}
@@ -738,7 +1055,13 @@ export default function App() {
                 <button
                   className={`speed-btn ${world.paused ? 'paused' : ''}`}
                   title="Pausa / Riprendi (Spazio)"
-                  onClick={() => setWorld((prev) => ({ ...prev, paused: !prev.paused }))}
+                  onClick={() =>
+                    setWorld((prev) => {
+                      const nextPaused = !prev.paused;
+                      playPauseToggle(nextPaused);
+                      return { ...prev, paused: nextPaused };
+                    })
+                  }
                 >
                   {world.paused ? <Play size={13} /> : <Pause size={13} />}
                 </button>
@@ -746,7 +1069,10 @@ export default function App() {
                   <button
                     key={spd}
                     className={`speed-btn num ${!world.paused && world.speed === spd ? 'active' : ''}`}
-                    onClick={() => setWorld((prev) => ({ ...prev, speed: spd, paused: false }))}
+                    onClick={() => {
+                      playUiClick();
+                      setWorld((prev) => ({ ...prev, speed: spd, paused: false }));
+                    }}
                   >
                     {spd}x
                   </button>
@@ -754,18 +1080,30 @@ export default function App() {
               </div>
               <button
                 className="btn btn-ghost"
-                style={{ padding: '6px 10px' }}
-                onClick={() => setShowSaveModal(true)}
-                title="Salva / Carica / Menu"
+                style={{ padding: '6px 9px' }}
+                onClick={() => {
+                  playUiClick();
+                  setShowSaveModal(true);
+                }}
+                title="Salva / Carica Partita"
               >
                 <Save size={14} />
                 Salva
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: '6px 10px' }}
+                onClick={handleOpenPauseMenu}
+                title="Menu di Pausa, Impostazioni & Comandi (Esc)"
+              >
+                <Menu size={14} />
+                Menu
               </button>
             </div>
           </header>
 
           {/* Left Navigation Rail */}
-          <nav className="nav-rail">
+          <nav className="nav-rail" onPointerEnter={clearHover}>
             {[
               { id: 'overview' as const, label: 'Stato', icon: <Activity size={18} />, alert: false },
               { id: 'government' as const, label: 'Governo', icon: <Briefcase size={18} />, alert: governmentWarning },
@@ -781,6 +1119,7 @@ export default function App() {
                   key={item.id}
                   className={`nav-rail-btn ${isActive ? 'active' : ''}`}
                   onClick={() => {
+                    playUiClick();
                     setSelectedForeignIso(null);
                     setActiveTab((prev) => (prev === item.id ? null : item.id));
                   }}
@@ -795,7 +1134,7 @@ export default function App() {
 
           {/* Docked Command Drawer */}
           {activeTab && (
-            <aside className="command-drawer">
+            <aside className="command-drawer" onPointerEnter={clearHover}>
               <div className="drawer-header">
                 <div className="drawer-title-group">
                   <Landmark size={16} color="#c8ae74" />
@@ -806,8 +1145,11 @@ export default function App() {
                 <button
                   className="btn btn-ghost"
                   style={{ padding: 5 }}
-                  onClick={() => setActiveTab(null)}
-                  title="Nascondi pannello per esplorare il globo"
+                  onClick={() => {
+                    playUiClick();
+                    setActiveTab(null);
+                  }}
+                  title="Nascondi pannello per esplorare la mappa"
                 >
                   <X size={15} />
                 </button>
@@ -862,6 +1204,7 @@ export default function App() {
                     world={world}
                     player={playerNation}
                     onInspectNation={(iso) => {
+                      playNationSelect();
                       setActiveTab(null);
                       setSelectedForeignIso(iso);
                       focusOnNation(iso);
@@ -873,6 +1216,7 @@ export default function App() {
                   <NewsPanel
                     news={world.news}
                     onFocusNation={(iso) => {
+                      playNationSelect();
                       if (iso !== playerNation.isoNum) {
                         setActiveTab(null);
                         setSelectedForeignIso(iso);
@@ -891,14 +1235,17 @@ export default function App() {
               world={world}
               player={playerNation}
               target={inspectedNation}
-              onClose={() => setSelectedForeignIso(null)}
+              onClose={() => {
+                playUiClick();
+                setSelectedForeignIso(null);
+              }}
               onDiplomaticAction={handleDiplomaticAction}
               onMinisterialMission={handleMinisterialMission}
             />
           )}
 
           {/* Bottom-Right Map Mode & Projection Switcher */}
-          <div className="map-mode-dock">
+          <div className="map-mode-dock" onPointerEnter={clearHover}>
             <div className="map-legend">
               <span style={{ fontSize: 10.5, color: '#d8d2c3', fontWeight: 600 }}>
                 {currentMapMeta.label}:
@@ -909,7 +1256,10 @@ export default function App() {
               <div className="map-mode-pill">
                 <button
                   className={`map-mode-btn ${mapView === 'hoi4' ? 'active' : ''}`}
-                  onClick={() => setMapView('hoi4')}
+                  onClick={() => {
+                    playUiClick();
+                    setMapView('hoi4');
+                  }}
                   title="Mappa tattica piana stile Hearts of Iron IV"
                 >
                   <MapIcon size={13} />
@@ -917,7 +1267,10 @@ export default function App() {
                 </button>
                 <button
                   className={`map-mode-btn ${mapView === 'globe3d' ? 'active' : ''}`}
-                  onClick={() => setMapView('globe3d')}
+                  onClick={() => {
+                    playUiClick();
+                    setMapView('globe3d');
+                  }}
                   title="Globo 3D cartografico"
                 >
                   <Globe2 size={13} />
@@ -929,7 +1282,10 @@ export default function App() {
                 <select
                   className="map-mode-select"
                   value={mapMode}
-                  onChange={(e) => setMapMode(e.target.value as MapMode)}
+                  onChange={(e) => {
+                    playUiClick();
+                    setMapMode(e.target.value as MapMode);
+                  }}
                   aria-label="Colorazione della mappa"
                 >
                   {MAP_MODES.map((m) => (
@@ -943,13 +1299,14 @@ export default function App() {
           </div>
 
           {/* Bottom Breaking News Ticker */}
-          <footer className="news-ticker">
+          <footer className="news-ticker" onPointerEnter={clearHover}>
             <div className="ticker-label">LIVE</div>
             <div className="ticker-viewport">
               {world.news[0] && (
                 <button
                   className={`ticker-item severity-${world.news[0].severity}`}
                   onClick={() => {
+                    playUiClick();
                     setSelectedForeignIso(null);
                     setActiveTab('news');
                   }}
@@ -973,17 +1330,17 @@ export default function App() {
             top: 70,
             left: '50%',
             transform: 'translateX(-50%)',
-            zIndex: 60,
+            zIndex: 98,
             padding: '9px 16px',
             borderRadius: 10,
             background:
               toast.tone === 'success'
-                ? 'rgba(34, 52, 40, 0.95)'
+                ? 'rgba(34, 52, 40, 0.96)'
                 : toast.tone === 'danger'
-                  ? 'rgba(66, 30, 32, 0.95)'
+                  ? 'rgba(66, 30, 32, 0.96)'
                   : toast.tone === 'warning'
-                    ? 'rgba(64, 50, 28, 0.95)'
-                    : 'rgba(22, 26, 32, 0.95)',
+                    ? 'rgba(64, 50, 28, 0.96)'
+                    : 'rgba(22, 26, 32, 0.96)',
             border:
               toast.tone === 'success'
                 ? '1px solid rgba(110, 168, 125, 0.5)'
@@ -1008,6 +1365,34 @@ export default function App() {
         <CrisisModal event={world.pendingEvent} onChoose={handleResolveCrisis} />
       )}
 
+      {/* In-Game Pause Menu Modal */}
+      {!inMenu && showPauseMenu && (
+        <PauseMenuModal
+          nationName={playerNation.name}
+          nationIso2={playerNation.iso2}
+          dateStr={formatSimDate(world.day)}
+          playerRole={world.playerRole}
+          savesCount={saves.length}
+          onResume={handleClosePauseMenu}
+          onOpenSaveLoad={() => setShowSaveModal(true)}
+          onOpenSettings={() => handleOpenSettings('audio')}
+          onOpenControls={() => handleOpenSettings('controls')}
+          onReturnToMainMenu={handleReturnToMainMenu}
+          onQuitGame={handleQuitGame}
+        />
+      )}
+
+      {/* Settings & Controls Modal (accessible from Main Menu and Pause Menu) */}
+      {showSettingsModal && (
+        <SettingsModal
+          settings={settings}
+          initialTab={settingsInitialTab}
+          onChangeSettings={handleChangeSettings}
+          onResetDefaults={handleResetSettings}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
       {/* Save / Load Modal */}
       {showSaveModal && (
         <SaveLoadModal
@@ -1017,15 +1402,7 @@ export default function App() {
           onSave={handleSaveSlot}
           onLoad={handleLoadSlot}
           onDelete={handleDeleteSlot}
-          onReturnToMenu={
-            inMenu
-              ? undefined
-              : () => {
-                  setShowSaveModal(false);
-                  setInMenu(true);
-                  setSelectedForeignIso(null);
-                }
-          }
+          onReturnToMenu={inMenu ? undefined : handleReturnToMainMenu}
           onClose={() => setShowSaveModal(false)}
         />
       )}

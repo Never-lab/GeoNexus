@@ -6,12 +6,13 @@
   /* Core War-Room Gunmetal & Slate Palette */
   --bg-void: #12171d;
   --bg-deep: #151b22;
-  --bg-panel: rgba(20, 25, 31, 0.92);
+  --bg-panel: rgba(18, 23, 29, 0.96);
   --bg-panel-solid: #161b22;
-  --bg-card: rgba(27, 33, 41, 0.88);
-  --bg-card-hover: rgba(34, 41, 51, 0.95);
-  --bg-input: rgba(15, 19, 24, 0.94);
-  --bg-glass-subtle: rgba(22, 27, 34, 0.82);
+  --bg-chrome: rgba(18, 23, 29, 0.96);
+  --bg-card: rgba(25, 31, 39, 0.94);
+  --bg-card-hover: rgba(34, 41, 51, 0.97);
+  --bg-input: rgba(15, 19, 24, 0.96);
+  --bg-glass-subtle: rgba(20, 25, 32, 0.94);
 
   /* Crisp Steel & Antique Brass Borders */
   --border-subtle: rgba(154, 165, 177, 0.17);
@@ -38,11 +39,12 @@
   --crimson-soft: rgba(194, 93, 93, 0.16);
   --violet-soft: rgba(149, 136, 168, 0.15);
 
-  /* Elevation & Subtle Command-Desk Shadows */
-  --blur-glass: blur(10px);
-  --blur-heavy: blur(14px);
-  --shadow-glass: 0 10px 28px rgba(5, 8, 12, 0.58), inset 0 1px 0 rgba(235, 228, 210, 0.05);
-  --shadow-modal: 0 22px 58px rgba(0, 0, 0, 0.76), 0 0 0 1px rgba(200, 174, 116, 0.24);
+  /* Elevation & Subtle Command-Desk Shadows (zero backdrop-filter readback) */
+  --blur-glass: none;
+  --blur-heavy: none;
+  --bevel-top: inset 0 1px 0 rgba(235, 228, 210, 0.08);
+  --shadow-glass: 0 10px 28px rgba(5, 8, 12, 0.62), inset 0 1px 0 rgba(235, 228, 210, 0.08);
+  --shadow-modal: 0 22px 58px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(200, 174, 116, 0.24), inset 0 1px 0 rgba(235, 228, 210, 0.08);
   --glow-cyan: 0 0 14px rgba(200, 174, 116, 0.2);
   --glow-crimson: 0 0 14px rgba(194, 93, 93, 0.25);
 
@@ -179,15 +181,14 @@ button:disabled {
 }
 
 /* ==========================================================================
-   Glass Surfaces & Cards
+   Matte War-Room Surfaces & Cards (Compositor-Friendly, Zero Live Blur)
    ========================================================================== */
 
 .glass-panel {
   background: var(--bg-panel);
-  backdrop-filter: var(--blur-glass);
-  -webkit-backdrop-filter: var(--blur-glass);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-glass);
+  contain: layout style;
 }
 
 .glass-card,

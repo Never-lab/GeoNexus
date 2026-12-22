@@ -28,6 +28,7 @@ export interface GeoNexusDesktopBridge {
     savesDir: string;
     projectRoot: string;
   }>;
+  quitApp?: () => Promise<{ ok: boolean }>;
 }
 
 declare global {
@@ -257,4 +258,24 @@ export async function deleteSaveSlot(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+export async function quitDesktopApp(): Promise<boolean> {
+  if (isDesktopEnv() && window.geoNexusDesktop?.quitApp) {
+    try {
+      const res = await window.geoNexusDesktop.quitApp();
+      return Boolean(res?.ok ?? true);
+    } catch {
+      return false;
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined') {
+      window.close();
+    }
+  } catch {
+    // Browser tabs opened manually generally ignore window.close()
+  }
+  return false;
 }

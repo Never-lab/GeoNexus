@@ -78,7 +78,17 @@ function createWindow() {
         const img1 = await win.webContents.capturePage();
         fs.writeFileSync(path.join(outDir, 'smoke_menu.png'), img1.toPNG());
 
-        // Click "Inizia Simulazione 2026" and capture in-game HUD + 3D globe
+        // Open Nation Setup from the 2-step Main Menu ("Nuova Partita")
+        await win.webContents.executeJavaScript(`(() => {
+          const btns = Array.from(document.querySelectorAll('button'));
+          const newGameBtn = btns.find(b => b.textContent && b.textContent.includes('Nuova Partita'));
+          if (newGameBtn) newGameBtn.click();
+        })()`);
+        await new Promise((r) => setTimeout(r, 600));
+        const imgNewGame = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(outDir, 'smoke_new_game.png'), imgNewGame.toPNG());
+
+        // Click "Inizia Simulazione 2026" and capture in-game HUD + strategic map
         await win.webContents.executeJavaScript(`(() => {
           const btns = Array.from(document.querySelectorAll('button'));
           const startBtn = btns.find(b => b.textContent && b.textContent.includes('Inizia Simulazione'));
@@ -207,6 +217,11 @@ ipcMain.handle('geonexus:getAppInfo', async () => ({
   savesDir: SAVES_DIR,
   projectRoot: PROJECT_ROOT,
 }));
+
+ipcMain.handle('geonexus:quitApp', () => {
+  app.quit();
+  return { ok: true };
+});
 
 app.whenReady().then(() => {
   createWindow();

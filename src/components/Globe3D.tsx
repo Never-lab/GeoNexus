@@ -7,6 +7,33 @@ import { PLANT_BLUEPRINTS } from '../engine/constants';
 import { GeoCountryFeature, loadWorldGeography } from '../data/geoLoader';
 import { HOI4_MAP_COLORS, resolveHoi4NationTint } from '../data/hoi4Palette';
 
+export type GlobeGraphicsQuality = 'high' | 'balanced' | 'performance';
+
+export interface GlobeGraphicsSettings {
+  quality: GlobeGraphicsQuality;
+  capDpr: boolean;
+  reducedAnimations: boolean;
+  showFps: boolean;
+}
+
+const DEFAULT_GLOBE_GRAPHICS: GlobeGraphicsSettings = {
+  quality: 'high',
+  capDpr: false,
+  reducedAnimations: false,
+  showFps: false,
+};
+
+function computeGlobeDpr(gfx: GlobeGraphicsSettings): number {
+  const nativeDpr = window.devicePixelRatio || 1;
+  if (gfx.capDpr || gfx.quality === 'performance') {
+    return 1;
+  }
+  if (gfx.quality === 'balanced') {
+    return Math.min(nativeDpr, 1.25);
+  }
+  return Math.min(nativeDpr, 2);
+}
+
 export interface Globe3DProps {
   nations: Record<string, Nation>;
   playerNationIso: string;
@@ -15,6 +42,8 @@ export interface Globe3DProps {
   activeWars: WarRecord[];
   focusTarget: { lat: number; lon: number; nonce: number } | null;
   autoRotate?: boolean;
+  graphicsSettings?: GlobeGraphicsSettings;
+  onFpsUpdate?: (fps: number) => void;
   onSelectNation: (isoNum: string) => void;
   onHoverNation?: (isoNum: string | null, screenPos?: { x: number; y: number }) => void;
 }
@@ -499,34 +528,44 @@ function createAtmosphereMeshes(): { outerHalo: THREE.Mesh; innerRim: THREE.Mesh
   return { outerHalo, innerRim };
 }
 
-function computeNationVisualColor(
+// Pre-allocated scratch/constant THREE.Color objects (eliminates per-nation GC spikes on recolor!)
+const COLOR_ANTARCTICA = new THREE.Color('#4a545e');
+const COLOR_UNINHABITED = new THREE.Color('#3a4249');
+const COLOR_BLACK = new THREE.Color('#000000');
+const COLOR_SELECTED_TINT = new THREE.Color('#ebe2c9');
+const COLOR_SELECTED_EMISSIVE = new THREE.Color('#9c8652');
+const COLOR_HOVERED_TINT = new THREE.Color('#e6dfd0');
+const COLOR_HOVERED_EMISSIVE = new THREE.Color('#c8ba94');
+const SCRATCH_FILL_COLOR = new THREE.Color();
+const SCRATCH_EMISSIVE_COLOR = new THREE.Color();
+
+function computeNationVisualColorInto(
   isoNum: string,
   nation: Nation | undefined,
   player: Nation | undefined,
   mapMode: MapMode,
   isPlayer: boolean,
-  warEnemies: Set<string>
-): { color: THREE.Color; emissive: THREE.Color; emissiveIntensity: number } {
+  warEnemies: Set<string>,
+  outColor: THREE.Color,
+  outEmissive: THREE.Color
+): number {
   if (!nation) {
-    return {
-      color: new THREE.Color(isoNum === '010' ? '#4a545e' : '#3a4249'),
-      emissive: new THREE.Color('#000000'),
-      emissiveIntensity: 0,
-    };
+    outColor.copy(isoNum === '010' ? COLOR_ANTARCTICA : COLOR_UNINHABITED);
+    outEmissive.copy(COLOR_BLACK);
+    return 0;
   }
 
   const tint = resolveHoi4NationTint(isoNum, nation, player, mapMode, isPlayer, warEnemies);
-  const baseColor = new THREE.Color(tint.fill.r / 255, tint.fill.g / 255, tint.fill.b / 255);
-  const emissive = baseColor.clone();
-  let emissiveIntensity = 0.06;
+  outColor.setRGB(tint.fill.r / 255, tint.fill.g / 255, tint.fill.b / 255);
+  outEmissive.copy(outColor);
 
   if (isPlayer) {
-    emissiveIntensity = 0.14;
-  } else if (tint.isAtWar) {
-    emissiveIntensity = 0.2;
+    return 0.14;
   }
-
-  return { color: baseColor, emissive, emissiveIntensity };
+  if (tint.isAtWar) {
+    return 0.2;
+  }
+  return 0.06;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -604,39 +643,50 @@ export const Globe3D: React.FC<Globe3DProps> = ({
   activeWars,
   focusTarget,
   autoRotate = false,
+  graphicsSettings,
+  onFpsUpdate,
   onSelectNation,
   onHoverNation,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const resolvedGraphics: GlobeGraphicsSettings = graphicsSettings ?? DEFAULT_GLOBE_GRAPHICS;
 
   // Refs for latest callbacks and props used inside animation/event closures
   const onSelectRef = useRef(onSelectNation);
   const onHoverRef = useRef(onHoverNation);
+  const onFpsUpdateRef = useRef(onFpsUpdate);
   const nationsRef = useRef(nations);
   const playerIsoRef = useRef(playerNationIso);
   const selectedIsoRef = useRef(selectedNationIso);
   const mapModeRef = useRef(mapMode);
   const activeWarsRef = useRef(activeWars);
   const autoRotateRef = useRef(autoRotate);
+  const graphicsRef = useRef<GlobeGraphicsSettings>(resolvedGraphics);
 
   onSelectRef.current = onSelectNation;
   onHoverRef.current = onHoverNation;
+  onFpsUpdateRef.current = onFpsUpdate;
   nationsRef.current = nations;
   playerIsoRef.current = playerNationIso;
   selectedIsoRef.current = selectedNationIso;
   mapModeRef.current = mapMode;
   activeWarsRef.current = activeWars;
   autoRotateRef.current = autoRotate;
+  graphicsRef.current = resolvedGraphics;
 
   // Imperative Three.js refs
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const outerHaloRef = useRef<THREE.Mesh | null>(null);
   const countryRecordsRef = useRef<Map<string, CountryMeshRecord>>(new Map());
   const countryMeshesRef = useRef<THREE.Mesh[]>([]);
   const overlayGroupRef = useRef<THREE.Group | null>(null);
   const selectedBorderRef = useRef<THREE.LineSegments | null>(null);
   const playerBorderRef = useRef<THREE.LineSegments | null>(null);
+  const lastPlayerOutlineIsoRef = useRef<string | null>(null);
+  const lastSelectedOutlineIsoRef = useRef<string | null>(null);
 
   const hoveredIsoRef = useRef<string | null>(null);
   const warPulseRecordsRef = useRef<CountryMeshRecord[]>([]);
@@ -645,7 +695,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
   const cameraTweenRef = useRef<CameraTween | null>(null);
   const lastFocusNonceRef = useRef<number | null>(null);
 
-  // Recolor all country materials (fast in-place mutation, never rebuilds geometry)
+  // Recolor all country materials (fast in-place mutation using pre-allocated scratch colors)
   const applyCountryColorsRef = useRef<() => void>(() => {});
   applyCountryColorsRef.current = () => {
     const records = countryRecordsRef.current;
@@ -676,32 +726,31 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       const isSelected = isoNum === curSelectedIso;
       const isHovered = isoNum === curHoveredIso;
 
-      const { color, emissive, emissiveIntensity } = computeNationVisualColor(
+      let finalIntensity = computeNationVisualColorInto(
         isoNum,
         nation,
         player,
         curMode,
         isPlayer,
-        warEnemies
+        warEnemies,
+        SCRATCH_FILL_COLOR,
+        SCRATCH_EMISSIVE_COLOR
       );
 
-      let finalEmissive = emissive;
-      let finalIntensity = emissiveIntensity;
-
       if (isSelected) {
-        color.lerp(new THREE.Color('#ebe2c9'), 0.16);
-        finalEmissive = new THREE.Color('#9c8652');
+        SCRATCH_FILL_COLOR.lerp(COLOR_SELECTED_TINT, 0.16);
+        SCRATCH_EMISSIVE_COLOR.copy(COLOR_SELECTED_EMISSIVE);
         finalIntensity = Math.max(finalIntensity, 0.22);
       }
 
       if (isHovered) {
-        color.lerp(new THREE.Color('#e6dfd0'), 0.15);
-        finalEmissive = finalEmissive.clone().lerp(new THREE.Color('#c8ba94'), 0.35);
+        SCRATCH_FILL_COLOR.lerp(COLOR_HOVERED_TINT, 0.15);
+        SCRATCH_EMISSIVE_COLOR.lerp(COLOR_HOVERED_EMISSIVE, 0.35);
         finalIntensity = Math.min(0.38, finalIntensity + 0.12);
       }
 
-      rec.mesh.material.color.copy(color);
-      rec.mesh.material.emissive.copy(finalEmissive);
+      rec.mesh.material.color.copy(SCRATCH_FILL_COLOR);
+      rec.mesh.material.emissive.copy(SCRATCH_EMISSIVE_COLOR);
       rec.mesh.material.emissiveIntensity = finalIntensity;
 
       if (curMode === 'diplomacy' && warEnemies.has(isoNum)) {
@@ -711,7 +760,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
     warPulseRecordsRef.current = pulsingWarRecords;
 
-    // Update crisp highlighted outlines for selected & player nation
+    // Update crisp highlighted outlines only when player/selected target actually changes
     const updateOutline = (
       lineObj: THREE.LineSegments | null,
       targetIso: string | null,
@@ -739,14 +788,20 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       lineObj.visible = true;
     };
 
-    const playerScale = (HIGHLIGHT_BORDER_RADIUS - 0.0012) / BORDER_RADIUS;
-    const selectedScale = HIGHLIGHT_BORDER_RADIUS / BORDER_RADIUS;
-    updateOutline(playerBorderRef.current, curPlayerIso, playerScale);
-    updateOutline(
-      selectedBorderRef.current,
-      curSelectedIso && curSelectedIso !== curPlayerIso ? curSelectedIso : null,
-      selectedScale
-    );
+    const nextPlayerTarget = curPlayerIso || null;
+    if (nextPlayerTarget !== lastPlayerOutlineIsoRef.current) {
+      lastPlayerOutlineIsoRef.current = nextPlayerTarget;
+      const playerScale = (HIGHLIGHT_BORDER_RADIUS - 0.0012) / BORDER_RADIUS;
+      updateOutline(playerBorderRef.current, nextPlayerTarget, playerScale);
+    }
+
+    const nextSelectedTarget =
+      curSelectedIso && curSelectedIso !== curPlayerIso ? curSelectedIso : null;
+    if (nextSelectedTarget !== lastSelectedOutlineIsoRef.current) {
+      lastSelectedOutlineIsoRef.current = nextSelectedTarget;
+      const selectedScale = HIGHLIGHT_BORDER_RADIUS / BORDER_RADIUS;
+      updateOutline(selectedBorderRef.current, nextSelectedTarget, selectedScale);
+    }
   };
 
   // Structural fingerprint for 3D overlays so daily ticks don't needlessly rebuild meshes
@@ -791,11 +846,11 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: graphicsRef.current.quality !== 'performance',
       alpha: false,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(computeGlobeDpr(graphicsRef.current));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
@@ -803,6 +858,7 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.appendChild(renderer.domElement);
+    rendererRef.current = renderer;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -858,6 +914,8 @@ export const Globe3D: React.FC<Globe3DProps> = ({
 
     // Atmospheric Fresnel Glow (R = 2.20 outer halo + R = 2.02 inner sheen)
     const { outerHalo, innerRim } = createAtmosphereMeshes();
+    outerHalo.visible = graphicsRef.current.quality !== 'performance';
+    outerHaloRef.current = outerHalo;
     scene.add(outerHalo);
     scene.add(innerRim);
 
@@ -1072,15 +1130,42 @@ export const Globe3D: React.FC<Globe3DProps> = ({
     });
     resizeObserver.observe(container);
 
-    // Animation loop
+    // Animation loop with clamped delta-time, reduced-animations support & rolling 500ms FPS meter
     let animFrameId = 0;
+    let lastFrameMs = performance.now();
+    let animTimeSec = 0;
+    let fpsFrameCount = 0;
+    let fpsWindowStart = lastFrameMs;
     const tempQuat = new THREE.Quaternion();
     const tempDir = new THREE.Vector3();
     const tempPos = new THREE.Vector3();
 
     const animate = (nowMs: number) => {
       animFrameId = requestAnimationFrame(animate);
-      const tSec = nowMs * 0.001;
+      const dt = Math.min(0.05, Math.max(0, (nowMs - lastFrameMs) * 0.001));
+      lastFrameMs = nowMs;
+
+      const gfx = graphicsRef.current;
+      const reduced = gfx.reducedAnimations;
+
+      // Rolling FPS measurement over 500ms windows
+      const fpsCb = onFpsUpdateRef.current;
+      if (gfx.showFps && fpsCb) {
+        fpsFrameCount++;
+        const elapsed = nowMs - fpsWindowStart;
+        if (elapsed >= 500) {
+          fpsCb(Math.round((fpsFrameCount * 1000) / elapsed));
+          fpsFrameCount = 0;
+          fpsWindowStart = nowMs;
+        }
+      } else {
+        fpsFrameCount = 0;
+        fpsWindowStart = nowMs;
+      }
+
+      if (!reduced) {
+        animTimeSec += dt;
+      }
 
       // Smooth spherical camera focus tween
       const tween = cameraTweenRef.current;
@@ -1097,34 +1182,50 @@ export const Globe3D: React.FC<Globe3DProps> = ({
         }
       }
 
-      // Subtle starfield drift
-      stars.rotation.y = tSec * 0.006;
+      // Delta-time starfield drift (paused when reducedAnimations is active)
+      if (!reduced) {
+        stars.rotation.y += dt * 0.006;
+      }
 
-      // Animate trade/energy route pulse particles
+      // Animate trade/energy route pulse particles (hidden/static when reducedAnimations is active)
       const dots = pulseDotsRef.current;
       for (let i = 0; i < dots.length; i++) {
         const d = dots[i];
-        const u = (tSec * d.speed + d.offset) % 1;
-        d.curve.getPoint(u, tempPos);
-        d.mesh.position.copy(tempPos);
+        if (reduced) {
+          d.mesh.visible = false;
+        } else {
+          d.mesh.visible = true;
+          const u = (animTimeSec * d.speed + d.offset) % 1;
+          d.curve.getPoint(u, tempPos);
+          d.mesh.position.copy(tempPos);
+        }
       }
 
       // Animate pulsing war/unrest/construction beacons
       const pulsing = pulsingItemsRef.current;
       for (let i = 0; i < pulsing.length; i++) {
         const item = pulsing[i];
-        const wave = 0.5 + 0.5 * Math.sin(tSec * item.speed + item.phase);
-        const s = item.baseScale * (1 + wave * item.amp);
-        item.object.scale.setScalar(s);
-        if (item.material && item.baseOpacity !== undefined) {
-          item.material.opacity = item.baseOpacity * (0.45 + 0.55 * (1 - wave * 0.65));
+        if (reduced) {
+          item.object.scale.setScalar(item.baseScale);
+          if (item.material && item.baseOpacity !== undefined) {
+            item.material.opacity = item.baseOpacity * 0.85;
+          }
+        } else {
+          const wave = 0.5 + 0.5 * Math.sin(animTimeSec * item.speed + item.phase);
+          const s = item.baseScale * (1 + wave * item.amp);
+          item.object.scale.setScalar(s);
+          if (item.material && item.baseOpacity !== undefined) {
+            item.material.opacity = item.baseOpacity * (0.45 + 0.55 * (1 - wave * 0.65));
+          }
         }
       }
 
       // Pulsing crimson glow for belligerent nations in Diplomacy map mode
       const warRecords = warPulseRecordsRef.current;
       if (warRecords.length > 0) {
-        const pulseIntensity = 0.34 + 0.28 * (0.5 + 0.5 * Math.sin(tSec * 4.2));
+        const pulseIntensity = reduced
+          ? 0.42
+          : 0.34 + 0.28 * (0.5 + 0.5 * Math.sin(animTimeSec * 4.2));
         for (let i = 0; i < warRecords.length; i++) {
           warRecords[i].mesh.material.emissiveIntensity = pulseIntensity;
         }
@@ -1159,12 +1260,27 @@ export const Globe3D: React.FC<Globe3DProps> = ({
       warPulseRecordsRef.current = [];
       sceneRef.current = null;
       cameraRef.current = null;
+      rendererRef.current = null;
       controlsRef.current = null;
+      outerHaloRef.current = null;
       overlayGroupRef.current = null;
       playerBorderRef.current = null;
       selectedBorderRef.current = null;
+      lastPlayerOutlineIsoRef.current = null;
+      lastSelectedOutlineIsoRef.current = null;
     };
   }, []);
+
+  // Sync pixel ratio & quality layer toggles live without recreating WebGL context
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (renderer) {
+      renderer.setPixelRatio(computeGlobeDpr(resolvedGraphics));
+    }
+    if (outerHaloRef.current) {
+      outerHaloRef.current.visible = resolvedGraphics.quality !== 'performance';
+    }
+  }, [resolvedGraphics.quality, resolvedGraphics.capDpr]);
 
   // Sync autoRotate toggle cleanly
   useEffect(() => {

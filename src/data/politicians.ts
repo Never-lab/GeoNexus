@@ -1005,6 +1005,7 @@ const ITALY_ROSTER_SEEDS: HandcraftedSeed[] = [
     integrity: 54,
     ambition: 88,
     traits: ['populist_tribune', 'controversial_figure'],
+    portraitKey: 'it_interior',
     tenureDays: 420,
   },
   {
@@ -1026,6 +1027,7 @@ const ITALY_ROSTER_SEEDS: HandcraftedSeed[] = [
     integrity: 84,
     ambition: 63,
     traits: ['energy_technocrat', 'pragmatic_industrialist'],
+    portraitKey: 'it_energy',
     tenureDays: 390,
   },
   {
