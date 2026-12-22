@@ -406,7 +406,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               color: '#707b87',
             }}
           >
-            <span className="num">Edizione Desktop v1.0.0 · Offline</span>
+            <span className="num">Edizione Desktop v1.1.0 · Offline</span>
             <button
               className="btn btn-ghost btn-sm"
               style={{ padding: '4px 8px', fontSize: 11 }}

@@ -1,7 +1,7 @@
 {
   "name": "geonexus-2026",
   "productName": "GeoNexus 2026",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Simulatore geopolitico, economico e parlamentare su globo 3D — App Desktop locale",
   "author": "Never-lab",
   "main": "electron/main.cjs",

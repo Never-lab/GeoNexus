@@ -235,7 +235,7 @@ ipcMain.handle('geonexus:saveGame', async (_event, { slot, data, meta }) => {
     const safe = sanitizeSlot(slot);
     const filePath = path.join(SAVES_DIR, `${safe}.json`);
     const payload = {
-      version: '1.0.0',
+      version: '1.1.0',
       slot: safe,
       savedAt: new Date().toISOString(),
       meta: meta || {},
@@ -301,7 +301,7 @@ ipcMain.handle('geonexus:deleteSave', async (_event, { slot }) => {
 });
 
 ipcMain.handle('geonexus:getAppInfo', async () => ({
-  version: '1.0.0',
+  version: '1.1.0',
   isDesktop: true,
   savesDir: SAVES_DIR,
   projectRoot: PROJECT_ROOT,
