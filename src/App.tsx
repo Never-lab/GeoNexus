@@ -7,11 +7,13 @@ import {
   Landmark,
   Map as MapIcon,
   Menu,
+  Minus,
   Newspaper,
   Pause,
   Play,
   Save,
   Scale,
+  Square,
   X,
   Zap,
 } from 'lucide-react';
@@ -71,11 +73,14 @@ import {
 } from './engine/cabinet';
 import { ensureNationPoliticians } from './data/politicians';
 import {
+  applyDesktopDisplayMode,
   deleteSaveSlot,
+  isDesktopEnv,
   listSaveSlots,
   loadGameSlot,
   quitDesktopApp,
   saveGameSlot,
+  sendDesktopWindowControl,
 } from './engine/storage';
 import { Globe3D } from './components/Globe3D';
 import { WorldMapHOI4 } from './components/WorldMapHOI4';
@@ -175,6 +180,21 @@ export default function App() {
     applyAudioSettings(settings.audio);
   }, [settings.audio]);
 
+  const showDesktopTitlebar = isDesktopEnv() && settings.graphics.displayMode === 'windowed';
+
+  // Sync desktop display mode and custom windowed titlebar offset
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.style.setProperty(
+        '--desktop-bar-h',
+        showDesktopTitlebar ? '30px' : '0px'
+      );
+    }
+    if (isDesktopEnv()) {
+      void applyDesktopDisplayMode(settings.graphics.displayMode);
+    }
+  }, [settings.graphics.displayMode, showDesktopTitlebar]);
+
   // Play understated tactical alert when a new crisis event arrives
   useEffect(() => {
     const eventId = !inMenu && world.pendingEvent ? world.pendingEvent.id : null;
@@ -187,10 +207,14 @@ export default function App() {
   }, [inMenu, world.pendingEvent]);
 
   const handleChangeSettings = useCallback((next: GameSettings) => {
+    const modeChanged = next.graphics.displayMode !== settings.graphics.displayMode;
     setSettings(next);
     saveGameSettings(next);
     applyAudioSettings(next.audio);
-  }, []);
+    if (modeChanged && !isDesktopEnv()) {
+      void applyDesktopDisplayMode(next.graphics.displayMode);
+    }
+  }, [settings.graphics.displayMode]);
 
   const handleResetSettings = useCallback(() => {
     const defaults: GameSettings = {
@@ -200,6 +224,9 @@ export default function App() {
     setSettings(defaults);
     saveGameSettings(defaults);
     applyAudioSettings(defaults.audio);
+    if (!isDesktopEnv()) {
+      void applyDesktopDisplayMode(defaults.graphics.displayMode);
+    }
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -363,6 +390,24 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'F11' || (e.altKey && e.key === 'Enter')) {
+        e.preventDefault();
+        playUiClick();
+        setSettings((prev) => {
+          const nextMode = prev.graphics.displayMode === 'fullscreen' ? 'windowed' : 'fullscreen';
+          const next: GameSettings = {
+            ...prev,
+            graphics: { ...prev.graphics, displayMode: nextMode },
+          };
+          saveGameSettings(next);
+          if (!isDesktopEnv()) {
+            void applyDesktopDisplayMode(nextMode);
+          }
+          return next;
+        });
+        return;
+      }
 
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -875,6 +920,42 @@ export default function App() {
         </div>
       )}
 
+      {/* Custom Dark Desktop Window Bar (only in Electron Windowed mode) */}
+      {showDesktopTitlebar && (
+        <div className="desktop-titlebar" onPointerEnter={clearHover}>
+          <div className="desktop-titlebar-brand">
+            <span className="desktop-titlebar-dot" />
+            <span>GeoNexus 2026</span>
+          </div>
+          <div className="desktop-titlebar-controls">
+            <button
+              className="desktop-win-btn"
+              onClick={() => void sendDesktopWindowControl('minimize')}
+              title="Riduci a icona"
+              aria-label="Riduci a icona"
+            >
+              <Minus size={13} />
+            </button>
+            <button
+              className="desktop-win-btn"
+              onClick={() => void sendDesktopWindowControl('toggleMaximize')}
+              title="Ingrandisci / Ripristina"
+              aria-label="Ingrandisci o ripristina finestra"
+            >
+              <Square size={11} />
+            </button>
+            <button
+              className="desktop-win-btn desktop-win-btn--close"
+              onClick={() => void sendDesktopWindowControl('close')}
+              title="Chiudi"
+              aria-label="Chiudi applicazione"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Optional Live FPS Counter Pill */}
       {settings.graphics.showFps && (
         <div
@@ -882,7 +963,7 @@ export default function App() {
           aria-label="Contatore FPS"
           style={{
             position: 'fixed',
-            top: inMenu ? 14 : 68,
+            top: `calc(var(--desktop-bar-h, 0px) + ${inMenu ? 14 : 68}px)`,
             right: fpsBadgeRight,
             zIndex: 42,
             pointerEvents: 'none',
@@ -1328,7 +1409,7 @@ export default function App() {
         <div
           style={{
             position: 'fixed',
-            top: 70,
+            top: 'calc(var(--desktop-bar-h, 0px) + 70px)',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 98,

@@ -1,4 +1,5 @@
 export type GraphicsQuality = 'high' | 'balanced' | 'performance';
+export type DisplayMode = 'fullscreen' | 'borderless' | 'windowed';
 
 export interface GameSettings {
   audio: {
@@ -8,6 +9,7 @@ export interface GameSettings {
     sfxVolume: number;
   };
   graphics: {
+    displayMode: DisplayMode;
     quality: GraphicsQuality;
     capDpr: boolean;
     reducedAnimations: boolean;
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
     sfxVolume: 0.75,
   },
   graphics: {
+    displayMode: 'fullscreen',
     quality: 'high',
     capDpr: false,
     reducedAnimations: false,
@@ -39,6 +42,13 @@ function clamp01(value: unknown, fallback: number): number {
 
 function parseQuality(value: unknown, fallback: GraphicsQuality): GraphicsQuality {
   if (value === 'high' || value === 'balanced' || value === 'performance') {
+    return value;
+  }
+  return fallback;
+}
+
+function parseDisplayMode(value: unknown, fallback: DisplayMode): DisplayMode {
+  if (value === 'fullscreen' || value === 'borderless' || value === 'windowed') {
     return value;
   }
   return fallback;
@@ -88,6 +98,10 @@ export function loadGameSettings(): GameSettings {
         sfxVolume: clamp01(rawAudio?.sfxVolume, DEFAULT_SETTINGS.audio.sfxVolume),
       },
       graphics: {
+        displayMode: parseDisplayMode(
+          rawGraphics?.displayMode,
+          DEFAULT_SETTINGS.graphics.displayMode
+        ),
         quality: parseQuality(rawGraphics?.quality, DEFAULT_SETTINGS.graphics.quality),
         capDpr:
           typeof rawGraphics?.capDpr === 'boolean'
@@ -123,6 +137,10 @@ export function saveGameSettings(settings: GameSettings): void {
       sfxVolume: clamp01(settings.audio.sfxVolume, DEFAULT_SETTINGS.audio.sfxVolume),
     },
     graphics: {
+      displayMode: parseDisplayMode(
+        settings.graphics.displayMode,
+        DEFAULT_SETTINGS.graphics.displayMode
+      ),
       quality: parseQuality(settings.graphics.quality, DEFAULT_SETTINGS.graphics.quality),
       capDpr: Boolean(settings.graphics.capDpr),
       reducedAnimations: Boolean(settings.graphics.reducedAnimations),

@@ -9,7 +9,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { GameSettings, GraphicsQuality } from '../engine/settings';
+import { DisplayMode, GameSettings, GraphicsQuality } from '../engine/settings';
 import { playTestSound, playUiClick } from '../engine/audio';
 
 export type SettingsTab = 'audio' | 'graphics' | 'controls';
@@ -21,6 +21,34 @@ export interface SettingsModalProps {
   onResetDefaults: () => void;
   onClose: () => void;
 }
+
+interface DisplayModeOption {
+  id: DisplayMode;
+  label: string;
+  tag: string;
+  desc: string;
+}
+
+const DISPLAY_MODE_OPTIONS: DisplayModeOption[] = [
+  {
+    id: 'fullscreen',
+    label: 'Schermo Intero',
+    tag: 'Predefinita',
+    desc: 'Occupa tutto il monitor a schermo intero per la massima immersione.',
+  },
+  {
+    id: 'borderless',
+    label: 'Finestra Senza Bordi',
+    tag: 'Alt+Tab Rapido',
+    desc: 'Copre l’intero schermo senza bordi per passare subito ad altre app.',
+  },
+  {
+    id: 'windowed',
+    label: 'In Finestra',
+    tag: 'Ridimensionabile',
+    desc: 'Finestra desktop ridimensionabile con barra di controllo in alto.',
+  },
+];
 
 interface QualityOption {
   id: GraphicsQuality;
@@ -104,6 +132,11 @@ const SIM_CONTROLS: ControlEntry[] = [
     keys: ['Esc'],
     action: 'Chiudi Pannelli / Menu Pausa',
     detail: 'Chiude le finestre aperte oppure apre/chiude il Menu di Pausa.',
+  },
+  {
+    keys: ['F11', 'Alt+Invio'],
+    action: 'Schermo Intero / Finestra',
+    detail: 'Alterna rapidamente tra modalità Schermo Intero e In Finestra.',
   },
 ];
 
@@ -448,6 +481,79 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {activeTab === 'graphics' && (
             <>
+              {/* Display Mode Selector */}
+              <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#ece7da' }}>
+                      Modalità Schermo
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#9ea8b3', marginTop: 2 }}>
+                      Scegli come visualizzare il gioco all’avvio e durante la partita.
+                    </div>
+                  </div>
+                  <span className="badge badge-cyan">
+                    <Monitor size={11} /> F11 / Alt+Invio
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                  {DISPLAY_MODE_OPTIONS.map((opt) => {
+                    const active = settings.graphics.displayMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => {
+                          playUiClick();
+                          updateGraphics({ displayMode: opt.id });
+                        }}
+                        style={{
+                          textAlign: 'left',
+                          padding: '10px 11px',
+                          borderRadius: 6,
+                          background: active
+                            ? 'rgba(200, 174, 116, 0.16)'
+                            : 'rgba(15, 19, 24, 0.85)',
+                          border: active
+                            ? '1px solid rgba(200, 174, 116, 0.65)'
+                            : '1px solid rgba(154, 165, 177, 0.18)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                          transition: 'border-color 140ms ease, background-color 140ms ease',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#ece7da' }}>
+                            {opt.label}
+                          </span>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            color: active ? '#e5d4a6' : '#7c8691',
+                          }}
+                        >
+                          {opt.tag}
+                        </span>
+                        <span style={{ fontSize: 11, color: '#9ea8b3', lineHeight: 1.35 }}>
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Quality Preset Selector */}
               <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

@@ -34,7 +34,10 @@
 
 .start-screen {
   position: fixed;
-  inset: 0;
+  top: var(--desktop-bar-h, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: var(--z-start);
   display: flex;
   align-items: center;
@@ -222,7 +225,7 @@
 
 .top-hud {
   position: fixed;
-  top: 0;
+  top: var(--desktop-bar-h, 0px);
   left: 0;
   right: 0;
   height: var(--hud-height);
@@ -419,7 +422,7 @@
 
 .nav-rail {
   position: fixed;
-  top: calc(var(--hud-height) + 12px);
+  top: calc(var(--desktop-bar-h, 0px) + var(--hud-height) + 12px);
   left: 12px;
   width: var(--rail-width);
   z-index: var(--z-drawer);
@@ -499,7 +502,7 @@
 /* Docked Command Drawer (leaves the strategic map clearly visible!) */
 .command-drawer {
   position: fixed;
-  top: calc(var(--hud-height) + 12px);
+  top: calc(var(--desktop-bar-h, 0px) + var(--hud-height) + 12px);
   left: calc(var(--rail-width) + 22px);
   bottom: calc(var(--ticker-height) + 12px);
   width: clamp(460px, 34vw, 540px);
@@ -569,10 +572,10 @@
 .foreign-inspector,
 .foreign-inspector-card {
   position: fixed;
-  top: calc(var(--hud-height) + 12px);
+  top: calc(var(--desktop-bar-h, 0px) + var(--hud-height) + 12px);
   right: 14px;
   width: 332px;
-  max-height: calc(100vh - var(--hud-height) - var(--ticker-height) - 96px);
+  max-height: calc(100vh - var(--desktop-bar-h, 0px) - var(--hud-height) - var(--ticker-height) - 96px);
   z-index: var(--z-inspector);
   display: flex;
   flex-direction: column;
@@ -1022,7 +1025,10 @@
 
 .main-menu-shell {
   position: fixed;
-  inset: 0;
+  top: var(--desktop-bar-h, 0px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: var(--z-drawer);
   display: flex;
   align-items: center;
@@ -1137,6 +1143,70 @@
   font-variant-numeric: tabular-nums;
   transform: translateZ(0);
   contain: layout style;
+}
+
+/* Custom Dark Desktop Titlebar (visible only in Electron Windowed mode) */
+.desktop-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 30px;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 12px;
+  background: #10151b;
+  border-bottom: 1px solid rgba(200, 174, 116, 0.22);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.desktop-titlebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #cfc6b2;
+}
+
+.desktop-titlebar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c8ae74;
+}
+
+.desktop-titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  -webkit-app-region: no-drag;
+}
+
+.desktop-win-btn {
+  width: 42px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #aeb7c2;
+  background: transparent;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.desktop-win-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0ece1;
+}
+
+.desktop-win-btn--close:hover {
+  background: #b83b3b;
+  color: #ffffff;
 }
 
 /* ==========================================================================

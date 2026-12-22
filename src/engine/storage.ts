@@ -1,6 +1,9 @@
 import { formatSimDate } from './constants';
+import { DisplayMode } from './settings';
 import { ensureWorldSystems } from './simulation';
 import { SaveMeta, WorldState } from './types';
+
+export type DesktopWindowAction = 'minimize' | 'toggleMaximize' | 'close';
 
 export interface GeoNexusDesktopBridge {
   saveGame: (
@@ -29,6 +32,11 @@ export interface GeoNexusDesktopBridge {
     savesDir: string;
     projectRoot: string;
   }>;
+  setDisplayMode?: (mode: DisplayMode) => Promise<{ ok: boolean; mode: DisplayMode }>;
+  getDisplayMode?: () => Promise<{ ok: boolean; mode: DisplayMode; isMaximized?: boolean }>;
+  windowControl?: (
+    action: DesktopWindowAction
+  ) => Promise<{ ok: boolean; isMaximized?: boolean }>;
   quitApp?: () => Promise<{ ok: boolean }>;
 }
 
@@ -259,6 +267,47 @@ export async function deleteSaveSlot(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+export async function applyDesktopDisplayMode(mode: DisplayMode): Promise<boolean> {
+  if (isDesktopEnv() && window.geoNexusDesktop?.setDisplayMode) {
+    try {
+      const res = await window.geoNexusDesktop.setDisplayMode(mode);
+      return Boolean(res?.ok ?? true);
+    } catch {
+      return false;
+    }
+  }
+
+  // Graceful browser fallback for fullscreen toggle
+  if (typeof document !== 'undefined') {
+    try {
+      if (mode === 'fullscreen' || mode === 'borderless') {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function sendDesktopWindowControl(
+  action: DesktopWindowAction
+): Promise<{ ok: boolean; isMaximized?: boolean }> {
+  if (isDesktopEnv() && window.geoNexusDesktop?.windowControl) {
+    try {
+      return await window.geoNexusDesktop.windowControl(action);
+    } catch {
+      return { ok: false };
+    }
+  }
+  return { ok: false };
 }
 
 export async function quitDesktopApp(): Promise<boolean> {
