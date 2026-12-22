@@ -1,9 +1,19 @@
 import React from 'react';
-import { Nation, TreatyTerm, WarRecord, WorldState } from '../engine/types';
 import {
+  CampaignDirective,
+  Nation,
+  ReinforcementPriority,
+  TreatyTerm,
+  WarRecord,
+  WorldState,
+} from '../engine/types';
+import {
+  DIRECTIVE_LABEL,
+  frontBrief,
   fuelReadiness,
   landMobility,
   playerFrontProgress,
+  PRIORITY_LABEL,
   WAR_DECLARE_COST,
 } from '../engine/war';
 import { FlagBadge } from './FlagBadge';
@@ -11,7 +21,8 @@ import { FlagBadge } from './FlagBadge';
 interface WarPanelProps {
   world: WorldState;
   player: Nation;
-  onCommit: (warId: string, commit: { land: number; air: number; sea: number }) => void;
+  onDirective: (warId: string, directive: CampaignDirective) => void;
+  onPriority: (warId: string, priority: ReinforcementPriority) => void;
   onTreaty: (warId: string, term: TreatyTerm) => void;
   onInspectNation: (isoNum: string) => void;
 }
@@ -23,18 +34,22 @@ const TERMS: Array<{ id: TreatyTerm; label: string }> = [
   { id: 'annexation', label: 'Annessione' },
 ];
 
+const DIRECTIVES: CampaignDirective[] = ['hold', 'limited', 'offensive'];
+const PRIORITIES: ReinforcementPriority[] = ['auto', 'high', 'medium', 'low'];
+
 function frontLabel(progress: number): string {
   if (progress >= 55) return 'Stai avanzando';
   if (progress <= -55) return 'Il fronte arretra';
-  if (progress > 8) return 'Leggero vantaggio';
-  if (progress < -8) return 'Leggero svantaggio';
+  if (progress > 3) return 'Leggero vantaggio';
+  if (progress < -3) return 'Leggero svantaggio';
   return 'Fronte fermo';
 }
 
 export const WarPanel: React.FC<WarPanelProps> = ({
   world,
   player,
-  onCommit,
+  onDirective,
+  onPriority,
   onTreaty,
   onInspectNation,
 }) => {
@@ -45,14 +60,17 @@ export const WarPanel: React.FC<WarPanelProps> = ({
   const forces = player.forces;
   const mobility = Math.round(landMobility(player.infrastructureQuality) * 100);
   const fuel = Math.round(fuelReadiness(player) * 100);
+  const held = Object.values(world.nations).filter(
+    (nation) => nation.controllerIso === player.isoNum && nation.isoNum !== player.isoNum
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 9, padding: '9px 11px' }}>
         <div style={{ fontSize: 12.5, fontWeight: 700, color: '#ece7da' }}>Comando</div>
         <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4, lineHeight: 1.45 }}>
+          Non muovi le unità una per una. Scegli la direttiva e la priorità: lo stato maggiore schiera terra, aria e mare.
           Dichiarare guerra costa {WAR_DECLARE_COST} di Capitale Politico. Ora ne hai {Math.round(player.politicalCapital)}.
-          La pace costa 10 e viene rifiutata se stai perdendo e il nemico non è logorato.
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 8 }}>
           <Stat label="Terra" value={forces ? Math.round(forces.land) : '—'} />
@@ -60,16 +78,56 @@ export const WarPanel: React.FC<WarPanelProps> = ({
           <Stat label="Mare" value={forces ? Math.round(forces.sea) : '—'} />
         </div>
         <div style={{ fontSize: 11, color: '#9ea8b3', marginTop: 7, lineHeight: 1.4 }}>
-          Infrastrutture {Math.round(player.infrastructureQuality)}: i mezzi di terra rendono al {mobility}%.
-          Energia e petrolio: aria e mare rendono al {fuel}%.
+          Infrastrutture {Math.round(player.infrastructureQuality)}: terra al {mobility}%.
+          Energia e petrolio: aria e mare al {fuel}%.
         </div>
       </div>
 
-      {myWars.length === 0 && (
-        <div style={{ fontSize: 12, color: '#9ea8b3', lineHeight: 1.45 }}>
-          Nessun fronte aperto. Dalla scheda di una nazione puoi dichiarare guerra: il costo è scritto sul pulsante.
+      <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 9, padding: '9px 11px' }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#ece7da' }}>
+          Conflitti attivi ({world.activeWars.length})
         </div>
-      )}
+        {world.activeWars.length === 0 && (
+          <div style={{ fontSize: 12, color: '#9ea8b3', marginTop: 6, lineHeight: 1.45 }}>
+            Nessun fronte aperto. Dalla scheda di una nazione puoi dichiarare guerra.
+          </div>
+        )}
+        {world.activeWars.map((war) => {
+          const att = world.nations[war.attackerIso];
+          const def = world.nations[war.defenderIso];
+          if (!att || !def) return null;
+          const mine = war.attackerIso === player.isoNum || war.defenderIso === player.isoNum;
+          const shown = mine ? playerFrontProgress(war, player.isoNum) : war.attackerProgress;
+          return (
+            <button
+              key={war.id}
+              type="button"
+              onClick={() => onInspectNation(mine ? (war.attackerIso === player.isoNum ? war.defenderIso : war.attackerIso) : war.defenderIso)}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                width: '100%',
+                gap: 8,
+                marginTop: 6,
+                padding: '4px 0',
+                textAlign: 'left',
+                cursor: 'pointer',
+                color: mine ? '#fecdd3' : '#cbd5e1',
+                fontSize: 11.5,
+              }}
+            >
+              <span>
+                {att.name} vs {def.name}
+                {mine ? ' · tuo' : ''}
+              </span>
+              <span className="num">
+                {shown > 0 ? '+' : ''}
+                {Math.round(shown)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
       {myWars.map((war) => (
         <WarCard
@@ -78,16 +136,26 @@ export const WarPanel: React.FC<WarPanelProps> = ({
           world={world}
           player={player}
           canGovAct={canGovAct}
-          onCommit={onCommit}
+          onDirective={onDirective}
+          onPriority={onPriority}
           onTreaty={onTreaty}
           onInspectNation={onInspectNation}
         />
       ))}
 
-      {world.activeWars.some((war) => war.attackerIso !== player.isoNum && war.defenderIso !== player.isoNum) && (
-        <div style={{ fontSize: 11, color: '#9ea8b3' }}>
-          Altri conflitti nel mondo: {world.activeWars.filter((war) => war.attackerIso !== player.isoNum && war.defenderIso !== player.isoNum).length}.
-          Il loro andamento è nella sezione Mondo.
+      {held.length > 0 && (
+        <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 9, padding: '9px 11px' }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#ece7da' }}>Territori</div>
+          {held.map((nation) => (
+            <button
+              key={nation.isoNum}
+              type="button"
+              onClick={() => onInspectNation(nation.isoNum)}
+              style={{ display: 'block', marginTop: 6, fontSize: 11.5, color: '#cbd5e1', cursor: 'pointer', textAlign: 'left' }}
+            >
+              {nation.name} · {nation.occupation === 'annexed' ? 'annesso' : 'occupato'}
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -103,12 +171,27 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+function Meter({ label, value }: { label: string; value: number }) {
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#cbd5e1' }}>
+        <span>{label}</span>
+        <span className="num">{value}</span>
+      </div>
+      <div style={{ height: 5, borderRadius: 99, background: 'rgba(15, 23, 42, 0.7)', marginTop: 3, overflow: 'hidden' }}>
+        <div style={{ width: `${Math.max(2, Math.min(100, value))}%`, height: '100%', background: value >= 50 ? '#6ea87d' : '#c25d5d' }} />
+      </div>
+    </div>
+  );
+}
+
 function WarCard({
   war,
   world,
   player,
   canGovAct,
-  onCommit,
+  onDirective,
+  onPriority,
   onTreaty,
   onInspectNation,
 }: {
@@ -116,7 +199,8 @@ function WarCard({
   world: WorldState;
   player: Nation;
   canGovAct: boolean;
-  onCommit: WarPanelProps['onCommit'];
+  onDirective: WarPanelProps['onDirective'];
+  onPriority: WarPanelProps['onPriority'];
   onTreaty: WarPanelProps['onTreaty'];
   onInspectNation: (isoNum: string) => void;
 }) {
@@ -124,15 +208,14 @@ function WarCard({
   const enemy = world.nations[enemyIso];
   const progress = playerFrontProgress(war, player.isoNum);
   const commit = war.attackerIso === player.isoNum ? war.attackerCommit : war.defenderCommit;
+  const directive = (war.attackerIso === player.isoNum ? war.attackerDirective : war.defenderDirective) ?? 'limited';
+  const priority = (war.attackerIso === player.isoNum ? war.attackerPriority : war.defenderPriority) ?? 'auto';
   const days = Math.max(0, world.day - war.startDay);
   const capitulated = war.phase === 'capitulated';
   const playerWon = capitulated && war.winnerIso === player.isoNum;
+  const brief = enemy ? frontBrief(world, war, player.isoNum) : null;
 
-  if (!enemy || !commit) return null;
-
-  const setBranch = (branch: 'land' | 'air' | 'sea', value: number) => {
-    onCommit(war.id, { ...commit, [branch]: value });
-  };
+  if (!enemy || !commit || !brief) return null;
 
   return (
     <div style={{ background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.32)', borderRadius: 10, padding: '10px 11px' }}>
@@ -145,7 +228,7 @@ function WarCard({
         <div>
           <div style={{ fontSize: 13, fontWeight: 700, color: '#fecdd3' }}>{enemy.name}</div>
           <div style={{ fontSize: 10.5, color: '#fda4af' }}>
-            {war.attackerIso === player.isoNum ? 'Sei l’attaccante' : 'Sei il difensore'} · {days} giorni
+            {war.attackerIso === player.isoNum ? 'Sei l’attaccante' : 'Sei il difensore'} · {days} {days === 1 ? 'giorno' : 'giorni'}
           </div>
         </div>
       </button>
@@ -164,30 +247,58 @@ function WarCard({
             }}
           />
         </div>
-        <div style={{ fontSize: 10.5, color: '#9ea8b3', marginTop: 4 }}>
-          Vince chi porta il fronte a 100, oppure chi resiste finché l’altro cede per logoramento.
-          Tuo logoramento {Math.round(player.warExhaustion)}% · loro {Math.round(enemy.warExhaustion)}%.
-        </div>
       </div>
 
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, marginTop: 8 }}>
+        <Meter label="Controllo" value={brief.control} />
+        <Meter label="Aria" value={brief.air} />
+        <Meter label="Mare" value={brief.sea} />
+        <Meter label="Rifornimento" value={brief.supply} />
+      </div>
+
+      <div style={{ fontSize: 10.5, color: '#9ea8b3', marginTop: 7, lineHeight: 1.4 }}>
+        Potenza {brief.ownPower} contro {brief.enemyPower}. Logoramento tuo {Math.round(player.warExhaustion)}% · loro {Math.round(enemy.warExhaustion)}%.
+      </div>
+      <ul style={{ margin: '6px 0 0', paddingLeft: 16, color: '#cbd5e1', fontSize: 11, lineHeight: 1.4 }}>
+        {brief.causes.map((cause) => (
+          <li key={cause}>{cause}</li>
+        ))}
+      </ul>
+
       {!capitulated && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
-          {(['land', 'air', 'sea'] as const).map((branch) => (
-            <label key={branch} style={{ display: 'grid', gridTemplateColumns: '52px 1fr 32px', gap: 6, alignItems: 'center', fontSize: 11, color: '#e0dcd0' }}>
-              <span>{branch === 'land' ? 'Terra' : branch === 'air' ? 'Aria' : 'Mare'}</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={commit[branch]}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 8 }}>
+          <div style={{ fontSize: 11, color: '#e0dcd0' }}>Direttiva</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {DIRECTIVES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={item === directive ? 'btn btn-primary' : 'btn btn-ghost'}
+                style={{ fontSize: 11, padding: '4px 8px' }}
                 disabled={!canGovAct}
-                onChange={(event) => setBranch(branch, Number(event.target.value))}
-              />
-              <span className="num">{commit[branch]}</span>
-            </label>
-          ))}
+                onClick={() => onDirective(war.id, item)}
+              >
+                {DIRECTIVE_LABEL[item]}
+              </button>
+            ))}
+          </div>
+          <div style={{ fontSize: 11, color: '#e0dcd0' }}>Priorità rinforzi</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {PRIORITIES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={item === priority ? 'btn btn-primary' : 'btn btn-ghost'}
+                style={{ fontSize: 11, padding: '4px 8px' }}
+                disabled={!canGovAct}
+                onClick={() => onPriority(war.id, item)}
+              >
+                {PRIORITY_LABEL[item]}
+              </button>
+            ))}
+          </div>
           <div style={{ fontSize: 10.5, color: '#9ea8b3' }}>
-            Teatro: infrastrutture nemiche {Math.round(enemy.infrastructureQuality)}. Strade scarse rallentano l’avanzata di terra.
+            Schierati: terra {commit.land}, aria {commit.air}, mare {commit.sea}.
           </div>
         </div>
       )}

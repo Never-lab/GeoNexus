@@ -3,7 +3,7 @@ import { computeCabinetModifiers } from './cabinet';
 import { applyEuFederationMilestone, computeWeightedApproval, prependNews } from './politics';
 import { AllianceId, Nation, SanctionInstrument, WarRecord, WorldState } from './types';
 import { SANCTION_INSTRUMENTS } from './systems';
-import { ceasefireRefusal, defaultCommit, PEACE_COST, WAR_DECLARE_COST } from './war';
+import { allocatePlayerFronts, ceasefireRefusal, defaultCommit, PEACE_COST, WAR_DECLARE_COST } from './war';
 
 export type DiplomaticActionId =
   | 'improve'
@@ -680,13 +680,17 @@ export function performDiplomaticAction(
         attackerProgress: 0,
         attackerCommit: defaultCommit(),
         defenderCommit: defaultCommit(),
+        attackerDirective: 'limited',
+        defenderDirective: 'limited',
+        attackerPriority: 'auto',
+        defenderPriority: 'auto',
         phase: 'fighting',
       };
 
-      return commit(
+      const opened = commit(
         nextPlayer,
         nextTarget,
-        `Stato di guerra dichiarato contro ${target.name}. Costo: ${cost} Capitale Politico. Schiera terra, aria e mare dalla sezione Guerra.`,
+        `Stato di guerra dichiarato contro ${target.name}. Costo: ${cost} Capitale Politico. Dirigi la campagna dalla sezione Guerra.`,
         {
           newsTitle: `ULTIMA ORA: ${player.name} dichiara guerra a ${target.name}!`,
           newsBody: `Le borse crollano e i mercati energetici entrano in tensione dopo l’apertura delle ostilità tra ${player.name} e ${target.name}.`,
@@ -695,6 +699,7 @@ export function performDiplomaticAction(
           activeWars: [...state.activeWars, newWar],
         }
       );
+      return { ...opened, state: allocatePlayerFronts(opened.state) };
     }
 
     case 'propose_peace': {

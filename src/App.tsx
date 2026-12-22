@@ -24,6 +24,8 @@ import {
   PlayerRole,
   SaveMeta,
   TaxPolicy,
+  CampaignDirective,
+  ReinforcementPriority,
   TreatyTerm,
   WorldState,
 } from './engine/types';
@@ -46,7 +48,7 @@ import {
   proposeLaw,
 } from './engine/politics';
 import { DiplomaticActionId, performDiplomaticAction } from './engine/diplomacy';
-import { setWarCommit, settleWarTreaty } from './engine/war';
+import { setWarDirective, setWarPriority, settleWarTreaty } from './engine/war';
 import { SanctionInstrument } from './engine/types';
 import {
   appointMinister,
@@ -339,22 +341,43 @@ export default function App() {
         ok = res.ok;
         return res.state;
       });
+      setTimeout(() => {
+        showToast(msg, ok ? 'success' : 'warning');
+        if (ok && action === 'declare_war') {
+          setSelectedForeignIso(null);
+          setActiveTab('war');
+        }
+      }, 0);
+    },
+    [showToast]
+  );
+
+  const handleWarDirective = useCallback(
+    (warId: string, directive: CampaignDirective) => {
+      let msg = '';
+      let ok = false;
+      setWorld((prev) => {
+        const res = setWarDirective(prev, warId, directive);
+        msg = res.message;
+        ok = res.ok;
+        return res.state;
+      });
       setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
     },
     [showToast]
   );
 
-  const handleWarCommit = useCallback(
-    (warId: string, commit: { land: number; air: number; sea: number }) => {
+  const handleWarPriority = useCallback(
+    (warId: string, priority: ReinforcementPriority) => {
       let msg = '';
       let ok = false;
       setWorld((prev) => {
-        const res = setWarCommit(prev, warId, commit);
+        const res = setWarPriority(prev, warId, priority);
         msg = res.message;
         ok = res.ok;
         return res.state;
       });
-      if (!ok) setTimeout(() => showToast(msg, 'warning'), 0);
+      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
     },
     [showToast]
   );
@@ -899,7 +922,8 @@ export default function App() {
                   <WarPanel
                     world={world}
                     player={playerNation}
-                    onCommit={handleWarCommit}
+                    onDirective={handleWarDirective}
+                    onPriority={handleWarPriority}
                     onTreaty={handleWarTreaty}
                     onInspectNation={(iso) => {
                       setActiveTab(null);

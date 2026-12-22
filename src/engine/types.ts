@@ -422,6 +422,10 @@ export type WarPhase = 'fighting' | 'capitulated';
 
 export type TreatyTerm = 'status_quo' | 'reparations' | 'occupation' | 'annexation';
 
+export type CampaignDirective = 'hold' | 'limited' | 'offensive';
+
+export type ReinforcementPriority = 'auto' | 'high' | 'medium' | 'low';
+
 export interface WarRecord {
   id: string;
   attackerIso: string;
@@ -431,6 +435,10 @@ export interface WarRecord {
   attackerProgress: number; // -100..100
   attackerCommit?: ForceCommit;
   defenderCommit?: ForceCommit;
+  attackerDirective?: CampaignDirective;
+  defenderDirective?: CampaignDirective;
+  attackerPriority?: ReinforcementPriority;
+  defenderPriority?: ReinforcementPriority;
   phase?: WarPhase;
   winnerIso?: string;
   loserIso?: string;

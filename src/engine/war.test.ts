@@ -3,9 +3,12 @@ import { createInitialWorldState } from '../data/world2026';
 import { performDiplomaticAction } from './diplomacy';
 import { advanceSimulationDay } from './simulation';
 import {
+  frontBrief,
   fuelReadiness,
   landMobility,
   setWarCommit,
+  setWarDirective,
+  setWarPriority,
   settleWarTreaty,
   sideCombatPower,
 } from './war';
@@ -143,5 +146,80 @@ describe('War command', () => {
     expect(treaty.state.nations['040'].occupation).toBe('annexed');
     expect(treaty.state.nations['380'].atWarWith).not.toContain('040');
     expect(treaty.state.activeWars.some((item) => item.defenderIso === '040' && item.attackerIso === '380')).toBe(false);
+  });
+
+  it('turns a campaign directive into a staff deployment', () => {
+    let world = createInitialWorldState('380', 'government');
+    world = {
+      ...world,
+      nations: {
+        ...world.nations,
+        '380': { ...world.nations['380'], politicalCapital: 60 },
+      },
+    };
+    const opened = performDiplomaticAction(world, '040', 'declare_war');
+    const warId = opened.state.activeWars.find((war) => war.defenderIso === '040')!.id;
+    const held = setWarDirective(opened.state, warId, 'hold');
+    const pushed = setWarDirective(opened.state, warId, 'offensive');
+    expect(held.ok).toBe(true);
+    expect(pushed.ok).toBe(true);
+    const holdCommit = held.state.activeWars.find((war) => war.id === warId)!.attackerCommit!;
+    const pushCommit = pushed.state.activeWars.find((war) => war.id === warId)!.attackerCommit!;
+    expect(pushCommit.land).toBeGreaterThan(holdCommit.land);
+    expect(pushed.state.activeWars.find((war) => war.id === warId)!.attackerDirective).toBe('offensive');
+  });
+
+  it('gives the high-priority front more land than the low-priority front', () => {
+    let world = createInitialWorldState('380', 'government');
+    world = {
+      ...world,
+      nations: {
+        ...world.nations,
+        '380': { ...world.nations['380'], politicalCapital: 80 },
+      },
+    };
+    const first = performDiplomaticAction(world, '040', 'declare_war');
+    const second = performDiplomaticAction(first.state, '250', 'declare_war');
+    expect(second.ok).toBe(true);
+    const austria = second.state.activeWars.find((war) => war.defenderIso === '040')!;
+    const france = second.state.activeWars.find((war) => war.defenderIso === '250')!;
+    const high = setWarPriority(second.state, austria.id, 'high');
+    const split = setWarPriority(high.state, france.id, 'low');
+    expect(split.ok).toBe(true);
+    const austriaLand = split.state.activeWars.find((war) => war.id === austria.id)!.attackerCommit!.land;
+    const franceLand = split.state.activeWars.find((war) => war.id === france.id)!.attackerCommit!.land;
+    expect(austriaLand).toBeGreaterThan(franceLand);
+    expect(austriaLand + franceLand).toBeLessThanOrEqual(100);
+  });
+
+  it('reports weak supply when energy and oil are short', () => {
+    let world = createInitialWorldState('380', 'government');
+    world = {
+      ...world,
+      nations: {
+        ...world.nations,
+        '380': { ...world.nations['380'], politicalCapital: 40 },
+      },
+    };
+    const opened = performDiplomaticAction(world, '040', 'declare_war');
+    const war = opened.state.activeWars.find((item) => item.defenderIso === '040')!;
+    const italy = opened.state.nations['380'];
+    const strained = {
+      ...opened.state,
+      nations: {
+        ...opened.state.nations,
+        '380': {
+          ...italy,
+          energyReserveRatio: 0.5,
+          resources: {
+            ...italy.resources,
+            oilGas: { ...italy.resources.oilGas, shortagePct: 90 },
+          },
+        },
+      },
+    };
+    const brief = frontBrief(strained, war, '380');
+    expect(brief.supply).toBeLessThan(frontBrief(opened.state, war, '380').supply);
+    expect(brief.causes.some((cause) => cause.includes('petrolio'))).toBe(true);
   });
 });

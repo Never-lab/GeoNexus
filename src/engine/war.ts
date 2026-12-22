@@ -1,10 +1,12 @@
 import { prependNews } from './politics';
 import { allyDefenseBonus, warFrontFactor } from './systems';
 import {
+  CampaignDirective,
   ForceCommit,
   Nation,
   NationForces,
   NewsItem,
+  ReinforcementPriority,
   TreatyTerm,
   WarRecord,
   WorldState,
@@ -31,8 +33,35 @@ export function defaultForces(nation: Nation): NationForces {
   };
 }
 
+export const DIRECTIVE_LABEL: Record<CampaignDirective, string> = {
+  hold: 'Tenere',
+  limited: 'Pressione limitata',
+  offensive: 'Offensiva',
+};
+
+export const PRIORITY_LABEL: Record<ReinforcementPriority, string> = {
+  auto: 'Auto',
+  high: 'Alta',
+  medium: 'Media',
+  low: 'Bassa',
+};
+
+export function staffCommit(directive: CampaignDirective, effort: number): ForceCommit {
+  const mix =
+    directive === 'hold'
+      ? { land: 0.38, air: 0.42, sea: 0.28 }
+      : directive === 'offensive'
+        ? { land: 1, air: 0.88, sea: 0.58 }
+        : { land: 0.72, air: 0.55, sea: 0.36 };
+  return {
+    land: Math.round(clamp(effort * mix.land, 0, 100)),
+    air: Math.round(clamp(effort * mix.air, 0, 100)),
+    sea: Math.round(clamp(effort * mix.sea, 0, 100)),
+  };
+}
+
 export function defaultCommit(): ForceCommit {
-  return { land: 55, air: 40, sea: 25 };
+  return staffCommit('limited', 75);
 }
 
 export function landMobility(infrastructureQuality: number): number {
@@ -58,6 +87,10 @@ export function ensureWarRecord(war: WarRecord): WarRecord {
     ...war,
     attackerCommit: war.attackerCommit ?? defaultCommit(),
     defenderCommit: war.defenderCommit ?? defaultCommit(),
+    attackerDirective: war.attackerDirective ?? 'limited',
+    defenderDirective: war.defenderDirective ?? 'limited',
+    attackerPriority: war.attackerPriority ?? 'auto',
+    defenderPriority: war.defenderPriority ?? 'auto',
     phase: war.phase ?? 'fighting',
   };
 }
@@ -142,6 +175,179 @@ function aiCommit(nation: Nation, role: 'attacker' | 'defender'): ForceCommit {
 function withCommit(war: WarRecord, iso: string, commit: ForceCommit): WarRecord {
   if (war.attackerIso === iso) return { ...war, attackerCommit: commit };
   return { ...war, defenderCommit: commit };
+}
+
+function directiveOf(war: WarRecord, iso: string): CampaignDirective {
+  return (war.attackerIso === iso ? war.attackerDirective : war.defenderDirective) ?? 'limited';
+}
+
+function priorityOf(war: WarRecord, iso: string): ReinforcementPriority {
+  return (war.attackerIso === iso ? war.attackerPriority : war.defenderPriority) ?? 'auto';
+}
+
+function priorityWeight(priority: ReinforcementPriority): number {
+  if (priority === 'high') return 3;
+  if (priority === 'low') return 1;
+  return 2;
+}
+
+function singleFrontEffort(priority: ReinforcementPriority): number {
+  if (priority === 'high') return 100;
+  if (priority === 'medium') return 70;
+  if (priority === 'low') return 40;
+  return 75;
+}
+
+function withOrder(
+  war: WarRecord,
+  iso: string,
+  directive: CampaignDirective,
+  priority: ReinforcementPriority
+): WarRecord {
+  if (war.attackerIso === iso) {
+    return { ...war, attackerDirective: directive, attackerPriority: priority };
+  }
+  return { ...war, defenderDirective: directive, defenderPriority: priority };
+}
+
+export function allocatePlayerFronts(state: WorldState): WorldState {
+  const playerIso = state.playerNationIso;
+  const fronts = state.activeWars.filter(
+    (war) =>
+      (war.phase ?? 'fighting') === 'fighting' &&
+      (war.attackerIso === playerIso || war.defenderIso === playerIso)
+  );
+  if (fronts.length === 0) return state;
+
+  const weights = fronts.map((war) => priorityWeight(priorityOf(ensureWarRecord(war), playerIso)));
+  const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+
+  return {
+    ...state,
+    activeWars: state.activeWars.map((raw) => {
+      const index = fronts.findIndex((front) => front.id === raw.id);
+      if (index < 0) return raw;
+      const war = ensureWarRecord(raw);
+      const effort =
+        fronts.length === 1
+          ? singleFrontEffort(priorityOf(war, playerIso))
+          : Math.round((100 * weights[index]) / weightSum);
+      return withCommit(war, playerIso, staffCommit(directiveOf(war, playerIso), effort));
+    }),
+  };
+}
+
+function requirePlayerFront(
+  state: WorldState,
+  warId: string
+): { war: WarRecord } | { error: string } {
+  if (state.playerRole !== 'government') {
+    return { error: 'Sei all’opposizione: solo il Governo dirige la campagna.' };
+  }
+  const war = state.activeWars.find((item) => item.id === warId);
+  if (!war || (war.phase ?? 'fighting') !== 'fighting') {
+    return { error: 'Questo fronte non accetta più ordini.' };
+  }
+  if (war.attackerIso !== state.playerNationIso && war.defenderIso !== state.playerNationIso) {
+    return { error: 'Puoi dirigere solo i tuoi fronti.' };
+  }
+  return { war };
+}
+
+export function setWarDirective(
+  state: WorldState,
+  warId: string,
+  directive: CampaignDirective
+): { state: WorldState; ok: boolean; message: string } {
+  const gate = requirePlayerFront(state, warId);
+  if ('error' in gate) return { state, ok: false, message: gate.error };
+  const playerIso = state.playerNationIso;
+  const war = ensureWarRecord(gate.war);
+  const next = allocatePlayerFronts({
+    ...state,
+    activeWars: state.activeWars.map((item) =>
+      item.id === warId ? withOrder(war, playerIso, directive, priorityOf(war, playerIso)) : item
+    ),
+  });
+  return {
+    state: next,
+    ok: true,
+    message: `Direttiva: ${DIRECTIVE_LABEL[directive]}. Lo stato maggiore schiera le forze.`,
+  };
+}
+
+export function setWarPriority(
+  state: WorldState,
+  warId: string,
+  priority: ReinforcementPriority
+): { state: WorldState; ok: boolean; message: string } {
+  const gate = requirePlayerFront(state, warId);
+  if ('error' in gate) return { state, ok: false, message: gate.error };
+  const playerIso = state.playerNationIso;
+  const war = ensureWarRecord(gate.war);
+  const next = allocatePlayerFronts({
+    ...state,
+    activeWars: state.activeWars.map((item) =>
+      item.id === warId ? withOrder(war, playerIso, directiveOf(war, playerIso), priority) : item
+    ),
+  });
+  return {
+    state: next,
+    ok: true,
+    message: `Priorità rinforzi: ${PRIORITY_LABEL[priority]}.`,
+  };
+}
+
+export function frontBrief(
+  state: WorldState,
+  war: WarRecord,
+  playerIso: string
+): {
+  control: number;
+  air: number;
+  sea: number;
+  supply: number;
+  ownPower: number;
+  enemyPower: number;
+  causes: string[];
+} {
+  const ready = ensureWarRecord(war);
+  const enemyIso = ready.attackerIso === playerIso ? ready.defenderIso : ready.attackerIso;
+  const player = state.nations[playerIso];
+  const enemy = state.nations[enemyIso];
+  const playerRole = ready.attackerIso === playerIso ? 'attacker' : 'defender';
+  const enemyRole = playerRole === 'attacker' ? 'defender' : 'attacker';
+  const own = sideCombatPower(player, enemy, commitOf(ready, playerIso), playerRole);
+  const foe = sideCombatPower(enemy, player, commitOf(ready, enemyIso), enemyRole);
+  const enemyPower =
+    playerRole === 'attacker' ? foe.total * (1 + allyDefenseBonus(enemy, state.nations)) : foe.total;
+  const ownPower =
+    playerRole === 'defender' ? own.total * (1 + allyDefenseBonus(player, state.nations)) : own.total;
+  const progress = playerFrontProgress(ready, playerIso);
+  const causes: string[] = [];
+  if (own.mobility < 0.72) causes.push('Le infrastrutture rallentano i mezzi di terra.');
+  if (playerRole === 'attacker' && landMobility(enemy.infrastructureQuality) < 0.7) {
+    causes.push('Il teatro nemico ha strade scarse: l’avanzata di terra costa di più.');
+  }
+  if (own.fuel < 0.78) causes.push('Energia o petrolio scarsi: aria e mare rendono poco.');
+  if (warFrontFactor(ready.attackerIso === playerIso ? player : enemy, ready.attackerIso === playerIso ? enemy : player) < 0.72) {
+    causes.push('La distanza tra le capitali allunga il fronte.');
+  }
+  if (ownPower + 1 < enemyPower) causes.push('La potenza schierata è sotto quella avversaria.');
+  else causes.push('La potenza schierata regge il confronto.');
+  if (progress <= -20) causes.push('Il fronte arretra: prima di alzare la direttiva, guarda il rifornimento.');
+
+  const airShare = own.air + foe.air <= 0 ? 50 : (own.air / (own.air + foe.air)) * 100;
+  const seaShare = own.sea + foe.sea <= 0 ? 50 : (own.sea / (own.sea + foe.sea)) * 100;
+  return {
+    control: Math.round(clamp((progress + 100) / 2, 0, 100)),
+    air: Math.round(clamp(airShare, 0, 100)),
+    sea: Math.round(clamp(seaShare, 0, 100)),
+    supply: Math.round(clamp(Math.min(own.mobility, own.fuel) * 100, 0, 100)),
+    ownPower: round2(ownPower),
+    enemyPower: round2(enemyPower),
+    causes,
+  };
 }
 
 export function setWarCommit(
