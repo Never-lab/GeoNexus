@@ -1,4 +1,5 @@
 import { formatSimDate } from './constants';
+import { ensureWorldSystems } from './simulation';
 import { SaveMeta, WorldState } from './types';
 
 export interface GeoNexusDesktopBridge {
@@ -146,7 +147,7 @@ export async function loadGameSlot(
       }
       return {
         ok: true,
-        state: res.payload.data,
+        state: ensureWorldSystems(res.payload.data),
         meta: {
           slot: res.payload.slot || safeSlot,
           savedAt: res.payload.savedAt || '',
@@ -177,7 +178,7 @@ export async function loadGameSlot(
     }
     return {
       ok: true,
-      state: parsed.data,
+      state: ensureWorldSystems(parsed.data),
       meta: {
         slot: parsed.slot || safeSlot,
         savedAt: parsed.savedAt || '',

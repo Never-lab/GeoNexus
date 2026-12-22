@@ -1,4 +1,4 @@
-import { checkDynamicCrisisEvent } from '../data/events';
+import { checkDynamicCrisisEvent, checkSolarStorm } from '../data/events';
 import { LAWS } from '../data/laws';
 import {
   MONTHS_IT,
@@ -8,6 +8,15 @@ import {
   getSimDateParts,
 } from './constants';
 import { computeCabinetModifiers, settleCabinetMonthly } from './cabinet';
+import {
+  advanceResearch,
+  allyDefenseBonus,
+  RESEARCH_NODES,
+  researchDone,
+  reviewBlocs,
+  warFrontFactor,
+  withSanctionPressure,
+} from './systems';
 import { computeWeightedApproval, prependNews, runElection } from './politics';
 import {
   ActiveStrike,
@@ -16,6 +25,7 @@ import {
   GlobalMarket,
   HistoryPoint,
   LawDefinition,
+  ClimateState,
   Nation,
   PlantType,
   PowerPlant,
@@ -26,6 +36,101 @@ import {
   WarRecord,
   WorldState,
 } from './types';
+
+export const INITIAL_CLIMATE: ClimateState = {
+  co2Ppm: 427.2,
+  warmingC: 0,
+};
+
+export function ensureWorldClimate(state: WorldState): WorldState {
+  const climate = state.climate;
+  if (
+    climate &&
+    Number.isFinite(climate.co2Ppm) &&
+    Number.isFinite(climate.warmingC)
+  ) {
+    return state;
+  }
+  return { ...state, climate: { ...INITIAL_CLIMATE } };
+}
+
+export function ensureWorldSystems(state: WorldState): WorldState {
+  const withClimate = ensureWorldClimate(state);
+  const nations: Record<string, Nation> = {};
+  for (const [iso, nation] of Object.entries(withClimate.nations ?? {})) {
+    nations[iso] = {
+      ...nation,
+      researchProgress: nation.researchProgress ?? {},
+      researchCompleted: nation.researchCompleted ?? [],
+      sanctionInstruments: nation.sanctionInstruments ?? {},
+    };
+  }
+  const reviewed = reviewBlocs({ ...withClimate, nations, news: withClimate.news ?? [] }, withClimate.day ?? 0);
+  return {
+    ...reviewed,
+    solarStormDays: withClimate.solarStormDays ?? 0,
+  };
+}
+
+function sumWorldEmissionsMt(nations: Record<string, Nation>): number {
+  let total = 0;
+  for (const nation of Object.values(nations)) {
+    total += Math.max(0, nation.co2EmissionsMt || 0);
+  }
+  return total;
+}
+
+export function advanceClimate(
+  prev: ClimateState | undefined,
+  nations: Record<string, Nation>
+): ClimateState {
+  const base = prev && Number.isFinite(prev.co2Ppm) ? prev : INITIAL_CLIMATE;
+  const emissions = sumWorldEmissionsMt(nations);
+  const reference =
+    base.referenceEmissionMt && base.referenceEmissionMt > 0
+      ? base.referenceEmissionMt
+      : Math.max(1, emissions);
+  const ratio = clamp(emissions / reference, 0.35, 2.2);
+  const co2Ppm = Math.round((base.co2Ppm + 0.0066 * ratio) * 1000) / 1000;
+  const warmingC =
+    Math.round(
+      (base.warmingC + 0.00035 * ratio + Math.max(0, co2Ppm - INITIAL_CLIMATE.co2Ppm) * 0.00004) * 100000
+    ) / 100000;
+  return {
+    co2Ppm,
+    warmingC,
+    referenceEmissionMt: reference,
+  };
+}
+
+export function cropConditions(
+  nation: Pick<Nation, 'isoNum' | 'lat'>,
+  climate: ClimateState,
+  day: number
+): { cropYield: number; droughtSeverity: number } {
+  const { month } = getSimDateParts(day);
+  const absLat = Math.abs(nation.lat);
+  const southern = nation.lat < 0;
+  const summer = southern ? month === 11 || month <= 1 : month >= 5 && month <= 7;
+  const winter = southern ? month >= 5 && month <= 7 : month === 11 || month <= 1;
+  const dryBelt = absLat >= 12 && absLat <= 36;
+  const wobble = ((Number(nation.isoNum) || 0) % 17) / 100;
+  const droughtSeverity = round2(
+    clamp(
+      0.06 +
+        climate.warmingC * 0.4 +
+        (dryBelt ? 0.16 : 0) +
+        (summer ? 0.1 : 0) -
+        (winter ? 0.04 : 0) +
+        wobble * 0.15,
+      0,
+      1
+    )
+  );
+  const winterPenalty = winter && absLat > 48 ? 0.07 : 0;
+  const cropYield = round2(clamp(1.03 - droughtSeverity * 0.42 - winterPenalty, 0.55, 1.06));
+  return { cropYield, droughtSeverity };
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -136,6 +241,9 @@ export function recalculateNationEconomy(
   const strikeIntensity = computeTotalStrikeIntensity(nation.activeStrikes);
   const warCount = nation.atWarWith.length;
   const sanctionCount = nation.sanctionedBy.length;
+  const sanctionTrade = nation.sanctionTrade ?? sanctionCount;
+  const sanctionFinance = nation.sanctionFinance ?? sanctionCount;
+  const sanctionEnergy = nation.sanctionEnergy ?? sanctionCount;
 
   // 1. Seasonal energy demand wave (northern vs southern hemisphere)
   const hemiSign = nation.lat >= 0 ? 1 : -1;
@@ -173,7 +281,8 @@ export function recalculateNationEconomy(
         lawDemandMult *
         cabEnergyMult *
         gridEfficiencyMult *
-        seasonWave
+        seasonWave *
+        (researchDone(nation, 'grid_storage') ? 0.97 : 1)
     )
   );
 
@@ -218,7 +327,7 @@ export function recalculateNationEconomy(
       0.92 +
         nation.tradePartners.length * 0.02 +
         nation.energyPartners.length * 0.045 -
-        sanctionCount * 0.17 -
+        sanctionEnergy * 0.17 -
         warCount * 0.16 -
         nation.taxes.tariffs * 0.004 -
         Math.max(0, (market.prices.oilGas - 110) * 0.0032) -
@@ -263,6 +372,9 @@ export function recalculateNationEconomy(
       output *= 1 - 0.06 * seasonCos * hemiSign;
     } else if (p.type === 'wind') {
       output *= 1 + 0.04 * seasonCos * hemiSign;
+    }
+    if (nation.gridShock && (p.type === 'solar' || p.type === 'wind')) {
+      output *= 0.78;
     }
     effectiveSupplyGW += output;
   }
@@ -347,12 +459,15 @@ export function recalculateNationEconomy(
 
     let lawBonus = 0;
     if (resId === 'tech' && hasChipsAct) lawBonus += 0.15;
+    if (resId === 'tech' && researchDone(nation, 'chip_line')) lawBonus += 0.06;
     if (resId === 'agriculture' && hasAgroLaw) lawBonus += 0.12;
     if (resId === 'defense' && hasDefenseLaw) lawBonus += 0.18;
     if ((resId === 'services' || resId === 'manufacturing') && hasDeregulation) lawBonus += 0.06;
 
     const sectorWarMod =
       resId === 'defense' && warCount > 0 ? 1.15 : 1 - warProdPenalty;
+    const cropFactor =
+      resId === 'agriculture' ? clamp(nation.cropYield ?? 1, 0.5, 1.15) : 1;
 
     const endowment = nation.resourceEndowment[resId] ?? 0.85;
     const sectorProd = round2(
@@ -363,6 +478,7 @@ export function recalculateNationEconomy(
           inputFactor *
           (1 - strikeProdPenalty) *
           sectorWarMod *
+          cropFactor *
           clamp(1 + infraBonus + eduBonus + corpTaxMod + lawBonus, 0.65, 1.45)
       )
     );
@@ -374,7 +490,7 @@ export function recalculateNationEconomy(
       const importCov = clamp(
         0.9 +
           nation.tradePartners.length * 0.025 -
-          sanctionCount * 0.16 -
+          sanctionTrade * 0.16 -
           warCount * 0.15 -
           nation.taxes.tariffs * 0.0045 -
           Math.max(0, (market.prices[resId] - 110) * 0.003),
@@ -412,7 +528,7 @@ export function recalculateNationEconomy(
     weightedNetRatio += normNet * (market.prices[resId] / 100) * TRADE_VALUE_WEIGHT[resId];
   }
   const partnerBoost = 1 + Math.min(0.22, nation.tradePartners.length * 0.025);
-  const sanctionPenalty = Math.max(0.4, 1 - sanctionCount * 0.14);
+  const sanctionPenalty = Math.max(0.4, 1 - sanctionTrade * 0.14);
   const tariffExportDrag = Math.max(0.78, 1 - Math.max(0, nation.taxes.tariffs - 12) * 0.006);
   const tradeMultiplier = weightedNetRatio >= 0 ? partnerBoost * sanctionPenalty * tariffExportDrag : 1 / sanctionPenalty;
   const tradeBalanceMonthlyB = round2(
@@ -472,7 +588,7 @@ export function recalculateNationEconomy(
     Math.max(0, 65 - nation.stabilityPct) * 1.6 +
     Math.max(0, nation.unrestPct - 25) * 1.15 +
     warCount * 90 +
-    sanctionCount * 45 +
+    sanctionFinance * 45 +
     deficitPct * 170 -
     clamp(nation.gdpGrowthPct, -2, 4) * 10;
 
@@ -811,7 +927,12 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
     approvalPct: computeWeightedApproval(updatedGroups),
   };
 
-  const recalculated = recalculateNationEconomy(rawUpdated, state.market, state.day);
+  const stormStarting = (choice.solarStormDays ?? 0) > 0;
+  const recalculated = recalculateNationEconomy(
+    stormStarting ? { ...rawUpdated, gridShock: true } : rawUpdated,
+    state.market,
+    state.day
+  );
 
   const nextNews = prependNews(state.news, {
     day: state.day,
@@ -827,6 +948,7 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
     pendingEvent: null,
     lastEventDay: state.day,
     paused: false,
+    solarStormDays: choice.solarStormDays ?? state.solarStormDays ?? 0,
     nations: { ...state.nations, [nation.isoNum]: recalculated },
     news: nextNews,
   };
@@ -1038,12 +1160,13 @@ function settleNationMonthly(
     (fresh.budget.infrastructure - 3.0) * 0.14 +
     (fresh.budget.education - 4.5) * 0.09 +
     (fresh.budget.researchGreen - 1.8) * 0.18 +
+    (researchDone(fresh, 'field_medicine') ? 0.12 : 0) +
     ((fresh.infrastructureQuality - 55) + (fresh.educationQuality - 55)) * 0.008;
 
   const spreadDrag = -Math.max(0, fresh.spreadBps - 140) * 0.0045;
   const geoMod =
     Math.min(0.65, fresh.tradePartners.length * 0.07) -
-    fresh.sanctionedBy.length * 0.65 -
+    (fresh.sanctionTrade ?? fresh.sanctionedBy.length) * 0.65 -
     fresh.atWarWith.length * 1.65 -
     strikeIntensity * 1.45 +
     (state.euFederated && fresh.alliances.includes('UE') ? 0.85 : 0);
@@ -1079,7 +1202,7 @@ function settleNationMonthly(
       Math.max(0, nextGdpGrowth - 2.8) * 0.25 +
       Math.max(0, fiscalDeficitPct - 4) * 0.12 +
       fresh.atWarWith.length * 1.4 +
-      fresh.sanctionedBy.length * 0.6 +
+      (fresh.sanctionFinance ?? fresh.sanctionedBy.length) * 0.6 +
       lawEffects.inflationMod,
     -1.0,
     35.0
@@ -1105,7 +1228,11 @@ function settleNationMonthly(
 
   // 5. Public service qualities
   const targetHealth = clamp(
-    32 + fresh.budget.healthcare * 6.2 + lawEffects.healthcareMod * 0.8 + (cab ? cab.healthcareDelta * 0.7 : 0),
+    32 +
+      fresh.budget.healthcare * 6.2 +
+      lawEffects.healthcareMod * 0.8 +
+      (researchDone(fresh, 'field_medicine') ? 3 : 0) +
+      (cab ? cab.healthcareDelta * 0.7 : 0),
     15,
     99
   );
@@ -1582,7 +1709,12 @@ export function advanceSimulationDay(state: WorldState): WorldState {
   const nextDay = state.day + 1;
   const isMonthEnd = nextDay % 30 === 0;
   let nextNews = state.news;
-  const nextNations: Record<string, Nation> = { ...state.nations };
+  const stormDays = state.solarStormDays ?? 0;
+  const shockedNations: Record<string, Nation> = {};
+  for (const [iso, nation] of Object.entries(state.nations)) {
+    shockedNations[iso] = { ...nation, gridShock: stormDays > 0 };
+  }
+  const nextNations: Record<string, Nation> = withSanctionPressure(shockedNations);
 
   // 1. Daily war progression
   const nextWars: WarRecord[] = [];
@@ -1598,9 +1730,14 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     const defPower =
       def.militaryStrength *
       (1 - def.warExhaustion * 0.004) *
-      (0.75 + Math.min(0.4, def.energyReserveRatio * 0.25));
+      (0.75 + Math.min(0.4, def.energyReserveRatio * 0.25)) *
+      (1 + allyDefenseBonus(def, nextNations));
 
-    const deltaProgress = clamp((atkPower - defPower) * 0.045, -1.8, 1.8);
+    const deltaProgress = clamp(
+      (atkPower - defPower) * 0.045 * warFrontFactor(atk, def),
+      -1.8,
+      1.8
+    );
     const updatedWar: WarRecord = {
       ...war,
       attackerProgress: round2(clamp(war.attackerProgress + deltaProgress, -100, 100)),
@@ -1649,23 +1786,31 @@ export function advanceSimulationDay(state: WorldState): WorldState {
   };
 
   // 3. Daily progression across nations (detailed for player + major; lightweight for minor)
+  const nextClimate = advanceClimate(state.climate, nextNations);
   for (const iso of Object.keys(nextNations)) {
     const nation = nextNations[iso];
     const isPlayer = iso === state.playerNationIso;
     const isDetailed = isPlayer || nation.isMajor;
+    const crop = cropConditions(nation, nextClimate, nextDay);
+    const croppedNation: Nation = {
+      ...nation,
+      cropYield: crop.cropYield,
+      droughtSeverity: crop.droughtSeverity,
+    };
+    nextNations[iso] = croppedNation;
 
     // Progress power plant construction (skilled Energy Minister accelerates active builds!)
     let plantsChanged = false;
     const completedPlants: PowerPlant[] = [];
     const energySpeedBonus =
-      isDetailed && nation.politicians && nation.politicians.length > 0
-        ? computeCabinetModifiers(nation).energyBuildSpeedBonus
+      isDetailed && croppedNation.politicians && croppedNation.politicians.length > 0
+        ? computeCabinetModifiers(croppedNation).energyBuildSpeedBonus
         : 0;
     const extraBuildTick =
       energySpeedBonus > 0.05 && nextDay % Math.max(3, Math.round(1 / energySpeedBonus)) === 0
         ? 1
         : 0;
-    const nextPlants = nation.powerPlants.map((p) => {
+    const nextPlants = croppedNation.powerPlants.map((p) => {
       if (p.buildDaysLeft <= 0) return p;
       plantsChanged = true;
       const left = Math.max(0, p.buildDaysLeft - 1 - extraBuildTick);
@@ -1691,18 +1836,18 @@ export function advanceSimulationDay(state: WorldState): WorldState {
 
     // Progress active strikes
     let strikesChanged = false;
-    let nextStrikes = nation.activeStrikes;
-    if (nation.activeStrikes.length > 0) {
+    let nextStrikes = croppedNation.activeStrikes;
+    if (croppedNation.activeStrikes.length > 0) {
       strikesChanged = true;
-      nextStrikes = nation.activeStrikes
+      nextStrikes = croppedNation.activeStrikes
         .map((s) => ({ ...s, daysLeft: s.daysLeft - 1 }))
         .filter((s) => s.daysLeft > 0);
     }
 
     let updatedNation =
       plantsChanged || strikesChanged
-        ? { ...nation, powerPlants: nextPlants, activeStrikes: nextStrikes }
-        : nation;
+        ? { ...croppedNation, powerPlants: nextPlants, activeStrikes: nextStrikes }
+        : croppedNation;
 
     if (isDetailed) {
       updatedNation = recalculateNationEconomy(updatedNation, nextMarket, nextDay);
@@ -1731,10 +1876,21 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     nextNews = publishPlayerEnergyNews(nextNews, prevPlayer, nextPlayer, nextDay);
   }
 
+  const remainingStorm = Math.max(0, stormDays - (stormDays > 0 ? 1 : 0));
+  if (remainingStorm === 0 && stormDays > 0) {
+    for (const iso of Object.keys(nextNations)) {
+      if (nextNations[iso].gridShock) {
+        nextNations[iso] = { ...nextNations[iso], gridShock: false };
+      }
+    }
+  }
+
   let nextState: WorldState = {
     ...state,
     day: nextDay,
     nations: nextNations,
+    climate: nextClimate,
+    solarStormDays: remainingStorm,
     market: nextMarket,
     news: nextNews,
     activeWars: nextWars,
@@ -1763,7 +1919,22 @@ export function advanceSimulationDay(state: WorldState): WorldState {
           monthNews = prependNews(monthNews, item);
         }
       }
+      const researched = advanceResearch(finalSettled);
+      finalSettled = researched.nation;
       settledNations[iso] = finalSettled;
+      if (isPlayer) {
+        for (const nodeId of researched.completed) {
+          const node = RESEARCH_NODES.find((item) => item.id === nodeId);
+          monthNews = prependNews(monthNews, {
+            day: nextDay,
+            category: 'economy',
+            severity: 'info',
+            title: `Ricerca completata: ${node?.label ?? nodeId}`,
+            body: `${finalSettled.name} ha chiuso il programma e ne applica gli effetti industriali.`,
+            nationIso: iso,
+          });
+        }
+      }
 
       if (isPlayer && newStrikeTriggered) {
         monthNews = prependNews(monthNews, {
@@ -1790,6 +1961,8 @@ export function advanceSimulationDay(state: WorldState): WorldState {
       news: monthNews,
     };
 
+    nextState = reviewBlocs(nextState, nextDay);
+
     // Autonomous AI for major non-player nations
     nextState = runAutonomousMajorAI(nextState, nextDay);
 
@@ -1804,7 +1977,7 @@ export function advanceSimulationDay(state: WorldState): WorldState {
     // Dynamic Crisis Event check for player nation
     const player = nextState.nations[nextState.playerNationIso];
     if (player && !nextState.pendingEvent) {
-      const crisis = checkDynamicCrisisEvent(nextState, player);
+      const crisis = checkSolarStorm(nextState) ?? checkDynamicCrisisEvent(nextState, player);
       if (crisis) {
         nextState = {
           ...nextState,

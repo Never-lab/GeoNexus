@@ -264,3 +264,40 @@ export function checkDynamicCrisisEvent(state: WorldState, player: Nation): Cris
 
   return null;
 }
+
+export function checkSolarStorm(state: WorldState): CrisisEvent | null {
+  if (state.pendingEvent) return null;
+  if ((state.solarStormDays ?? 0) > 0) return null;
+  if (state.day < 50) return null;
+  if (state.playerRole === 'opposition') return null;
+  if (state.day - state.lastEventDay < 36) return null;
+  if (Math.random() >= 0.07) return null;
+  return {
+    id: `evt_solar_${state.day}`,
+    title: 'Tempesta solare sulla rete',
+    category: 'energy',
+    triggeredDay: state.day,
+    description:
+      'Una tempesta solare disturba satelliti e inverter. Solare ed eolico perdono resa finché la magnetosfera non si calma.',
+    choices: [
+      {
+        id: 'storm_shield',
+        label: 'Proteggi inverter e richiama riserve fossili',
+        description: 'Spendi cassa per accorciare il blackout delle rinnovabili.',
+        effectsPreview: 'Cassa -$6B | Tempesta 4 giorni | Stabilità +2',
+        treasuryDeltaB: -6,
+        stabilityDelta: 2,
+        solarStormDays: 4,
+      },
+      {
+        id: 'storm_ride',
+        label: 'Lascia che la rete assorba il disturbo',
+        description: 'Nessuna spesa immediata, ma solare ed eolico restano deboli più a lungo.',
+        effectsPreview: 'Tempesta 10 giorni | Consenso -3 | Imprese -4',
+        approvalDelta: -3,
+        solarStormDays: 10,
+        groupDeltas: { business: -4, middleClass: -2 },
+      },
+    ],
+  };
+}

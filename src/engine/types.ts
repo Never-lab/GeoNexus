@@ -31,6 +31,12 @@ export type SocialGroupId =
 
 export type AllianceId = 'UE' | 'NATO' | 'BRICS+' | 'G7' | 'ASEAN' | 'UA_AFRICA' | 'MERCOSUR';
 
+export type SanctionInstrument = 'trade' | 'finance' | 'energy';
+
+export type BlocId = 'western' | 'eastern' | 'nonaligned';
+
+export type ResearchNodeId = 'grid_storage' | 'chip_line' | 'field_medicine';
+
 export type MinistryId =
   | 'head_of_government'
   | 'economy'
@@ -255,6 +261,8 @@ export interface Nation {
   energyReserveRatio: number; // supply / demand
   electricityPriceIdx: number; // 100 baseline
   co2EmissionsMt: number;
+  cropYield?: number; // 1 = raccolto normale
+  droughtSeverity?: number; // 0..1
   powerPlants: PowerPlant[];
 
   // Real Economy & Supply Chains
@@ -292,6 +300,14 @@ export interface Nation {
   energyPartners: string[]; // isoNum[]
   sanctionsAgainst: string[]; // isoNum[]
   sanctionedBy: string[]; // isoNum[]
+  sanctionInstruments?: Record<string, SanctionInstrument[]>;
+  sanctionTrade?: number;
+  sanctionFinance?: number;
+  sanctionEnergy?: number;
+  bloc?: BlocId;
+  researchProgress?: Partial<Record<ResearchNodeId, number>>;
+  researchCompleted?: ResearchNodeId[];
+  gridShock?: boolean;
   atWarWith: string[]; // isoNum[]
   militaryStrength: number; // 0..100
   warExhaustion: number; // 0..100
@@ -357,6 +373,7 @@ export interface CrisisChoice {
   inflationDelta?: number;
   unrestDelta?: number;
   energyBoostGW?: number;
+  solarStormDays?: number;
   groupDeltas?: Partial<Record<SocialGroupId, number>>;
 }
 
@@ -395,6 +412,12 @@ export interface WarRecord {
   attackerProgress: number; // -100..100
 }
 
+export interface ClimateState {
+  co2Ppm: number;
+  warmingC: number; // °C dall'inizio partita
+  referenceEmissionMt?: number;
+}
+
 export interface WorldState {
   version: string;
   day: number; // 0 = 1 Gennaio 2026
@@ -405,6 +428,8 @@ export interface WorldState {
   euFederationProgress: number; // 0..100
   euFederated: boolean;
   nations: Record<string, Nation>;
+  climate: ClimateState;
+  solarStormDays?: number;
   market: GlobalMarket;
   news: NewsItem[];
   pendingEvent: CrisisEvent | null;

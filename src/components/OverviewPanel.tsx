@@ -123,6 +123,58 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
         )}
       </div>
 
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          gap: 8,
+          background: 'var(--bg-card)',
+          border: '1px solid rgba(125, 156, 181, 0.28)',
+          borderRadius: 8,
+          padding: '10px 12px',
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 10, color: '#9ea8b3', textTransform: 'uppercase' }}>CO₂ globale</div>
+          <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#e0dcd0' }}>
+            {(world.climate?.co2Ppm ?? 427.2).toFixed(1)} ppm
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: '#9ea8b3', textTransform: 'uppercase' }}>Riscaldamento</div>
+          <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#e0dcd0' }}>
+            +{(world.climate?.warmingC ?? 0).toFixed(2)} °C
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: '#9ea8b3', textTransform: 'uppercase' }}>Resa agricola</div>
+          <div className="num" style={{ fontSize: 14, fontWeight: 700, color: (nation.cropYield ?? 1) < 0.85 ? '#dec084' : '#98c4a3' }}>
+            {Math.round((nation.cropYield ?? 1) * 100)}%
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: '#9ea8b3', textTransform: 'uppercase' }}>Siccità</div>
+          <div className="num" style={{ fontSize: 14, fontWeight: 700, color: (nation.droughtSeverity ?? 0) > 0.35 ? '#dec084' : '#e0dcd0' }}>
+            {Math.round((nation.droughtSeverity ?? 0) * 100)}%
+          </div>
+        </div>
+      </div>
+
+      {(world.solarStormDays ?? 0) > 0 && (
+        <div
+          style={{
+            background: 'rgba(201, 157, 80, 0.12)',
+            border: '1px solid rgba(201, 157, 80, 0.4)',
+            borderRadius: 8,
+            padding: '8px 12px',
+            fontSize: 12,
+            color: '#dec084',
+          }}
+        >
+          Tempesta solare: solare ed eolico restano deboli per {world.solarStormDays} giorni.
+        </div>
+      )}
+
       {/* Head of Government & Cabinet Quick Dossier Strip */}
       {headOfGov && (
         <div
