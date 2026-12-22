@@ -129,7 +129,6 @@ export const EnergyPanel: React.FC<EnergyPanelProps> = ({
                     <span style={{ width: 9, height: 9, borderRadius: '50%', background: bp.color }} />
                     <span style={{ fontSize: 12.5, fontWeight: 700, color: '#f1f5f9' }}>{bp.name}</span>
                   </div>
-                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{bp.description}</div>
                   <div className="num" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 10.5, color: '#cbd5e1', marginTop: 5 }}>
                     <span style={{ color: '#34d399', fontWeight: 700 }}>+{bp.capacityGW} GW</span>
                     <span>Costo: {formatBillions(bp.costB)}</span>

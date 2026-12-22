@@ -2,17 +2,14 @@ import React from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
   HeartPulse,
   GraduationCap,
   Building2,
   Shield,
   Sparkles,
-  Zap,
 } from 'lucide-react';
 import { Nation, WorldState } from '../engine/types';
-import { formatBillions, formatSignedBillions } from '../engine/constants';
+import { formatBillions } from '../engine/constants';
 import { getHeadOfGovernment } from '../data/politicians';
 import { computeCabinetModifiers } from '../engine/cabinet';
 import { SparklineChart } from './SparklineChart';
@@ -33,12 +30,6 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
   const labels = hist.map((h) => h.label);
   const headOfGov = getHeadOfGovernment(nation);
   const cabMods = computeCabinetModifiers(nation);
-
-  const energyPct = Math.round(nation.energyReserveRatio * 100);
-  const energyStatus =
-    energyPct < 95 ? 'CRITICO' : energyPct < 103 ? 'TESO' : 'STABILE';
-  const energyColor =
-    energyPct < 95 ? '#c25d5d' : energyPct < 103 ? '#c99d50' : '#6ea87d';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -180,117 +171,16 @@ export const OverviewPanel: React.FC<OverviewPanelProps> = ({ world, nation, onN
         </div>
       )}
 
-      {/* Key KPI Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
-        <div
-          onClick={() => onNavigateTab('economy')}
-          style={{
-            cursor: 'pointer',
-            background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
-            border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
-            borderRadius: 10,
-            padding: '10px 12px',
-          }}
-        >
-          <div style={{ fontSize: 11, color: '#94a3b8' }}>PIL Nazionale</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 3 }}>
-            <span className="num" style={{ fontSize: 17, fontWeight: 700, color: '#f8fafc' }}>
-              {formatBillions(nation.gdpB)}
-            </span>
-            <span
-              className="num"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                fontSize: 12,
-                fontWeight: 600,
-                color: nation.gdpGrowthPct >= 0 ? '#6ea87d' : '#c25d5d',
-              }}
-            >
-              {nation.gdpGrowthPct >= 0 ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
-              {nation.gdpGrowthPct >= 0 ? '+' : ''}
-              {nation.gdpGrowthPct.toFixed(2)}%
-            </span>
-          </div>
-          <div style={{ fontSize: 11, color: '#707b87', marginTop: 4 }}>
-            Saldo/mese:{' '}
-            <span className="num" style={{ color: nation.monthlyBalanceB >= 0 ? '#74a882' : '#c76868' }}>
-              {formatSignedBillions(nation.monthlyBalanceB)}
-            </span>
-          </div>
-        </div>
-
-        <div
-          onClick={() => onNavigateTab('energy')}
-          style={{
-            cursor: 'pointer',
-            background: 'var(--bg-card)',
-            border: `1px solid ${energyPct < 95 ? 'rgba(194, 93, 93, 0.5)' : 'var(--border-subtle)'}`,
-            borderRadius: 7,
-            padding: '10px 12px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#9ea8b3' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Zap size={12} color="#c99d50" /> Rete Elettrica
-            </span>
-            <span style={{ fontWeight: 700, color: energyColor }}>{energyStatus}</span>
-          </div>
-          <div className="num" style={{ fontSize: 17, fontWeight: 700, color: '#ece7da', marginTop: 3 }}>
-            {nation.energySupplyGW.toFixed(1)} <span style={{ fontSize: 12, color: '#9ea8b3' }}>/ {nation.energyDemandGW.toFixed(1)} GW</span>
-          </div>
-          <div style={{ fontSize: 11, color: '#707b87', marginTop: 4 }}>
-            Prezzo luce: <span className="num" style={{ color: nation.electricityPriceIdx > 125 ? '#c25d5d' : '#e0dcd0' }}>{Math.round(nation.electricityPriceIdx)}</span> (base 100)
-          </div>
-        </div>
-
-        <div
-          onClick={() => onNavigateTab('economy')}
-          style={{
-            cursor: 'pointer',
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 7,
-            padding: '10px 12px',
-          }}
-        >
-          <div style={{ fontSize: 11, color: '#9ea8b3' }}>Debito / PIL & Spread</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 3 }}>
-            <span className="num" style={{ fontSize: 17, fontWeight: 700, color: nation.debtToGdpPct > 130 ? '#c99d50' : '#ece7da' }}>
-              {nation.debtToGdpPct.toFixed(1)}%
-            </span>
-            <span className="num" style={{ fontSize: 12, fontWeight: 600, color: nation.spreadBps > 200 ? '#c25d5d' : '#9ab4c8' }}>
-              {Math.round(nation.spreadBps)} bps
-            </span>
-          </div>
-          <div style={{ fontSize: 11, color: '#707b87', marginTop: 4 }}>
-            Inflazione: <span className="num" style={{ color: nation.inflationPct > 5 ? '#c25d5d' : '#e0dcd0' }}>{nation.inflationPct.toFixed(1)}%</span> · Disocc.: <span className="num">{nation.unemploymentPct.toFixed(1)}%</span>
-          </div>
-        </div>
-
-        <div
-          onClick={() => onNavigateTab('politics')}
-          style={{
-            cursor: 'pointer',
-            background: 'var(--bg-card)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 7,
-            padding: '10px 12px',
-          }}
-        >
-          <div style={{ fontSize: 11, color: '#9ea8b3' }}>Consenso & Stabilità</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 3 }}>
-            <span className="num" style={{ fontSize: 17, fontWeight: 700, color: nation.approvalPct < 40 ? '#c25d5d' : '#6ea87d' }}>
-              {nation.approvalPct.toFixed(0)}%
-            </span>
-            <span className="num" style={{ fontSize: 12, color: '#9ea8b3' }}>
-              Stab. {nation.stabilityPct.toFixed(0)}%
-            </span>
-          </div>
-          <div style={{ fontSize: 11, color: '#707b87', marginTop: 4 }}>
-            Proteste: <span className="num" style={{ color: nation.unrestPct > 40 ? '#c99d50' : '#9ea8b3' }}>{nation.unrestPct.toFixed(0)}%</span> · Scioperi: <span className="num">{nation.activeStrikes.length}</span>
-          </div>
-        </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => onNavigateTab('economy')}>
+          Economia
+        </button>
+        <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => onNavigateTab('energy')}>
+          Energia
+        </button>
+        <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => onNavigateTab('politics')}>
+          Politica
+        </button>
       </div>
 
       {/* Butterfly Effect Causal Diagnostics */}

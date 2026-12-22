@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, Flame, Globe2, Newspaper, Zap } from 'lucide-react';
+import { AlertCircle, Flame, Newspaper, Zap } from 'lucide-react';
 import { NewsItem } from '../engine/types';
 
 interface NewsPanelProps {
@@ -85,11 +85,6 @@ export const NewsPanel: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => 
               <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 3, lineHeight: 1.4 }}>
                 {item.body}
               </div>
-              {item.nationIso && (
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, color: '#7dd3fc', marginTop: 5 }}>
-                  <Globe2 size={11} /> Clicca per centrare sul globo
-                </div>
-              )}
             </div>
           );
         })}

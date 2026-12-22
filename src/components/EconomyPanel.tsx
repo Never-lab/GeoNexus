@@ -54,7 +54,7 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
   onUpdateTaxes,
   onUpdateBudget,
 }) => {
-  const [subTab, setSubTab] = useState<'fiscal' | 'chains'>('fiscal');
+  const [subTab, setSubTab] = useState<'taxes' | 'spend' | 'chains'>('taxes');
   const readOnly = playerRole !== 'government';
 
   return (
@@ -104,25 +104,31 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
         </div>
       </div>
 
-      {/* Sub-tabs */}
       <div style={{ display: 'flex', gap: 6 }}>
         <button
-          className={`btn ${subTab === 'fiscal' ? 'btn-primary' : 'btn-ghost'}`}
+          className={`btn ${subTab === 'taxes' ? 'btn-primary' : 'btn-ghost'}`}
           style={{ flex: 1, justifyContent: 'center' }}
-          onClick={() => setSubTab('fiscal')}
+          onClick={() => setSubTab('taxes')}
         >
-          <Landmark size={14} /> Bilancio, Tasse & Debito
+          <Percent size={14} /> Tasse
+        </button>
+        <button
+          className={`btn ${subTab === 'spend' ? 'btn-primary' : 'btn-ghost'}`}
+          style={{ flex: 1, justifyContent: 'center' }}
+          onClick={() => setSubTab('spend')}
+        >
+          <Landmark size={14} /> Spesa
         </button>
         <button
           className={`btn ${subTab === 'chains' ? 'btn-primary' : 'btn-ghost'}`}
           style={{ flex: 1, justifyContent: 'center' }}
           onClick={() => setSubTab('chains')}
         >
-          <Package size={14} /> Filiere & 8 Merci
+          <Package size={14} /> Filiere
         </button>
       </div>
 
-      {readOnly && subTab === 'fiscal' && (
+      {readOnly && subTab !== 'chains' && (
         <div
           style={{
             display: 'flex',
@@ -141,20 +147,18 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
         </div>
       )}
 
-      {subTab === 'fiscal' ? (
-        <>
-          {/* Debt & Spread bar */}
-          <div
-            style={{
-              background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
-              border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
-              borderRadius: 10,
-              padding: '10px 12px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
+      {subTab !== 'chains' && (
+        <div
+          style={{
+            background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
+            border: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+            borderRadius: 10,
+            padding: '10px 12px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
             <div>
               <div style={{ fontSize: 11, color: '#94a3b8' }}>Debito Pubblico / PIL</div>
               <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.debtToGdpPct > 130 ? '#f59e0b' : '#f1f5f9' }}>
@@ -173,9 +177,10 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
                 {formatSignedBillions(nation.tradeBalanceMonthlyB)}
               </div>
             </div>
-          </div>
+        </div>
+      )}
 
-          {/* Taxes Section */}
+      {subTab === 'taxes' && (
           <div
             style={{
               background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
@@ -185,7 +190,7 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0' }}>
-              <Percent size={14} color="#38bdf8" /> Aliquote Fiscali
+              <Percent size={14} color="#c8ae74" /> Aliquote Fiscali
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {TAX_SLIDERS.map((s) => {
@@ -214,8 +219,9 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
               })}
             </div>
           </div>
+      )}
 
-          {/* Public Spending Section */}
+      {subTab === 'spend' && (
           <div
             style={{
               background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
@@ -255,8 +261,9 @@ export const EconomyPanel: React.FC<EconomyPanelProps> = ({
               })}
             </div>
           </div>
-        </>
-      ) : (
+      )}
+
+      {subTab === 'chains' && (
         /* Supply Chains & 8 Real Goods */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 12, color: '#94a3b8', padding: '0 2px' }}>

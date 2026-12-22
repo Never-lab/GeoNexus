@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Flame,
-  Globe2,
   Handshake,
   Search,
   ShieldAlert,
@@ -18,18 +17,7 @@ interface DiplomacyPanelProps {
   onInspectNation: (isoNum: string) => void;
   onDiplomaticAction: (
     targetIso: string,
-    action:
-      | 'improve'
-      | 'denounce'
-      | 'trade_deal'
-      | 'energy_deal'
-      | 'alliance_request'
-      | 'sanction'
-      | 'lift_sanction'
-      | 'aid'
-      | 'declare_war'
-      | 'propose_peace'
-      | 'push_eu_federation'
+    action: 'improve' | 'trade_deal' | 'energy_deal'
   ) => void;
 }
 
@@ -39,6 +27,7 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
   onInspectNation,
   onDiplomaticAction,
 }) => {
+  const canGovAct = world.playerRole === 'government';
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'major' | 'all' | 'allies' | 'rivals'>('major');
 
@@ -239,9 +228,17 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
                 gap: 6,
               }}
             >
-              <div
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
+              <button
+                type="button"
                 onClick={() => onInspectNation(n.isoNum)}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  width: '100%',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <FlagBadge iso2={n.iso2} size={18} />
@@ -262,51 +259,36 @@ export const DiplomacyPanel: React.FC<DiplomacyPanelProps> = ({
                     {isSanctioned && <ShieldAlert size={12} color="#fb7185" />}
                   </div>
                 </div>
-              </div>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                <button
-                  className="btn btn-ghost"
-                  style={{ fontSize: 10.5, padding: '3px 7px' }}
-                  onClick={() => onInspectNation(n.isoNum)}
-                >
-                  <Globe2 size={11} /> Mostra sul Globo
-                </button>
-                <button
-                  className="btn btn-ghost"
-                  style={{ fontSize: 10.5, padding: '3px 7px' }}
-                  onClick={() => onDiplomaticAction(n.isoNum, 'improve')}
-                >
-                  Dialogo +
-                </button>
-                {!hasTrade && !atWar && (
+              </button>
+              {canGovAct && !atWar && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                   <button
                     className="btn btn-ghost"
-                    style={{ fontSize: 10.5, padding: '3px 7px', color: '#7dd3fc' }}
-                    onClick={() => onDiplomaticAction(n.isoNum, 'trade_deal')}
+                    style={{ fontSize: 10.5, padding: '3px 7px' }}
+                    onClick={() => onDiplomaticAction(n.isoNum, 'improve')}
                   >
-                    Accordo Comm.
+                    Dialogo
                   </button>
-                )}
-                {!hasEnergy && !atWar && (
-                  <button
-                    className="btn btn-ghost"
-                    style={{ fontSize: 10.5, padding: '3px 7px', color: '#fcd34d' }}
-                    onClick={() => onDiplomaticAction(n.isoNum, 'energy_deal')}
-                  >
-                    Patto Energia
-                  </button>
-                )}
-                {isEU && !world.euFederated && n.alliances.includes('UE') && (
-                  <button
-                    className="btn btn-ghost"
-                    style={{ fontSize: 10.5, padding: '3px 7px', color: '#fde047' }}
-                    onClick={() => onDiplomaticAction(n.isoNum, 'push_eu_federation')}
-                  >
-                    ★ Spingi Federazione UE
-                  </button>
-                )}
-              </div>
+                  {!hasTrade && (
+                    <button
+                      className="btn btn-ghost"
+                      style={{ fontSize: 10.5, padding: '3px 7px' }}
+                      onClick={() => onDiplomaticAction(n.isoNum, 'trade_deal')}
+                    >
+                      Accordo
+                    </button>
+                  )}
+                  {!hasEnergy && (
+                    <button
+                      className="btn btn-ghost"
+                      style={{ fontSize: 10.5, padding: '3px 7px' }}
+                      onClick={() => onDiplomaticAction(n.isoNum, 'energy_deal')}
+                    >
+                      Energia
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

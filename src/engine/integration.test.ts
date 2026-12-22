@@ -56,4 +56,17 @@ describe('GeoNexus 2026 — Full World Integration (Italia 2026)', () => {
     expect(after.history.length).toBeGreaterThanOrEqual(9);
     expect(after.causalLog.length).toBeGreaterThan(0);
   });
+
+  it('publishes a fresh headline when the Italian grid crosses a live threshold', () => {
+    let state = createInitialWorldState('380', 'government');
+    expect(state.news[0]?.day).toBe(0);
+
+    for (let i = 0; i < 20 && state.nations['380'].energyReserveRatio >= 1; i++) {
+      state = advanceSimulationDay(state);
+    }
+
+    expect(state.nations['380'].energyReserveRatio).toBeLessThan(1);
+    expect(state.news[0]?.day).toBeGreaterThan(0);
+    expect(state.news.some((item) => item.day > 0 && item.category === 'energy')).toBe(true);
+  });
 });

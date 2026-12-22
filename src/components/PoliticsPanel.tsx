@@ -72,12 +72,13 @@ export const PoliticsPanel: React.FC<PoliticsPanelProps> = ({
         ))}
       </div>
 
-      {/* Parliament Hemicycle */}
-      <ParliamentHemicycle
-        parties={nation.parties}
-        totalSeats={nation.totalSeats}
-        forecast={tab === 'laws' ? forecast : null}
-      />
+      {(tab === 'situation' || tab === 'laws') && (
+        <ParliamentHemicycle
+          parties={nation.parties}
+          totalSeats={nation.totalSeats}
+          forecast={tab === 'laws' ? forecast : null}
+        />
+      )}
 
       {tab === 'situation' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
