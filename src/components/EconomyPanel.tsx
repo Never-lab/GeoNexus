@@ -81,33 +81,33 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
         }}
       >
         <div>
-          <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Entrate / mese</div>
-          <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#34d399' }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Entrate / mese</div>
+          <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#84c294' }}>
             +{formatBillions(nation.monthlyRevenueB)}
           </div>
         </div>
         <div>
-          <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Spese + Interessi</div>
-          <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#fb7185' }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Spese + Interessi</div>
+          <div className="num" style={{ fontSize: 15, fontWeight: 700, color: '#e07b7b' }}>
             -{formatBillions(nation.monthlyExpenseB + nation.monthlyInterestB)}
           </div>
-          <div className="num" style={{ fontSize: 10, color: '#64748b' }}>
+          <div className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
             di cui interessi {formatBillions(nation.monthlyInterestB)}
           </div>
         </div>
         <div>
-          <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>Saldo Mensile</div>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Saldo Mensile</div>
           <div
             className="num"
             style={{
               fontSize: 15,
               fontWeight: 700,
-              color: nation.monthlyBalanceB >= 0 ? '#10b981' : '#f43f5e',
+              color: nation.monthlyBalanceB >= 0 ? '#84c294' : '#e07b7b',
             }}
           >
             {formatSignedBillions(nation.monthlyBalanceB)}
           </div>
-          <div className="num" style={{ fontSize: 10, color: '#94a3b8' }}>
+          <div className="num" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
             Cassa: {formatBillions(nation.treasuryB)}
           </div>
         </div>
@@ -169,20 +169,20 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
           }}
         >
             <div>
-              <div style={{ fontSize: 11, color: '#94a3b8' }}>Debito Pubblico / PIL</div>
-              <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.debtToGdpPct > 130 ? '#f59e0b' : '#f1f5f9' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Debito Pubblico / PIL</div>
+              <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.debtToGdpPct > 130 ? '#dec084' : '#ece7da' }}>
                 {nation.debtToGdpPct.toFixed(1)}%
               </div>
             </div>
             <div>
-              <div style={{ fontSize: 11, color: '#94a3b8' }}>Spread Titoli di Stato</div>
-              <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.spreadBps > 200 ? '#f43f5e' : '#38bdf8' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Spread Titoli di Stato</div>
+              <div className="num" style={{ fontSize: 16, fontWeight: 700, color: nation.spreadBps > 200 ? '#e07b7b' : '#9bc0db' }}>
                 {Math.round(nation.spreadBps)} bps
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: 11, color: '#94a3b8' }}>Bilancia Comm./mese</div>
-              <div className="num" style={{ fontSize: 15, fontWeight: 700, color: nation.tradeBalanceMonthlyB >= 0 ? '#10b981' : '#fb7185' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Bilancia Comm./mese</div>
+              <div className="num" style={{ fontSize: 15, fontWeight: 700, color: nation.tradeBalanceMonthlyB >= 0 ? '#84c294' : '#e07b7b' }}>
                 {formatSignedBillions(nation.tradeBalanceMonthlyB)}
               </div>
             </div>
@@ -206,9 +206,9 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                 const val = nation.taxes[s.key];
                 return (
                   <div key={s.key}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                      <span style={{ color: '#e2e8f0', fontWeight: 500 }}>{s.label}</span>
-                      <span className="num" style={{ color: '#38bdf8', fontWeight: 700 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                      <span style={{ color: '#ece7da', fontWeight: 600 }}>{s.label}</span>
+                      <span className="num" style={{ color: '#e5d4a6', fontWeight: 700 }}>
                         {val.toFixed(1)}%
                       </span>
                     </div>
@@ -222,7 +222,7 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                       value={val}
                       onChange={(e) => onUpdateTaxes({ [s.key]: parseFloat(e.target.value) })}
                     />
-                    <div style={{ fontSize: 10.5, color: '#64748b' }}>{s.hint}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{s.hint}</div>
                   </div>
                 );
               })}
@@ -239,8 +239,8 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
               padding: '12px 14px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0' }}>
-              <TrendingUp size={14} color="#10b981" /> Spesa Pubblica (% del PIL)
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#ece7da' }}>
+              <TrendingUp size={14} color="#84c294" /> Spesa Pubblica (% del PIL)
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {BUDGET_SLIDERS.map((s) => {
@@ -248,10 +248,10 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                 const monthlyCost = (nation.gdpB * (val / 100)) / 12;
                 return (
                   <div key={s.key}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                      <span style={{ color: '#e2e8f0', fontWeight: 500 }}>{s.label}</span>
-                      <span className="num" style={{ color: '#34d399', fontWeight: 700 }}>
-                        {val.toFixed(1)}% <span style={{ color: '#64748b', fontWeight: 400 }}>({formatBillions(monthlyCost)}/m)</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                      <span style={{ color: '#ece7da', fontWeight: 600 }}>{s.label}</span>
+                      <span className="num" style={{ color: '#84c294', fontWeight: 700 }}>
+                        {val.toFixed(1)}% <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>({formatBillions(monthlyCost)}/m)</span>
                       </span>
                     </div>
                     <input
@@ -264,7 +264,7 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                       value={val}
                       onChange={(e) => onUpdateBudget({ [s.key]: parseFloat(e.target.value) })}
                     />
-                    <div style={{ fontSize: 10.5, color: '#64748b' }}>{s.hint}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{s.hint}</div>
                   </div>
                 );
               })}
@@ -340,24 +340,24 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                           fontSize: 10,
                           fontWeight: 700,
                           padding: '2px 6px',
-                          borderRadius: 6,
-                          background: 'rgba(56,189,248,0.16)',
-                          color: '#7dd3fc',
+                          borderRadius: 5,
+                          background: 'rgba(125, 156, 181, 0.18)',
+                          color: '#bed2e3',
                         }}
                       >
                         IMPORT {bal.netExport.toFixed(0)}
                       </span>
                     )}
-                    <span className="num" style={{ fontSize: 11, color: bal.localPriceIdx > 115 ? '#fb7185' : '#cbd5e1' }}>
+                    <span className="num" style={{ fontSize: 11, color: bal.localPriceIdx > 115 ? '#e07b7b' : '#cbd5e1' }}>
                       Prezzo {Math.round(bal.localPriceIdx)}
                     </span>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginTop: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-secondary)', marginTop: 5 }}>
                   <span className="num">
-                    Prod: <strong style={{ color: '#e2e8f0' }}>{bal.production.toFixed(0)}</strong> / Dom:{' '}
-                    <strong style={{ color: '#e2e8f0' }}>{bal.demand.toFixed(0)}</strong> {meta.unit}
+                    Prod: <strong style={{ color: '#ece7da' }}>{bal.production.toFixed(0)}</strong> / Dom:{' '}
+                    <strong style={{ color: '#ece7da' }}>{bal.demand.toFixed(0)}</strong> {meta.unit}
                   </span>
                   <span className="num">Mercato globale: {Math.round(globalPrice)}</span>
                 </div>
@@ -367,12 +367,12 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                     style={{
                       width: `${Math.min(100, Math.max(4, ratio * 80))}%`,
                       height: '100%',
-                      background: bal.shortagePct > 8 ? '#f43f5e' : meta.color,
+                      background: bal.shortagePct > 8 ? '#c25d5d' : meta.color,
                     }}
                   />
                 </div>
 
-                <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 4 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
                   {inputNames ? `Richiede: ${inputNames} · ` : ''}
                   {meta.description}
                 </div>

@@ -56,12 +56,12 @@ const EnergyPanelInner: React.FC<EnergyPanelProps> = ({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Zap size={18} color="#fbbf24" />
+            <Zap size={18} color="#c99d50" />
             <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#ece7da' }}>
                 Rete Elettrica Nazionale
               </div>
-              <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                 {deficitGW >= 0
                   ? `Margine di riserva sicuro (+${deficitGW.toFixed(1)} GW)`
                   : `ATTENZIONE: Deficit di ${Math.abs(deficitGW).toFixed(1)} GW — le industrie stanno rallentando!`}
@@ -74,31 +74,31 @@ const EnergyPanelInner: React.FC<EnergyPanelProps> = ({
               style={{
                 fontSize: 20,
                 fontWeight: 800,
-                color: ratioPct < 96 ? '#fb7185' : ratioPct < 104 ? '#fbbf24' : '#34d399',
+                color: ratioPct < 96 ? '#e07b7b' : ratioPct < 104 ? '#dec084' : '#84c294',
               }}
             >
               {ratioPct}%
             </div>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>COPERTURA</div>
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700 }}>COPERTURA</div>
           </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginTop: 10 }}>
-          <div style={{ background: 'rgba(5, 9, 20, 0.45)', borderRadius: 8, padding: '7px 9px' }}>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>Produzione</div>
-            <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#34d399' }}>
+          <div style={{ background: 'rgba(14, 18, 23, 0.72)', borderRadius: 7, padding: '7px 9px' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Produzione</div>
+            <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#84c294' }}>
               {nation.energySupplyGW.toFixed(1)} GW
             </div>
           </div>
-          <div style={{ background: 'rgba(5, 9, 20, 0.45)', borderRadius: 8, padding: '7px 9px' }}>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>Domanda Rete</div>
-            <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24' }}>
+          <div style={{ background: 'rgba(14, 18, 23, 0.72)', borderRadius: 7, padding: '7px 9px' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Domanda Rete</div>
+            <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#dec084' }}>
               {nation.energyDemandGW.toFixed(1)} GW
             </div>
           </div>
-          <div style={{ background: 'rgba(5, 9, 20, 0.45)', borderRadius: 8, padding: '7px 9px' }}>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>Emissioni CO2</div>
-            <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#cbd5e1' }}>
+          <div style={{ background: 'rgba(14, 18, 23, 0.72)', borderRadius: 7, padding: '7px 9px' }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Emissioni CO2</div>
+            <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#ece7da' }}>
               {Math.round(nation.co2EmissionsMt)} Mt
             </div>
           </div>
@@ -114,8 +114,8 @@ const EnergyPanelInner: React.FC<EnergyPanelProps> = ({
           padding: '12px 14px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0' }}>
-          <Hammer size={14} color="#38bdf8" /> Costruisci Nuove Centrali (Visibili sul Globo 3D)
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#ece7da' }}>
+          <Hammer size={14} color="#c8ae74" /> Costruisci Nuove Centrali (Visibili su Mappa e Globo)
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
           {PLANT_TYPES.map((type) => {
@@ -140,14 +140,14 @@ const EnergyPanelInner: React.FC<EnergyPanelProps> = ({
                     <span style={{ width: 9, height: 9, borderRadius: '50%', background: bp.color }} />
                     <span style={{ fontSize: 12.5, fontWeight: 700, color: '#f1f5f9' }}>{bp.name}</span>
                   </div>
-                  <div className="num" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 10.5, color: '#cbd5e1', marginTop: 5 }}>
-                    <span style={{ color: '#34d399', fontWeight: 700 }}>+{bp.capacityGW} GW</span>
+                  <div className="num" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 11, color: 'var(--text-secondary)', marginTop: 5 }}>
+                    <span style={{ color: '#84c294', fontWeight: 700 }}>+{bp.capacityGW.toFixed(1)} GW</span>
                     <span>Costo: {formatBillions(bp.costB)}</span>
                     <span>Cantiere: {bp.buildDays}g</span>
                     <span>CO2: {bp.co2PerGW}/GW</span>
                   </div>
                   {isLocked && (
-                    <div style={{ fontSize: 10.5, color: '#fbbf24', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <div style={{ fontSize: 11, color: '#dec084', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                       <Lock size={11} /> Approva prima il “Piano Nucleare SMR” in Parlamento!
                     </div>
                   )}

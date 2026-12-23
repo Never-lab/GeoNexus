@@ -18,7 +18,7 @@ import {
 } from '../engine/types';
 import { formatSimDate, SOCIAL_GROUP_META } from '../engine/constants';
 import { LAWS } from '../data/laws';
-import { ParliamentHemicycle } from './ParliamentHemicycle';
+import { getDistinctPartyColor, ParliamentHemicycle } from './ParliamentHemicycle';
 import { CampaignPanel } from './CampaignPanel';
 
 interface PoliticsPanelProps {
@@ -119,10 +119,12 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* Political Sub-Tabs (Geoplanetical inspired) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+      <div role="tablist" aria-label="Sezioni Politica" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
         {POLITICS_TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
+            role="tab"
+            aria-selected={tab === id}
             className={`btn ${tab === id ? 'btn-primary' : 'btn-ghost'}`}
             style={{ justifyContent: 'center', fontSize: 11.5, padding: '6px 6px' }}
             onClick={() => setTab(id)}
@@ -144,23 +146,23 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
             <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 10, padding: '9px 10px' }}>
-              <div style={{ fontSize: 10, color: '#94a3b8' }}>CAPITALE POLITICO</div>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.04em' }}>CAPITALE POLITICO</div>
               <div className="num" style={{ fontSize: 18, fontWeight: 700, color: '#c8ae74' }}>
-                {Math.round(nation.politicalCapital)} <span style={{ fontSize: 11, color: '#707b87' }}>/ 100</span>
+                {Math.round(nation.politicalCapital)} <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>/ 100</span>
               </div>
             </div>
             <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 10, padding: '9px 10px' }}>
-              <div style={{ fontSize: 10, color: '#9ea8b3' }}>CONSENSO</div>
-              <div className="num" style={{ fontSize: 18, fontWeight: 700, color: nation.approvalPct >= 45 ? '#6ea87d' : '#c25d5d' }}>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.04em' }}>CONSENSO</div>
+              <div className="num" style={{ fontSize: 18, fontWeight: 700, color: nation.approvalPct >= 45 ? '#84c294' : '#e07b7b' }}>
                 {nation.approvalPct.toFixed(0)}%
               </div>
             </div>
             <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 10, padding: '9px 10px' }}>
-              <div style={{ fontSize: 10, color: '#94a3b8' }}>PROSSIME ELEZIONI</div>
-              <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#f1f5f9', marginTop: 2 }}>
+              <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 700, letterSpacing: '0.04em' }}>PROSSIME ELEZIONI</div>
+              <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#ece7da', marginTop: 2 }}>
                 {daysToElection}g
               </div>
-              <div style={{ fontSize: 10, color: '#64748b' }}>{formatSimDate(nation.nextElectionDay)}</div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{formatSimDate(nation.nextElectionDay)}</div>
             </div>
           </div>
 
@@ -183,7 +185,7 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ width: 10, height: 10, borderRadius: '50%', background: p.color }} />
+                      <span style={{ width: 10, height: 10, borderRadius: '50%', background: getDistinctPartyColor(p) }} />
                       <div>
                         <div style={{ fontSize: 12.5, fontWeight: 600, color: '#ece7da' }}>
                           {p.name}{' '}
@@ -191,13 +193,13 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
                             <span style={{ fontSize: 10, color: '#c8ae74', marginLeft: 4 }}>(TU)</span>
                           )}
                         </div>
-                        <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                        <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                           {p.inCoalition ? 'Coalizione di Governo' : 'Opposizione'} · Sondaggi: {p.supportPct.toFixed(1)}%
                         </div>
                       </div>
                     </div>
-                    <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#e2e8f0' }}>
-                      {p.seats} <span style={{ fontSize: 10, color: '#64748b' }}>seggi</span>
+                    <div className="num" style={{ fontSize: 14, fontWeight: 700, color: '#ece7da' }}>
+                      {p.seats} <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>seggi</span>
                     </div>
                   </div>
                 ))}
@@ -212,16 +214,16 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
           {forecast && (
             <div
               style={{
-                background: 'rgba(15, 24, 44, 0.92)',
-                border: `1px solid ${forecast.willPass ? 'rgba(16, 185, 129, 0.42)' : 'rgba(244, 63, 94, 0.42)'}`,
-                borderRadius: 12,
+                background: 'var(--bg-card)',
+                border: `1px solid ${forecast.willPass ? 'rgba(110, 168, 125, 0.46)' : 'rgba(194, 93, 93, 0.48)'}`,
+                borderRadius: 10,
                 padding: '12px 14px',
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <div>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f8fafc' }}>{selectedLaw.title}</div>
-                  <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 3, lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da' }}>{selectedLaw.title}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3, lineHeight: 1.45 }}>
                     {selectedLaw.description}
                   </div>
                 </div>
@@ -234,14 +236,15 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
                     borderRadius: 6,
                     whiteSpace: 'nowrap',
                     background: 'rgba(200, 174, 116, 0.16)',
-                    color: '#dfd0a6',
+                    border: '1px solid rgba(200, 174, 116, 0.34)',
+                    color: '#e5d4a6',
                   }}
                 >
                   CP: {selectedLaw.politicalCost + (useConcessions ? 10 : 0)}
                 </span>
               </div>
 
-              <ul style={{ margin: '8px 0 10px 16px', padding: 0, fontSize: 11, color: '#cbd5e1', lineHeight: 1.5 }}>
+              <ul style={{ margin: '8px 0 10px 16px', padding: 0, fontSize: 11.5, color: '#d5dde6', lineHeight: 1.5 }}>
                 {selectedLaw.effectsSummary.map((ef, idx) => (
                   <li key={idx}>{ef}</li>
                 ))}
@@ -250,24 +253,35 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
               <label
                 style={{
                   display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
+                  alignItems: 'flex-start',
+                  gap: 9,
                   fontSize: 11.5,
-                  color: '#fbbf24',
+                  lineHeight: 1.4,
+                  color: '#dec084',
                   marginBottom: 10,
+                  padding: '7px 9px',
+                  borderRadius: 6,
+                  background: useConcessions ? 'rgba(201, 157, 80, 0.13)' : 'rgba(14, 18, 23, 0.65)',
+                  border: useConcessions
+                    ? '1px solid rgba(201, 157, 80, 0.45)'
+                    : '1px solid rgba(154, 165, 177, 0.16)',
                   cursor: 'pointer',
                 }}
               >
                 <input
                   type="checkbox"
+                  className="war-checkbox"
+                  style={{ marginTop: 1 }}
                   checked={useConcessions}
                   onChange={(e) => setUseConcessions(e.target.checked)}
                 />
-                Negozia emendamenti e concessioni in aula (+10 CP, -$3B cassa → spinge i partiti indecisi verso il SÌ)
+                <span>
+                  Negozia emendamenti e concessioni in aula (+10 CP, -$3B cassa → spinge i partiti indecisi verso il SÌ)
+                </span>
               </label>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <div style={{ fontSize: 11.5, color: forecast.willPass ? '#34d399' : '#fb7185', fontWeight: 600 }}>
+                <div style={{ fontSize: 12, color: forecast.willPass ? '#8fd1a0' : '#e69494', fontWeight: 600 }}>
                   {forecast.willPass
                     ? `Prevista approvazione (${forecast.yesSeats} Sì vs ${forecast.noSeats} No)`
                     : `Rischio bocciatura (${forecast.yesSeats} Sì vs ${forecast.noSeats} No)`}
@@ -384,13 +398,13 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: '#f1f5f9' }}>{g.name}</span>
-                    <span className="num" style={{ fontSize: 11, color: '#64748b', marginLeft: 6 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: '#ece7da' }}>{g.name}</span>
+                    <span className="num" style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>
                       ({g.sharePct}% elettorato)
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span className="num" style={{ fontSize: 11, color: g.strikeRisk > 50 ? '#fb7185' : '#94a3b8' }}>
+                    <span className="num" style={{ fontSize: 11.5, color: g.strikeRisk > 50 ? '#e69494' : 'var(--text-secondary)' }}>
                       Rischio sciopero: {Math.round(g.strikeRisk)}%
                     </span>
                     <span
@@ -398,7 +412,7 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
                       style={{
                         fontSize: 14,
                         fontWeight: 700,
-                        color: g.approval >= 55 ? '#10b981' : g.approval >= 38 ? '#f59e0b' : '#f43f5e',
+                        color: g.approval >= 55 ? '#84c294' : g.approval >= 38 ? '#dec084' : '#e07b7b',
                       }}
                     >
                       {Math.round(g.approval)}%
@@ -414,7 +428,7 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
                     }}
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#64748b', marginTop: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--text-muted)', marginTop: 5 }}>
                   <span>Priorità: {g.priorityLabel}</span>
                   <span className="num">Potere d’acquisto: {Math.round(g.disposableIncomeIdx)}</span>
                 </div>

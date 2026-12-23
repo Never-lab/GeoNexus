@@ -37,12 +37,12 @@ const NewsPanelInner: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
         {NEWS_FILTERS.map((f) => (
           <button
             key={f.id}
             className={`btn ${filter === f.id ? 'btn-primary' : 'btn-ghost'}`}
-            style={{ fontSize: 11, padding: '4px 8px' }}
+            style={{ fontSize: 10.5, padding: '4px 5px', letterSpacing: '-0.01em' }}
             onClick={() => setFilter(f.id)}
           >
             {f.label}
@@ -54,16 +54,16 @@ const NewsPanelInner: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => {
         {filtered.map((item) => {
           const border =
             item.severity === 'critical'
-              ? 'rgba(244, 63, 94, 0.45)'
+              ? 'rgba(194, 93, 93, 0.48)'
               : item.severity === 'warning'
-                ? 'rgba(245, 158, 11, 0.38)'
-                : 'rgba(148, 163, 184, 0.16)';
+                ? 'rgba(201, 157, 80, 0.42)'
+                : 'rgba(154, 165, 177, 0.18)';
           const accent =
             item.severity === 'critical'
-              ? '#fb7185'
+              ? '#e07b7b'
               : item.severity === 'warning'
-                ? '#fbbf24'
-                : '#38bdf8';
+                ? '#dec084'
+                : '#8baec7';
 
           return (
             <div
@@ -94,14 +94,14 @@ const NewsPanelInner: React.FC<NewsPanelProps> = ({ news, onFocusNation }) => {
                   )}
                   {CATEGORY_LABEL_IT[item.category] ?? item.category}
                 </span>
-                <span className="num" style={{ fontSize: 10.5, color: '#64748b' }}>
+                <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                   {item.dateStr}
                 </span>
               </div>
-              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#f1f5f9', lineHeight: 1.35 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: '#ece7da', lineHeight: 1.35 }}>
                 {item.title}
               </div>
-              <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 3, lineHeight: 1.4 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3, lineHeight: 1.45 }}>
                 {item.body}
               </div>
             </div>

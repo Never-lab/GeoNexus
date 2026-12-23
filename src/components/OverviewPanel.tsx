@@ -530,9 +530,12 @@ const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNav
               <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {headOfGov.firstName} {headOfGov.lastName}
               </div>
-              <div style={{ fontSize: 10.5, color: '#9ea8b3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {headOfGov.ideologyLabel} · Comp. squadra{' '}
-                <span className="num" style={{ color: '#e0dcd0', fontWeight: 700 }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                {headOfGov.ideologyLabel}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.3 }}>
+                Comp. squadra{' '}
+                <span className="num" style={{ color: '#ece7da', fontWeight: 700 }}>
                   {Math.round(cabMods.avgCompetence)}/100
                 </span>
               </div>

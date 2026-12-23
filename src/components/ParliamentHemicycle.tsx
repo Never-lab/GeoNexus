@@ -15,20 +15,60 @@ interface SeatDot {
   stance?: 'yes' | 'no' | 'abstain';
 }
 
+const PARTY_COLOR_OVERRIDES: Record<string, string> = {
+  // Distinct greens so AVS (far-left) and Lega (right) never clash in the hemicycle
+  it_avs: '#84cc16',
+  it_lega: '#14b8a6',
+};
+
+export function getDistinctPartyColor(party: Pick<PoliticalParty, 'id' | 'color'>): string {
+  return PARTY_COLOR_OVERRIDES[party.id] ?? party.color;
+}
+
+const STANCE_META: Record<
+  'yes' | 'no' | 'abstain',
+  { label: string; color: string; bg: string; border: string }
+> = {
+  yes: {
+    label: 'SÌ',
+    color: '#8fd1a0',
+    bg: 'rgba(110, 168, 125, 0.16)',
+    border: 'rgba(110, 168, 125, 0.48)',
+  },
+  no: {
+    label: 'NO',
+    color: '#e69494',
+    bg: 'rgba(194, 93, 93, 0.16)',
+    border: 'rgba(194, 93, 93, 0.48)',
+  },
+  abstain: {
+    label: 'AST',
+    color: '#b4bfcb',
+    bg: 'rgba(148, 163, 184, 0.14)',
+    border: 'rgba(148, 163, 184, 0.34)',
+  },
+};
+
 export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
   parties,
   totalSeats,
   forecast,
 }) => {
-  const dots = useMemo<SeatDot[]>(() => {
-    // Order parties left-to-right by economic axis
-    const sorted = [...parties].sort((a, b) => a.econAxis - b.econAxis);
-    const stanceByParty = new Map<string, 'yes' | 'no' | 'abstain'>();
+  const stanceByParty = useMemo(() => {
+    const map = new Map<string, 'yes' | 'no' | 'abstain'>();
     if (forecast) {
       for (const pv of forecast.partyVotes) {
-        stanceByParty.set(pv.partyId, pv.stance);
+        map.set(pv.partyId, pv.stance);
       }
     }
+    return map;
+  }, [forecast]);
+
+  const dots = useMemo<SeatDot[]>(() => {
+    // Order parties left-to-right combining economic & social axis for natural parliamentary layout
+    const sorted = [...parties].sort(
+      (a, b) => a.econAxis * 0.72 + a.socialAxis * 0.28 - (b.econAxis * 0.72 + b.socialAxis * 0.28)
+    );
 
     // Represent seats visually with ~140 crisp dots proportional to totalSeats
     const visualTotal = Math.min(150, Math.max(60, totalSeats));
@@ -44,22 +84,22 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
       const stance = stanceByParty.get(p.id);
       const displayColor = forecast
         ? stance === 'yes'
-          ? '#10b981'
+          ? '#6ea87d'
           : stance === 'no'
-            ? '#f43f5e'
-            : '#64748b'
-        : p.color;
+            ? '#cf6464'
+            : '#7c8896'
+        : getDistinctPartyColor(p);
       for (let i = 0; i < count; i++) {
         seatAssignments.push({ color: displayColor, partyName: p.name, stance });
       }
     });
 
-    // Arrange dots in 6 concentric semicircular arcs
+    // Arrange dots in 6 concentric semicircular arcs with ample clear center cavity for verdict label
     const rows = 6;
     const cx = 180;
-    const cy = 152;
-    const rMin = 56;
-    const rMax = 136;
+    const cy = 160;
+    const rMin = 70;
+    const rMax = 144;
 
     // Distribute slots proportional to arc radius
     const radii = Array.from({ length: rows }, (_, i) => rMin + (i / (rows - 1)) * (rMax - rMin));
@@ -94,7 +134,7 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
       partyName: seatAssignments[idx].partyName,
       stance: seatAssignments[idx].stance,
     }));
-  }, [parties, totalSeats, forecast]);
+  }, [parties, totalSeats, forecast, stanceByParty]);
 
   const coalitionSeats = parties.filter((p) => p.inCoalition).reduce((sum, p) => sum + p.seats, 0);
   const majorityThreshold = Math.floor(totalSeats / 2) + 1;
@@ -102,40 +142,44 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
   return (
     <div
       style={{
-        background: 'var(--bg-card, rgba(15, 24, 44, 0.82))',
-        border: '1px solid var(--border-subtle, rgba(148, 163, 184, 0.16))',
-        borderRadius: 12,
+        background: 'var(--bg-card)',
+        border: '1px solid var(--border-subtle)',
+        borderRadius: 10,
         padding: '12px 14px',
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary, #f1f5f9)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, gap: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
           {forecast ? 'Proiezione Voto Parlamentare' : 'Emiciclo Parlamentare'}
         </span>
-        <span className="num" style={{ fontSize: 11, color: 'var(--text-secondary, #94a3b8)' }}>
+        <span className="num" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
           {forecast ? (
             <>
-              <strong style={{ color: '#10b981' }}>{forecast.yesSeats} Sì</strong> ·{' '}
-              <strong style={{ color: '#f43f5e' }}>{forecast.noSeats} No</strong> · {forecast.abstainSeats} Ast.
+              <strong style={{ color: '#8fd1a0' }}>{forecast.yesSeats} Sì</strong> ·{' '}
+              <strong style={{ color: '#e69494' }}>{forecast.noSeats} No</strong> · {forecast.abstainSeats} Ast.
             </>
           ) : (
             <>
-              Maggioranza: <strong style={{ color: coalitionSeats >= majorityThreshold ? '#10b981' : '#f59e0b' }}>{coalitionSeats}</strong> / {totalSeats} (soglia {majorityThreshold})
+              Maggioranza:{' '}
+              <strong style={{ color: coalitionSeats >= majorityThreshold ? '#8fd1a0' : '#dec084' }}>
+                {coalitionSeats}
+              </strong>{' '}
+              / {totalSeats} (soglia {majorityThreshold})
             </>
           )}
         </span>
       </div>
 
-      <svg viewBox="0 0 360 164" style={{ width: '100%', height: 155, display: 'block' }}>
+      <svg viewBox="0 0 360 174" style={{ width: '100%', height: 162, display: 'block' }}>
         <path
-          d="M 38 152 A 142 142 0 0 1 322 152"
+          d="M 30 160 A 150 150 0 0 1 330 160"
           fill="none"
-          stroke="rgba(148,163,184,0.12)"
+          stroke="rgba(154, 165, 177, 0.14)"
           strokeWidth="1"
           strokeDasharray="4 4"
         />
         {dots.map((d, idx) => (
-          <circle key={idx} cx={d.x} cy={d.y} r="4.1" fill={d.color} opacity="0.92">
+          <circle key={idx} cx={d.x} cy={d.y} r="3.9" fill={d.color} opacity="0.93">
             <title>
               {d.partyName}
               {d.stance ? ` (${d.stance === 'yes' ? 'Favorevole' : d.stance === 'no' ? 'Contrario' : 'Astenuto'})` : ''}
@@ -144,23 +188,24 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
         ))}
         <text
           x="180"
-          y="138"
+          y="141"
           textAnchor="middle"
-          fill="#f1f5f9"
-          fontSize="18"
-          fontWeight="700"
+          fill={forecast ? (forecast.willPass ? '#a6dbb3' : '#eb9b9b') : '#ece7da'}
+          fontSize={forecast ? '15.5' : '20'}
+          fontWeight="800"
+          letterSpacing={forecast ? '0.04em' : '0'}
           fontFamily="inherit"
         >
           {forecast ? (forecast.willPass ? 'APPROVATA' : 'RESPINTA') : totalSeats}
         </text>
         <text
           x="180"
-          y="153"
+          y="157"
           textAnchor="middle"
-          fill={forecast ? (forecast.willPass ? '#10b981' : '#f43f5e') : '#94a3b8'}
-          fontSize="10"
-          fontWeight="600"
-          letterSpacing="0.08em"
+          fill={forecast ? (forecast.willPass ? '#8fd1a0' : '#e69494') : '#94a1af'}
+          fontSize="9.2"
+          fontWeight="700"
+          letterSpacing="0.06em"
         >
           {forecast ? 'STIMA ESITO AULA' : 'SEGGI TOTALI'}
         </text>
@@ -169,34 +214,58 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
         {[...parties]
           .sort((a, b) => b.seats - a.seats)
-          .map((p) => (
-            <div
-              key={p.id}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 11,
-                padding: '3px 7px',
-                borderRadius: 6,
-                background: p.isPlayerParty ? 'rgba(56, 189, 248, 0.14)' : 'rgba(148, 163, 184, 0.08)',
-                border: p.isPlayerParty
-                  ? '1px solid rgba(56, 189, 248, 0.5)'
-                  : '1px solid rgba(148, 163, 184, 0.14)',
-              }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: p.color, flexShrink: 0 }} />
-              <span style={{ color: '#e2e8f0', fontWeight: p.isPlayerParty ? 700 : 500 }}>
-                {p.shortName}
-              </span>
-              <span className="num" style={{ color: '#94a3b8' }}>
-                {p.seats}
-              </span>
-              {p.inCoalition && (
-                <span style={{ fontSize: 9, color: '#38bdf8', fontWeight: 700 }}>GOV</span>
-              )}
-            </div>
-          ))}
+          .map((p) => {
+            const partyColor = getDistinctPartyColor(p);
+            const stance = forecast ? stanceByParty.get(p.id) : undefined;
+            const stanceInfo = stance ? STANCE_META[stance] : null;
+            return (
+              <div
+                key={p.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: 11,
+                  padding: '3px 7px',
+                  borderRadius: 5,
+                  background: stanceInfo
+                    ? stanceInfo.bg
+                    : p.isPlayerParty
+                      ? 'rgba(200, 174, 116, 0.16)'
+                      : 'rgba(154, 165, 177, 0.08)',
+                  border: stanceInfo
+                    ? `1px solid ${stanceInfo.border}`
+                    : p.isPlayerParty
+                      ? '1px solid rgba(200, 174, 116, 0.5)'
+                      : '1px solid rgba(154, 165, 177, 0.16)',
+                }}
+              >
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: partyColor, flexShrink: 0 }} />
+                <span style={{ color: '#ece7da', fontWeight: p.isPlayerParty ? 700 : 600 }}>
+                  {p.shortName}
+                </span>
+                <span className="num" style={{ color: '#b4bfcb' }}>
+                  {p.seats}
+                </span>
+                {stanceInfo ? (
+                  <span
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: 800,
+                      color: stanceInfo.color,
+                      letterSpacing: '0.03em',
+                    }}
+                  >
+                    {stanceInfo.label}
+                  </span>
+                ) : (
+                  p.inCoalition && (
+                    <span style={{ fontSize: 9.5, color: '#dfd0a6', fontWeight: 700 }}>GOV</span>
+                  )
+                )}
+              </div>
+            );
+          })}
       </div>
     </div>
   );

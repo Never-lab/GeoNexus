@@ -19,10 +19,10 @@
   --border-medium: rgba(170, 180, 192, 0.28);
   --border-strong: rgba(200, 174, 116, 0.45);
 
-  /* Typography Colors (Warm Parchment & Cool Slate) */
+  /* Typography Colors (Warm Parchment & Cool Slate — WCAG AA compliant) */
   --text-primary: #ece7da;
-  --text-secondary: #9ea8b3;
-  --text-muted: #707b87;
+  --text-secondary: #b4bfcb;
+  --text-muted: #94a1af;
 
   /* Sober Military Telemetry Accents (zero neon glare) */
   --accent-cyan: #c8ae74; /* Primary command brass-gold */
@@ -522,7 +522,7 @@ button:disabled {
 }
 
 .slider-hint {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
@@ -567,6 +567,52 @@ input[type='range']::-webkit-slider-thumb:hover,
 }
 
 input[type='range']:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Custom Matte War-Room Checkbox (replaces jarring white native browser checkbox) */
+input[type='checkbox'].war-checkbox {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  border-radius: 4px;
+  border: 1.5px solid rgba(200, 174, 116, 0.58);
+  background-color: rgba(14, 18, 23, 0.96);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+  cursor: pointer;
+  margin: 0;
+  flex-shrink: 0;
+  transition: background-color var(--ease-fast), border-color var(--ease-fast), box-shadow var(--ease-fast);
+}
+
+input[type='checkbox'].war-checkbox:hover:not(:disabled):not(:checked) {
+  border-color: #dfd0a6;
+  background-color: rgba(28, 34, 42, 0.96);
+}
+
+input[type='checkbox'].war-checkbox:checked {
+  background-color: var(--accent-cyan);
+  border-color: #dfd0a6;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2314191f' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.2 6.2 4.8 8.8 9.8 3.2'/%3E%3C/svg%3E");
+  box-shadow: 0 0 0 2px rgba(200, 174, 116, 0.24);
+}
+
+input[type='checkbox'].war-checkbox:checked:hover:not(:disabled) {
+  background-color: #dfd0a6;
+  border-color: #f0e6cc;
+}
+
+input[type='checkbox'].war-checkbox:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(200, 174, 116, 0.35);
+}
+
+input[type='checkbox'].war-checkbox:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

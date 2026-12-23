@@ -577,21 +577,94 @@
 .foreign-inspector,
 .foreign-inspector-card {
   position: fixed;
-  top: calc(var(--desktop-bar-h, 0px) + var(--hud-height) + 12px);
+  top: calc(var(--desktop-bar-h, 0px) + var(--hud-height) + 10px);
   right: 14px;
-  width: 332px;
-  max-height: calc(100vh - var(--desktop-bar-h, 0px) - var(--hud-height) - var(--ticker-height) - 96px);
+  width: 356px;
+  max-height: calc(100vh - var(--desktop-bar-h, 0px) - var(--hud-height) - var(--ticker-height) - 114px);
   z-index: var(--z-inspector);
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
-  background: rgba(18, 23, 29, 0.96);
+  background: rgba(18, 23, 29, 0.97);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-glass);
   overflow: hidden;
   transform: translateZ(0);
   contain: layout style;
   animation: slideInRight 200ms var(--ease-med);
+}
+
+.foreign-inspector-card.is-at-war {
+  border-color: rgba(194, 93, 93, 0.65);
+}
+
+.foreign-inspector-top {
+  flex-shrink: 0;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid rgba(200, 174, 116, 0.2);
+  background: linear-gradient(180deg, rgba(31, 38, 47, 0.72), rgba(18, 23, 29, 0.4));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.foreign-inspector-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: rgba(13, 17, 22, 0.94);
+  border: 1px solid var(--border-subtle);
+}
+
+.foreign-inspector-tabs.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.foreign-inspector-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  transition: background-color var(--ease-fast), color var(--ease-fast), border-color var(--ease-fast);
+  white-space: nowrap;
+}
+
+.foreign-inspector-tab:hover {
+  color: var(--text-primary);
+  background: rgba(154, 165, 177, 0.1);
+}
+
+.foreign-inspector-tab.active {
+  background: rgba(200, 174, 116, 0.18);
+  color: #f0e6cc;
+  border-color: rgba(200, 174, 116, 0.48);
+}
+
+.foreign-inspector-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-amber);
+  flex-shrink: 0;
+}
+
+.foreign-inspector-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 11px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .inspector-header {
@@ -1228,8 +1301,9 @@
     padding: 4px 8px;
   }
 
-  .foreign-inspector {
-    width: 300px;
+  .foreign-inspector,
+  .foreign-inspector-card {
+    width: 324px;
   }
 }
 

@@ -684,8 +684,12 @@ const DiplomacyPanelInner: React.FC<DiplomacyPanelProps> = ({
                       padding: '3px 0',
                     }}
                   >
-                    <span>
-                      {att.flag} {att.name} vs {def.flag} {def.name}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                      <FlagBadge iso2={att.iso2} size={14} />
+                      <span>{att.name}</span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>vs</span>
+                      <FlagBadge iso2={def.iso2} size={14} />
+                      <span>{def.name}</span>
                     </span>
                     <span className="num" style={{ fontSize: 10.5, color: '#dfa0a0' }}>
                       Fronte {w.attackerProgress > 0 ? '+' : ''}

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Ban,
   Briefcase,
@@ -169,617 +169,790 @@ const ForeignNationCardInner: React.FC<ForeignNationCardProps> = ({
     [showIntelSection, effectiveIntelWorld, player.isoNum, target.isoNum]
   );
 
+  const hasIntelTab = Boolean(showIntelSection && playerAgency);
+  const [cardTab, setCardTab] = useState<'overview' | 'diplomacy' | 'intel'>('overview');
+
+  useEffect(() => {
+    setCardTab('overview');
+  }, [target.isoNum]);
+
+  useEffect(() => {
+    if (cardTab === 'intel' && !hasIntelTab) {
+      setCardTab('overview');
+    }
+  }, [cardTab, hasIntelTab]);
+
   return (
-    <div
-      className="foreign-inspector-card"
-      style={{
-        position: 'fixed',
-        top: 66,
-        right: 16,
-        width: 340,
-        maxHeight: 'calc(100vh - 150px)',
-        overflowY: 'auto',
-        background: 'var(--bg-panel, rgba(18, 23, 29, 0.96))',
-        border: atWar
-          ? '1px solid rgba(194, 93, 93, 0.62)'
-          : '1px solid rgba(200, 174, 116, 0.42)',
-        borderRadius: 9,
-        padding: 14,
-        zIndex: 35,
-        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.58)',
-      }}
+    <aside
+      className={`foreign-inspector-card${atWar ? ' is-at-war' : ''}`}
+      aria-label={`Scheda ${target.name}`}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <FlagBadge iso2={target.iso2} size={24} />
-          <div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: '#ece7da' }}>{target.name}</div>
-            <div style={{ fontSize: 11, color: '#9ea8b3' }}>
-              {target.capital} · {target.governmentType}
-              {target.bloc ? ` · ${BLOC_LABEL[target.bloc]}` : ''}
-              {holder ? ` · ${target.occupation === 'annexed' ? 'Territorio di' : 'Occupato da'} ${holder.name}` : ''}
+      {/* Sticky Header + Relations + Tab Bar */}
+      <div className="foreign-inspector-top">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+            <FlagBadge iso2={target.iso2} size={24} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#ece7da', lineHeight: 1.18 }}>
+                {target.name}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2, lineHeight: 1.3 }}>
+                {target.capital} · {target.governmentType}
+                {target.bloc ? ` · ${BLOC_LABEL[target.bloc]}` : ''}
+                {holder
+                  ? ` · ${target.occupation === 'annexed' ? 'Territorio di' : 'Occupato da'} ${holder.name}`
+                  : ''}
+              </div>
             </div>
           </div>
+          <button
+            className="btn btn-ghost"
+            style={{ padding: 4, flexShrink: 0 }}
+            onClick={onClose}
+            aria-label={`Chiudi scheda ${target.name}`}
+          >
+            <X size={15} />
+          </button>
         </div>
-        <button className="btn btn-ghost" style={{ padding: 4 }} onClick={onClose}>
-          <X size={15} />
-        </button>
-      </div>
 
-      {/* Foreign Leadership & Key Counterparts Dossier */}
-      {foreignLeader && (
+        {/* Always-visible Relations Bar */}
         <div
           style={{
-            marginTop: 10,
-            padding: '8px 10px',
+            padding: '7px 10px',
             borderRadius: 6,
-            background: 'rgba(13, 17, 21, 0.72)',
-            border: '1px solid rgba(200, 174, 116, 0.24)',
+            background: 'rgba(13, 17, 21, 0.78)',
+            border: '1px solid rgba(154, 165, 177, 0.16)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <PoliticianPortrait politician={foreignLeader} iso2={target.iso2} size={46} />
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#c8ae74' }}>
-                {foreignLeader.roleTitle}
-              </div>
-              <div style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {foreignLeader.firstName} {foreignLeader.lastName}
-              </div>
-              <div style={{ fontSize: 10.5, color: '#9ea8b3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {foreignLeader.ideologyLabel} · {foreignLeader.age} anni
-              </div>
-            </div>
-          </div>
-
-          {keyCounterparts.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, marginTop: 8, paddingTop: 7, borderTop: '1px solid rgba(154,165,177,0.12)' }}>
-              {keyCounterparts.map(({ label, pol }) =>
-                pol ? (
-                  <div
-                    key={label}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      background: 'rgba(24, 29, 36, 0.72)',
-                      padding: '4px 5px',
-                      borderRadius: 4,
-                    }}
-                    title={`${pol.roleTitle}: ${pol.firstName} ${pol.lastName} (Comp. ${pol.competence})`}
-                  >
-                    <PoliticianPortrait politician={pol} size={22} rounded={3} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 8.5, color: '#8b96a3', textTransform: 'uppercase' }}>{label}</div>
-                      <div style={{ fontSize: 10, fontWeight: 600, color: '#dde1e6', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {pol.lastName}
-                      </div>
-                    </div>
-                  </div>
-                ) : null
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Relations Bar */}
-      <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 6, background: 'rgba(13, 17, 21, 0.72)', border: '1px solid rgba(154, 165, 177, 0.14)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-          <span style={{ color: '#9ea8b3' }}>Relazioni con {player.name}</span>
-          <span
-            className="num"
-            style={{
-              fontWeight: 700,
-              color: atWar ? '#c25d5d' : rel >= 35 ? '#6ea87d' : rel >= -10 ? '#c8ced4' : '#c97272',
-            }}
-          >
-            {atWar ? `IN GUERRA · fronte ${front > 0 ? '+' : ''}${Math.round(front)}` : `${rel >= 0 ? '+' : ''}${rel} / 100`}
-          </span>
-        </div>
-        <div style={{ height: 5, borderRadius: 2, background: 'rgba(154,165,177,0.18)', marginTop: 5, overflow: 'hidden' }}>
-          <div
-            style={{
-              width: `${Math.max(2, Math.min(100, (rel + 100) / 2))}%`,
-              height: '100%',
-              background: atWar ? '#b84b4b' : rel >= 30 ? '#6ea87d' : rel >= -15 ? '#7d9cb5' : '#b8764c',
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Core Foreign Telemetry */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7, marginTop: 10 }}>
-        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
-          <div style={{ fontSize: 10, color: '#9ea8b3' }}>PIL & Crescita</div>
-          <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da' }}>
-            {formatBillions(target.gdpB)}{' '}
-            <span style={{ fontSize: 11, color: target.gdpGrowthPct >= 0 ? '#6ea87d' : '#c25d5d' }}>
-              ({target.gdpGrowthPct >= 0 ? '+' : ''}
-              {target.gdpGrowthPct.toFixed(1)}%)
-            </span>
-          </div>
-        </div>
-        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
-          <div style={{ fontSize: 10, color: '#9ea8b3' }}>Energia</div>
-          <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: target.energyReserveRatio < 0.95 ? '#c25d5d' : '#74a882' }}>
-            {Math.round(target.energyReserveRatio * 100)}%{' '}
-            <span style={{ fontSize: 10.5, color: '#9ea8b3' }}>({target.energySupplyGW.toFixed(0)} GW)</span>
-          </div>
-        </div>
-        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
-          <div style={{ fontSize: 10, color: '#9ea8b3' }}>Stabilità / Inflaz.</div>
-          <div className="num" style={{ fontSize: 13, fontWeight: 700, color: '#e0dcd0' }}>
-            {Math.round(target.stabilityPct)}% · {target.inflationPct.toFixed(1)}%
-          </div>
-        </div>
-        <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.14)', borderRadius: 6, padding: '7px 9px' }}>
-          <div style={{ fontSize: 10, color: '#9ea8b3' }}>Forza Militare</div>
-          <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: '#c8ae74' }}>
-            {Math.round(target.militaryStrength)} / 100
-          </div>
-        </div>
-      </div>
-
-      {/* Alliances & Active Treaties */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 9 }}>
-        {target.alliances.map((a) => (
-          <span
-            key={a}
-            style={{
-              fontSize: 10,
-              fontWeight: 700,
-              padding: '2px 7px',
-              borderRadius: 4,
-              background: 'rgba(125, 156, 181, 0.16)',
-              color: '#b0c6d8',
-            }}
-          >
-            {a}
-          </span>
-        ))}
-        {hasTrade && (
-          <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(110,168,125,0.18)', color: '#a6cfb0' }}>
-            Accordo Comm.
-          </span>
-        )}
-        {hasEnergy && (
-          <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(201,157,80,0.18)', color: '#dec084' }}>
-            Patto Energia
-          </span>
-        )}
-        {isSanctioned && (
-          <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(194,93,93,0.2)', color: '#dfa0a0' }}>
-            Sanzionata{activeInstruments.length > 0 ? `: ${activeInstruments.map((item) => SANCTION_LABEL[item]).join(', ')}` : ''}
-          </span>
-        )}
-      </div>
-
-      {/* Modulo 4: Trattati & Vertice Bilaterale */}
-      {target.occupation !== 'annexed' && (onOpenDiplomacyTreaty || onOpenDiplomacySummit) && (
-        <div style={{ marginTop: 11, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 6,
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+            <span style={{ color: 'var(--text-secondary)' }}>Relazioni con {player.name}</span>
             <span
+              className="num"
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 10.5,
                 fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                color: '#c8ae74',
+                color: atWar ? '#e07b7b' : rel >= 35 ? '#84c294' : rel >= -10 ? '#d2dae2' : '#e08d8d',
               }}
             >
-              <FileCheck2 size={12} /> Trattati & Vertice Bilaterale
-            </span>
-            <span className="num" style={{ fontSize: 10, color: '#9ea8b3' }}>
-              {bilateralTreaties.length} attiv{bilateralTreaties.length === 1 ? 'o' : 'i'}
+              {atWar
+                ? `IN GUERRA · fronte ${front > 0 ? '+' : ''}${Math.round(front)}`
+                : `${rel >= 0 ? '+' : ''}${rel} / 100`}
             </span>
           </div>
+          <div style={{ height: 5, borderRadius: 2, background: 'rgba(154,165,177,0.18)', marginTop: 5, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${Math.max(2, Math.min(100, (rel + 100) / 2))}%`,
+                height: '100%',
+                background: atWar ? '#c25d5d' : rel >= 30 ? '#6ea87d' : rel >= -15 ? '#7d9cb5' : '#c98856',
+              }}
+            />
+          </div>
+        </div>
 
-          {bilateralTreaties.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 7 }}>
-              {bilateralTreaties.map((t) => {
-                const meta = TREATY_CATALOG[t.type];
-                const daysLeft = Math.max(0, t.expiresDay - effectiveDipWorld.day);
-                return (
-                  <div
-                    key={t.id}
-                    style={{
-                      background: 'rgba(13, 17, 21, 0.78)',
-                      border: '1px solid rgba(200, 174, 116, 0.24)',
-                      borderLeft: '2px solid #6ea87d',
-                      borderRadius: 5,
-                      padding: '5px 8px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                    title={`${t.title} — ${t.monthlyBonusSummary}`}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          color: '#ece7da',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {meta.shortLabel}{' '}
-                        <span className="num" style={{ fontSize: 9.5, color: '#dfd0a6' }}>
-                          Liv.{t.level}
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 9.5,
-                          color: '#9ea8b3',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {t.monthlyBonusSummary}
-                      </div>
-                    </div>
-                    <span
-                      className="num"
+        {/* Compact Section Tabs */}
+        <div
+          role="tablist"
+          aria-label={`Sezioni scheda ${target.name}`}
+          className={`foreign-inspector-tabs${hasIntelTab ? '' : ' cols-2'}`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cardTab === 'overview'}
+            className={`foreign-inspector-tab${cardTab === 'overview' ? ' active' : ''}`}
+            onClick={() => setCardTab('overview')}
+          >
+            <Globe2 size={12} /> Stato
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={cardTab === 'diplomacy'}
+            className={`foreign-inspector-tab${cardTab === 'diplomacy' ? ' active' : ''}`}
+            onClick={() => setCardTab('diplomacy')}
+          >
+            <Handshake size={12} /> Diplomazia
+            {incomingProposalsFromTarget.length > 0 && (
+              <span className="foreign-inspector-tab-dot" title="Proposta diplomatica in arrivo" />
+            )}
+          </button>
+          {hasIntelTab && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={cardTab === 'intel'}
+              className={`foreign-inspector-tab${cardTab === 'intel' ? ' active' : ''}`}
+              onClick={() => setCardTab('intel')}
+            >
+              <Eye size={12} /> Intelligence
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Scrollable Tab Content */}
+      <div className="foreign-inspector-content">
+        {cardTab === 'overview' && (
+          <>
+            {/* Foreign Leadership & Key Counterparts Dossier */}
+            {foreignLeader && (
+              <div
+                style={{
+                  padding: '9px 10px',
+                  borderRadius: 6,
+                  background: 'rgba(13, 17, 21, 0.72)',
+                  border: '1px solid rgba(200, 174, 116, 0.24)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <PoliticianPortrait politician={foreignLeader} iso2={target.iso2} size={46} />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
                       style={{
                         fontSize: 10,
                         fontWeight: 700,
-                        color: daysLeft <= 120 ? '#dec084' : '#a6cfb0',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 3,
-                        flexShrink: 0,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                        color: '#c8ae74',
                       }}
                     >
-                      <Clock size={10} />
-                      {daysLeft}g
-                    </span>
+                      {foreignLeader.roleTitle}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: 700,
+                        color: '#ece7da',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {foreignLeader.firstName} {foreignLeader.lastName}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        color: 'var(--text-secondary)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {foreignLeader.ideologyLabel} · {foreignLeader.age} anni
+                    </div>
                   </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div style={{ fontSize: 10.5, color: '#8b96a3', marginBottom: 7 }}>
-              Nessun trattato bilaterale dettagliato attivo con {target.name}.
-            </div>
-          )}
+                </div>
 
-          {incomingProposalsFromTarget.length > 0 && onOpenDiplomacySummit && (
-            <button
-              type="button"
-              className="btn btn-amber btn-sm btn-block"
-              style={{ marginBottom: 6, justifyContent: 'center' }}
-              onClick={() => onOpenDiplomacySummit(target.isoNum)}
-            >
-              <Inbox size={12} /> Proposta Diplomatica in Arrivo ({incomingProposalsFromTarget.length})
-            </button>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-            {onOpenDiplomacyTreaty && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={atWar}
-                onClick={() => onOpenDiplomacyTreaty(target.isoNum)}
-                title={`Apri il negoziatore trattati con ${target.name}`}
-              >
-                <FileCheck2 size={12} color="#c8ae74" /> Negozia Trattato
-              </button>
+                {keyCounterparts.length > 0 && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: `repeat(${keyCounterparts.length}, minmax(0, 1fr))`,
+                      gap: 6,
+                      marginTop: 8,
+                      paddingTop: 7,
+                      borderTop: '1px solid rgba(154,165,177,0.14)',
+                    }}
+                  >
+                    {keyCounterparts.map(({ label, pol }) =>
+                      pol ? (
+                        <div
+                          key={label}
+                          style={{
+                            minWidth: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            background: 'rgba(24, 29, 36, 0.78)',
+                            padding: '5px 6px',
+                            borderRadius: 4,
+                          }}
+                          title={`${pol.roleTitle}: ${pol.firstName} ${pol.lastName} (Comp. ${pol.competence})`}
+                        >
+                          <PoliticianPortrait politician={pol} size={22} rounded={3} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 9.5, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                              {label}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 600,
+                                color: '#ece7da',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {pol.lastName}
+                            </div>
+                          </div>
+                        </div>
+                      ) : null
+                    )}
+                  </div>
+                )}
+              </div>
             )}
-            {onOpenDiplomacySummit && (
+
+            {/* Core Foreign Telemetry */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7 }}>
+              <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.16)', borderRadius: 6, padding: '8px 10px' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>PIL & Crescita</div>
+                <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: '#ece7da', marginTop: 2 }}>
+                  {formatBillions(target.gdpB)}{' '}
+                  <span style={{ fontSize: 11, color: target.gdpGrowthPct >= 0 ? '#84c294' : '#e07b7b' }}>
+                    ({target.gdpGrowthPct >= 0 ? '+' : ''}
+                    {target.gdpGrowthPct.toFixed(1)}%)
+                  </span>
+                </div>
+              </div>
+              <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.16)', borderRadius: 6, padding: '8px 10px' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Energia</div>
+                <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: target.energyReserveRatio < 0.95 ? '#e07b7b' : '#84c294', marginTop: 2 }}>
+                  {Math.round(target.energyReserveRatio * 100)}%{' '}
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>({target.energySupplyGW.toFixed(0)} GW)</span>
+                </div>
+              </div>
+              <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.16)', borderRadius: 6, padding: '8px 10px' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Stabilità / Inflaz.</div>
+                <div className="num" style={{ fontSize: 13, fontWeight: 700, color: '#ece7da', marginTop: 2 }}>
+                  {Math.round(target.stabilityPct)}% · {target.inflationPct.toFixed(1)}%
+                </div>
+              </div>
+              <div style={{ background: 'rgba(27, 33, 41, 0.85)', border: '1px solid rgba(154, 165, 177, 0.16)', borderRadius: 6, padding: '8px 10px' }}>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Forza Militare</div>
+                <div className="num" style={{ fontSize: 13.5, fontWeight: 700, color: '#d4bd85', marginTop: 2 }}>
+                  {Math.round(target.militaryStrength)} / 100
+                </div>
+              </div>
+            </div>
+
+            {/* Alliances & Active Agreements */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {target.alliances.map((a) => (
+                <span
+                  key={a}
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: '2px 7px',
+                    borderRadius: 4,
+                    background: 'rgba(125, 156, 181, 0.18)',
+                    border: '1px solid rgba(125, 156, 181, 0.32)',
+                    color: '#bed2e3',
+                  }}
+                >
+                  {a}
+                </span>
+              ))}
+              {hasTrade && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(110,168,125,0.18)', color: '#a6cfb0' }}>
+                  Accordo Comm.
+                </span>
+              )}
+              {hasEnergy && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(201,157,80,0.18)', color: '#dec084' }}>
+                  Patto Energia
+                </span>
+              )}
+              {isSanctioned && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 4, background: 'rgba(194,93,93,0.2)', color: '#e6a5a5' }}>
+                  Sanzionata{activeInstruments.length > 0 ? `: ${activeInstruments.map((item) => SANCTION_LABEL[item]).join(', ')}` : ''}
+                </span>
+              )}
+            </div>
+
+            {/* Quick status summary & jump to Diplomacy */}
+            {incomingProposalsFromTarget.length > 0 && onOpenDiplomacySummit && (
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={atWar}
+                className="btn btn-amber btn-sm btn-block"
+                style={{ justifyContent: 'center' }}
                 onClick={() => onOpenDiplomacySummit(target.isoNum)}
-                title={`Convoca un vertice bilaterale tra funzionari con ${target.name}`}
               >
-                <Users size={12} color="#7d9cb5" /> Vertice Funzionari
+                <Inbox size={12} /> Proposta Diplomatica in Arrivo ({incomingProposalsFromTarget.length})
               </button>
             )}
-          </div>
-        </div>
-      )}
 
-      {/* Bilateral Ministerial Missions */}
-      {onMinisterialMission && !atWar && (
-        <div style={{ marginTop: 11, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#c8ae74', marginBottom: 6 }}>
-            <Briefcase size={12} /> Missioni Bilaterali tra Ministri
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 5 }}>
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={!canGovAct}
-              onClick={() => onMinisterialMission(target.isoNum, 'foreign')}
-              title="Invia il tuo Ministro degli Esteri a incontrare il collega"
-            >
-              <Globe2 size={12} color="#7d9cb5" /> Vertice Esteri
-            </button>
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={!canGovAct}
-              onClick={() => onMinisterialMission(target.isoNum, 'economy')}
-              title="Invia il Ministro dell'Economia per intese industriali e commerciali"
-            >
-              <Landmark size={12} color="#c8ae74" /> Vertice Economia
-            </button>
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={!canGovAct}
-              onClick={() => onMinisterialMission(target.isoNum, 'energy')}
-              title="Invia il Ministro dell'Energia per corridoi gas/elettricità"
-            >
-              <Zap size={12} color="#c99d50" /> Vertice Energia
-            </button>
-            <button
-              className="btn btn-secondary btn-sm"
-              disabled={!canGovAct}
-              onClick={() => onMinisterialMission(target.isoNum, 'defense')}
-              title="Invia il Ministro della Difesa per cooperazione militare"
-            >
-              <Shield size={12} color="#9588a8" /> Vertice Difesa
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Intelligence & Dossier Summary (Major Power Government Only) */}
-      {showIntelSection && playerAgency && (
-        <div
-          style={{
-            marginTop: 11,
-            borderTop: '1px solid rgba(154,165,177,0.16)',
-            paddingTop: 9,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 6,
-            }}
-          >
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 10.5,
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                color: '#c8ae74',
-              }}
-            >
-              <Eye size={12} /> Intelligence & Dossier
-            </span>
-            <span className="num" style={{ fontSize: 10.5, color: '#9ea8b3' }}>
-              {playerAgency.acronym} · {Math.floor(playerAgency.intelPoints)} IP
-            </span>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 6,
-              marginBottom: 7,
-            }}
-          >
-            <div
-              style={{
-                background: 'rgba(13, 17, 21, 0.78)',
-                border: '1px solid rgba(154, 165, 177, 0.14)',
-                borderRadius: 5,
-                padding: '5px 8px',
-              }}
-            >
-              <div style={{ fontSize: 9.5, color: '#9ea8b3', textTransform: 'uppercase' }}>
-                Livello Dossier
-              </div>
-              <div className="num" style={{ fontSize: 12, fontWeight: 700, color: '#ece7da' }}>
-                {DOSSIER_TIER_LABELS_IT[targetDossier?.tier ?? 'none']} ·{' '}
-                {Math.round(targetDossier?.intelLevel ?? 0)}/100
-              </div>
-            </div>
-            <div
-              style={{
-                background: 'rgba(13, 17, 21, 0.78)',
-                border: targetNetwork?.compromised
-                  ? '1px solid rgba(194, 93, 93, 0.45)'
-                  : '1px solid rgba(154, 165, 177, 0.14)',
-                borderRadius: 5,
-                padding: '5px 8px',
-              }}
-            >
-              <div style={{ fontSize: 9.5, color: '#9ea8b3', textTransform: 'uppercase' }}>
-                Rete Clandestina
-              </div>
+            {bilateralTreaties.length > 0 && (
               <div
-                className="num"
                 style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: targetNetwork?.compromised
-                    ? '#dfa0a0'
-                    : targetNetwork
-                      ? '#a6cfb0'
-                      : '#9ea8b3',
+                  background: 'rgba(13, 17, 21, 0.72)',
+                  border: '1px solid rgba(200, 174, 116, 0.22)',
+                  borderRadius: 6,
+                  padding: '8px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
                 }}
               >
-                {targetNetwork
-                  ? `${Math.round(targetNetwork.infiltration)}%${
-                      targetNetwork.compromised ? ' (Esposta)' : ''
-                    }`
-                  : 'Assente'}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#c8ae74' }}>
+                    Trattati Attivi ({bilateralTreaties.length})
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 6px', fontSize: 10.5 }}
+                    onClick={() => setCardTab('diplomacy')}
+                  >
+                    Gestisci →
+                  </button>
+                </div>
+                {bilateralTreaties.map((t) => {
+                  const meta = TREATY_CATALOG[t.type];
+                  const daysLeft = Math.max(0, t.expiresDay - effectiveDipWorld.day);
+                  return (
+                    <div
+                      key={t.id}
+                      style={{
+                        borderLeft: '2px solid #6ea87d',
+                        paddingLeft: 8,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#ece7da' }}>
+                          {meta.shortLabel}{' '}
+                          <span className="num" style={{ fontSize: 10, color: '#dfd0a6' }}>
+                            Liv.{t.level}
+                          </span>
+                        </span>
+                        <span
+                          className="num"
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            color: daysLeft <= 120 ? '#dec084' : '#a6cfb0',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 3,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Clock size={10} />
+                          {daysLeft}g
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                        {t.monthlyBonusSummary}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-block"
+              style={{ justifyContent: 'center' }}
+              onClick={() => setCardTab('diplomacy')}
+            >
+              <Handshake size={12} color="#c8ae74" /> Apri Azioni Diplomatiche e Vertici →
+            </button>
+          </>
+        )}
+
+        {cardTab === 'diplomacy' && (
+          <>
+            {/* Trattati & Vertice Bilaterale */}
+            {target.occupation !== 'annexed' && (onOpenDiplomacyTreaty || onOpenDiplomacySummit) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      color: '#c8ae74',
+                    }}
+                  >
+                    <FileCheck2 size={12} /> Trattati & Vertice Bilaterale
+                  </span>
+                  <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                    {bilateralTreaties.length} attiv{bilateralTreaties.length === 1 ? 'o' : 'i'}
+                  </span>
+                </div>
+
+                {bilateralTreaties.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {bilateralTreaties.map((t) => {
+                      const meta = TREATY_CATALOG[t.type];
+                      const daysLeft = Math.max(0, t.expiresDay - effectiveDipWorld.day);
+                      return (
+                        <div
+                          key={t.id}
+                          style={{
+                            background: 'rgba(13, 17, 21, 0.8)',
+                            border: '1px solid rgba(200, 174, 116, 0.24)',
+                            borderLeft: '2px solid #6ea87d',
+                            borderRadius: 5,
+                            padding: '6px 9px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 3,
+                          }}
+                          title={`${t.title} — ${t.monthlyBonusSummary}`}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#ece7da' }}>
+                              {meta.shortLabel}{' '}
+                              <span className="num" style={{ fontSize: 10, color: '#dfd0a6' }}>
+                                Liv.{t.level}
+                              </span>
+                            </div>
+                            <span
+                              className="num"
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                color: daysLeft <= 120 ? '#dec084' : '#a6cfb0',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Clock size={10} />
+                              {daysLeft}g
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', lineHeight: 1.38 }}>
+                            {t.monthlyBonusSummary}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    Nessun trattato bilaterale dettagliato attivo con {target.name}.
+                  </div>
+                )}
+
+                {incomingProposalsFromTarget.length > 0 && onOpenDiplomacySummit && (
+                  <button
+                    type="button"
+                    className="btn btn-amber btn-sm btn-block"
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => onOpenDiplomacySummit(target.isoNum)}
+                  >
+                    <Inbox size={12} /> Proposta Diplomatica in Arrivo ({incomingProposalsFromTarget.length})
+                  </button>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  {onOpenDiplomacyTreaty && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={atWar}
+                      onClick={() => onOpenDiplomacyTreaty(target.isoNum)}
+                      title={`Apri il negoziatore trattati con ${target.name}`}
+                    >
+                      <FileCheck2 size={12} color="#c8ae74" /> Negozia Trattato
+                    </button>
+                  )}
+                  {onOpenDiplomacySummit && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={atWar}
+                      onClick={() => onOpenDiplomacySummit(target.isoNum)}
+                      title={`Convoca un vertice bilaterale tra funzionari con ${target.name}`}
+                    >
+                      <Users size={12} color="#8baec7" /> Vertice Funzionari
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Bilateral Ministerial Missions */}
+            {onMinisterialMission && !atWar && (
+              <div style={{ borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    color: '#c8ae74',
+                    marginBottom: 6,
+                  }}
+                >
+                  <Briefcase size={12} /> Missioni Bilaterali tra Ministri
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onMinisterialMission(target.isoNum, 'foreign')}
+                    title="Invia il tuo Ministro degli Esteri a incontrare il collega"
+                  >
+                    <Globe2 size={12} color="#8baec7" /> Vertice Esteri
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onMinisterialMission(target.isoNum, 'economy')}
+                    title="Invia il Ministro dell'Economia per intese industriali e commerciali"
+                  >
+                    <Landmark size={12} color="#c8ae74" /> Vertice Economia
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onMinisterialMission(target.isoNum, 'energy')}
+                    title="Invia il Ministro dell'Energia per corridoi gas/elettricità"
+                  >
+                    <Zap size={12} color="#dec084" /> Vertice Energia
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onMinisterialMission(target.isoNum, 'defense')}
+                    title="Invia il Ministro della Difesa per cooperazione militare"
+                  >
+                    <Shield size={12} color="#b2a5c4" /> Vertice Difesa
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Diplomatic Actions */}
+            <div style={{ borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', marginBottom: 7 }}>
+                Azioni Diplomatiche {!canGovAct && '(Solo Governo)'}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!canGovAct}
+                  onClick={() => onDiplomaticAction(target.isoNum, 'improve')}
+                >
+                  <HeartHandshake size={13} color="#84c294" /> Migliora Relaz.
+                </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!canGovAct}
+                  onClick={() => onDiplomaticAction(target.isoNum, 'denounce')}
+                >
+                  <Flame size={13} color="#d69562" /> Denuncia
+                </button>
+                {!hasTrade && !atWar && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'trade_deal')}
+                  >
+                    <Handshake size={13} color="#9bc0db" /> Accordo Comm.
+                  </button>
+                )}
+                {!hasEnergy && !atWar && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'energy_deal')}
+                  >
+                    <Zap size={13} color="#dec084" /> Patto Energia
+                  </button>
+                )}
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={!canGovAct || atWar}
+                  onClick={() => onDiplomaticAction(target.isoNum, 'aid')}
+                >
+                  <Shield size={13} color="#9bc0db" /> Aiuti ($4B)
+                </button>
+                {openInstruments.map((instrument) => (
+                  <button
+                    key={instrument}
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'sanction', [instrument])}
+                  >
+                    <Ban size={13} color="#e07b7b" /> Sanz. {SANCTION_LABEL[instrument]}
+                  </button>
+                ))}
+                {isSanctioned && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={!canGovAct}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'lift_sanction')}
+                  >
+                    <Ban size={13} color="#84c294" /> Revoca Sanzioni
+                  </button>
+                )}
+                {bothEU && !world.euFederated && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+                    disabled={!canGovAct}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'push_eu_federation')}
+                  >
+                    <Sparkles size={13} /> Vertice Federazione Europea
+                  </button>
+                )}
+                {atWar ? (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+                    disabled={!canGovAct || war?.phase === 'capitulated'}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'propose_peace')}
+                  >
+                    {war?.phase === 'capitulated' ? 'Trattato dalla sezione Guerra' : 'Chiedi cessate il fuoco · 10 CP'}
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-danger btn-sm"
+                    style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+                    disabled={!canGovAct || player.politicalCapital < WAR_DECLARE_COST}
+                    onClick={() => onDiplomaticAction(target.isoNum, 'declare_war')}
+                  >
+                    <Swords size={13} /> Dichiara Guerra · {WAR_DECLARE_COST} CP
+                    {player.politicalCapital < WAR_DECLARE_COST ? ` (ne hai ${Math.round(player.politicalCapital)})` : ''}
+                  </button>
+                )}
               </div>
             </div>
-          </div>
+          </>
+        )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
-            {onLaunchCovertOp && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={!infiltratePreview?.canLaunch}
-                onClick={() => onLaunchCovertOp(target.isoNum, 'infiltrate_network')}
-                title={
-                  infiltratePreview?.reason ??
-                  `Infiltra Rete (10 IP, $0.2B, 2 CP · ${Math.round(
-                    infiltratePreview?.successPct ?? 82
-                  )}% successo)`
-                }
+        {cardTab === 'intel' && hasIntelTab && playerAgency && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  color: '#c8ae74',
+                }}
               >
-                <Network size={12} color="#7d9cb5" /> Infiltra Rete
-              </button>
-            )}
-            {onLaunchCovertOp && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={!extractPreview?.canLaunch}
-                onClick={() => onLaunchCovertOp(target.isoNum, 'extract_dossier')}
-                title={
-                  extractPreview?.reason ??
-                  `Raccolta Dossier (12 IP, $0.2B, 2 CP · ${Math.round(
-                    extractPreview?.successPct ?? 78
-                  )}% successo)`
-                }
-              >
-                <FileSearch size={12} color="#c8ae74" /> Raccogli Dossier
-              </button>
-            )}
-            {onOpenIntelligence && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ gridColumn: 'span 2', justifyContent: 'center' }}
-                onClick={() => onOpenIntelligence(target.isoNum)}
-              >
-                <Eye size={12} color="#c8ae74" /> Apri Sala Intelligence su {target.name}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+                <Eye size={12} /> Intelligence & Dossier
+              </span>
+              <span className="num" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                {playerAgency.acronym} · {Math.floor(playerAgency.intelPoints)} IP
+              </span>
+            </div>
 
-      {/* Diplomatic Actions */}
-      <div style={{ marginTop: 12, borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 10 }}>
-        <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: '#9ea8b3', marginBottom: 7 }}>
-          Azioni Diplomatiche {!canGovAct && '(Solo Governo)'}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-          <button
-            className="btn btn-ghost"
-            disabled={!canGovAct}
-            onClick={() => onDiplomaticAction(target.isoNum, 'improve')}
-          >
-            <HeartHandshake size={13} color="#74a882" /> Migliora Relaz.
-          </button>
-          <button
-            className="btn btn-ghost"
-            disabled={!canGovAct}
-            onClick={() => onDiplomaticAction(target.isoNum, 'denounce')}
-          >
-            <Flame size={13} color="#c98856" /> Denuncia
-          </button>
-          {!hasTrade && !atWar && (
-            <button
-              className="btn btn-ghost"
-              disabled={!canGovAct}
-              onClick={() => onDiplomaticAction(target.isoNum, 'trade_deal')}
-            >
-              <Handshake size={13} color="#8ba8be" /> Accordo Comm.
-            </button>
-          )}
-          {!hasEnergy && !atWar && (
-            <button
-              className="btn btn-ghost"
-              disabled={!canGovAct}
-              onClick={() => onDiplomaticAction(target.isoNum, 'energy_deal')}
-            >
-              <Zap size={13} color="#c99d50" /> Patto Energia
-            </button>
-          )}
-          <button
-            className="btn btn-ghost"
-            disabled={!canGovAct || atWar}
-            onClick={() => onDiplomaticAction(target.isoNum, 'aid')}
-          >
-            <Shield size={13} color="#8ba8be" /> Aiuti ($4B)
-          </button>
-          {openInstruments.map((instrument) => (
-            <button
-              key={instrument}
-              className="btn btn-ghost"
-              disabled={!canGovAct}
-              onClick={() => onDiplomaticAction(target.isoNum, 'sanction', [instrument])}
-            >
-              <Ban size={13} color="#c25d5d" /> Sanz. {SANCTION_LABEL[instrument]}
-            </button>
-          ))}
-          {isSanctioned && (
-            <button
-              className="btn btn-ghost"
-              disabled={!canGovAct}
-              onClick={() => onDiplomaticAction(target.isoNum, 'lift_sanction')}
-            >
-              <Ban size={13} color="#74a882" /> Revoca Sanzioni
-            </button>
-          )}
-          {bothEU && !world.euFederated && (
-            <button
-              className="btn btn-primary"
-              style={{ gridColumn: 'span 2', justifyContent: 'center' }}
-              disabled={!canGovAct}
-              onClick={() => onDiplomaticAction(target.isoNum, 'push_eu_federation')}
-            >
-              <Sparkles size={13} /> Vertice Federazione Europea
-            </button>
-          )}
-          {atWar ? (
-            <button
-              className="btn btn-primary"
-              style={{ gridColumn: 'span 2', justifyContent: 'center' }}
-              disabled={!canGovAct || war?.phase === 'capitulated'}
-              onClick={() => onDiplomaticAction(target.isoNum, 'propose_peace')}
-            >
-              {war?.phase === 'capitulated' ? 'Trattato dalla sezione Guerra' : 'Chiedi cessate il fuoco · 10 CP'}
-            </button>
-          ) : (
-            <button
-              className="btn btn-danger"
-              style={{ gridColumn: 'span 2', justifyContent: 'center' }}
-              disabled={!canGovAct || player.politicalCapital < WAR_DECLARE_COST}
-              onClick={() => onDiplomaticAction(target.isoNum, 'declare_war')}
-            >
-              <Swords size={13} /> Dichiara Guerra · {WAR_DECLARE_COST} CP
-              {player.politicalCapital < WAR_DECLARE_COST ? ` (ne hai ${Math.round(player.politicalCapital)})` : ''}
-            </button>
-          )}
-        </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+              <div
+                style={{
+                  background: 'rgba(13, 17, 21, 0.78)',
+                  border: '1px solid rgba(154, 165, 177, 0.16)',
+                  borderRadius: 6,
+                  padding: '7px 9px',
+                }}
+              >
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                  Livello Dossier
+                </div>
+                <div className="num" style={{ fontSize: 12.5, fontWeight: 700, color: '#ece7da', marginTop: 2 }}>
+                  {DOSSIER_TIER_LABELS_IT[targetDossier?.tier ?? 'none']} ·{' '}
+                  {Math.round(targetDossier?.intelLevel ?? 0)}/100
+                </div>
+              </div>
+              <div
+                style={{
+                  background: 'rgba(13, 17, 21, 0.78)',
+                  border: targetNetwork?.compromised
+                    ? '1px solid rgba(194, 93, 93, 0.48)'
+                    : '1px solid rgba(154, 165, 177, 0.16)',
+                  borderRadius: 6,
+                  padding: '7px 9px',
+                }}
+              >
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                  Rete Clandestina
+                </div>
+                <div
+                  className="num"
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    marginTop: 2,
+                    color: targetNetwork?.compromised
+                      ? '#e6a5a5'
+                      : targetNetwork
+                        ? '#a6cfb0'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  {targetNetwork
+                    ? `${Math.round(targetNetwork.infiltration)}%${
+                        targetNetwork.compromised ? ' (Esposta)' : ''
+                      }`
+                    : 'Assente'}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {onLaunchCovertOp && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!infiltratePreview?.canLaunch}
+                  onClick={() => onLaunchCovertOp(target.isoNum, 'infiltrate_network')}
+                  title={
+                    infiltratePreview?.reason ??
+                    `Infiltra Rete (10 IP, $0.2B, 2 CP · ${Math.round(
+                      infiltratePreview?.successPct ?? 82
+                    )}% successo)`
+                  }
+                >
+                  <Network size={12} color="#8baec7" /> Infiltra Rete
+                </button>
+              )}
+              {onLaunchCovertOp && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!extractPreview?.canLaunch}
+                  onClick={() => onLaunchCovertOp(target.isoNum, 'extract_dossier')}
+                  title={
+                    extractPreview?.reason ??
+                    `Raccolta Dossier (12 IP, $0.2B, 2 CP · ${Math.round(
+                      extractPreview?.successPct ?? 78
+                    )}% successo)`
+                  }
+                >
+                  <FileSearch size={12} color="#c8ae74" /> Raccogli Dossier
+                </button>
+              )}
+              {onOpenIntelligence && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ gridColumn: 'span 2', justifyContent: 'center' }}
+                  onClick={() => onOpenIntelligence(target.isoNum)}
+                >
+                  <Eye size={12} color="#c8ae74" /> Apri Sala Intelligence su {target.name}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </aside>
   );
 };
 

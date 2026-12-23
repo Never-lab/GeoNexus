@@ -682,11 +682,13 @@ const IntelligencePanelInner: React.FC<IntelligencePanelProps> = ({
 
                 {/* Core Agency Reserves */}
                 <div className="kpi-grid cols-3">
-                  <div className="kpi-card">
-                    <span className="kpi-label">Punti Intelligence</span>
+                  <div className="kpi-card" style={{ padding: '8px 9px' }}>
+                    <span className="kpi-label" style={{ fontSize: 9.5, letterSpacing: '0.02em' }}>
+                      Punti Intelligence
+                    </span>
                     <span className="kpi-value num" style={{ color: '#c8ae74' }}>
                       {Math.floor(agency.intelPoints)}
-                      <span style={{ fontSize: 11, color: '#707b87' }}>/100</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>/100</span>
                     </span>
                     <div className="progress-track" style={{ marginTop: 3 }}>
                       <div
@@ -696,25 +698,29 @@ const IntelligencePanelInner: React.FC<IntelligencePanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="kpi-card">
-                    <span className="kpi-label">Controspionaggio</span>
+                  <div className="kpi-card" style={{ padding: '8px 9px' }}>
+                    <span className="kpi-label" style={{ fontSize: 9.5, letterSpacing: '0.02em' }}>
+                      Controspionaggio
+                    </span>
                     <span
                       className="kpi-value num"
                       style={{ color: meterColor(defenseRating) }}
                     >
                       {Math.round(defenseRating)}
-                      <span style={{ fontSize: 11, color: '#707b87' }}>/100</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>/100</span>
                     </span>
                     <div className="kpi-delta">
                       {COUNTER_INTEL_POSTURE_CONFIGS[agency.counterIntelPosture].label}
                     </div>
                   </div>
 
-                  <div className="kpi-card">
-                    <span className="kpi-label">Missioni Attive</span>
-                    <span className="kpi-value num" style={{ color: '#7d9cb5' }}>
+                  <div className="kpi-card" style={{ padding: '8px 9px' }}>
+                    <span className="kpi-label" style={{ fontSize: 9.5, letterSpacing: '0.02em' }}>
+                      Missioni Attive
+                    </span>
+                    <span className="kpi-value num" style={{ color: '#9bc0db' }}>
                       {runningOperations.length}
-                      <span style={{ fontSize: 11, color: '#707b87' }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         /{activeBudgetCfg?.maxConcurrentOps ?? 3}
                       </span>
                     </span>

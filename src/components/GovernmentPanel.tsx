@@ -98,9 +98,9 @@ function statColor(value: number, neutral = false): string {
 }
 
 function deltaTone(val: number, invert = false): string {
-  if (Math.abs(val) < 0.005) return '#9ea8b3';
+  if (Math.abs(val) < 0.005) return '#b4bfcb';
   const positiveIsGood = invert ? val < 0 : val > 0;
-  return positiveIsGood ? '#6ea87d' : '#c25d5d';
+  return positiveIsGood ? '#84c294' : '#e07b7b';
 }
 
 function getTraitStyle(tone: 'positive' | 'mixed' | 'negative'): {
@@ -247,11 +247,11 @@ const DossierStatRow: React.FC<{
           <span style={{ fontSize: 12, fontWeight: 600, color: '#ece7da' }}>
             {label}
           </span>
-          <span style={{ fontSize: 10.5, color: '#707b87' }}>{hint}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{hint}</span>
         </div>
         <span className="num" style={{ fontSize: 12.5, fontWeight: 700, color }}>
           {v}
-          <span style={{ fontSize: 10, color: '#707b87' }}>/100</span>
+          <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>/100</span>
         </span>
       </div>
       <div
@@ -929,8 +929,9 @@ const GovernmentPanelInner: React.FC<GovernmentPanelProps> = ({
                   <div
                     key={chip.label}
                     style={{
-                      background: 'rgba(14, 18, 23, 0.78)',
-                      border: '1px solid rgba(154, 165, 177, 0.15)',
+                      background: 'rgba(14, 18, 23, 0.82)',
+                      border: '1px solid rgba(154, 165, 177, 0.16)',
+                      borderLeft: `2px solid ${chip.color}`,
                       borderRadius: 5,
                       padding: '5px 8px',
                       display: 'flex',
@@ -941,10 +942,10 @@ const GovernmentPanelInner: React.FC<GovernmentPanelProps> = ({
                     <span
                       style={{
                         fontSize: 9.5,
-                        fontWeight: 600,
+                        fontWeight: 700,
                         textTransform: 'uppercase',
                         letterSpacing: '0.04em',
-                        color: '#707b87',
+                        color: 'var(--text-muted)',
                       }}
                     >
                       {chip.label}
