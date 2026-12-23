@@ -61,9 +61,18 @@ impl NationEconomy {
         let convergence_base = 0.72 + clamp(2.1 - gdp_per_capita_k / 20.0, 0.0, 2.5);
         let debt_overhang_drag = -((self.debt_to_gdp_pct - 95.0).max(0.0)) * 0.0085;
         let spread_drag = -((self.spread_bps - 115.0).max(0.0)) * 0.005;
-        // shortcut: energy growth impact stays out until the next checkpoint
+        // Growth and unemployment use the rounded reserve, same as settleNationMonthly.
+        let reserve_deficit = (1.0 - self.energy_reserve_ratio).max(0.0);
+        let energy_growth_impact = if reserve_deficit > 0.0 {
+            -(reserve_deficit * 14.5 + ((self.electricity_price_idx - 110.0).max(0.0) / 100.0) * 1.2)
+        } else if self.energy_reserve_ratio >= 1.07 {
+            0.18
+        } else {
+            -(self.electricity_price_idx - 108.0).max(0.0) * 0.011
+        };
+        // shortcut: supply-chain drag, fiscal stimulus, wars, laws, and cabinet stay out of growth
         let target_growth = clamp(
-            convergence_base + debt_overhang_drag + spread_drag,
+            convergence_base + energy_growth_impact + debt_overhang_drag + spread_drag,
             -9.5,
             11.0,
         );
@@ -77,9 +86,10 @@ impl NationEconomy {
 
         let monthly_gdp = (next_gdp / 12.0).max(0.1);
         let fiscal_deficit = ((-balance / monthly_gdp) * 100.0).max(0.0);
-        // shortcut: electricity, resource prices, wars, sanctions, and laws stay out of inflation
+        // shortcut: oil, agriculture, wars, sanctions, and laws stay out of inflation
         let target_inflation = clamp(
-            2.0 + (self.vat_tax - 18.0) * 0.07
+            2.0 + (self.electricity_price_idx - 100.0).max(0.0) * 0.038
+                + (self.vat_tax - 18.0) * 0.07
                 + (self.energy_excise - 15.0) * 0.03
                 + self.tariffs * 0.05
                 + (next_growth - 2.8).max(0.0) * 0.25
@@ -106,8 +116,9 @@ impl NationEconomy {
             320.0,
         ));
 
-        // shortcut: energy deficit, manufacturing shortage, and laws stay out of unemployment
+        // shortcut: manufacturing shortage and laws stay out of unemployment
         let delta_unemp = -(next_growth - 1.35) * 0.14
+            + reserve_deficit * 2.2
             + (self.corporate_tax - 24.0) * 0.015
             - (self.education_quality - 55.0) * 0.004;
         let next_unemployment = round2(clamp(self.unemployment_pct + delta_unemp, 1.8, 35.0));
@@ -980,17 +991,17 @@ mod tests {
     fn italy_month_uses_the_catalog_settlement() {
         let mut italy = economy_for("380").expect("Italy is featured");
         italy.settle_month(2026, 2);
-        // Energy deficit enters the spread before growth. Growth still omits the energy impact.
-        assert_eq!(italy.gdp_growth_pct, 0.62);
-        assert_eq!(italy.gdp_b, 2371.22);
-        assert_eq!(italy.inflation_pct, 2.49);
-        assert_eq!(italy.debt_to_gdp_pct, 136.65);
+        // Energy deficit hits spread first, then growth, inflation, and unemployment.
+        assert_eq!(italy.gdp_growth_pct, -0.33);
+        assert_eq!(italy.gdp_b, 2369.35);
+        assert_eq!(italy.inflation_pct, 3.26);
+        assert_eq!(italy.debt_to_gdp_pct, 136.67);
         assert_eq!(italy.treasury_b, 4.74);
-        assert_eq!(italy.spread_bps, 149.31);
-        assert_eq!(italy.monthly_balance_b, -14.35);
-        assert_eq!(italy.unemployment_pct, 6.43);
+        assert_eq!(italy.spread_bps, 157.83);
+        assert_eq!(italy.monthly_balance_b, -15.00);
+        assert_eq!(italy.unemployment_pct, 6.80);
         assert_eq!(italy.energy_reserve_ratio, 0.89);
-        assert_eq!(italy.electricity_price_idx, 153.19);
+        assert_eq!(italy.electricity_price_idx, 153.04);
     }
 
     #[test]
@@ -1002,14 +1013,14 @@ mod tests {
         assert_eq!(brazil.energy_reserve_ratio, 1.12);
         assert_eq!(brazil.electricity_price_idx, 97.52);
         brazil.settle_month(2026, 2);
-        assert_eq!(brazil.gdp_growth_pct, 2.29);
-        assert_eq!(brazil.gdp_b, 2344.47);
+        assert_eq!(brazil.gdp_growth_pct, 2.37);
+        assert_eq!(brazil.gdp_b, 2344.62);
         assert_eq!(brazil.inflation_pct, 3.80);
-        assert_eq!(brazil.debt_to_gdp_pct, 79.10);
+        assert_eq!(brazil.debt_to_gdp_pct, 79.09);
         assert_eq!(brazil.treasury_b, 28.68);
-        assert_eq!(brazil.spread_bps, 65.71);
-        assert_eq!(brazil.monthly_balance_b, -9.90);
-        assert_eq!(brazil.unemployment_pct, 6.83);
+        assert_eq!(brazil.spread_bps, 64.98);
+        assert_eq!(brazil.monthly_balance_b, -9.89);
+        assert_eq!(brazil.unemployment_pct, 6.82);
         assert_eq!(brazil.energy_reserve_ratio, 1.12);
         assert_eq!(brazil.electricity_price_idx, 97.39);
     }
