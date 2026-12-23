@@ -92,29 +92,17 @@ impl NativeSave {
             let Some(seed) = economy_for(&nation.iso_num) else {
                 return Err(format!("missing economy for {}", nation.iso_num));
             };
-            *economy = NationEconomy {
-                population_m: saved.population_m,
-                gdp_b: saved.gdp_b,
-                gdp_growth_pct: saved.gdp_growth_pct,
-                debt_to_gdp_pct: saved.debt_to_gdp_pct,
-                spread_bps: saved.spread_bps,
-                inflation_pct: saved.inflation_pct,
-                unemployment_pct: saved.unemployment_pct,
-                treasury_b: saved.treasury_b,
-                monthly_balance_b: saved.monthly_balance_b,
-                stability_pct: seed.stability_pct,
-                unrest_pct: seed.unrest_pct,
-                in_eu: seed.in_eu,
-                in_g7: seed.in_g7,
-                corporate_tax: seed.corporate_tax,
-                education_quality: seed.education_quality,
-                vat_tax: seed.vat_tax,
-                energy_excise: seed.energy_excise,
-                tariffs: seed.tariffs,
-                tax_share: seed.tax_share,
-                budget_pct: seed.budget_pct,
-                plant_maint_b: seed.plant_maint_b,
-            };
+            *economy = seed;
+            economy.population_m = saved.population_m;
+            economy.gdp_b = saved.gdp_b;
+            economy.gdp_growth_pct = saved.gdp_growth_pct;
+            economy.debt_to_gdp_pct = saved.debt_to_gdp_pct;
+            economy.spread_bps = saved.spread_bps;
+            economy.inflation_pct = saved.inflation_pct;
+            economy.unemployment_pct = saved.unemployment_pct;
+            economy.treasury_b = saved.treasury_b;
+            economy.monthly_balance_b = saved.monthly_balance_b;
+            economy.refresh_energy(clock.year, clock.month);
         }
         Ok(())
     }

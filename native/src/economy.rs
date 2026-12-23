@@ -35,16 +35,33 @@ pub struct NationEconomy {
     pub tax_share: f64,
     pub budget_pct: f64,
     pub plant_maint_b: f64,
+    pub energy_reserve_ratio: f64,
+    pub electricity_price_idx: f64,
+    energy_deficit_pct: f64,
+    lat: f64,
+    infrastructure_quality: f64,
+    base_gdp_b: f64,
+    base_energy_demand_gw: f64,
+    oil_gas_endowment: f64,
+    trade_partners: f64,
+    energy_partners: f64,
+    sanction_energy: f64,
+    war_count: f64,
+    war_exhaustion: f64,
+    plants: &'static [PlantSeed],
 }
 
 impl NationEconomy {
-    pub fn settle_month(&mut self) {
+    pub fn settle_month(&mut self, year: u32, month: u8) {
+        // Energy is refreshed before the books, same order as recalculateNationEconomy.
+        self.refresh_energy(year, month);
         // Spread and balance are refreshed before growth, same order as recalculateNationEconomy.
         self.refresh_books();
         let gdp_per_capita_k = self.gdp_b / self.population_m.max(0.2);
         let convergence_base = 0.72 + clamp(2.1 - gdp_per_capita_k / 20.0, 0.0, 2.5);
         let debt_overhang_drag = -((self.debt_to_gdp_pct - 95.0).max(0.0)) * 0.0085;
         let spread_drag = -((self.spread_bps - 115.0).max(0.0)) * 0.005;
+        // shortcut: energy growth impact stays out until the next checkpoint
         let target_growth = clamp(
             convergence_base + debt_overhang_drag + spread_drag,
             -9.5,
@@ -101,7 +118,113 @@ impl NationEconomy {
         self.unemployment_pct = next_unemployment;
         self.treasury_b = next_treasury;
         self.debt_to_gdp_pct = next_debt;
+        self.refresh_energy(year, month);
         self.refresh_books();
+    }
+
+    pub fn refresh_energy(&mut self, year: u32, month: u8) {
+        let month_index = month.saturating_sub(1) as f64;
+        let months = year.saturating_sub(2026) * 12 + u32::from(month.saturating_sub(1));
+        let day = f64::from(months * 30);
+        let hemi = if self.lat >= 0.0 { 1.0 } else { -1.0 };
+        let abs_lat = self.lat.abs();
+        let season_cos = (2.0 * std::f64::consts::PI * month_index / 12.0).cos();
+        let winter_load = (season_cos * hemi).max(0.0) * 0.048;
+        let summer_cooling = if abs_lat < 50.0 {
+            (-season_cos * hemi).max(0.0) * 0.064
+        } else {
+            0.0
+        };
+        let season_wave = 1.0 + winter_load + summer_cooling - 0.008;
+        let electrification = 1.0 + (day / 365.0 * 0.022).min(0.14);
+        let gdp_scale = (self.gdp_b / self.base_gdp_b.max(0.2)).max(0.2).powf(0.78);
+        let grid = clamp(1.0 + (58.0 - self.infrastructure_quality) * 0.001, 0.94, 1.06);
+        // shortcut: laws, cabinet, and grid storage stay out of demand
+        let demand = round2(
+            (self.base_energy_demand_gw * gdp_scale * grid * season_wave * electrification).max(0.3),
+        );
+
+        let mut raw_gw = 0.0;
+        let mut fossil_gw = 0.0;
+        for plant in self.plants {
+            raw_gw += plant.capacity_gw;
+            if plant.kind.needs_fuel() {
+                fossil_gw += plant.capacity_gw;
+            }
+        }
+        let fossil_share = if raw_gw > 0.0 { fossil_gw / raw_gw } else { 0.4 };
+
+        // Opening market stays at oil/gas 108 and shock 8. shortcut: daily market prices stay out
+        let base_scale = (self.gdp_b.max(1.0).sqrt() * 4.5).max(10.0);
+        let war_prod = if self.war_count > 0.0 {
+            (self.war_count * 0.08 + self.war_exhaustion * 0.002).min(0.28)
+        } else {
+            0.0
+        };
+        let oil_demand = round2(base_scale * (0.95 + fossil_share * 0.55));
+        let oil_prod = round2((base_scale * self.oil_gas_endowment * (1.0 - war_prod * 0.85)).max(0.1));
+        let oil_net = round2(oil_prod - oil_demand);
+        let mut oil_shortage = 0.0;
+        if oil_net < 0.0 {
+            let coverage = clamp(
+                0.92 + self.trade_partners * 0.02
+                    + self.energy_partners * 0.045
+                    - self.sanction_energy * 0.17
+                    - self.war_count * 0.16
+                    - self.tariffs * 0.004
+                    - (108.0 - 110.0_f64).max(0.0) * 0.0032
+                    - 8.0 * 0.11,
+                0.15,
+                0.99,
+            );
+            oil_shortage = round2(clamp(
+                ((-oil_net) * (1.0 - coverage) / oil_demand.max(0.1)) * 100.0,
+                0.0,
+                100.0,
+            ));
+        }
+        let oil_price = round2(clamp(
+            108.0 * (1.0
+                + (oil_shortage / 100.0) * 1.5
+                + if oil_net < 0.0 {
+                    self.tariffs * 0.004
+                } else {
+                    0.0
+                }),
+            65.0,
+            360.0,
+        ));
+        let fuel_derate = 1.0 - ((oil_shortage / 100.0) * 0.5).min(0.25);
+        // shortcut: strikes, drought, grid shock, sabotage, and treaties stay out of supply
+        let war_energy = 1.0
+            - (self.war_count * 0.06 + self.war_exhaustion * 0.0008).min(0.16);
+        let mut supply_raw = 0.0;
+        for plant in self.plants {
+            let mut output = plant.capacity_gw;
+            if plant.kind.needs_fuel() {
+                output *= fuel_derate;
+            } else if plant.kind == PlantKind::Solar {
+                output *= 1.0 - 0.06 * season_cos * hemi;
+            } else if plant.kind == PlantKind::Wind {
+                output *= 1.0 + 0.04 * season_cos * hemi;
+            }
+            supply_raw += output;
+        }
+        let supply = round2((supply_raw * war_energy).max(0.0));
+        let ratio = round2(if demand > 0.0 { supply / demand } else { 1.2 });
+        let deficit = ((demand - supply) / demand.max(0.1)).max(0.0);
+        let surplus = ((supply - demand) / demand.max(0.1)).max(0.0);
+        let raw_price = 100.0
+            + if deficit > 0.0 {
+                deficit * 280.0
+            } else {
+                -(surplus * 24.0).min(18.0)
+            }
+            + (self.energy_excise - 15.0) * 0.42
+            + fossil_share * ((oil_price - 100.0) * 0.35);
+        self.energy_reserve_ratio = ratio;
+        self.energy_deficit_pct = deficit;
+        self.electricity_price_idx = round2(clamp(raw_price, 65.0, 420.0));
     }
 
     fn refresh_books(&mut self) {
@@ -119,7 +242,7 @@ impl NationEconomy {
         } else {
             0.0
         };
-        // shortcut: energy deficit, wars, sanctions, laws, and cabinet stay out of the spread
+        // shortcut: wars, sanctions, laws, and cabinet stay out of the spread
         let mut spread = 34.0
             + (self.debt_to_gdp_pct - 55.0).max(0.0) * 1.18
             + (self.debt_to_gdp_pct - 120.0).max(0.0) * 1.28
@@ -127,6 +250,7 @@ impl NationEconomy {
             + overdraft
             + (68.0 - self.stability_pct).max(0.0) * 1.65
             + (self.unrest_pct - 25.0).max(0.0) * 1.2
+            + self.energy_deficit_pct * 180.0
             - clamp(self.gdp_growth_pct, -2.0, 4.0) * 9.0;
         if self.in_eu {
             spread -= 22.0;
@@ -155,7 +279,8 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
     FEATURED
         .iter()
         .find(|seed| seed.iso_num == iso_num)
-        .map(|seed| {
+        .and_then(|seed| energy_for(iso_num).map(|energy| (seed, energy)))
+        .map(|(seed, energy)| {
             let tax_share = tax_share(seed);
             let mut economy = NationEconomy {
                 population_m: seed.population_m,
@@ -179,6 +304,20 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
                 tax_share,
                 budget_pct: seed.budget_pct,
                 plant_maint_b: seed.plant_maint_b,
+                energy_reserve_ratio: 1.0,
+                electricity_price_idx: 100.0,
+                energy_deficit_pct: 0.0,
+                lat: energy.lat,
+                infrastructure_quality: energy.infrastructure_quality,
+                base_gdp_b: seed.gdp_b,
+                base_energy_demand_gw: energy.base_energy_demand_gw,
+                oil_gas_endowment: energy.oil_gas_endowment,
+                trade_partners: energy.trade_partners,
+                energy_partners: energy.energy_partners,
+                sanction_energy: energy.sanction_energy,
+                war_count: energy.war_count,
+                war_exhaustion: energy.war_exhaustion,
+                plants: energy.plants,
             };
             let liquidity = clamp(
                 0.021 - (seed.debt_to_gdp_pct - 50.0).max(0.0) * 0.00015,
@@ -187,6 +326,7 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
             );
             economy.treasury_b = round2((seed.gdp_b * liquidity).max(1.5));
             economy.monthly_balance_b = opening_balance(&economy);
+            economy.refresh_energy(2026, 1);
             economy
         })
 }
@@ -530,6 +670,284 @@ const FEATURED: &[FeaturedSeed] = &[
     },
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PlantKind {
+    Gas,
+    Coal,
+    Solar,
+    Wind,
+    Hydro,
+    Nuclear,
+}
+
+impl PlantKind {
+    fn needs_fuel(self) -> bool {
+        matches!(self, Self::Gas | Self::Coal)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlantSeed {
+    kind: PlantKind,
+    capacity_gw: f64,
+}
+
+struct EnergySeed {
+    iso_num: &'static str,
+    lat: f64,
+    infrastructure_quality: f64,
+    base_energy_demand_gw: f64,
+    oil_gas_endowment: f64,
+    trade_partners: f64,
+    energy_partners: f64,
+    sanction_energy: f64,
+    war_count: f64,
+    war_exhaustion: f64,
+    plants: &'static [PlantSeed],
+}
+
+fn energy_for(iso_num: &str) -> Option<&'static EnergySeed> {
+    ENERGY.iter().find(|seed| seed.iso_num == iso_num)
+}
+
+const fn plant(kind: PlantKind, capacity_gw: f64) -> PlantSeed {
+    PlantSeed { kind, capacity_gw }
+}
+
+// Opening plants, demand, and 2026 sanction/war pressure from world2026.ts.
+const ENERGY: &[EnergySeed] = &[
+    EnergySeed {
+        iso_num: "380",
+        lat: 41.9,
+        infrastructure_quality: 73.0,
+        base_energy_demand_gw: 48.0,
+        oil_gas_endowment: 0.22,
+        trade_partners: 8.0,
+        energy_partners: 6.0,
+        sanction_energy: 1.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Gas, 16.5),
+            plant(PlantKind::Hydro, 10.2),
+            plant(PlantKind::Gas, 7.8),
+            plant(PlantKind::Solar, 6.4),
+            plant(PlantKind::Solar, 4.0),
+            plant(PlantKind::Wind, 5.0),
+        ],
+    },
+    EnergySeed {
+        iso_num: "840",
+        lat: 38.9,
+        infrastructure_quality: 78.0,
+        base_energy_demand_gw: 510.0,
+        oil_gas_endowment: 1.58,
+        trade_partners: 8.0,
+        energy_partners: 5.0,
+        sanction_energy: 1.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Gas, 135.0),
+            plant(PlantKind::Nuclear, 102.0),
+            plant(PlantKind::Coal, 92.0),
+            plant(PlantKind::Wind, 90.0),
+            plant(PlantKind::Solar, 84.0),
+            plant(PlantKind::Hydro, 68.0),
+        ],
+    },
+    EnergySeed {
+        iso_num: "156",
+        lat: 39.9,
+        infrastructure_quality: 88.0,
+        base_energy_demand_gw: 1080.0,
+        oil_gas_endowment: 0.52,
+        trade_partners: 8.0,
+        energy_partners: 6.0,
+        sanction_energy: 0.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Coal, 470.0),
+            plant(PlantKind::Hydro, 215.0),
+            plant(PlantKind::Solar, 195.0),
+            plant(PlantKind::Wind, 155.0),
+            plant(PlantKind::Nuclear, 82.0),
+            plant(PlantKind::Gas, 75.0),
+        ],
+    },
+    EnergySeed {
+        iso_num: "276",
+        lat: 52.5,
+        infrastructure_quality: 82.0,
+        base_energy_demand_gw: 68.0,
+        oil_gas_endowment: 0.16,
+        trade_partners: 8.0,
+        energy_partners: 5.0,
+        sanction_energy: 1.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Wind, 24.5),
+            plant(PlantKind::Gas, 21.0),
+            plant(PlantKind::Solar, 15.2),
+            plant(PlantKind::Coal, 10.8),
+            plant(PlantKind::Hydro, 3.2),
+        ],
+    },
+    EnergySeed {
+        iso_num: "250",
+        lat: 48.85,
+        infrastructure_quality: 85.0,
+        base_energy_demand_gw: 62.0,
+        oil_gas_endowment: 0.14,
+        trade_partners: 8.0,
+        energy_partners: 6.0,
+        sanction_energy: 1.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Nuclear, 44.5),
+            plant(PlantKind::Hydro, 12.2),
+            plant(PlantKind::Wind, 7.8),
+            plant(PlantKind::Solar, 6.1),
+            plant(PlantKind::Gas, 4.8),
+        ],
+    },
+    EnergySeed {
+        iso_num: "826",
+        lat: 51.5,
+        infrastructure_quality: 80.0,
+        base_energy_demand_gw: 44.0,
+        oil_gas_endowment: 0.72,
+        trade_partners: 7.0,
+        energy_partners: 5.0,
+        sanction_energy: 1.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Wind, 18.2),
+            plant(PlantKind::Gas, 17.5),
+            plant(PlantKind::Nuclear, 7.6),
+            plant(PlantKind::Solar, 4.2),
+            plant(PlantKind::Hydro, 2.1),
+        ],
+    },
+    EnergySeed {
+        iso_num: "643",
+        lat: 55.75,
+        infrastructure_quality: 68.0,
+        base_energy_demand_gw: 155.0,
+        oil_gas_endowment: 2.4,
+        trade_partners: 7.0,
+        energy_partners: 5.0,
+        sanction_energy: 24.0,
+        war_count: 1.0,
+        war_exhaustion: 38.0,
+        plants: &[
+            plant(PlantKind::Gas, 78.0),
+            plant(PlantKind::Hydro, 34.0),
+            plant(PlantKind::Nuclear, 31.0),
+            plant(PlantKind::Coal, 28.0),
+            plant(PlantKind::Gas, 11.0),
+        ],
+    },
+    EnergySeed {
+        iso_num: "804",
+        lat: 50.45,
+        infrastructure_quality: 52.0,
+        base_energy_demand_gw: 16.5,
+        oil_gas_endowment: 0.44,
+        trade_partners: 7.0,
+        energy_partners: 5.0,
+        sanction_energy: 0.0,
+        war_count: 1.0,
+        war_exhaustion: 46.0,
+        plants: &[
+            plant(PlantKind::Nuclear, 7.8),
+            plant(PlantKind::Hydro, 2.8),
+            plant(PlantKind::Gas, 2.2),
+            plant(PlantKind::Solar, 1.7),
+        ],
+    },
+    EnergySeed {
+        iso_num: "392",
+        lat: 35.68,
+        infrastructure_quality: 93.0,
+        base_energy_demand_gw: 122.0,
+        oil_gas_endowment: 0.08,
+        trade_partners: 7.0,
+        energy_partners: 6.0,
+        sanction_energy: 1.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Gas, 44.0),
+            plant(PlantKind::Coal, 34.0),
+            plant(PlantKind::Solar, 24.5),
+            plant(PlantKind::Nuclear, 16.5),
+            plant(PlantKind::Hydro, 15.0),
+        ],
+    },
+    EnergySeed {
+        iso_num: "356",
+        lat: 28.61,
+        infrastructure_quality: 67.0,
+        base_energy_demand_gw: 245.0,
+        oil_gas_endowment: 0.42,
+        trade_partners: 7.0,
+        energy_partners: 6.0,
+        sanction_energy: 0.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Coal, 152.0),
+            plant(PlantKind::Solar, 52.0),
+            plant(PlantKind::Hydro, 31.0),
+            plant(PlantKind::Wind, 24.0),
+            plant(PlantKind::Nuclear, 11.5),
+        ],
+    },
+    EnergySeed {
+        iso_num: "076",
+        lat: -15.79,
+        infrastructure_quality: 68.0,
+        base_energy_demand_gw: 112.0,
+        oil_gas_endowment: 1.54,
+        trade_partners: 7.0,
+        energy_partners: 4.0,
+        sanction_energy: 0.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Hydro, 72.0),
+            plant(PlantKind::Wind, 24.5),
+            plant(PlantKind::Solar, 16.5),
+            plant(PlantKind::Gas, 14.5),
+            plant(PlantKind::Nuclear, 3.2),
+        ],
+    },
+    EnergySeed {
+        iso_num: "792",
+        lat: 39.93,
+        infrastructure_quality: 77.0,
+        base_energy_demand_gw: 46.0,
+        oil_gas_endowment: 0.28,
+        trade_partners: 7.0,
+        energy_partners: 5.0,
+        sanction_energy: 0.0,
+        war_count: 0.0,
+        war_exhaustion: 0.0,
+        plants: &[
+            plant(PlantKind::Hydro, 15.2),
+            plant(PlantKind::Gas, 13.8),
+            plant(PlantKind::Coal, 11.4),
+            plant(PlantKind::Solar, 6.2),
+            plant(PlantKind::Wind, 4.2),
+        ],
+    },
+];
+
 fn clamp(value: f64, min: f64, max: f64) -> f64 {
     value.max(min).min(max)
 }
@@ -553,22 +971,26 @@ mod tests {
         assert_eq!(italy.spread_bps, 128.0);
         assert_eq!(italy.treasury_b, 18.84);
         assert_eq!(italy.monthly_balance_b, -10.11);
+        assert_eq!(italy.energy_reserve_ratio, 0.88);
+        assert_eq!(italy.electricity_price_idx, 154.49);
         assert!(economy_for("604").is_none());
     }
 
     #[test]
     fn italy_month_uses_the_catalog_settlement() {
         let mut italy = economy_for("380").expect("Italy is featured");
-        italy.settle_month();
-        // Books refresh before growth: EU/G7 spread, then the post-month spread.
-        assert_eq!(italy.gdp_growth_pct, 0.67);
-        assert_eq!(italy.gdp_b, 2371.32);
-        assert_eq!(italy.inflation_pct, 2.48);
-        assert_eq!(italy.debt_to_gdp_pct, 136.64);
-        assert_eq!(italy.treasury_b, 5.22);
-        assert_eq!(italy.spread_bps, 128.62);
-        assert_eq!(italy.monthly_balance_b, -13.86);
-        assert_eq!(italy.unemployment_pct, 6.42);
+        italy.settle_month(2026, 2);
+        // Energy deficit enters the spread before growth. Growth still omits the energy impact.
+        assert_eq!(italy.gdp_growth_pct, 0.62);
+        assert_eq!(italy.gdp_b, 2371.22);
+        assert_eq!(italy.inflation_pct, 2.49);
+        assert_eq!(italy.debt_to_gdp_pct, 136.65);
+        assert_eq!(italy.treasury_b, 4.74);
+        assert_eq!(italy.spread_bps, 149.31);
+        assert_eq!(italy.monthly_balance_b, -14.35);
+        assert_eq!(italy.unemployment_pct, 6.43);
+        assert_eq!(italy.energy_reserve_ratio, 0.89);
+        assert_eq!(italy.electricity_price_idx, 153.19);
     }
 
     #[test]
@@ -577,7 +999,9 @@ mod tests {
         assert_eq!(brazil.spread_bps, 215.0);
         assert_eq!(brazil.treasury_b, 38.79);
         assert_eq!(brazil.monthly_balance_b, -8.48);
-        brazil.settle_month();
+        assert_eq!(brazil.energy_reserve_ratio, 1.12);
+        assert_eq!(brazil.electricity_price_idx, 97.52);
+        brazil.settle_month(2026, 2);
         assert_eq!(brazil.gdp_growth_pct, 2.29);
         assert_eq!(brazil.gdp_b, 2344.47);
         assert_eq!(brazil.inflation_pct, 3.80);
@@ -586,34 +1010,23 @@ mod tests {
         assert_eq!(brazil.spread_bps, 65.71);
         assert_eq!(brazil.monthly_balance_b, -9.90);
         assert_eq!(brazil.unemployment_pct, 6.83);
+        assert_eq!(brazil.energy_reserve_ratio, 1.12);
+        assert_eq!(brazil.electricity_price_idx, 97.39);
+    }
+
+    #[test]
+    fn ukraine_opening_reserve_includes_the_war_derate() {
+        let ukraine = economy_for("804").expect("Ukraine is featured");
+        assert_eq!(ukraine.energy_reserve_ratio, 0.72);
+        assert_eq!(ukraine.electricity_price_idx, 180.62);
     }
 
     #[test]
     fn gdp_stays_at_the_floor() {
-        let mut nation = NationEconomy {
-            population_m: 10.0,
-            gdp_b: 0.5,
-            gdp_growth_pct: -9.5,
-            debt_to_gdp_pct: 40.0,
-            spread_bps: 80.0,
-            inflation_pct: 2.0,
-            unemployment_pct: 6.0,
-            treasury_b: 4.0,
-            monthly_balance_b: -0.2,
-            stability_pct: 70.0,
-            unrest_pct: 20.0,
-            in_eu: false,
-            in_g7: false,
-            corporate_tax: 24.0,
-            education_quality: 55.0,
-            vat_tax: 18.0,
-            energy_excise: 15.0,
-            tariffs: 0.0,
-            tax_share: 0.4,
-            budget_pct: 30.0,
-            plant_maint_b: 0.1,
-        };
-        nation.settle_month();
+        let mut nation = economy_for("380").expect("Italy is featured");
+        nation.gdp_b = 0.5;
+        nation.gdp_growth_pct = -9.5;
+        nation.settle_month(2026, 2);
         assert!(nation.gdp_b >= 0.5);
         assert!(nation.gdp_growth_pct >= -9.5);
         assert!(nation.gdp_growth_pct <= 11.0);

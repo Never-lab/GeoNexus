@@ -58,6 +58,8 @@ fn draw_nation_panel(
                             ui.label(format!("Spread {:.2} pb", economy.spread_bps));
                             ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
                             ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
+                            ui.label(format!("Riserva energia {:.2}", economy.energy_reserve_ratio));
+                            ui.label(format!("Prezzo elettricità {:.2}", economy.electricity_price_idx));
                         }
                         None => {
                             ui.label("Economia non ancora portata");
@@ -74,7 +76,7 @@ fn draw_nation_panel(
             if ui.button("Avanza turno").clicked() {
                 clock.advance_month();
                 for (_, mut economy) in &mut economies {
-                    economy.settle_month();
+                    economy.settle_month(clock.year, clock.month);
                 }
             }
             ui.horizontal(|ui| {
