@@ -1,20 +1,38 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  HeartPulse,
-  GraduationCap,
   Building2,
+  CheckCircle2,
+  ChevronRight,
+  Compass,
+  GraduationCap,
+  HeartPulse,
+  HelpCircle,
   Shield,
   Sparkles,
+  Target,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { Nation, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
 import { getHeadOfGovernment } from '../data/politicians';
 import { computeCabinetModifiers } from '../engine/cabinet';
+import { getInstitutionalRiskStatus } from '../engine/mandate';
 import { SparklineChart } from './SparklineChart';
 import { FlagBadge } from './FlagBadge';
 import { PoliticianPortrait } from './PoliticianPortrait';
+
+const ONBOARDING_DISMISSED_KEY = 'geonexus_onboarding_dismissed_v1';
+
+function readOnboardingDismissed(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(ONBOARDING_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 interface OverviewPanelProps {
   world: WorldState;
@@ -25,9 +43,29 @@ interface OverviewPanelProps {
 }
 
 const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNavigateTab }) => {
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() =>
+    readOnboardingDismissed()
+  );
+
+  const toggleOnboarding = (dismiss: boolean) => {
+    setOnboardingDismissed(dismiss);
+    try {
+      window.localStorage.setItem(ONBOARDING_DISMISSED_KEY, dismiss ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const gdpPerCapita = (nation.gdpB * 1000) / Math.max(0.1, nation.populationM);
   const headOfGov = useMemo(() => getHeadOfGovernment(nation), [nation]);
   const cabMods = useMemo(() => computeCabinetModifiers(nation), [nation]);
+  const objectives = world.mandateObjectives ?? [];
+  const completedObjCount = useMemo(
+    () => objectives.filter((o) => o.status === 'completed').length,
+    [objectives]
+  );
+  const riskStatus = useMemo(() => getInstitutionalRiskStatus(world, nation), [world, nation]);
+
   const historySeries = useMemo(() => {
     const hist = nation.history;
     const len = hist.length;
@@ -46,6 +84,16 @@ const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNav
     }
     return { labels, gdpB, approvalPct, energyRatioPct, inflationPct };
   }, [nation.history]);
+
+  const levelColor = (lvl: 'ok' | 'warn' | 'critical') =>
+    lvl === 'critical' ? '#c25d5d' : lvl === 'warn' ? '#c99d50' : '#6ea87d';
+
+  const levelBg = (lvl: 'ok' | 'warn' | 'critical') =>
+    lvl === 'critical'
+      ? 'rgba(194, 93, 93, 0.14)'
+      : lvl === 'warn'
+        ? 'rgba(201, 157, 80, 0.13)'
+        : 'rgba(110, 168, 125, 0.11)';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -138,6 +186,268 @@ const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNav
           </div>
         )}
       </div>
+
+      {/* Optional Mini-Onboarding Guide */}
+      {!onboardingDismissed && (
+        <div
+          style={{
+            background: 'rgba(28, 34, 42, 0.92)',
+            border: '1px solid rgba(200, 174, 116, 0.36)',
+            borderRadius: 8,
+            padding: '10px 12px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Compass size={14} color="#c8ae74" />
+              <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#e5cf99' }}>
+                Guida Rapida — Primi 3 Passi
+              </span>
+            </div>
+            <button
+              className="btn btn-ghost"
+              style={{ padding: 2 }}
+              onClick={() => toggleOnboarding(true)}
+              title="Nascondi guida rapida"
+              aria-label="Nascondi guida rapida"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          {world.playerRole === 'government' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: '#cbd5e1', lineHeight: 1.4 }}>
+              <div>
+                <strong style={{ color: '#e0dcd0' }}>1. Conti & Spread:</strong> apri{' '}
+                <button
+                  onClick={() => onNavigateTab('economy')}
+                  style={{ background: 'none', border: 'none', padding: 0, color: '#c8ae74', textDecoration: 'underline', cursor: 'pointer', fontSize: 'inherit', fontWeight: 600 }}
+                >
+                  Economia
+                </button>{' '}
+                per bilanciare fisco e spesa prima che il deficit consumi la cassa.
+              </div>
+              <div>
+                <strong style={{ color: '#e0dcd0' }}>2. Rete Elettrica:</strong> i picchi invernali ed estivi mettono sotto stress la rete: avvia impianti in{' '}
+                <button
+                  onClick={() => onNavigateTab('energy')}
+                  style={{ background: 'none', border: 'none', padding: 0, color: '#c8ae74', textDecoration: 'underline', cursor: 'pointer', fontSize: 'inherit', fontWeight: 600 }}
+                >
+                  Energia
+                </button>.
+              </div>
+              <div>
+                <strong style={{ color: '#e0dcd0' }}>3. Riforme & Crisi:</strong> approva leggi in{' '}
+                <button
+                  onClick={() => onNavigateTab('politics')}
+                  style={{ background: 'none', border: 'none', padding: 0, color: '#c8ae74', textDecoration: 'underline', cursor: 'pointer', fontSize: 'inherit', fontWeight: 600 }}
+                >
+                  Politica
+                </button>{' '}
+                e rispondi ai dilemmi per centrare i 3 obiettivi evitando default e sfiducia.
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: '#cbd5e1', lineHeight: 1.4 }}>
+              <div>
+                <strong style={{ color: '#e0dcd0' }}>1. Programma & Sondaggi:</strong> apri{' '}
+                <button
+                  onClick={() => onNavigateTab('politics')}
+                  style={{ background: 'none', border: 'none', padding: 0, color: '#c8ae74', textDecoration: 'underline', cursor: 'pointer', fontSize: 'inherit', fontWeight: 600 }}
+                >
+                  Politica
+                </button>{' '}
+                per scegliere 3 idee manifesto e lanciare comizi, dibattiti TV e blitz social.
+              </div>
+              <div>
+                <strong style={{ color: '#e0dcd0' }}>2. Logora il Governo:</strong> sfrutta i dilemmi di opposizione e le azioni parlamentari per far scendere il consenso dell’Esecutivo sotto il 42%.
+              </div>
+              <div>
+                <strong style={{ color: '#e0dcd0' }}>3. Vinci o Sfiduci:</strong> presenta la mozione di sfiducia oppure batti la maggioranza alle urne per prendere il comando!
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mandate Objectives Card (3 live-tracked goals + Institutional risk watch) */}
+      {objectives.length > 0 && (
+        <div
+          style={{
+            background: 'var(--bg-card)',
+            border: '1px solid rgba(200, 174, 116, 0.34)',
+            borderRadius: 8,
+            padding: '11px 13px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Target size={14} color="#c8ae74" />
+              <span style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#ece7da' }}>
+                Obiettivi di Mandato
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span
+                className="num"
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '2px 7px',
+                  borderRadius: 4,
+                  background:
+                    completedObjCount === objectives.length
+                      ? 'rgba(110, 168, 125, 0.2)'
+                      : 'rgba(200, 174, 116, 0.14)',
+                  color: completedObjCount === objectives.length ? '#98c4a3' : '#dec084',
+                  border:
+                    completedObjCount === objectives.length
+                      ? '1px solid rgba(110, 168, 125, 0.45)'
+                      : '1px solid rgba(200, 174, 116, 0.32)',
+                }}
+              >
+                {completedObjCount}/{objectives.length}
+              </span>
+              {onboardingDismissed && (
+                <button
+                  className="btn btn-ghost"
+                  style={{ padding: 2 }}
+                  onClick={() => toggleOnboarding(false)}
+                  title="Mostra guida rapida"
+                  aria-label="Mostra guida rapida"
+                >
+                  <HelpCircle size={13} color="#9ea8b3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {objectives.map((obj) => {
+              const isDone = obj.status === 'completed';
+              const isFailed = obj.status === 'failed';
+              const barColor = isDone ? '#6ea87d' : isFailed ? '#c25d5d' : '#c8ae74';
+              const daysLeft = Math.max(0, obj.deadlineDay - world.day);
+              return (
+                <div
+                  key={obj.id}
+                  onClick={() => onNavigateTab(obj.recommendedTab)}
+                  style={{
+                    cursor: 'pointer',
+                    background: 'rgba(14, 18, 23, 0.72)',
+                    border: `1px solid ${
+                      isDone
+                        ? 'rgba(110, 168, 125, 0.38)'
+                        : isFailed
+                          ? 'rgba(194, 93, 93, 0.42)'
+                          : 'rgba(154, 165, 177, 0.2)'
+                    }`,
+                    borderRadius: 6,
+                    padding: '8px 10px',
+                  }}
+                  title={obj.description}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      {isDone ? (
+                        <CheckCircle2 size={14} color="#6ea87d" style={{ flexShrink: 0 }} />
+                      ) : isFailed ? (
+                        <XCircle size={14} color="#c25d5d" style={{ flexShrink: 0 }} />
+                      ) : (
+                        <Target size={13} color="#c8ae74" style={{ flexShrink: 0 }} />
+                      )}
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: isDone ? '#a8d5b3' : isFailed ? '#e09696' : '#ece7da',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {obj.title}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <span className="num" style={{ fontSize: 11, fontWeight: 700, color: barColor }}>
+                        {isDone ? 'COMPLETATO' : isFailed ? 'MANCATO' : `${obj.progressPct}%`}
+                      </span>
+                      <ChevronRight size={12} color="#7d8a96" />
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#9ea8b3', marginTop: 2, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <span>{obj.targetLabel}</span>
+                    {!isDone && !isFailed && (
+                      <span className="num" style={{ color: daysLeft <= 90 ? '#c99d50' : '#7d8a96', flexShrink: 0 }}>
+                        {daysLeft} gg
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ height: 4, borderRadius: 2, background: 'rgba(154, 165, 177, 0.16)', overflow: 'hidden', marginTop: 5 }}>
+                    <div
+                      style={{
+                        width: `${obj.progressPct}%`,
+                        height: '100%',
+                        background: barColor,
+                        transition: 'width 0.25s ease',
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Institutional Risk Watch (Default / No-Confidence Thresholds) */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 6,
+              marginTop: 9,
+              paddingTop: 8,
+              borderTop: '1px solid rgba(154, 165, 177, 0.15)',
+            }}
+          >
+            <div
+              onClick={() => onNavigateTab('economy')}
+              title={riskStatus.fiscalDetail}
+              style={{
+                cursor: 'pointer',
+                background: levelBg(riskStatus.fiscalLevel),
+                border: `1px solid ${levelColor(riskStatus.fiscalLevel)}55`,
+                borderRadius: 5,
+                padding: '6px 8px',
+              }}
+            >
+              <div style={{ fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#9ea8b3' }}>
+                {world.playerRole === 'government' ? 'Rischio Default' : 'Stato Conti'}
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: levelColor(riskStatus.fiscalLevel), marginTop: 1 }}>
+                {riskStatus.fiscalLabel}
+              </div>
+            </div>
+            <div
+              onClick={() => onNavigateTab('politics')}
+              title={riskStatus.politicalDetail}
+              style={{
+                cursor: 'pointer',
+                background: levelBg(riskStatus.politicalLevel),
+                border: `1px solid ${levelColor(riskStatus.politicalLevel)}55`,
+                borderRadius: 5,
+                padding: '6px 8px',
+              }}
+            >
+              <div style={{ fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#9ea8b3' }}>
+                {world.playerRole === 'government' ? 'Tenuta Esecutivo' : 'Soglia Sfiducia'}
+              </div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: levelColor(riskStatus.politicalLevel), marginTop: 1 }}>
+                {riskStatus.politicalLabel}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div
         style={{

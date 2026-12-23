@@ -9,6 +9,7 @@ import { ensureWorldWar } from '../engine/war';
 import { ensureWorldIntelligence } from '../engine/intelligence';
 import { ensureWorldDiplomacy } from '../engine/diplomacyAdvanced';
 import { initializeCareerAndCampaign } from '../engine/campaign';
+import { ensureWorldMandate } from '../engine/mandate';
 import {
   AllianceId,
   BudgetPolicy,
@@ -3190,6 +3191,11 @@ function buildResources(
   return { resources, tradeBalanceMonthlyB };
 }
 
+function lafferInit(rate: number, peak: number): number {
+  const excess = Math.max(0, rate - peak);
+  return rate * Math.max(0.45, 1 - excess * 0.011);
+}
+
 function computeFiscalFlow(
   gdpB: number,
   debtToGdpPct: number,
@@ -3205,12 +3211,13 @@ function computeFiscalFlow(
   treasuryB: number;
 } {
   const taxShare =
-    taxes.incomeTax * 0.0048 +
-    taxes.corporateTax * 0.0028 +
-    taxes.vatTax * 0.0052 +
-    taxes.energyExcise * 0.0014 +
-    taxes.tariffs * 0.0012 +
-    taxes.wealthTax * 0.0035;
+    lafferInit(taxes.incomeTax, 40) * 0.0042 +
+    lafferInit(taxes.corporateTax, 32) * 0.0028 +
+    lafferInit(taxes.vatTax, 24) * 0.0052 +
+    taxes.energyExcise * 0.0012 +
+    lafferInit(taxes.tariffs, 22) * 0.001 +
+    lafferInit(taxes.wealthTax, 8) * 0.0022 +
+    0.068;
 
   const budgetPct =
     budget.healthcare +
@@ -3222,14 +3229,19 @@ function computeFiscalFlow(
     budget.security;
 
   const plantMaintB = powerPlants.reduce((s, p) => s + p.maintenanceMonthlyB, 0);
-  const monthlyRevenueB = round2((gdpB * taxShare) / 12);
-  const monthlyExpenseB = round2((gdpB * (budgetPct / 100)) / 12 + plantMaintB);
+  const monthlyRevenueB = round2(((gdpB * taxShare) / 12) * 1.02);
+  const monthlyExpenseB = round2((gdpB * ((budgetPct + 8.95) / 100)) / 12 + plantMaintB);
 
   const debtB = gdpB * (debtToGdpPct / 100);
-  const effectiveAnnualRate = (2.2 + spreadBps / 100) / 100;
+  const effectiveAnnualRate = clamp((2.5 + spreadBps / 100) / 100, 0.014, 0.16) * 0.88;
   const monthlyInterestB = round2((debtB * effectiveAnnualRate) / 12);
   const monthlyBalanceB = round2(monthlyRevenueB - monthlyExpenseB - monthlyInterestB);
-  const treasuryB = round2(Math.max(1.5, gdpB * 0.045));
+  const liquidityFactor = clamp(
+    0.021 - Math.max(0, debtToGdpPct - 50) * 0.00015,
+    0.007,
+    0.021
+  );
+  const treasuryB = round2(Math.max(1.5, gdpB * liquidityFactor));
 
   return {
     monthlyRevenueB,
@@ -4429,6 +4441,7 @@ export function createInitialWorldState(
             pendingElectionResult: null,
             activeWars,
             lastEventDay: 0,
+            recentEventIds: [],
           },
           0
         )
@@ -4436,5 +4449,5 @@ export function createInitialWorldState(
     )
   );
 
-  return initializeCareerAndCampaign(baseWorld, careerConfig);
+  return ensureWorldMandate(initializeCareerAndCampaign(baseWorld, careerConfig));
 }

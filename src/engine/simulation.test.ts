@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { LAWS } from '../data/laws';
+import {
+  EVENT_TEMPLATE_CATALOG,
+  checkDynamicCrisisEvent,
+} from '../data/events';
+import { createInitialWorldState } from '../data/world2026';
 import { PLANT_BLUEPRINTS, SOCIAL_GROUP_META } from './constants';
 import { performDiplomaticAction } from './diplomacy';
+import {
+  acknowledgeInstitutionalOutcome,
+  evaluateMandateProgress,
+  getInstitutionalRiskStatus,
+} from './mandate';
 import {
   forecastLawVote,
   performOppositionAction,
@@ -990,5 +1000,201 @@ describe('GeoNexus 2026 — Simulation Engine', () => {
     expect(settledRecovery.treasuryB).toBeGreaterThan(5);
     // Only the $5B overdraft is repaid from debt stock, NOT the full ~$20B+ surplus
     expect(Math.abs((prevRecoveryDebt - settledRecoveryDebt) - 5)).toBeLessThan(1.5);
+  });
+
+  it('Issue #31 — Passive 12-month Italy simulation keeps realistic fiscal, energy, growth & approval tension and fires regular crises', () => {
+    // Deterministic PRNG (mulberry32) so test is 100% reproducible across runs
+    let seed = 2026031;
+    const rng = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    let state = createInitialWorldState('380', 'government');
+    const startIt = state.nations['380'];
+
+    // Realistic starting fiscal position: liquid cash < $45B and structural monthly deficit
+    expect(startIt.treasuryB).toBeLessThan(45);
+    expect(startIt.monthlyBalanceB).toBeLessThan(-1);
+    expect(state.mandateObjectives?.length).toBe(3);
+
+    const firedTemplateIds: string[] = [];
+    let summerEnergyRatio = 0;
+
+    for (let d = 0; d < 360; d++) {
+      state = advanceSimulationDay(state, rng);
+      if (state.day === 180) {
+        summerEnergyRatio = state.nations['380'].energyReserveRatio;
+      }
+      if (state.pendingEvent) {
+        firedTemplateIds.push(state.pendingEvent.templateId ?? state.pendingEvent.id);
+        // Pick the last (no-spend / status-quo) option to simulate passive governance
+        const passiveChoice =
+          state.pendingEvent.choices[state.pendingEvent.choices.length - 1];
+        state = resolveCrisisChoice(state, passiveChoice.id);
+      }
+      if (state.gameOutcome && !state.gameOutcome.acknowledged) {
+        state = acknowledgeInstitutionalOutcome(state, 'continue');
+      }
+    }
+
+    const endIt = state.nations['380'];
+    // Public finances do NOT magically heal passively
+    expect(endIt.treasuryB).toBeLessThan(startIt.treasuryB);
+    expect(endIt.debtToGdpPct).toBeGreaterThanOrEqual(startIt.debtToGdpPct - 1.5);
+    // Grid does NOT jump to 110% by itself in summer or winter
+    expect(summerEnergyRatio).toBeLessThan(1.03);
+    expect(endIt.energyReserveRatio).toBeLessThan(1.03);
+    // Passive GDP growth and approval stay realistically pressured
+    expect(endIt.gdpGrowthPct).toBeLessThan(1.6);
+    expect(endIt.approvalPct).toBeLessThan(52);
+    // Regular varied crises trigger across 12 months
+    expect(firedTemplateIds.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(firedTemplateIds).size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('Issue #31 — Expanded event catalog (30+ templates) covers Government & Opposition with deterministic RNG and real Opposition dilemmas', () => {
+    expect(EVENT_TEMPLATE_CATALOG.length).toBeGreaterThanOrEqual(30);
+    const govTemplates = EVENT_TEMPLATE_CATALOG.filter((t) => t.role === 'government');
+    const oppTemplates = EVENT_TEMPLATE_CATALOG.filter((t) => t.role === 'opposition');
+    expect(govTemplates.length).toBeGreaterThanOrEqual(22);
+    expect(oppTemplates.length).toBeGreaterThanOrEqual(8);
+
+    const categories = new Set(EVENT_TEMPLATE_CATALOG.map((t) => t.category));
+    expect(categories.has('energy')).toBe(true);
+    expect(categories.has('economy')).toBe(true);
+    expect(categories.has('politics')).toBe(true);
+    expect(categories.has('social')).toBe(true);
+    expect(categories.has('diplomacy')).toBe(true);
+
+    // Deterministic repeatability check (Issue #12 friendly)
+    const oppBase = createInitialWorldState('380', 'opposition');
+    const checkState: WorldState = { ...oppBase, day: 60, lastEventDay: 0 };
+    const fixedRngA = () => 0.12;
+    const fixedRngB = () => 0.12;
+    const evA = checkDynamicCrisisEvent(checkState, checkState.nations['380'], fixedRngA);
+    const evB = checkDynamicCrisisEvent(checkState, checkState.nations['380'], fixedRngB);
+    expect(evA).not.toBeNull();
+    expect(evA?.templateId).toBe(evB?.templateId);
+    expect(evA?.role).toBe('opposition');
+
+    // Run 12 months in Opposition mode and verify varied dilemmas fire & apply poll/momentum effects
+    let seed = 2026099;
+    const rng = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    let oppState = createInitialWorldState('380', 'opposition');
+    expect(oppState.mandateObjectives?.length).toBe(3);
+    const oppEvents: string[] = [];
+    for (let d = 0; d < 360; d++) {
+      oppState = advanceSimulationDay(oppState, rng);
+      if (oppState.pendingElectionResult) {
+        oppState = { ...oppState, pendingElectionResult: null, paused: false };
+      }
+      if (oppState.pendingEvent) {
+        oppEvents.push(oppState.pendingEvent.templateId ?? oppState.pendingEvent.id);
+        oppState = resolveCrisisChoice(oppState, oppState.pendingEvent.choices[0].id);
+      }
+      if (oppState.gameOutcome && !oppState.gameOutcome.acknowledged) {
+        oppState = acknowledgeInstitutionalOutcome(oppState, 'continue');
+      }
+    }
+    expect(oppEvents.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(oppEvents).size).toBeGreaterThanOrEqual(4);
+  });
+
+  it('Issue #31 — Mandate objectives track live victory and institutional crises (sovereign default & no-confidence fall)', () => {
+    // 1. Legacy save hydration adds 3 mandate objectives cleanly
+    const legacyHydrated = ensureWorldSystems({
+      ...makeMockWorldState(),
+      mandateObjectives: undefined,
+      mandateBaseline: undefined,
+    });
+    expect(legacyHydrated.mandateObjectives?.length).toBe(3);
+
+    // 2. Completing all 3 Government objectives triggers mandate_victory
+    let winState = createInitialWorldState('380', 'government');
+    const it = winState.nations['380'];
+    const boostedNation: Nation = {
+      ...it,
+      energyReserveRatio: 1.12,
+      activeLawIds: [...it.activeLawIds, 'green_grid_act', 'anti_corruption_digital'],
+      monthlyBalanceB: 2.5,
+      spreadBps: 110,
+      treasuryB: 40,
+      approvalPct: 62,
+      stabilityPct: 80,
+    };
+    winState = evaluateMandateProgress(
+      {
+        ...winState,
+        nations: { ...winState.nations, '380': boostedNation },
+      },
+      false
+    );
+    expect(winState.mandateObjectives?.every((o) => o.status === 'completed')).toBe(true);
+    expect(winState.gameOutcome?.type).toBe('mandate_victory');
+    expect(winState.gameOutcome?.severity).toBe('victory');
+    expect(winState.paused).toBe(true);
+
+    const resumed = acknowledgeInstitutionalOutcome(winState, 'continue');
+    expect(resumed.gameOutcome?.acknowledged).toBe(true);
+    expect(resumed.paused).toBe(false);
+
+    // 3. Sovereign Default triggers on severe overdraft + high spread
+    const defaultWorld = createInitialWorldState('380', 'government');
+    const bankruptItaly: Nation = {
+      ...defaultWorld.nations['380'],
+      treasuryB: -85,
+      spreadBps: 380,
+      debtToGdpPct: 165,
+    };
+    const riskSummary = getInstitutionalRiskStatus(defaultWorld, bankruptItaly);
+    expect(riskSummary.fiscalLevel).toBe('critical');
+
+    const defaulted = evaluateMandateProgress(
+      {
+        ...defaultWorld,
+        day: 90,
+        nations: { ...defaultWorld.nations, '380': bankruptItaly },
+      },
+      true
+    );
+    expect(defaulted.gameOutcome?.type).toBe('sovereign_default');
+    expect(defaulted.gameOutcome?.severity).toBe('defeat');
+    const afterBailout = acknowledgeInstitutionalOutcome(defaulted, 'continue');
+    expect(afterBailout.nations['380'].treasuryB).toBeGreaterThan(0);
+    expect(afterBailout.paused).toBe(false);
+
+    // 4. No-Confidence Fall warns on month 1 and triggers on month 2, allowing transition to Opposition
+    const weakWorld = createInitialWorldState('380', 'government');
+    const weakItaly: Nation = {
+      ...weakWorld.nations['380'],
+      approvalPct: 22,
+      stabilityPct: 23,
+    };
+    const month1 = evaluateMandateProgress(
+      {
+        ...weakWorld,
+        day: 60,
+        nations: { ...weakWorld.nations, '380': weakItaly },
+      },
+      true
+    );
+    expect(month1.institutionalCrisisStreak).toBe(1);
+    expect(month1.gameOutcome).toBeNull();
+
+    const month2 = evaluateMandateProgress({ ...month1, day: 90 }, true);
+    expect(month2.institutionalCrisisStreak).toBe(2);
+    expect(month2.gameOutcome?.type).toBe('no_confidence_fall');
+    const transitioned = acknowledgeInstitutionalOutcome(month2, 'transition');
+    expect(transitioned.playerRole).toBe('opposition');
+    expect(transitioned.mandateObjectives?.length).toBe(3);
   });
 });

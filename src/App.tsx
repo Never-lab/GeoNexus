@@ -5,7 +5,6 @@ import {
   Briefcase,
   Eye,
   Globe2,
-  Landmark,
   Map as MapIcon,
   Menu,
   Minus,
@@ -68,6 +67,11 @@ import {
   updateBudget,
   updateTaxes,
 } from './engine/simulation';
+import {
+  acknowledgeInstitutionalOutcome,
+  evaluateMandateProgress,
+  getInstitutionalRiskStatus,
+} from './engine/mandate';
 import {
   forecastLawVote,
   performOppositionAction,
@@ -136,6 +140,7 @@ import { NewsPanel } from './components/NewsPanel';
 import { ForeignNationCard } from './components/ForeignNationCard';
 import { CrisisModal } from './components/CrisisModal';
 import { ElectionResultModal } from './components/ElectionResultModal';
+import { OutcomeModal } from './components/OutcomeModal';
 import { SaveLoadModal } from './components/SaveLoadModal';
 import { PauseMenuModal } from './components/PauseMenuModal';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
@@ -449,6 +454,8 @@ export default function App() {
     }
   }, [mapView, settings.graphics.showFps]);
 
+  const hasActiveOutcomeModal = Boolean(world.gameOutcome && !world.gameOutcome.acknowledged);
+
   // Simulation heartbeat
   useEffect(() => {
     if (
@@ -456,6 +463,7 @@ export default function App() {
       world.paused ||
       world.pendingEvent ||
       world.pendingElectionResult ||
+      hasActiveOutcomeModal ||
       showSaveModal ||
       showPauseMenu ||
       showSettingsModal
@@ -465,7 +473,14 @@ export default function App() {
     const ms = SPEED_INTERVALS[world.speed];
     const timer = window.setInterval(() => {
       setWorld((prev) => {
-        if (prev.paused || prev.pendingEvent || prev.pendingElectionResult) return prev;
+        if (
+          prev.paused ||
+          prev.pendingEvent ||
+          prev.pendingElectionResult ||
+          (prev.gameOutcome && !prev.gameOutcome.acknowledged)
+        ) {
+          return prev;
+        }
         return advanceSimulationDay(prev);
       });
     }, ms);
@@ -476,6 +491,7 @@ export default function App() {
     world.speed,
     world.pendingEvent,
     world.pendingElectionResult,
+    hasActiveOutcomeModal,
     showSaveModal,
     showPauseMenu,
     showSettingsModal,
@@ -521,7 +537,7 @@ export default function App() {
         } else if (!inMenu && activeTab) {
           playUiClick();
           setActiveTab(null);
-        } else if (!inMenu && !world.pendingEvent && !world.pendingElectionResult) {
+        } else if (!inMenu && !world.pendingEvent && !world.pendingElectionResult && !hasActiveOutcomeModal) {
           handleOpenPauseMenu();
         }
         return;
@@ -533,7 +549,8 @@ export default function App() {
         showSettingsModal ||
         showSaveModal ||
         world.pendingEvent ||
-        world.pendingElectionResult
+        world.pendingElectionResult ||
+        hasActiveOutcomeModal
       ) {
         return;
       }
@@ -570,6 +587,7 @@ export default function App() {
     activeTab,
     world.pendingEvent,
     world.pendingElectionResult,
+    hasActiveOutcomeModal,
     handleOpenPauseMenu,
     handleClosePauseMenu,
   ]);
@@ -598,7 +616,7 @@ export default function App() {
     setIntelTargetIso(null);
     setDiplomacySubTab(undefined);
     setDiplomacyTargetIso(null);
-    setActiveTab(isCareer ? 'politics' : null);
+    setActiveTab(isCareer ? 'politics' : 'overview');
     setPoliticsSubTab(isCareer ? 'elections' : undefined);
     setShowPauseMenu(false);
     setShowSettingsModal(false);
@@ -610,7 +628,7 @@ export default function App() {
     showToast(
       isCareer
         ? `Carriera Politica avviata in ${n?.name ?? ''}: elezioni tra 180 giorni!`
-        : `Simulazione avviata: ${n?.flag ?? ''} ${n?.name ?? ''} (${effectiveRole === 'government' ? 'Governo' : 'Opposizione'})`,
+        : `Simulazione avviata: ${n?.name ?? ''} (${effectiveRole === 'government' ? 'Governo' : 'Opposizione'})`,
       'success'
     );
   }, [menuNationIso, menuRole, careerConfig, focusOnNation, showToast, clearHover]);
@@ -718,7 +736,7 @@ export default function App() {
         const res = proposeLaw(prev, lawId, useConcessions);
         msg = res.message;
         passed = res.passed;
-        return res.state;
+        return evaluateMandateProgress(res.state, false);
       });
       setTimeout(() => showToast(msg, passed ? 'success' : 'danger'), 0);
     },
@@ -733,7 +751,7 @@ export default function App() {
         const res = performOppositionAction(prev, action);
         msg = res.message;
         ok = res.ok;
-        return res.state;
+        return evaluateMandateProgress(res.state, false);
       });
       setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
     },
@@ -924,7 +942,7 @@ export default function App() {
         const res = executeCampaignAction(prev, actionId);
         msg = res.message;
         ok = res.ok;
-        return res.state;
+        return evaluateMandateProgress(res.state, false);
       });
       setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
     },
@@ -947,15 +965,34 @@ export default function App() {
   const handleContinueElectionResult = useCallback(() => {
     playUiClick();
     const won = worldRef.current.pendingElectionResult?.playerWon;
-    setWorld((prev) => ({
-      ...prev,
-      pendingElectionResult: null,
-      paused: false,
-    }));
+    setWorld((prev) =>
+      evaluateMandateProgress(
+        {
+          ...prev,
+          pendingElectionResult: null,
+          paused: false,
+        },
+        false
+      )
+    );
     if (won) {
       showToast('Nuovo mandato avviato: controlla Governo e Promesse Elettorali!', 'success');
     }
   }, [showToast]);
+
+  const handleContinueOutcome = useCallback(
+    (action: 'continue' | 'transition') => {
+      playUiClick();
+      setWorld((prev) => acknowledgeInstitutionalOutcome(prev, action));
+      showToast(
+        action === 'transition'
+          ? 'Sei passato all’Opposizione: ricostruisci consenso e prepara la rivincita!'
+          : 'Simulazione ripresa.',
+        'info'
+      );
+    },
+    [showToast]
+  );
 
   const handleWarDirective = useCallback(
     (warId: string, directive: CampaignDirective) => {
@@ -1285,7 +1322,11 @@ export default function App() {
   );
 
   const anyModalBlockingTooltip =
-    showPauseMenu || showSettingsModal || showSaveModal || Boolean(world.pendingElectionResult);
+    showPauseMenu ||
+    showSettingsModal ||
+    showSaveModal ||
+    Boolean(world.pendingElectionResult) ||
+    hasActiveOutcomeModal;
 
   // Clear stale map hover tooltip whenever major overlays, inspected nation, or screen modes change
   useEffect(() => {
@@ -1321,6 +1362,40 @@ export default function App() {
     }
   }, [activeTab]);
 
+  const drawerIcon = useMemo(() => {
+    const props = { size: 16, color: '#c8ae74' };
+    switch (activeTab) {
+      case 'overview':
+        return <Activity {...props} />;
+      case 'government':
+        return <Briefcase {...props} />;
+      case 'economy':
+        return <BarChart3 {...props} />;
+      case 'energy':
+        return <Zap {...props} />;
+      case 'politics':
+        return <Scale {...props} />;
+      case 'diplomacy':
+        return <Globe2 {...props} />;
+      case 'war':
+        return <Swords {...props} />;
+      case 'intelligence':
+        return <Eye {...props} />;
+      case 'news':
+        return <Newspaper {...props} />;
+      default:
+        return null;
+    }
+  }, [activeTab]);
+
+  const institutionalRisk = useMemo(
+    () => (playerNation ? getInstitutionalRiskStatus(world, playerNation) : null),
+    [world, playerNation]
+  );
+  const overviewWarning = Boolean(
+    institutionalRisk &&
+      (institutionalRisk.fiscalLevel === 'critical' || institutionalRisk.politicalLevel === 'critical')
+  );
   const energyWarning = playerNation && playerNation.energyReserveRatio < 0.96;
   const politicsWarning =
     playerNation &&
@@ -1726,7 +1801,7 @@ export default function App() {
           {/* Left Navigation Rail */}
           <nav className="nav-rail" onPointerEnter={clearHover}>
             {[
-              { id: 'overview' as const, label: 'Stato', icon: <Activity size={18} />, alert: false },
+              { id: 'overview' as const, label: 'Stato', icon: <Activity size={18} />, alert: overviewWarning },
               { id: 'government' as const, label: 'Governo', icon: <Briefcase size={18} />, alert: governmentWarning },
               { id: 'economy' as const, label: 'Economia', icon: <BarChart3 size={18} />, alert: false },
               { id: 'energy' as const, label: 'Energia', icon: <Zap size={18} />, alert: energyWarning },
@@ -1775,7 +1850,7 @@ export default function App() {
             <aside className="command-drawer" onPointerEnter={clearHover}>
               <div className="drawer-header">
                 <div className="drawer-title-group">
-                  <Landmark size={16} color="#c8ae74" />
+                  {drawerIcon}
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#ece7da' }}>
                     {drawerTitle}
                   </h2>
@@ -2026,8 +2101,17 @@ export default function App() {
       )}
 
       {/* Crisis Event Modal */}
-      {!inMenu && world.pendingEvent && !world.pendingElectionResult && (
+      {!inMenu && world.pendingEvent && !world.pendingElectionResult && !hasActiveOutcomeModal && (
         <CrisisModal event={world.pendingEvent} onChoose={handleResolveCrisis} />
+      )}
+
+      {/* Mandate Victory / Institutional Crisis Outcome Modal */}
+      {!inMenu && world.gameOutcome && !world.gameOutcome.acknowledged && !world.pendingElectionResult && (
+        <OutcomeModal
+          outcome={world.gameOutcome}
+          onContinue={handleContinueOutcome}
+          onReturnToMenu={handleReturnToMainMenu}
+        />
       )}
 
       {/* Election Night Results Modal */}

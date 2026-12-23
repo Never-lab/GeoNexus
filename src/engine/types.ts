@@ -503,15 +503,94 @@ export interface CrisisChoice {
   energyBoostGW?: number;
   solarStormDays?: number;
   groupDeltas?: Partial<Record<SocialGroupId, number>>;
+  playerPartySupportDelta?: number;
+  campaignMomentumDelta?: number;
+  campaignFundsDeltaM?: number;
+  credibilityDelta?: number;
+  globalRelationsDelta?: number;
+  debtToGdpDelta?: number;
+  gdpGrowthDelta?: number;
 }
 
 export interface CrisisEvent {
   id: string;
+  templateId?: string;
+  role?: 'government' | 'opposition' | 'both';
   title: string;
-  category: 'energy' | 'economy' | 'social' | 'diplomacy' | 'crisis';
+  category: 'energy' | 'economy' | 'social' | 'diplomacy' | 'crisis' | 'politics';
   description: string;
   triggeredDay: number;
   choices: CrisisChoice[];
+}
+
+export type MandateObjectiveStatus = 'active' | 'completed' | 'failed';
+
+export type MandateObjectiveCategory =
+  | 'energy'
+  | 'economy'
+  | 'politics'
+  | 'diplomacy'
+  | 'opposition';
+
+export type MandateObjectiveMetricId =
+  | 'energy_security'
+  | 'key_reform'
+  | 'fiscal_sustainability'
+  | 'consensus_stability'
+  | 'opp_win_election'
+  | 'opp_poll_surge'
+  | 'opp_weaken_incumbent';
+
+export interface MandateObjective {
+  id: string;
+  metricId: MandateObjectiveMetricId;
+  category: MandateObjectiveCategory;
+  title: string;
+  description: string;
+  targetLabel: string;
+  currentValue: number;
+  targetValue: number;
+  progressPct: number;
+  status: MandateObjectiveStatus;
+  deadlineDay: number;
+  completedDay?: number;
+  recommendedTab: 'overview' | 'government' | 'economy' | 'energy' | 'politics' | 'diplomacy';
+}
+
+export interface MandateBaseline {
+  startDay: number;
+  role: PlayerRole;
+  debtToGdpPct: number;
+  energyReserveRatio: number;
+  plantCount: number;
+  activeLawsCount: number;
+  playerPartySupportPct: number;
+}
+
+export type InstitutionalOutcomeType =
+  | 'mandate_victory'
+  | 'sovereign_default'
+  | 'no_confidence_fall'
+  | 'regime_collapse';
+
+export interface InstitutionalOutcome {
+  type: InstitutionalOutcomeType;
+  severity: 'victory' | 'defeat';
+  day: number;
+  dateStr: string;
+  title: string;
+  subtitle: string;
+  summary: string;
+  metricsSnapshot: {
+    gdpB: number;
+    debtToGdpPct: number;
+    spreadBps: number;
+    approvalPct: number;
+    stabilityPct: number;
+    energyRatioPct: number;
+    objectivesCompleted: number;
+  };
+  acknowledged?: boolean;
 }
 
 export interface NewsItem {
@@ -771,6 +850,11 @@ export interface WorldState {
   intelligence?: IntelligenceWorldState;
   diplomacy?: DiplomacyAdvancedState;
   lastEventDay: number;
+  recentEventIds?: string[];
+  mandateObjectives?: MandateObjective[];
+  mandateBaseline?: MandateBaseline;
+  institutionalCrisisStreak?: number;
+  gameOutcome?: InstitutionalOutcome | null;
 }
 
 export interface SaveMeta {

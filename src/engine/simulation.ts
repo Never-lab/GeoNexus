@@ -30,6 +30,7 @@ import {
   ensureWorldDiplomacy,
   settleDiplomacyMonthly,
 } from './diplomacyAdvanced';
+import { ensureWorldMandate, evaluateMandateProgress } from './mandate';
 import {
   ActiveStrike,
   BudgetPolicy,
@@ -82,7 +83,9 @@ export function ensureWorldSystems(state: WorldState): WorldState {
     ...reviewed,
     solarStormDays: withClimate.solarStormDays ?? 0,
   });
-  return ensureWorldDiplomacy(ensureWorldIntelligence(ensureCareerAndCampaign(withWar)));
+  return ensureWorldMandate(
+    ensureWorldDiplomacy(ensureWorldIntelligence(ensureCareerAndCampaign(withWar)))
+  );
 }
 
 function sumWorldEmissionsMt(nations: Record<string, Nation>): number {
@@ -259,10 +262,14 @@ export function recalculateNationEconomy(
   const sanctionFinance = nation.sanctionFinance ?? sanctionCount;
   const sanctionEnergy = nation.sanctionEnergy ?? sanctionCount;
 
-  // 1. Seasonal energy demand wave (northern vs southern hemisphere)
+  // 1. Seasonal energy demand wave (winter heating + summer cooling AC peaks in temperate/warm belts)
   const hemiSign = nation.lat >= 0 ? 1 : -1;
+  const absLat = Math.abs(nation.lat);
   const seasonCos = Math.cos((2 * Math.PI * month) / 12);
-  const seasonWave = 1 + 0.045 * seasonCos * hemiSign;
+  const winterLoad = Math.max(0, seasonCos * hemiSign) * 0.048;
+  const summerCoolingLoad = absLat < 50 ? Math.max(0, -seasonCos * hemiSign) * 0.064 : 0;
+  const seasonWave = 1 + winterLoad + summerCoolingLoad - 0.008;
+  const electrificationDrift = 1 + Math.min(0.14, (Math.max(0, day) / 365) * 0.022);
 
   // Baseline electricity demand respects each nation's real 2026 grid baseline and scales with GDP growth
   const gdpScaleRatio =
@@ -296,6 +303,7 @@ export function recalculateNationEconomy(
         cabEnergyMult *
         gridEfficiencyMult *
         seasonWave *
+        electrificationDrift *
         (researchDone(nation, 'grid_storage') ? 0.97 : 1)
     )
   );
@@ -387,6 +395,8 @@ export function recalculateNationEconomy(
       output *= 1 - 0.06 * seasonCos * hemiSign;
     } else if (p.type === 'wind') {
       output *= 1 + 0.04 * seasonCos * hemiSign;
+    } else if (p.type === 'hydro') {
+      output *= 1 - (nation.droughtSeverity ?? 0) * 0.16;
     }
     if (nation.gridShock && (p.type === 'solar' || p.type === 'wind')) {
       output *= 0.78;
@@ -609,37 +619,40 @@ export function recalculateNationEconomy(
     nation.budget.security;
   const warExpenseB = warCount * monthlyGdpB * 0.035;
   const monthlyExpenseB = round2(
-    monthlyGdpB * ((budgetSumPct + 4.5) / 100) + plantMaintMonthlyB + warExpenseB
+    monthlyGdpB * ((budgetSumPct + 8.95) / 100) + plantMaintMonthlyB + warExpenseB
   );
 
-  // Sovereign spread over benchmark (bps)
+  // Sovereign spread over benchmark (bps) — prices debt, primary deficit, cash overdraft & risk
   const primaryDeficitPctGdp =
     monthlyGdpB > 0 ? ((monthlyExpenseB - monthlyRevenueB) / monthlyGdpB) * 100 : 0;
+  const overdraftStressBps =
+    nation.treasuryB < 0 ? Math.min(180, -nation.treasuryB * 1.25) : 0;
   let spreadBps =
-    28 +
-    Math.max(0, nation.debtToGdpPct - 60) * 1.15 +
-    Math.max(0, nation.debtToGdpPct - 125) * 1.05 +
-    Math.max(0, primaryDeficitPctGdp - 2.0) * 12 +
-    Math.max(0, 65 - nation.stabilityPct) * 1.6 +
-    Math.max(0, nation.unrestPct - 25) * 1.15 +
+    34 +
+    Math.max(0, nation.debtToGdpPct - 55) * 1.18 +
+    Math.max(0, nation.debtToGdpPct - 120) * 1.28 +
+    Math.max(0, primaryDeficitPctGdp - 0.5) * 14 +
+    overdraftStressBps +
+    Math.max(0, 68 - nation.stabilityPct) * 1.65 +
+    Math.max(0, nation.unrestPct - 25) * 1.2 +
     warCount * 90 +
-    sanctionFinance * 45 +
-    deficitPct * 170 -
-    clamp(nation.gdpGrowthPct, -2, 4) * 10;
+    sanctionFinance * 32 +
+    deficitPct * 180 -
+    clamp(nation.gdpGrowthPct, -2, 4) * 9;
 
   if (nation.activeLawIds.includes('austerity_debt_brake')) spreadBps -= 35;
   if (nation.activeLawIds.includes('eu_fiscal_union')) spreadBps -= 30;
-  if (nation.alliances.includes('UE')) spreadBps -= 25;
-  if (nation.alliances.includes('G7')) spreadBps -= 15;
+  if (nation.alliances.includes('UE')) spreadBps -= 22;
+  if (nation.alliances.includes('G7')) spreadBps -= 12;
   if (cab) spreadBps += cab.spreadDeltaBps;
   if (treatyMods && treatyMods.spreadReductionBps > 0) {
     spreadBps -= treatyMods.spreadReductionBps;
   }
   spreadBps = round2(clamp(spreadBps, 15, 1200));
 
-  const effectiveYield = clamp((2.4 + nation.inflationPct * 0.25 + spreadBps / 100) / 100, 0.012, 0.16);
+  const effectiveYield = clamp((2.5 + nation.inflationPct * 0.25 + spreadBps / 100) / 100, 0.014, 0.16);
   const debtStockB = nation.gdpB * (nation.debtToGdpPct / 100);
-  const monthlyInterestB = round2((debtStockB * effectiveYield * 0.72) / 12);
+  const monthlyInterestB = round2((debtStockB * effectiveYield * 0.88) / 12);
   const monthlyBalanceB = round2(monthlyRevenueB - monthlyExpenseB - monthlyInterestB);
 
   return {
@@ -770,12 +783,23 @@ export function buildPowerPlant(
       })
     : state.news;
 
+  const updatedState = isPlayer
+    ? evaluateMandateProgress(
+        {
+          ...state,
+          nations: { ...state.nations, [nationIso]: recalculated },
+          news: nextNews,
+        },
+        false
+      )
+    : {
+        ...state,
+        nations: { ...state.nations, [nationIso]: recalculated },
+        news: nextNews,
+      };
+
   return {
-    state: {
-      ...state,
-      nations: { ...state.nations, [nationIso]: recalculated },
-      news: nextNews,
-    },
+    state: updatedState,
     ok: true,
     message: `Cantiere avviato: ${plant.name} (+${bp.capacityGW} GW, pronta in ${bp.buildDays} giorni).`,
   };
@@ -873,10 +897,13 @@ export function updateTaxes(
     computeTreatyModifiers(state, nationIso)
   );
 
-  return {
+  const nextState = {
     ...state,
     nations: { ...state.nations, [nationIso]: recalculated },
   };
+  return nationIso === state.playerNationIso
+    ? evaluateMandateProgress(nextState, false)
+    : nextState;
 }
 
 export function updateBudget(
@@ -908,10 +935,13 @@ export function updateBudget(
     computeTreatyModifiers(state, nationIso)
   );
 
-  return {
+  const nextState = {
     ...state,
     nations: { ...state.nations, [nationIso]: recalculated },
   };
+  return nationIso === state.playerNationIso
+    ? evaluateMandateProgress(nextState, false)
+    : nextState;
 }
 
 export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldState {
@@ -933,6 +963,9 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
       clamp(nation.debtToGdpPct + (borrowedB / Math.max(1, nation.gdpB)) * 100, 0, 320)
     );
   }
+  if (choice.debtToGdpDelta) {
+    nextDebtToGdp = round2(clamp(nextDebtToGdp + choice.debtToGdpDelta, 0, 320));
+  }
 
   const broadApprovalShift = (choice.approvalDelta ?? 0) * 0.7;
   const updatedGroups = nation.socialGroups.map((g) => {
@@ -942,6 +975,45 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
       approval: round2(clamp(g.approval + broadApprovalShift + specificDelta, 0, 100)),
     };
   });
+
+  // Optional player party poll shift (key for Opposition & Parliamentary dilemmas)
+  let updatedParties = nation.parties;
+  if (choice.playerPartySupportDelta && nation.parties.length > 1) {
+    const delta = choice.playerPartySupportDelta;
+    const adjusted = nation.parties.map((p) => {
+      if (p.isPlayerParty) {
+        return { ...p, supportPct: clamp(p.supportPct + delta, 3, 64) };
+      }
+      if (delta > 0 && p.inCoalition !== (state.playerRole === 'government')) {
+        return { ...p, supportPct: clamp(p.supportPct - delta * 0.45, 3, 60) };
+      }
+      if (delta < 0 && p.inCoalition !== (state.playerRole === 'government')) {
+        return { ...p, supportPct: clamp(p.supportPct - delta * 0.35, 3, 60) };
+      }
+      return p;
+    });
+    const sum = adjusted.reduce((acc, p) => acc + p.supportPct, 0);
+    if (sum > 0) {
+      updatedParties = adjusted.map((p) => ({
+        ...p,
+        supportPct: round2((p.supportPct / sum) * 100),
+      }));
+    }
+  }
+
+  // Optional global diplomatic relations ripple with trade/alliance partners
+  let updatedRelations = nation.relations;
+  if (choice.globalRelationsDelta) {
+    const relShift = choice.globalRelationsDelta;
+    updatedRelations = { ...nation.relations };
+    for (const partnerIso of Object.keys(updatedRelations)) {
+      if (nation.tradePartners.includes(partnerIso) || nation.energyPartners.includes(partnerIso)) {
+        updatedRelations[partnerIso] = Math.round(
+          clamp(updatedRelations[partnerIso] + relShift, -100, 100)
+        );
+      }
+    }
+  }
 
   let nextPlants = nation.powerPlants;
   if (choice.energyBoostGW && choice.energyBoostGW > 0) {
@@ -966,6 +1038,9 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
     ...nation,
     treasuryB: nextTreasury,
     debtToGdpPct: nextDebtToGdp,
+    gdpGrowthPct: choice.gdpGrowthDelta
+      ? round2(clamp(nation.gdpGrowthPct + choice.gdpGrowthDelta, -9.5, 11.0))
+      : nation.gdpGrowthPct,
     politicalCapital: round2(
       clamp(nation.politicalCapital + (choice.politicalCapitalDelta ?? 0), 0, 100)
     ),
@@ -973,6 +1048,8 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
     inflationPct: round2(clamp(nation.inflationPct + (choice.inflationDelta ?? 0), -1.5, 35)),
     unrestPct: round2(clamp(nation.unrestPct + (choice.unrestDelta ?? 0), 0, 100)),
     powerPlants: nextPlants,
+    parties: updatedParties,
+    relations: updatedRelations,
     socialGroups: updatedGroups,
     approvalPct: computeWeightedApproval(updatedGroups),
   };
@@ -985,24 +1062,64 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
     computeTreatyModifiers(state, nation.isoNum)
   );
 
+  // Apply optional career & campaign effects
+  let nextCareer = state.career;
+  if (nextCareer && (choice.campaignFundsDeltaM || choice.credibilityDelta)) {
+    nextCareer = {
+      ...nextCareer,
+      campaignFundsM: round2(
+        Math.max(0, nextCareer.campaignFundsM + (choice.campaignFundsDeltaM ?? 0))
+      ),
+      credibility: round2(
+        clamp(nextCareer.credibility + (choice.credibilityDelta ?? 0), 0, 100)
+      ),
+    };
+  }
+
+  let nextCampaign = state.campaign;
+  if (nextCampaign && choice.campaignMomentumDelta) {
+    nextCampaign = {
+      ...nextCampaign,
+      momentum: round2(
+        clamp(nextCampaign.momentum + choice.campaignMomentumDelta, -20, 30)
+      ),
+    };
+  }
+
+  const rolePrefix =
+    state.pendingEvent.role === 'opposition' || state.playerRole === 'opposition'
+      ? 'Mossa dell’Opposizione'
+      : 'Decisione di Governo';
+
   const nextNews = prependNews(state.news, {
     day: state.day,
     category: state.pendingEvent.category === 'social' ? 'crisis' : state.pendingEvent.category,
     severity: 'info',
-    title: `Decisione di Governo: ${choice.label}`,
-    body: `Risposta all’emergenza "${state.pendingEvent.title}". Effetti: ${choice.effectsPreview}.`,
+    title: `${rolePrefix}: ${choice.label}`,
+    body: `Risposta a "${state.pendingEvent.title}". Effetti: ${choice.effectsPreview}.`,
     nationIso: nation.isoNum,
   });
 
-  return {
-    ...state,
-    pendingEvent: null,
-    lastEventDay: state.day,
-    paused: false,
-    solarStormDays: choice.solarStormDays ?? state.solarStormDays ?? 0,
-    nations: { ...state.nations, [nation.isoNum]: recalculated },
-    news: nextNews,
-  };
+  const templateKey = state.pendingEvent.templateId;
+  const nextRecentIds = templateKey
+    ? [...(state.recentEventIds ?? []).filter((id) => id !== templateKey), templateKey].slice(-12)
+    : state.recentEventIds ?? [];
+
+  return evaluateMandateProgress(
+    {
+      ...state,
+      pendingEvent: null,
+      lastEventDay: state.day,
+      recentEventIds: nextRecentIds,
+      paused: false,
+      solarStormDays: choice.solarStormDays ?? state.solarStormDays ?? 0,
+      career: nextCareer,
+      campaign: nextCampaign,
+      nations: { ...state.nations, [nation.isoNum]: recalculated },
+      news: nextNews,
+    },
+    false
+  );
 }
 
 function buildCausalLog(nation: Nation, state: WorldState): CausalInsight[] {
@@ -1189,14 +1306,14 @@ function settleNationMonthly(
 
   // 1. GDP Growth (annualized %)
   const gdpPerCapitaK = fresh.gdpB / Math.max(0.2, fresh.populationM);
-  const convergenceBase = 1.25 + clamp(1.8 - gdpPerCapitaK / 26, 0, 2.2);
+  const convergenceBase = 0.72 + clamp(2.1 - gdpPerCapitaK / 20, 0, 2.5);
 
   const energyGrowthImpact =
     deficitPct > 0
-      ? -(deficitPct * 14.5 + Math.max(0, (fresh.electricityPriceIdx - 115) / 100) * 1.15)
-      : fresh.energyReserveRatio >= 1.05
-        ? 0.25
-        : 0;
+      ? -(deficitPct * 14.5 + Math.max(0, (fresh.electricityPriceIdx - 110) / 100) * 1.2)
+      : fresh.energyReserveRatio >= 1.07
+        ? 0.18
+        : -Math.max(0, fresh.electricityPriceIdx - 108) * 0.011;
 
   const avgIndustrialShortage =
     (fresh.resources.manufacturing.shortagePct +
@@ -1213,12 +1330,13 @@ function settleNationMonthly(
     (fresh.budget.education - 4.5) * 0.09 +
     (fresh.budget.researchGreen - 1.8) * 0.18 +
     (researchDone(fresh, 'field_medicine') ? 0.12 : 0) +
-    ((fresh.infrastructureQuality - 55) + (fresh.educationQuality - 55)) * 0.008;
+    ((fresh.infrastructureQuality - 55) + (fresh.educationQuality - 55)) * 0.0065;
 
-  const spreadDrag = -Math.max(0, fresh.spreadBps - 140) * 0.0045;
+  const debtOverhangDrag = -Math.max(0, fresh.debtToGdpPct - 95) * 0.0085;
+  const spreadDrag = -Math.max(0, fresh.spreadBps - 115) * 0.005;
   const geoMod =
-    Math.min(0.65, fresh.tradePartners.length * 0.07) -
-    (fresh.sanctionTrade ?? fresh.sanctionedBy.length) * 0.65 -
+    Math.min(0.42, fresh.tradePartners.length * 0.045) -
+    (fresh.sanctionTrade ?? fresh.sanctionedBy.length) * 0.55 -
     fresh.atWarWith.length * 1.65 -
     strikeIntensity * 1.45 +
     (state.euFederated && fresh.alliances.includes('UE') ? 0.85 : 0);
@@ -1228,6 +1346,7 @@ function settleNationMonthly(
       energyGrowthImpact +
       supplyChainDrag +
       fiscalStimulus +
+      debtOverhangDrag +
       spreadDrag +
       geoMod +
       lawEffects.gdpGrowthMod +
@@ -1347,73 +1466,85 @@ function settleNationMonthly(
     130
   );
 
+  const fiscalAnxiety =
+    Math.max(0, fiscalDeficitPct - 2.5) * 0.75 +
+    Math.max(0, fresh.spreadBps - 140) * 0.028 +
+    (fresh.treasuryB < 0 ? Math.min(6, -fresh.treasuryB * 0.12) : 0);
+  const stagnationFatigue =
+    nextDay > 60 && nextGdpGrowth < 1.2 ? (1.2 - nextGdpGrowth) * 2.0 : 0;
+
   let newStrikeTriggered: ActiveStrike | undefined;
   const updatedGroups: SocialGroupState[] = fresh.socialGroups.map((g) => {
     let groupDisposable = baseDisposable;
-    let targetApp = 54;
+    let targetApp = 49;
 
     switch (g.id) {
       case 'workers':
         groupDisposable -= Math.max(0, nextUnemployment - 6) * 0.6;
         targetApp =
-          56 -
+          51 -
           Math.max(0, nextUnemployment - 6) * 2.4 -
-          Math.max(0, nextInflation - 2.5) * 2.6 -
-          Math.max(0, fresh.electricityPriceIdx - 105) * 0.22 +
-          (fresh.budget.welfare - 12) * 1.1 -
+          Math.max(0, nextInflation - 2.3) * 2.6 -
+          Math.max(0, fresh.electricityPriceIdx - 103) * 0.24 +
+          (fresh.budget.welfare - 12) * 0.95 -
           (fresh.taxes.vatTax - 19) * 0.8 -
-          (fresh.taxes.incomeTax - 28) * 0.4;
+          (fresh.taxes.incomeTax - 28) * 0.45 -
+          stagnationFatigue;
         break;
       case 'middleClass':
         targetApp =
-          56 -
+          51 -
           (fresh.taxes.incomeTax - 28) * 0.9 -
           (fresh.taxes.vatTax - 19) * 1.0 -
-          Math.max(0, nextInflation - 2.5) * 2.5 -
-          Math.max(0, fresh.electricityPriceIdx - 105) * 0.2 +
-          (nextHealth - 60) * 0.28 +
-          nextGdpGrowth * 2.2;
+          Math.max(0, nextInflation - 2.3) * 2.5 -
+          Math.max(0, fresh.electricityPriceIdx - 103) * 0.22 +
+          (nextHealth - 60) * 0.25 +
+          nextGdpGrowth * 2.1 -
+          fiscalAnxiety * 0.7 -
+          stagnationFatigue;
         break;
       case 'business':
         groupDisposable += (24 - fresh.taxes.corporateTax) * 0.4;
         targetApp =
-          58 +
+          53 +
           (24 - fresh.taxes.corporateTax) * 1.25 -
           fresh.taxes.wealthTax * 1.4 -
-          Math.max(0, fresh.spreadBps - 130) * 0.08 -
+          Math.max(0, fresh.spreadBps - 125) * 0.09 -
           deficitPct * 95 +
-          nextGdpGrowth * 3.5 -
+          nextGdpGrowth * 3.4 -
+          fiscalAnxiety * 0.9 -
           strikeIntensity * 14;
         break;
       case 'retirees':
         groupDisposable += (fresh.budget.welfare - 12) * 0.6;
         targetApp =
-          56 +
-          (fresh.budget.welfare - 12) * 1.7 +
-          (nextHealth - 60) * 0.45 -
-          Math.max(0, nextInflation - 2.5) * 2.8 -
-          Math.max(0, fresh.electricityPriceIdx - 105) * 0.16;
+          51 +
+          (fresh.budget.welfare - 12) * 1.45 +
+          (nextHealth - 60) * 0.42 -
+          Math.max(0, nextInflation - 2.3) * 2.8 -
+          Math.max(0, fresh.electricityPriceIdx - 103) * 0.18;
         break;
       case 'youth':
         targetApp =
-          54 -
-          Math.max(0, nextUnemployment - 6.5) * 2.2 +
-          (nextEdu - 60) * 0.4 +
+          50 -
+          Math.max(0, nextUnemployment - 6.0) * 2.3 +
+          (nextEdu - 60) * 0.36 +
           (fresh.budget.researchGreen - 1.8) * 2.6 +
           (renewableShare - 0.35) * 14 +
-          nextGdpGrowth * 2.0;
+          nextGdpGrowth * 2.0 -
+          stagnationFatigue;
         break;
       case 'farmers':
         targetApp =
-          54 -
+          50 -
           (fresh.taxes.energyExcise - 15) * 0.85 +
           clamp(fresh.taxes.tariffs - 5, -5, 14) * 0.65 -
-          Math.max(0, nextInflation - 3) * 1.6 -
+          Math.max(0, nextInflation - 2.6) * 1.7 -
           fresh.resources.agriculture.shortagePct * 0.35;
         break;
       case 'greens':
         targetApp =
-          52 +
+          49 +
           (fresh.budget.researchGreen - 1.8) * 3.8 +
           (renewableShare - 0.35) * 32 -
           coalPlants * 4.5 -
@@ -1422,7 +1553,7 @@ function settleNationMonthly(
     }
 
     targetApp = clamp(
-      targetApp - fresh.atWarWith.length * 5 + (cab ? cab.approvalDelta * 0.55 : 0),
+      targetApp - fresh.atWarWith.length * 5 + (cab ? cab.approvalDelta * 0.45 : 0),
       5,
       96
     );
@@ -1773,7 +1904,10 @@ function publishPlayerEnergyNews(
   return news;
 }
 
-export function advanceSimulationDay(state: WorldState): WorldState {
+export function advanceSimulationDay(
+  state: WorldState,
+  rng: () => number = Math.random
+): WorldState {
   const nextDay = state.day + 1;
   const isMonthEnd = nextDay % 30 === 0;
   let nextNews = state.news;
@@ -2077,11 +2211,13 @@ export function advanceSimulationDay(state: WorldState): WorldState {
       }
     }
 
-    // Dynamic Crisis Event check for player nation (skip if Election Night modal already opened)
+    // Dynamic Crisis / Dilemma Event check for player nation (both Government and Opposition!)
     const player = nextState.nations[nextState.playerNationIso];
-    if (player && !nextState.pendingEvent && !nextState.pendingElectionResult) {
-      const crisis = checkSolarStorm(nextState) ?? checkDynamicCrisisEvent(nextState, player);
+    if (player && !nextState.pendingEvent && !nextState.pendingElectionResult && !nextState.gameOutcome) {
+      const crisis =
+        checkSolarStorm(nextState, rng) ?? checkDynamicCrisisEvent(nextState, player, rng);
       if (crisis) {
+        const isOpp = crisis.role === 'opposition' || nextState.playerRole === 'opposition';
         nextState = {
           ...nextState,
           pendingEvent: crisis,
@@ -2089,9 +2225,9 @@ export function advanceSimulationDay(state: WorldState): WorldState {
           paused: true,
           news: prependNews(nextState.news, {
             day: nextDay,
-            category: 'crisis',
-            severity: 'critical',
-            title: `EMERGENZA: ${crisis.title}`,
+            category: crisis.category === 'social' ? 'crisis' : crisis.category,
+            severity: isOpp ? 'warning' : 'critical',
+            title: isOpp ? `DILEMMA POLITICO: ${crisis.title}` : `EMERGENZA: ${crisis.title}`,
             body: crisis.description,
             nationIso: player.isoNum,
           }),
@@ -2107,6 +2243,9 @@ export function advanceSimulationDay(state: WorldState): WorldState {
       nextState = runElection(nextState, nextState.playerNationIso, true);
     }
   }
+
+  // Live mandate objectives progress & institutional outcome evaluation
+  nextState = evaluateMandateProgress(nextState, isMonthEnd);
 
   return nextState;
 }
