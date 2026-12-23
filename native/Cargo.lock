@@ -3137,6 +3137,8 @@ dependencies = [
  "bevy_egui",
  "geo",
  "geojson",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ mod economy;
 mod game;
 mod globe;
 mod picking;
+mod save;
 mod ui;
 
 use bevy::prelude::*;
@@ -12,6 +13,7 @@ use countries::CountriesPlugin;
 use economy::EconomyPlugin;
 use globe::GlobePlugin;
 use picking::PickingPlugin;
+use save::SavePlugin;
 use ui::NationUiPlugin;
 
 fn main() {
@@ -33,6 +35,7 @@ fn main() {
             EconomyPlugin,
             OrbitCameraPlugin,
             PickingPlugin,
+            SavePlugin,
             NationUiPlugin,
         ))
         .run();

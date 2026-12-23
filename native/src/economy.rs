@@ -57,6 +57,10 @@ impl NationEconomy {
     }
 }
 
+pub fn featured_isos() -> impl Iterator<Item = &'static str> {
+    FEATURED.iter().map(|seed| seed.iso_num)
+}
+
 pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
     FEATURED
         .iter()

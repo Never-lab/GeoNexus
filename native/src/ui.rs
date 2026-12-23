@@ -6,6 +6,7 @@ use crate::{
     economy::NationEconomy,
     game::GameClock,
     picking::NationFocus,
+    save::{read_save, save_path, write_save, NativeSave, SaveNotice},
 };
 
 pub struct NationUiPlugin;
@@ -23,14 +24,18 @@ fn draw_nation_panel(
     mut clock: ResMut<GameClock>,
     focus: Res<NationFocus>,
     nations: Query<&Nation>,
-    mut economies: Query<&mut NationEconomy>,
+    mut economies: Query<(&Nation, &mut NationEconomy)>,
+    mut notice: ResMut<SaveNotice>,
 ) -> Result {
     let selected = focus
         .selected
         .and_then(|entity| nations.get(entity).ok());
-    let selected_economy = focus
-        .selected
-        .and_then(|entity| economies.get(entity).ok().copied());
+    let selected_economy = focus.selected.and_then(|entity| {
+        economies
+            .get(entity)
+            .ok()
+            .map(|(_, economy)| *economy)
+    });
     let hovered = focus
         .hovered
         .and_then(|entity| nations.get(entity).ok());
@@ -64,9 +69,30 @@ fn draw_nation_panel(
             }
             if ui.button("Avanza turno").clicked() {
                 clock.advance_month();
-                for mut economy in &mut economies {
+                for (_, mut economy) in &mut economies {
                     economy.settle_month();
                 }
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Salva").clicked() {
+                    let snapshot = NativeSave::capture(&clock, &economies);
+                    notice.message = match write_save(&save_path(), &snapshot) {
+                        Ok(()) => "Salvato".into(),
+                        Err(err) => format!("Salvataggio fallito: {err}"),
+                    };
+                }
+                if ui.button("Carica").clicked() {
+                    notice.message = match read_save(&save_path()) {
+                        Ok(save) => match save.apply(&mut clock, &mut economies) {
+                            Ok(()) => "Caricato".into(),
+                            Err(err) => format!("Caricamento fallito: {err}"),
+                        },
+                        Err(err) => format!("Caricamento fallito: {err}"),
+                    };
+                }
+            });
+            if !notice.message.is_empty() {
+                ui.label(&notice.message);
             }
         });
     Ok(())

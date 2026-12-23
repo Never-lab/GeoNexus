@@ -20,6 +20,7 @@ docs/apprendimenti/
 
 # Rust native prototype
 native/target/
+native/saves/
 
 # Logs & OS files
 *.log
