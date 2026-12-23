@@ -1,8 +1,10 @@
 mod camera;
+mod countries;
 mod globe;
 
 use bevy::prelude::*;
 use camera::OrbitCameraPlugin;
+use countries::CountriesPlugin;
 use globe::GlobePlugin;
 
 fn main() {
@@ -15,6 +17,6 @@ fn main() {
             ..default()
         }))
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
-        .add_plugins((GlobePlugin, OrbitCameraPlugin))
+        .add_plugins((GlobePlugin, CountriesPlugin, OrbitCameraPlugin))
         .run();
 }
