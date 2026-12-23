@@ -10,10 +10,9 @@ impl Plugin for PickingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NationFocus>()
             .init_resource::<DragDistance>()
-            .add_systems(Startup, spawn_focus_label)
             .add_systems(
                 Update,
-                (track_drag_distance, attach_nation_picking, refresh_nation_look, update_focus_label)
+                (track_drag_distance, attach_nation_picking, refresh_nation_look, update_window_title)
                     .chain(),
             )
             .add_observer(clear_selection_on_ocean_click);
@@ -32,28 +31,7 @@ struct DragDistance {
 }
 
 #[derive(Component)]
-struct FocusLabel;
-
-#[derive(Component)]
 pub struct Ocean;
-
-fn spawn_focus_label(mut commands: Commands) {
-    commands.spawn((
-        FocusLabel,
-        Text::new("Hover or click a nation"),
-        TextFont {
-            font_size: FontSize::Px(18.0),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(12),
-            left: px(12),
-            ..default()
-        },
-    ));
-}
 
 fn track_drag_distance(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
@@ -145,35 +123,13 @@ fn refresh_nation_look(
     }
 }
 
-fn update_focus_label(
+fn update_window_title(
     focus: Res<NationFocus>,
     nations: Query<&Nation>,
-    mut labels: Query<&mut Text, With<FocusLabel>>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     if !focus.is_changed() {
         return;
-    }
-    let selected = focus
-        .selected
-        .and_then(|entity| nations.get(entity).ok())
-        .map(|nation| format!("{} ({})", nation.name, nation.iso_num));
-    let hovered = focus
-        .hovered
-        .and_then(|entity| nations.get(entity).ok())
-        .map(|nation| format!("{} ({})", nation.name, nation.iso_num));
-
-    let text = match (selected, hovered) {
-        (Some(selected), Some(hovered)) if selected != hovered => {
-            format!("Selected {selected}\nHover {hovered}")
-        }
-        (Some(selected), _) => format!("Selected {selected}"),
-        (None, Some(hovered)) => format!("Hover {hovered}"),
-        (None, None) => "Hover or click a nation".into(),
-    };
-
-    for mut label in &mut labels {
-        **label = text.clone();
     }
     if let Ok(mut window) = windows.single_mut() {
         window.title = match focus.selected.and_then(|entity| nations.get(entity).ok()) {

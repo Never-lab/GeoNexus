@@ -1,13 +1,16 @@
 mod camera;
 mod countries;
+mod game;
 mod globe;
 mod picking;
+mod ui;
 
 use bevy::prelude::*;
 use camera::OrbitCameraPlugin;
 use countries::CountriesPlugin;
 use globe::GlobePlugin;
 use picking::PickingPlugin;
+use ui::NationUiPlugin;
 
 fn main() {
     App::new()
@@ -22,6 +25,12 @@ fn main() {
             MeshPickingPlugin,
         ))
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
-        .add_plugins((GlobePlugin, CountriesPlugin, OrbitCameraPlugin, PickingPlugin))
+        .add_plugins((
+            GlobePlugin,
+            CountriesPlugin,
+            OrbitCameraPlugin,
+            PickingPlugin,
+            NationUiPlugin,
+        ))
         .run();
 }
