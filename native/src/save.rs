@@ -4,9 +4,15 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    campaign::CampaignState,
     countries::Nation,
-    economy::{economy_for, featured_isos, NationEconomy},
+    diplomacy::DiplomacyState,
+    economy::{world_isos, ClimateState, GlobalMarket, NationEconomy},
+    events::EventState,
     game::GameClock,
+    intel::IntelState,
+    mandate::MandateState,
+    war::ActiveWars,
 };
 
 pub struct SavePlugin;
@@ -24,63 +30,93 @@ pub struct SaveNotice {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NativeSave {
-    pub year: u32,
-    pub month: u8,
-    pub nations: Vec<SavedNation>,
+    pub day: u32,
+    pub market: GlobalMarket,
+    pub climate: SavedClimate,
+    pub wars: ActiveWars,
+    pub intel: IntelState,
+    pub diplomacy: DiplomacyState,
+    pub campaign: CampaignState,
+    #[serde(default)]
+    pub events: EventState,
+    #[serde(default)]
+    pub mandate: MandateState,
+    pub nations: Vec<NationEconomy>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SavedNation {
-    pub iso_num: String,
-    pub population_m: f64,
-    pub gdp_b: f64,
-    pub gdp_growth_pct: f64,
-    pub debt_to_gdp_pct: f64,
-    pub spread_bps: f64,
-    pub inflation_pct: f64,
-    pub unemployment_pct: f64,
-    pub treasury_b: f64,
-    pub monthly_balance_b: f64,
+pub struct SavedClimate {
+    pub co2_ppm: f64,
+    pub warming_c: f64,
+    pub reference_emission_mt: f64,
 }
 
 impl NativeSave {
-    pub fn capture(clock: &GameClock, nations: &Query<(&Nation, &mut NationEconomy)>) -> Self {
-        let mut saved = Vec::new();
-        for (nation, economy) in nations {
-            saved.push(SavedNation {
-                iso_num: nation.iso_num.clone(),
-                population_m: economy.population_m,
-                gdp_b: economy.gdp_b,
-                gdp_growth_pct: economy.gdp_growth_pct,
-                debt_to_gdp_pct: economy.debt_to_gdp_pct,
-                spread_bps: economy.spread_bps,
-                inflation_pct: economy.inflation_pct,
-                unemployment_pct: economy.unemployment_pct,
-                treasury_b: economy.treasury_b,
-                monthly_balance_b: economy.monthly_balance_b,
-            });
-        }
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture(
+        clock: &GameClock,
+        market: &GlobalMarket,
+        climate: &ClimateState,
+        wars: &ActiveWars,
+        intel: &IntelState,
+        diplomacy: &DiplomacyState,
+        campaign: &CampaignState,
+        events: &EventState,
+        mandate: &MandateState,
+        nations: &Query<(&Nation, &mut NationEconomy)>,
+    ) -> Self {
+        let mut saved: Vec<NationEconomy> =
+            nations.iter().map(|(_, economy)| economy.clone()).collect();
         saved.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
         Self {
-            year: clock.year,
-            month: clock.month,
+            day: clock.day,
+            market: market.clone(),
+            climate: SavedClimate {
+                co2_ppm: climate.co2_ppm,
+                warming_c: climate.warming_c,
+                reference_emission_mt: climate.reference_emission_mt,
+            },
+            wars: wars.clone(),
+            intel: intel.clone(),
+            diplomacy: diplomacy.clone(),
+            campaign: campaign.clone(),
+            events: events.clone(),
+            mandate: mandate.clone(),
             nations: saved,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn apply(
         &self,
         clock: &mut GameClock,
+        market: &mut GlobalMarket,
+        climate: &mut ClimateState,
+        wars: &mut ActiveWars,
+        intel: &mut IntelState,
+        diplomacy: &mut DiplomacyState,
+        campaign: &mut CampaignState,
+        events: &mut EventState,
+        mandate: &mut MandateState,
         nations: &mut Query<(&Nation, &mut NationEconomy)>,
     ) -> Result<(), String> {
         self.validate()?;
-        for iso in featured_isos() {
+        for iso in world_isos() {
             if !nations.iter().any(|(nation, _)| nation.iso_num == iso) {
                 return Err(format!("missing economy for {iso}"));
             }
         }
-        clock.year = self.year;
-        clock.month = self.month;
+        clock.day = self.day;
+        *market = self.market.clone();
+        climate.co2_ppm = self.climate.co2_ppm;
+        climate.warming_c = self.climate.warming_c;
+        climate.reference_emission_mt = self.climate.reference_emission_mt;
+        *wars = self.wars.clone();
+        *intel = self.intel.clone();
+        *diplomacy = self.diplomacy.clone();
+        *campaign = self.campaign.clone();
+        *events = self.events.clone();
+        *mandate = self.mandate.clone();
         for (nation, mut economy) in nations {
             let Some(saved) = self
                 .nations
@@ -89,34 +125,34 @@ impl NativeSave {
             else {
                 return Err(format!("missing economy for {}", nation.iso_num));
             };
-            let Some(seed) = economy_for(&nation.iso_num) else {
-                return Err(format!("missing economy for {}", nation.iso_num));
-            };
-            *economy = seed;
-            economy.population_m = saved.population_m;
-            economy.gdp_b = saved.gdp_b;
-            economy.gdp_growth_pct = saved.gdp_growth_pct;
-            economy.debt_to_gdp_pct = saved.debt_to_gdp_pct;
-            economy.spread_bps = saved.spread_bps;
-            economy.inflation_pct = saved.inflation_pct;
-            economy.unemployment_pct = saved.unemployment_pct;
-            economy.treasury_b = saved.treasury_b;
-            economy.monthly_balance_b = saved.monthly_balance_b;
-            economy.refresh_energy(clock.year, clock.month);
+            *economy = saved.clone();
         }
         Ok(())
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !(1..=12).contains(&self.month) {
-            return Err(format!("month {} is outside 1..=12", self.month));
+        if self.day > 200_000 {
+            return Err(format!("day {} is outside the supported clock", self.day));
         }
-        if self.year < 2026 {
-            return Err(format!("year {} is before 2026", self.year));
+        if !self.market.oil_shock.is_finite()
+            || !(0.0..=8.0).contains(&self.market.oil_shock)
+            || self
+                .market
+                .prices
+                .iter()
+                .any(|price| !price.is_finite() || *price <= 0.0)
+        {
+            return Err("market is out of range".into());
+        }
+        if !self.climate.co2_ppm.is_finite()
+            || !self.climate.warming_c.is_finite()
+            || !self.climate.reference_emission_mt.is_finite()
+        {
+            return Err("climate is out of range".into());
         }
         let mut seen = Vec::new();
         for nation in &self.nations {
-            if featured_isos().all(|iso| iso != nation.iso_num) {
+            if world_isos().all(|iso| iso != nation.iso_num) {
                 return Err(format!("unknown nation {}", nation.iso_num));
             }
             if seen.iter().any(|iso| iso == &nation.iso_num) {
@@ -137,8 +173,9 @@ impl NativeSave {
             if nation.population_m <= 0.0
                 || nation.gdp_b < 0.5
                 || !(-9.5..=11.0).contains(&nation.gdp_growth_pct)
-                || !(-1.0..=35.0).contains(&nation.inflation_pct)
-                || !(1.8..=35.0).contains(&nation.unemployment_pct)
+                // Opening seeds can sit outside the monthly clamps: Qatar unemployment 0.4, Sudan inflation 42.
+                || !(-1.0..=42.0).contains(&nation.inflation_pct)
+                || !(0.4..=35.0).contains(&nation.unemployment_pct)
                 || !(0.0..=320.0).contains(&nation.debt_to_gdp_pct)
                 || nation.spread_bps < 0.0
                 || !(-250.0..=2500.0).contains(&nation.treasury_b)
@@ -147,7 +184,7 @@ impl NativeSave {
             }
             seen.push(nation.iso_num.clone());
         }
-        for iso in featured_isos() {
+        for iso in world_isos() {
             if !seen.iter().any(|saved| saved == iso) {
                 return Err(format!("save is missing nation {iso}"));
             }
@@ -186,30 +223,26 @@ pub fn read_save(path: &Path) -> Result<NativeSave, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::economy::economy_for;
+    use crate::economy::{economy_for, world_isos, ClimateState, GlobalMarket};
 
     fn sample_save() -> NativeSave {
-        let nations = featured_isos()
-            .map(|iso| {
-                let economy = economy_for(iso).expect("featured seed");
-                SavedNation {
-                    iso_num: iso.to_string(),
-                    population_m: economy.population_m,
-                    gdp_b: economy.gdp_b,
-                    gdp_growth_pct: economy.gdp_growth_pct,
-                    debt_to_gdp_pct: economy.debt_to_gdp_pct,
-                    spread_bps: economy.spread_bps,
-                    inflation_pct: economy.inflation_pct,
-                    unemployment_pct: economy.unemployment_pct,
-                    treasury_b: economy.treasury_b,
-                    monthly_balance_b: economy.monthly_balance_b,
-                }
-            })
-            .collect();
         NativeSave {
-            year: 2026,
-            month: 2,
-            nations,
+            day: 31,
+            market: GlobalMarket::default(),
+            climate: SavedClimate {
+                co2_ppm: 427.2,
+                warming_c: 0.0,
+                reference_emission_mt: 0.0,
+            },
+            wars: ActiveWars::default(),
+            intel: IntelState::default(),
+            diplomacy: DiplomacyState::default(),
+            campaign: CampaignState::default(),
+            events: EventState::default(),
+            mandate: MandateState::default(),
+            nations: world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
         }
     }
 
@@ -226,8 +259,7 @@ mod tests {
         let text = serde_json::to_string(&save).expect("encode");
         let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
         loaded.validate().expect("valid save");
-        assert_eq!(loaded.year, 2026);
-        assert_eq!(loaded.month, 2);
+        assert_eq!(loaded.day, 31);
         let brazil = loaded
             .nations
             .iter()
@@ -238,15 +270,15 @@ mod tests {
     }
 
     #[test]
-    fn save_rejects_a_bad_month() {
+    fn save_rejects_a_bad_day() {
         let mut save = sample_save();
-        save.month = 13;
+        save.day = 200_001;
         assert!(save.validate().is_err());
     }
 
     #[test]
     fn save_rejects_truncated_json() {
-        assert!(serde_json::from_str::<NativeSave>("{\"year\":2026").is_err());
+        assert!(serde_json::from_str::<NativeSave>("{\"day\":1").is_err());
     }
 
     #[test]
@@ -261,5 +293,11 @@ mod tests {
         let path = std::env::temp_dir().join("geonexus-native-missing-slot.json");
         let _ = std::fs::remove_file(&path);
         assert_eq!(read_save(&path).unwrap_err(), "nessun salvataggio");
+    }
+
+    #[test]
+    fn opening_world_is_a_valid_save() {
+        let _ = (ClimateState::default(), economy_for("380"));
+        sample_save().validate().expect("opening save");
     }
 }

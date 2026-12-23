@@ -1,0 +1,2363 @@
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::campaign::CampaignState;
+use crate::diplomacy::DiplomacyState;
+use crate::economy::{refresh_nation, NationEconomy, SocialGroupId};
+use crate::intel::IntelState;
+use crate::war::ActiveWars;
+
+/// Monthly crises and the solar storm. The player must answer before the clock moves.
+/// shortcut: mandate evaluation stays out until the mandate panel exists
+#[derive(Resource, Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EventState {
+    pub last_event_day: u32,
+    pub solar_storm_days: u32,
+    pub recent_ids: Vec<String>,
+    pub pending: Option<PendingEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingEvent {
+    pub template_id: String,
+    pub title: String,
+    pub description: String,
+    pub opposition: bool,
+    pub choices: Vec<PendingChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingChoice {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub preview: String,
+}
+
+#[derive(Clone, Copy)]
+enum Role {
+    Government,
+    Opposition,
+}
+
+#[derive(Clone, Copy)]
+enum Priority {
+    Crisis,
+    Dilemma,
+}
+
+struct Choice {
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    preview: &'static str,
+    treasury: f64,
+    political: f64,
+    approval: f64,
+    stability: f64,
+    inflation: f64,
+    unrest: f64,
+    energy_gw: f64,
+    storm_days: u32,
+    party: f64,
+    momentum: f64,
+    funds: f64,
+    credibility: f64,
+    relations: f64,
+    debt: f64,
+    growth: f64,
+    groups: &'static [(SocialGroupId, f64)],
+}
+
+struct Template {
+    id: &'static str,
+    role: Role,
+    priority: Priority,
+    condition: Option<fn(&NationEconomy) -> bool>,
+    title: fn(&NationEconomy) -> String,
+    description: fn(&NationEconomy) -> String,
+    choices: &'static [Choice],
+}
+
+pub fn maybe_trigger(
+    events: &mut EventState,
+    nations: &[NationEconomy],
+    campaign: &CampaignState,
+    day: u32,
+    rng: &mut impl FnMut() -> f64,
+) {
+    if events.pending.is_some() {
+        return;
+    }
+    let Some(player) = nations
+        .iter()
+        .find(|nation| nation.iso_num == crate::economy::player_iso())
+    else {
+        return;
+    };
+    let event = solar_storm(events, campaign, day, rng)
+        .or_else(|| dynamic_crisis(events, player, campaign, day, rng));
+    if let Some(event) = event {
+        events.pending = Some(event);
+        events.last_event_day = day;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_choice(
+    events: &mut EventState,
+    nations: &mut [NationEconomy],
+    campaign: &mut CampaignState,
+    intel: &mut IntelState,
+    market: &crate::economy::GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    day: u32,
+    choice_id: &str,
+) {
+    let Some(pending) = events.pending.clone() else {
+        return;
+    };
+    let Some(choice) = catalog_choice(&pending.template_id, choice_id) else {
+        return;
+    };
+    let player = crate::economy::player_iso().to_string();
+    let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
+        events.pending = None;
+        return;
+    };
+    apply_choice(
+        &mut nations[index],
+        campaign,
+        intel,
+        choice,
+        campaign.player_government,
+    );
+    if choice.storm_days > 0 {
+        events.solar_storm_days = choice.storm_days;
+        nations[index].grid_shock = true;
+    }
+    refresh_nation(nations, &player, market, wars, diplomacy, day);
+    if !pending.template_id.is_empty() {
+        events.recent_ids.retain(|id| id != &pending.template_id);
+        events.recent_ids.push(pending.template_id);
+        if events.recent_ids.len() > 12 {
+            let drop = events.recent_ids.len() - 12;
+            events.recent_ids.drain(0..drop);
+        }
+    }
+    events.pending = None;
+    events.last_event_day = day;
+}
+
+fn solar_storm(
+    events: &EventState,
+    campaign: &CampaignState,
+    day: u32,
+    rng: &mut impl FnMut() -> f64,
+) -> Option<PendingEvent> {
+    if events.solar_storm_days > 0 || day < 50 || !campaign.player_government {
+        return None;
+    }
+    if day.saturating_sub(events.last_event_day) < 36 || rng() >= 0.08 {
+        return None;
+    }
+    Some(PendingEvent {
+        template_id: "gov_solar_storm".into(),
+        title: "Tempesta Solare sulla Rete Elettrica".into(),
+        description: "Una tempesta solare disturba satelliti e inverter. Solare ed eolico perdono resa finché la magnetosfera non si calma.".into(),
+        opposition: false,
+        choices: SOLAR_CHOICES.iter().map(pending_choice).collect(),
+    })
+}
+
+fn dynamic_crisis(
+    events: &EventState,
+    player: &NationEconomy,
+    campaign: &CampaignState,
+    day: u32,
+    rng: &mut impl FnMut() -> f64,
+) -> Option<PendingEvent> {
+    let days_since = day.saturating_sub(events.last_event_day);
+    if days_since < 35 {
+        return None;
+    }
+    let role = if campaign.player_government {
+        Role::Government
+    } else {
+        Role::Opposition
+    };
+    let role_templates: Vec<&Template> = TEMPLATES
+        .iter()
+        .filter(|template| same_role(template.role, role))
+        .collect();
+    if role_templates.is_empty() {
+        return None;
+    }
+    let fresh_crises: Vec<&Template> = role_templates
+        .iter()
+        .copied()
+        .filter(|template| {
+            matches!(template.priority, Priority::Crisis)
+                && !events.recent_ids.iter().any(|id| id == template.id)
+                && template.condition.is_none_or(|condition| condition(player))
+        })
+        .collect();
+    if !fresh_crises.is_empty() {
+        let crisis_prob = if days_since >= 65 { 0.94 } else { 0.66 };
+        if rng() < crisis_prob {
+            return Some(build_event(pick(&fresh_crises, rng), player));
+        }
+    }
+    let eligible: Vec<&Template> = role_templates
+        .iter()
+        .copied()
+        .filter(|template| {
+            matches!(template.priority, Priority::Dilemma)
+                && template.condition.is_none_or(|condition| condition(player))
+        })
+        .collect();
+    let fresh: Vec<&Template> = eligible
+        .iter()
+        .copied()
+        .filter(|template| !events.recent_ids.iter().any(|id| id == template.id))
+        .collect();
+    let pool = if fresh.is_empty() { &eligible } else { &fresh };
+    if !pool.is_empty() {
+        let dilemma_prob = if days_since >= 65 { 0.95 } else { 0.52 };
+        if rng() < dilemma_prob {
+            return Some(build_event(pick(pool, rng), player));
+        }
+    }
+    let fallback: Vec<&Template> = role_templates
+        .iter()
+        .copied()
+        .filter(|template| {
+            matches!(template.priority, Priority::Crisis)
+                && template.condition.is_none_or(|condition| condition(player))
+        })
+        .collect();
+    if !fallback.is_empty() && days_since >= 85 && rng() < 0.7 {
+        return Some(build_event(pick(&fallback, rng), player));
+    }
+    None
+}
+
+fn build_event(template: &Template, player: &NationEconomy) -> PendingEvent {
+    PendingEvent {
+        template_id: template.id.into(),
+        title: (template.title)(player),
+        description: (template.description)(player),
+        opposition: matches!(template.role, Role::Opposition),
+        choices: template.choices.iter().map(pending_choice).collect(),
+    }
+}
+
+fn pending_choice(choice: &Choice) -> PendingChoice {
+    PendingChoice {
+        id: choice.id.into(),
+        label: choice.label.into(),
+        description: choice.description.into(),
+        preview: choice.preview.into(),
+    }
+}
+
+fn catalog_choice(template_id: &str, choice_id: &str) -> Option<&'static Choice> {
+    if template_id == "gov_solar_storm" {
+        return SOLAR_CHOICES.iter().find(|choice| choice.id == choice_id);
+    }
+    TEMPLATES
+        .iter()
+        .find(|template| template.id == template_id)
+        .and_then(|template| {
+            template
+                .choices
+                .iter()
+                .find(|choice| choice.id == choice_id)
+        })
+}
+
+fn apply_choice(
+    nation: &mut NationEconomy,
+    campaign: &mut CampaignState,
+    intel: &mut IntelState,
+    choice: &Choice,
+    player_government: bool,
+) {
+    let next_treasury = round2(nation.treasury_b + choice.treasury);
+    if choice.treasury < 0.0 && next_treasury < 0.0 {
+        let borrowed = (-choice.treasury).min(-next_treasury);
+        nation.debt_to_gdp_pct = round2(clamp(
+            nation.debt_to_gdp_pct + (borrowed / nation.gdp_b.max(1.0)) * 100.0,
+            0.0,
+            320.0,
+        ));
+    }
+    if choice.debt != 0.0 {
+        nation.debt_to_gdp_pct = round2(clamp(nation.debt_to_gdp_pct + choice.debt, 0.0, 320.0));
+    }
+    nation.treasury_b = next_treasury;
+    if choice.growth != 0.0 {
+        nation.gdp_growth_pct = round2(clamp(nation.gdp_growth_pct + choice.growth, -9.5, 11.0));
+    }
+    nation.political_capital = round2(clamp(
+        nation.political_capital + choice.political,
+        0.0,
+        100.0,
+    ));
+    nation.stability_pct = round2(clamp(nation.stability_pct + choice.stability, 0.0, 100.0));
+    nation.inflation_pct = round2(clamp(nation.inflation_pct + choice.inflation, -1.5, 35.0));
+    nation.unrest_pct = round2(clamp(nation.unrest_pct + choice.unrest, 0.0, 100.0));
+    if choice.energy_gw > 0.0 {
+        nation.add_emergency_gas(choice.energy_gw);
+    }
+    let broad = choice.approval * 0.7;
+    if choice.approval != 0.0 || !choice.groups.is_empty() {
+        for group in &mut nation.social_groups {
+            let specific = choice
+                .groups
+                .iter()
+                .find(|(id, _)| *id == group.id)
+                .map(|(_, delta)| *delta)
+                .unwrap_or(0.0);
+            group.approval = round2(clamp(group.approval + broad + specific, 0.0, 100.0));
+        }
+        nation.approval_pct = weighted_approval(&nation.social_groups);
+    }
+    if choice.party != 0.0 && nation.parties.len() > 1 {
+        for party in &mut nation.parties {
+            if party.is_player_party {
+                party.support_pct = clamp(party.support_pct + choice.party, 3.0, 64.0);
+            } else if choice.party > 0.0 && party.in_coalition != player_government {
+                party.support_pct = clamp(party.support_pct - choice.party * 0.45, 3.0, 60.0);
+            } else if choice.party < 0.0 && party.in_coalition != player_government {
+                party.support_pct = clamp(party.support_pct - choice.party * 0.35, 3.0, 60.0);
+            }
+        }
+        let sum: f64 = nation.parties.iter().map(|party| party.support_pct).sum();
+        if sum > 0.0 {
+            for party in &mut nation.parties {
+                party.support_pct = round2(party.support_pct / sum * 100.0);
+            }
+        }
+    }
+    if choice.relations != 0.0 {
+        for partner in intel.relation_targets(&nation.iso_num) {
+            let linked = nation.partner_isos().iter().any(|iso| iso == &partner)
+                || nation
+                    .energy_partner_isos()
+                    .iter()
+                    .any(|iso| iso == &partner);
+            if linked {
+                intel.shift_one_way(&nation.iso_num, &partner, choice.relations);
+            }
+        }
+    }
+    if choice.funds != 0.0 || choice.credibility != 0.0 {
+        campaign.funds_m = round2((campaign.funds_m + choice.funds).max(0.0));
+        campaign.credibility = round2(clamp(campaign.credibility + choice.credibility, 0.0, 100.0));
+    }
+    if choice.momentum != 0.0 {
+        campaign.momentum = round2(clamp(campaign.momentum + choice.momentum, -20.0, 30.0));
+    }
+}
+
+fn pick<'a>(items: &'a [&'a Template], rng: &mut impl FnMut() -> f64) -> &'a Template {
+    let index =
+        ((rng().clamp(0.0, 1.0) * items.len() as f64).floor() as usize).min(items.len() - 1);
+    items[index]
+}
+
+fn same_role(left: Role, right: Role) -> bool {
+    matches!(
+        (left, right),
+        (Role::Government, Role::Government) | (Role::Opposition, Role::Opposition)
+    )
+}
+
+fn party_label(player: &NationEconomy) -> String {
+    player
+        .parties
+        .iter()
+        .find(|party| party.is_player_party)
+        .map(|party| {
+            if party.name.is_empty() {
+                party.id.clone()
+            } else {
+                party.name.clone()
+            }
+        })
+        .unwrap_or_else(|| "il tuo partito".into())
+}
+
+fn weighted_approval(groups: &[crate::economy::SocialGroup]) -> f64 {
+    if groups.is_empty() {
+        return 50.0;
+    }
+    let mut weight = 0.0;
+    let mut sum = 0.0;
+    for group in groups {
+        let share = group.share_pct.max(0.1);
+        weight += share;
+        sum += group.approval * share;
+    }
+    round2(clamp(sum / weight, 0.0, 100.0))
+}
+
+fn clamp(value: f64, min: f64, max: f64) -> f64 {
+    value.max(min).min(max)
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0 + 0.5).floor() / 100.0
+}
+
+fn js_round(value: f64) -> f64 {
+    (value + 0.5).floor()
+}
+
+const fn c(
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    preview: &'static str,
+) -> Choice {
+    Choice {
+        id,
+        label,
+        description,
+        preview,
+        treasury: 0.0,
+        political: 0.0,
+        approval: 0.0,
+        stability: 0.0,
+        inflation: 0.0,
+        unrest: 0.0,
+        energy_gw: 0.0,
+        storm_days: 0,
+        party: 0.0,
+        momentum: 0.0,
+        funds: 0.0,
+        credibility: 0.0,
+        relations: 0.0,
+        debt: 0.0,
+        growth: 0.0,
+        groups: &[],
+    }
+}
+
+const SOLAR_CHOICES: [Choice; 2] = [
+    Choice {
+        storm_days: 4,
+        treasury: -6.0,
+        stability: 2.0,
+        ..c(
+            "storm_shield",
+            "Proteggi inverter e richiama riserve fossili",
+            "Spendi cassa per accorciare il blackout delle rinnovabili.",
+            "Cassa -$6B | Tempesta 4 giorni | Stabilità +2",
+        )
+    },
+    Choice {
+        storm_days: 10,
+        approval: -3.0,
+        groups: &[
+            (SocialGroupId::Business, -4.0),
+            (SocialGroupId::MiddleClass, -2.0),
+        ],
+        ..c(
+            "storm_ride",
+            "Lascia che la rete assorba il disturbo",
+            "Nessuna spesa immediata, ma solare ed eolico restano deboli più a lungo.",
+            "Tempesta 10 giorni | Consenso -3 | Imprese -4",
+        )
+    },
+];
+
+const TEMPLATES: &[Template] = &[
+    Template {
+        id: "gov_blackout_risk",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.energy_reserve_ratio < 0.97),
+        title: |_| "Emergenza Rete Elettrica: Rischio Blackout Programmati".into(),
+        description: |player| {
+            format!(
+                "La domanda elettrica ({:.1} GW) supera la produzione ({:.1} GW). Le industrie energivore minacciano fermi produttivi e le bollette stanno salendo rapidamente.",
+                player.energy_demand_gw(),
+                player.energy_supply_gw()
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -7.0,
+                stability: 4.0,
+                approval: 3.0,
+                energy_gw: 3.0,
+                ..c(
+                    "import_emergency",
+                    "Acquisto d’emergenza energia e gas all’estero",
+                    "Scongiura subito i distacchi pagando un forte sovrapprezzo sui mercati spot.",
+                    "Cassa -$7B | Stabilità +4 | Consenso +3 | +3.0 GW temporanei",
+                )
+            },
+            Choice {
+                stability: -5.0,
+                approval: -5.0,
+                growth: -0.25,
+                groups: &[
+                    (SocialGroupId::Business, -9.0),
+                    (SocialGroupId::Workers, -6.0),
+                    (SocialGroupId::MiddleClass, -4.0),
+                ],
+                ..c(
+                    "ration_industry",
+                    "Razionamento notturno e riduzione consumi pubblici",
+                    "Risparmia cassa pubblica ma rallenta le fabbriche e irrita imprese e famiglie.",
+                    "Cassa $0 | Imprenditori -9 | Operai -6 | Stabilità -5 | PIL -0.25%",
+                )
+            },
+            Choice {
+                treasury: -11.0,
+                political: -9.0,
+                approval: 6.0,
+                stability: 5.0,
+                energy_gw: 4.2,
+                ..c(
+                    "emergency_fasttrack",
+                    "Decreto d’urgenza: turbine mobili + crediti bolletta",
+                    "Intervento misto rapido per proteggere le famiglie mentre si potenzia la rete.",
+                    "Cassa -$11B | Capitale Politico -9 | Consenso +6 | +4.2 GW",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_gas_corridor_shock",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| {
+            player.oil_net_export() < 0.0
+                && (player.electricity_price_idx > 108.0 || player.energy_reserve_ratio < 1.02)
+        }),
+        title: |_| "Tensione sui Gasdotti: Prezzo Spot del Gas +28%".into(),
+        description: |player| {
+            format!(
+                "Un guasto tecnico e frizioni geopolitiche lungo una direttrice chiave del gas naturale colpiscono le importazioni di {}. I fornitori chiedono contratti più onerosi per l’inverno.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -6.5,
+                inflation: -0.4,
+                approval: 4.0,
+                groups: &[
+                    (SocialGroupId::MiddleClass, 6.0),
+                    (SocialGroupId::Workers, 5.0),
+                    (SocialGroupId::Retirees, 4.0),
+                ],
+                ..c(
+                    "subsidize_gas_bills",
+                    "Scudo temporaneo sulle bollette di famiglie e PMI",
+                    "Assorbe lo shock sul bilancio pubblico evitando una fiammata inflattiva.",
+                    "Cassa -$6.5B | Inflazione -0.4% | Famiglie +6 | Operai +5",
+                )
+            },
+            Choice {
+                treasury: -4.5,
+                political: -8.0,
+                relations: 4.0,
+                energy_gw: 2.0,
+                ..c(
+                    "diversify_lng",
+                    "Contratti GNL spot con nuovi partner esteri",
+                    "Riduce il rischio forniture e rafforza i legami diplomatici, ma costa in cassa e CP.",
+                    "Cassa -$4.5B | Capitale Politico -8 | Relazioni +4 | +2.0 GW",
+                )
+            },
+            Choice {
+                inflation: 0.7,
+                unrest: 7.0,
+                approval: -5.0,
+                groups: &[
+                    (SocialGroupId::Workers, -7.0),
+                    (SocialGroupId::Business, -6.0),
+                    (SocialGroupId::Retirees, -5.0),
+                ],
+                ..c(
+                    "pass_through_prices",
+                    "Lascia assorbire l’aumento ai mercati",
+                    "Protegge i conti pubblici ma scarica il caro energia su bollette e fabbriche.",
+                    "Cassa $0 | Inflazione +0.7% | Proteste +7% | Consenso -5",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_summer_drought",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.drought() > 0.24),
+        title: |_| "Emergenza Siccità: Bacini Idrici ai Minimi Storici".into(),
+        description: |player| {
+            format!(
+                "Mesi di precipitazioni ridotte stanno svuotando gli invasi di {}: la resa idroelettrica cala e gli agricoltori chiedono indennizzi immediati per i raccolti perduti.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -5.5,
+                inflation: -0.3,
+                stability: 3.0,
+                groups: &[
+                    (SocialGroupId::Farmers, 12.0),
+                    (SocialGroupId::MiddleClass, 3.0),
+                    (SocialGroupId::Greens, 2.0),
+                ],
+                ..c(
+                    "water_emergency_fund",
+                    "Stato di calamità e ristori agricoli + dissalatori",
+                    "Sostiene filiera agroalimentare e prezzi del cibo a spese del bilancio.",
+                    "Cassa -$5.5B | Agricoltori +12 | Inflazione -0.3% | Stabilità +3",
+                )
+            },
+            Choice {
+                treasury: -1.2,
+                unrest: 6.0,
+                inflation: 0.4,
+                groups: &[
+                    (SocialGroupId::Farmers, -13.0),
+                    (SocialGroupId::Business, 3.0),
+                ],
+                ..c(
+                    "water_rationing",
+                    "Razionamento idrico prioritario per la rete elettrica",
+                    "Salva la produzione idroelettrica ma scatena le proteste delle campagne.",
+                    "Cassa -$1.2B | Agricoltori -13 | Proteste +6% | Inflazione +0.4%",
+                )
+            },
+            Choice {
+                treasury: -3.5,
+                political: -10.0,
+                stability: 2.0,
+                groups: &[
+                    (SocialGroupId::Farmers, 6.0),
+                    (SocialGroupId::Greens, 6.0),
+                    (SocialGroupId::Youth, 3.0),
+                ],
+                ..c(
+                    "green_irrigation_plan",
+                    "Piano infrastrutturale anti-spreco con fondi locali",
+                    "Impegna capitale politico e risorse medie per modernizzare gli acquedotti.",
+                    "Cassa -$3.5B | Capitale Politico -10 | Agricoltori +6 | Ambientalisti +6",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_nimby_energy_site",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Comitati Locali bloccano un Nuovo Polo Energetico".into(),
+        description: |player| {
+            format!(
+                "Sindaci e comitati territoriali di {} si oppongono alla localizzazione di nuove linee elettriche e impianti di generazione, bloccando i cantieri con ricorsi e presidi.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -4.0,
+                energy_gw: 2.2,
+                stability: 3.0,
+                groups: &[
+                    (SocialGroupId::MiddleClass, 4.0),
+                    (SocialGroupId::Farmers, 4.0),
+                    (SocialGroupId::Business, 4.0),
+                ],
+                ..c(
+                    "compensate_municipalities",
+                    "Compensazioni economiche e sconti bolletta ai Comuni",
+                    "Sblocca rapidamente il cantiere conquistando il consenso locale.",
+                    "Cassa -$4.0B | +2.2 GW | Stabilità +3 | Ceto Medio +4",
+                )
+            },
+            Choice {
+                political: -12.0,
+                energy_gw: 2.2,
+                unrest: 7.0,
+                stability: -3.0,
+                groups: &[
+                    (SocialGroupId::Greens, -8.0),
+                    (SocialGroupId::Farmers, -6.0),
+                    (SocialGroupId::Business, 6.0),
+                ],
+                ..c(
+                    "override_decree",
+                    "Commissariamento statale per interesse strategico",
+                    "Impone il progetto con la forza della legge: rapido ma impopolare.",
+                    "Capitale Politico -12 | +2.2 GW | Proteste +7% | Ambientalisti -8",
+                )
+            },
+            Choice {
+                unrest: -4.0,
+                groups: &[
+                    (SocialGroupId::Greens, 6.0),
+                    (SocialGroupId::Business, -6.0),
+                    (SocialGroupId::Workers, -3.0),
+                ],
+                ..c(
+                    "suspend_project",
+                    "Sospendi l’opera e apri un dibattito pubblico di un anno",
+                    "Calma le piazze locali ma lascia la rete senza nuova potenza.",
+                    "Cassa $0 | Proteste -4% | Ambientalisti +6 | Imprenditori -6",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_spread_storm",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.spread_bps >= 165.0),
+        title: |player| {
+            format!(
+                "Tempesta sui Mercati: Lo Spread tocca {} punti",
+                js_round(player.spread_bps) as i64
+            )
+        },
+        description: |player| {
+            format!(
+                "Gli investitori chiedono rendimenti più alti sul debito pubblico ({:.1}% del PIL, saldo {:.1}B/mese). Le aste dei titoli di Stato diventano più costose.",
+                player.debt_to_gdp_pct, player.monthly_balance_b
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: 8.0,
+                debt: -1.2,
+                stability: -4.0,
+                approval: -4.0,
+                groups: &[
+                    (SocialGroupId::Business, 6.0),
+                    (SocialGroupId::Workers, -8.0),
+                    (SocialGroupId::Retirees, -7.0),
+                ],
+                ..c(
+                    "fiscal_reassurance",
+                    "Manovra correttiva e tagli lineari ai ministeri",
+                    "Invia un segnale netto di disciplina fiscale per calmare le agenzie di rating.",
+                    "Cassa +$8B | Debito -1.2% | Imprenditori +6 | Operai -8 | Stabilità -4",
+                )
+            },
+            Choice {
+                treasury: 5.0,
+                debt: 0.8,
+                political: -10.0,
+                stability: 2.0,
+                groups: &[
+                    (SocialGroupId::MiddleClass, 4.0),
+                    (SocialGroupId::Retirees, 3.0),
+                ],
+                ..c(
+                    "patriot_bonds",
+                    "Emissione straordinaria di Titoli Retail per i cittadini",
+                    "Colloca debito presso i risparmiatori nazionali offrendo premi fedeltà.",
+                    "Cassa +$5B | Debito +0.8% | Capitale Politico -10 | Ceto Medio +4",
+                )
+            },
+            Choice {
+                inflation: 0.5,
+                debt: 1.0,
+                groups: &[
+                    (SocialGroupId::Workers, 5.0),
+                    (SocialGroupId::Business, -10.0),
+                ],
+                ..c(
+                    "hold_firm",
+                    "Difendi la spesa sociale sfidando i mercati",
+                    "Rifiuta l’austerità ma accetta nuove tensioni su rendimenti e prezzi.",
+                    "Operai +5 | Imprenditori -10 | Inflazione +0.5% | Debito +1.0%",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_excessive_deficit",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| {
+            player.monthly_balance_b < -player.gdp_b * 0.0018 || player.treasury_b < 10.0
+        }),
+        title: |player| {
+            if player.in_eu() {
+                "Procedura per Deficit Eccessivo: Ultimatum di Bruxelles".into()
+            } else {
+                "Allarme Fondo Monetario: Deficit Strutturale Fuori Controllo".into()
+            }
+        },
+        description: |player| {
+            format!(
+                "Il disavanzo mensile ({:.1}B) e la cassa ridotta ({:.1}B) attirano il richiamo formale dei creditori internazionali. Viene chiesto un piano credibile di rientro.",
+                player.monthly_balance_b, player.treasury_b
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: 9.5,
+                relations: 5.0,
+                approval: -6.0,
+                unrest: 6.0,
+                groups: &[
+                    (SocialGroupId::Workers, -6.0),
+                    (SocialGroupId::MiddleClass, -5.0),
+                    (SocialGroupId::Business, 5.0),
+                ],
+                ..c(
+                    "accept_fiscal_pact",
+                    "Accetta il piano di rientro e taglia bonus non essenziali",
+                    "Recupera liquidità e fiducia estera al prezzo di impopolarità interna.",
+                    "Cassa +$9.5B | Relazioni +5 | Consenso -6 | Proteste +6%",
+                )
+            },
+            Choice {
+                political: -14.0,
+                treasury: 4.0,
+                stability: 2.0,
+                relations: 2.0,
+                ..c(
+                    "negotiate_flexibility",
+                    "Negozia flessibilità in cambio di riforme digitali",
+                    "Usa peso diplomatico e capitale politico per diluire il rientro.",
+                    "Capitale Politico -14 | Cassa +$4B | Stabilità +2 | Relazioni +2",
+                )
+            },
+            Choice {
+                relations: -8.0,
+                debt: 1.4,
+                inflation: 0.4,
+                approval: 3.0,
+                groups: &[
+                    (SocialGroupId::Farmers, 5.0),
+                    (SocialGroupId::Workers, 3.0),
+                    (SocialGroupId::Business, -9.0),
+                ],
+                ..c(
+                    "reject_ultimatum",
+                    "Respingi l’ingerenza esterna sui conti sovrani",
+                    "Raccoglie applausi sovranisti ma fa crescere sfiducia dei mercati e attriti esteri.",
+                    "Relazioni -8 | Debito +1.4% | Inflazione +0.4% | Consenso +3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_rating_agency_warning",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| {
+            player.debt_to_gdp_pct > 110.0
+                && (player.monthly_balance_b < -1.0 || player.gdp_growth_pct < 1.2)
+        }),
+        title: |_| "Agenzie di Rating: Outlook Negativo sul Debito Sovrano".into(),
+        description: |player| {
+            format!(
+                "Due grandi agenzie internazionali minacciano di declassare i titoli di Stato di {} se non arriveranno segnali su crescita ({:.1}%) e sostenibilità del debito ({:.0}%).",
+                player.name, player.gdp_growth_pct, player.debt_to_gdp_pct
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: 7.5,
+                debt: -1.5,
+                groups: &[
+                    (SocialGroupId::Business, 7.0),
+                    (SocialGroupId::Workers, -8.0),
+                    (SocialGroupId::Retirees, -4.0),
+                ],
+                ..c(
+                    "privatization_tranche",
+                    "Cedi quote di minoranza in partecipate pubbliche",
+                    "Incassa subito risorse per ridurre il debito, irritando sindacati e sinistra.",
+                    "Cassa +$7.5B | Debito -1.5% | Imprenditori +7 | Operai -8",
+                )
+            },
+            Choice {
+                treasury: -4.5,
+                growth: 0.35,
+                groups: &[
+                    (SocialGroupId::Business, 6.0),
+                    (SocialGroupId::Youth, 5.0),
+                ],
+                ..c(
+                    "growth_package",
+                    "Presenta un piano industriale pro-investimenti",
+                    "Scommette sulla crescita del PIL spendendo cassa nel breve periodo.",
+                    "Cassa -$4.5B | PIL +0.35% | Imprenditori +6 | Giovani +5",
+                )
+            },
+            Choice {
+                debt: 0.9,
+                growth: -0.2,
+                stability: -2.0,
+                groups: &[(SocialGroupId::Business, -7.0)],
+                ..c(
+                    "ignore_agencies",
+                    "Minimizza il report e conferma la linea attuale",
+                    "Evita scossoni in Parlamento ma lascia salire la diffidenza degli investitori.",
+                    "Debito +0.9% | PIL -0.2% | Imprenditori -7 | Stabilità -2",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_inflation_cart",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.inflation_pct > 2.8),
+        title: |_| "Caro-Spesa: Fiammata sui Beni Alimentari e Carburanti".into(),
+        description: |player| {
+            format!(
+                "L’inflazione al {:.1}% colpisce il carrello della spesa e i pendolari. Le associazioni dei consumatori chiedono un intervento immediato sui margini della grande distribuzione.",
+                player.inflation_pct
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -5.5,
+                inflation: -0.6,
+                approval: 5.0,
+                unrest: -6.0,
+                groups: &[
+                    (SocialGroupId::Workers, 7.0),
+                    (SocialGroupId::Retirees, 7.0),
+                    (SocialGroupId::MiddleClass, 5.0),
+                ],
+                ..c(
+                    "anti_inflation_basket",
+                    "Patto paniere calmierato + carta spesa famiglie",
+                    "Raffredda i prezzi e aiuta redditi medio-bassi a costo di bilancio.",
+                    "Cassa -$5.5B | Inflazione -0.6% | Consenso +5 | Proteste -6%",
+                )
+            },
+            Choice {
+                political: -9.0,
+                inflation: -0.3,
+                groups: &[
+                    (SocialGroupId::Business, -7.0),
+                    (SocialGroupId::MiddleClass, 4.0),
+                    (SocialGroupId::Workers, 4.0),
+                ],
+                ..c(
+                    "antitrust_crackdown",
+                    "Ispezioni Antitrust su filiere e grande distribuzione",
+                    "Poca spesa ma scontro frontale con imprese e associazioni di categoria.",
+                    "Capitale Politico -9 | Inflazione -0.3% | Imprenditori -7 | Famiglie +4",
+                )
+            },
+            Choice {
+                inflation: 0.4,
+                unrest: 6.0,
+                groups: &[
+                    (SocialGroupId::Workers, -7.0),
+                    (SocialGroupId::Retirees, -6.0),
+                    (SocialGroupId::Business, 4.0),
+                ],
+                ..c(
+                    "no_price_controls",
+                    "Nessun controllo prezzi per non distorcere il mercato",
+                    "Mantiene la cassa intatta ma lascia il carovita erodere la fiducia.",
+                    "Inflazione +0.4% | Proteste +6% | Operai -7 | Pensionati -6",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_tech_ai_consortium",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Consorzio Industriale propone un Mega-Polo AI & Robotica".into(),
+        description: |player| {
+            format!(
+                "Un consorzio internazionale vuole aprire un centro di calcolo e ricerca industriale in {}, ma chiede incentivi fiscali importanti ed energia stabile dedicata.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -6.5,
+                growth: 0.35,
+                stability: 2.0,
+                approval: 4.0,
+                groups: &[
+                    (SocialGroupId::Youth, 8.0),
+                    (SocialGroupId::Business, 8.0),
+                    (SocialGroupId::MiddleClass, 3.0),
+                ],
+                ..c(
+                    "co_invest",
+                    "Co-finanzia il Polo Tecnologico",
+                    "Spinge innovazione, occupazione qualificata e crescita del PIL a costo immediato.",
+                    "Cassa -$6.5B | PIL +0.35% | Giovani +8 | Imprenditori +8",
+                )
+            },
+            Choice {
+                treasury: -3.5,
+                political: -7.0,
+                growth: 0.15,
+                groups: &[
+                    (SocialGroupId::Greens, 9.0),
+                    (SocialGroupId::Youth, 5.0),
+                    (SocialGroupId::Business, 2.0),
+                ],
+                ..c(
+                    "strict_green",
+                    "Approva solo con vincolo 100% rinnovabili e fondi UE",
+                    "Investimento più contenuto e alto consenso ambientale, ma attriti burocratici.",
+                    "Cassa -$3.5B | Capitale Politico -7 | Ambientalisti +9 | Giovani +5",
+                )
+            },
+            Choice {
+                groups: &[
+                    (SocialGroupId::Business, -6.0),
+                    (SocialGroupId::Youth, -4.0),
+                ],
+                ..c(
+                    "decline",
+                    "Declina per proteggere bilancio e rete elettrica attuale",
+                    "Evita uscite di cassa e sovraccarichi sulla rete, ma delude il mondo produttivo.",
+                    "Nessun costo | Imprenditori -6 | Giovani -4",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_credit_crunch",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Stretta sul Credito alle PMI: Banche in Difensiva".into(),
+        description: |player| {
+            format!(
+                "I tassi elevati spingono gli istituti bancari di {} a tagliare i prestiti a piccole e medie imprese. Confartigianato e distretti industriali lanciano l’allarme liquidità.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -5.0,
+                growth: 0.25,
+                groups: &[
+                    (SocialGroupId::Business, 9.0),
+                    (SocialGroupId::Workers, 4.0),
+                    (SocialGroupId::MiddleClass, 3.0),
+                ],
+                ..c(
+                    "state_guarantee_fund",
+                    "Rifinanziamento del Fondo Centrale di Garanzia PMI",
+                    "Sblocca credito e salva posti di lavoro impegnando risorse statali.",
+                    "Cassa -$5.0B | PIL +0.25% | Imprenditori +9 | Operai +4",
+                )
+            },
+            Choice {
+                treasury: 6.0,
+                stability: -2.0,
+                groups: &[
+                    (SocialGroupId::Business, -10.0),
+                    (SocialGroupId::Workers, 7.0),
+                    (SocialGroupId::MiddleClass, 4.0),
+                ],
+                ..c(
+                    "bank_windfall_tax",
+                    "Contributo straordinario sugli extraprofitti bancari",
+                    "Porta entrate in cassa e piace ai lavoratori, ma gela i mercati finanziari.",
+                    "Cassa +$6.0B | Imprenditori -10 | Operai +7 | Stabilità -2",
+                )
+            },
+            Choice {
+                growth: -0.3,
+                groups: &[
+                    (SocialGroupId::Business, -6.0),
+                    (SocialGroupId::MiddleClass, -3.0),
+                ],
+                ..c(
+                    "prudential_wait",
+                    "Lascia la vigilanza alle autorità bancarie",
+                    "Preserva i conti ma frena gli investimenti nei distretti produttivi.",
+                    "PIL -0.3% | Imprenditori -6 | Ceto Medio -3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_coalition_revolt",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Fronda nella Maggioranza: Alleati chiedono un Rimpasto".into(),
+        description: |player| {
+            format!(
+                "Un partito alleato della coalizione di {} minaccia di non votare i prossimi decreti se non ottiene nuove risorse per i propri territori e maggiore peso nelle scelte del Governo.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -5.5,
+                stability: 6.0,
+                political: 6.0,
+                groups: &[(SocialGroupId::MiddleClass, -3.0)],
+                ..c(
+                    "grant_territorial_funds",
+                    "Concedi un fondo investimenti ai collegi degli alleati",
+                    "Ricuce subito la maggioranza pagando un conto salato in bilancio.",
+                    "Cassa -$5.5B | Stabilità +6 | Capitale Politico +6 | Ceto Medio -3",
+                )
+            },
+            Choice {
+                political: -12.0,
+                stability: -5.0,
+                party: 2.0,
+                credibility: 4.0,
+                ..c(
+                    "tough_line_parliament",
+                    "Imponi la linea del Premier senza cedere a ricatti",
+                    "Preserva il bilancio e la credibilità, ma apre tensioni in Parlamento.",
+                    "Capitale Politico -12 | Stabilità -5 | Tuo Partito +2.0%",
+                )
+            },
+            Choice {
+                political: -8.0,
+                treasury: -2.0,
+                stability: 3.0,
+                ..c(
+                    "negotiate_pact",
+                    "Vertice di maggioranza con cronoprogramma condiviso",
+                    "Mediazione politica faticosa ma equilibrata.",
+                    "Capitale Politico -8 | Cassa -$2.0B | Stabilità +3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_budget_obstruction",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Ostruzionismo in Aula: 3.000 Emendamenti sulla Manovra".into(),
+        description: |_| {
+            "Le opposizioni hanno depositato migliaia di emendamenti per rallentare l’approvazione dei provvedimenti economici. I mercati osservano se la maggioranza reggerà la prova d’Aula.".into()
+        },
+        choices: &[
+            Choice {
+                political: -10.0,
+                stability: 3.0,
+                unrest: 5.0,
+                groups: &[
+                    (SocialGroupId::Youth, -4.0),
+                    (SocialGroupId::Workers, -3.0),
+                    (SocialGroupId::Business, 4.0),
+                ],
+                ..c(
+                    "confidence_vote",
+                    "Poni la questione di fiducia per blindare il testo",
+                    "Approva il provvedimento in 48 ore ma irrigidisce il clima politico e sociale.",
+                    "Capitale Politico -10 | Stabilità +3 | Proteste +5% | Giovani -4",
+                )
+            },
+            Choice {
+                treasury: -3.5,
+                stability: 5.0,
+                approval: 3.0,
+                unrest: -4.0,
+                ..c(
+                    "bipartisan_amendments",
+                    "Accogli due emendamenti sociali dell’opposizione",
+                    "Distende il Parlamento ma riduce il margine di cassa previsto.",
+                    "Cassa -$3.5B | Stabilità +5 | Consenso +3 | Proteste -4%",
+                )
+            },
+            Choice {
+                political: -14.0,
+                credibility: 4.0,
+                stability: -2.0,
+                ..c(
+                    "marathon_debate",
+                    "Affronta la maratona parlamentare voto per voto",
+                    "Rispetta le prerogative dell’Aula ma consuma settimane di agenda politica.",
+                    "Capitale Politico -14 | Credibilità +4 | Stabilità -2",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_procurement_inquiry",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Inchiesta della Magistratura su Grandi Appalti Pubblici".into(),
+        description: |player| {
+            format!(
+                "Un’indagine giudiziaria su presunte tangenti nelle infrastrutture di {} travolge dirigenti di nomina pubblica e domina le prime pagine nazionali.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -2.5,
+                growth: -0.15,
+                credibility: 8.0,
+                stability: 3.0,
+                groups: &[
+                    (SocialGroupId::MiddleClass, 5.0),
+                    (SocialGroupId::Youth, 6.0),
+                ],
+                ..c(
+                    "full_transparency",
+                    "Rimuovi i dirigenti e commissaria gli appalti subito",
+                    "Mossa trasparente che rallenta i cantieri ma salva credibilità e consenso.",
+                    "Cassa -$2.5B | PIL -0.15% | Credibilità +8 | Ceto Medio +5",
+                )
+            },
+            Choice {
+                approval: -6.0,
+                credibility: -9.0,
+                unrest: 6.0,
+                party: -2.2,
+                stability: -4.0,
+                ..c(
+                    "shield_officials",
+                    "Difendi l’operato dell’amministrazione fino a sentenza",
+                    "Evita lo stop ai cantieri ma scatena l’offensiva mediatica dell’opposizione.",
+                    "Consenso -6 | Credibilità -9 | Proteste +6% | Tuo Partito -2.2%",
+                )
+            },
+            Choice {
+                political: -13.0,
+                treasury: -1.5,
+                stability: 4.0,
+                groups: &[
+                    (SocialGroupId::Youth, 5.0),
+                    (SocialGroupId::MiddleClass, 4.0),
+                ],
+                ..c(
+                    "anticorruption_decree",
+                    "Vara una task force digitale sugli appalti",
+                    "Risposta istituzionale forte che costa capitale politico ma rafforza lo Stato.",
+                    "Capitale Politico -13 | Cassa -$1.5B | Stabilità +4 | Giovani +5",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_regional_autonomy",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Braccio di Ferro con i Governatori Regionali sulla Sanità".into(),
+        description: |player| {
+            format!(
+                "I presidenti delle regioni di {} denunciano tagli ai trasferimenti per ospedali e trasporti locali, minacciando di bloccare l’intesa in Conferenza Stato-Regioni.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -5.0,
+                stability: 5.0,
+                approval: 3.0,
+                groups: &[
+                    (SocialGroupId::Retirees, 6.0),
+                    (SocialGroupId::MiddleClass, 5.0),
+                    (SocialGroupId::Workers, 4.0),
+                ],
+                ..c(
+                    "extra_regional_transfer",
+                    "Trasferimento straordinario per sanità e trasporti locali",
+                    "Chiude lo scontro istituzionale e migliora il clima tra famiglie e pensionati.",
+                    "Cassa -$5.0B | Stabilità +5 | Pensionati +6 | Famiglie +5",
+                )
+            },
+            Choice {
+                treasury: 2.0,
+                stability: -2.0,
+                groups: &[
+                    (SocialGroupId::Business, 6.0),
+                    (SocialGroupId::Workers, -6.0),
+                    (SocialGroupId::Retirees, -4.0),
+                ],
+                ..c(
+                    "fiscal_autonomy_deal",
+                    "Concedi più autonomia fiscale in cambio di tetti di spesa",
+                    "Apprezzato dalle regioni più ricche e dalle imprese, contestato al Sud e dai sindacati.",
+                    "Cassa +$2.0B | Imprenditori +6 | Operai -6 | Stabilità -2",
+                )
+            },
+            Choice {
+                treasury: 3.0,
+                political: -10.0,
+                unrest: 5.0,
+                stability: -3.0,
+                ..c(
+                    "central_audit",
+                    "Imponi commissariamenti sulle regioni in disavanzo",
+                    "Linea dura che risparmia fondi ma alimenta conflitti locali.",
+                    "Cassa +$3.0B | Capitale Politico -10 | Proteste +5% | Stabilità -3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_court_ruling",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Sentenza della Corte Costituzionale: Bocciata una Norma Fiscale".into(),
+        description: |_| {
+            "L’Alta Corte dichiara incostituzionale un prelievo straordinario della precedente legge di bilancio, imponendo rimborsi o una copertura finanziaria alternativa entro 30 giorni.".into()
+        },
+        choices: &[
+            Choice {
+                treasury: -5.5,
+                stability: 4.0,
+                credibility: 5.0,
+                groups: &[
+                    (SocialGroupId::MiddleClass, 5.0),
+                    (SocialGroupId::Business, 5.0),
+                ],
+                ..c(
+                    "immediate_refund",
+                    "Rispetta subito la sentenza con rimborsi in cassa",
+                    "Colpo diretto ai conti pubblici, ma massima correttezza istituzionale.",
+                    "Cassa -$5.5B | Stabilità +4 | Ceto Medio +5 | Credibilità +5",
+                )
+            },
+            Choice {
+                treasury: -2.0,
+                political: -11.0,
+                stability: 1.0,
+                ..c(
+                    "phased_tax_credit",
+                    "Spalma i rimborsi in 4 anni tramite crediti d’imposta",
+                    "Limita l’impatto immediato ma richiede un decreto complesso in Aula.",
+                    "Cassa -$2.0B | Capitale Politico -11 | Stabilità +1",
+                )
+            },
+            Choice {
+                treasury: 1.0,
+                stability: -3.0,
+                groups: &[
+                    (SocialGroupId::Business, -10.0),
+                    (SocialGroupId::Workers, 5.0),
+                    (SocialGroupId::MiddleClass, -2.0),
+                ],
+                ..c(
+                    "new_substitute_levy",
+                    "Introduci un contributo sostitutivo su grandi patrimoni",
+                    "Copre il buco senza toccare la cassa, ma infiamma imprese e mercati.",
+                    "Cassa +$1.0B | Imprenditori -10 | Operai +5 | Stabilità -3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_general_strike",
+        role: Role::Government,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.unrest_pct > 36.0 || player.approval_pct < 45.0),
+        title: |_| "Sciopero Generale: Piazze piene contro il Governo".into(),
+        description: |_| {
+            "I sindacati e diverse categorie sociali hanno bloccato trasporti, porti e scuole chiedendo misure immediate sul potere d’acquisto, salari e servizi pubblici.".into()
+        },
+        choices: &[
+            Choice {
+                treasury: -8.0,
+                unrest: -16.0,
+                approval: 7.0,
+                stability: 5.0,
+                groups: &[
+                    (SocialGroupId::Workers, 10.0),
+                    (SocialGroupId::MiddleClass, 6.0),
+                    (SocialGroupId::Youth, 5.0),
+                ],
+                ..c(
+                    "negotiate_table",
+                    "Apri tavolo di trattativa con bonus famiglie e salari",
+                    "Concede un pacchetto sociale immediato per disinnescare la protesta.",
+                    "Cassa -$8.0B | Proteste -16% | Consenso +7 | Stabilità +5",
+                )
+            },
+            Choice {
+                unrest: -4.0,
+                stability: -5.0,
+                groups: &[
+                    (SocialGroupId::Workers, -12.0),
+                    (SocialGroupId::Youth, -8.0),
+                    (SocialGroupId::Business, 6.0),
+                ],
+                ..c(
+                    "precettazione",
+                    "Precettazione e ordine pubblico nei servizi essenziali",
+                    "Riduce i disagi immediati ma polarizza il Paese e infiamma l’opposizione.",
+                    "Cassa $0 | Proteste -4% | Operai -12 | Imprenditori +6 | Stabilità -5",
+                )
+            },
+            Choice {
+                treasury: -3.5,
+                political: -16.0,
+                unrest: -11.0,
+                stability: 4.0,
+                approval: 3.0,
+                ..c(
+                    "parliament_dialogue",
+                    "Patto nazionale in Parlamento con le parti sociali",
+                    "Usa capitale politico per mediare un compromesso sostenibile a costo contenuto.",
+                    "Capitale Politico -16 | Cassa -$3.5B | Proteste -11% | Stabilità +4",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_ports_blockade",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Blocco di Porti e Autostrade: Autotrasportatori in Rivolta".into(),
+        description: |player| {
+            format!(
+                "Carburanti cari e pedaggi scatenano il blocco dei tir e dei principali scali merci di {}. I supermercati e le fabbriche segnalano ritardi nelle consegne.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -4.5,
+                unrest: -10.0,
+                stability: 3.0,
+                groups: &[
+                    (SocialGroupId::Farmers, 7.0),
+                    (SocialGroupId::Business, 5.0),
+                    (SocialGroupId::Workers, 4.0),
+                    (SocialGroupId::Greens, -5.0),
+                ],
+                ..c(
+                    "fuel_rebate",
+                    "Taglio temporaneo accise gasolio per la logistica",
+                    "Sblocca subito merci e rifornimenti con impatto sul bilancio statale.",
+                    "Cassa -$4.5B | Proteste -10% | Agricoltori +7 | Ambientalisti -5",
+                )
+            },
+            Choice {
+                unrest: 6.0,
+                stability: -4.0,
+                groups: &[
+                    (SocialGroupId::Farmers, -9.0),
+                    (SocialGroupId::Workers, -6.0),
+                    (SocialGroupId::Business, 3.0),
+                ],
+                ..c(
+                    "police_clear_highways",
+                    "Sgombero forzato dei blocchi stradali",
+                    "Riapre gli snodi logistici ma genera forte risentimento sociale.",
+                    "Proteste +6% | Stabilità -4 | Agricoltori -9 | Operai -6",
+                )
+            },
+            Choice {
+                treasury: -2.5,
+                political: -9.0,
+                unrest: -5.0,
+                groups: &[
+                    (SocialGroupId::Greens, 5.0),
+                    (SocialGroupId::Business, 2.0),
+                    (SocialGroupId::Farmers, 2.0),
+                ],
+                ..c(
+                    "rail_freight_incentive",
+                    "Tavolo logistico con incentivi al trasporto ferroviario",
+                    "Compromesso moderato che richiede capitale politico e fondi mirati.",
+                    "Cassa -$2.5B | Capitale Politico -9 | Proteste -5% | Ambientalisti +5",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_healthcare_overload",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Sovraccarico nei Pronto Soccorso e Fuga dei Medici".into(),
+        description: |_| {
+            "Un’ondata influenzale severa e la carenza di personale mettono sotto pressione gli ospedali nazionali, allungando le liste d’attesa e scatenando il dibattito sui media.".into()
+        },
+        choices: &[
+            Choice {
+                treasury: -5.0,
+                stability: 4.0,
+                approval: 4.0,
+                groups: &[
+                    (SocialGroupId::Retirees, 9.0),
+                    (SocialGroupId::MiddleClass, 6.0),
+                    (SocialGroupId::Workers, 5.0),
+                ],
+                ..c(
+                    "fund_hospitals",
+                    "Stanzia fondi straordinari per turni e assunzioni",
+                    "Risolve rapidamente la crisi sanitaria rafforzando la fiducia pubblica.",
+                    "Cassa -$5.0B | Pensionati +9 | Famiglie +6 | Stabilità +4",
+                )
+            },
+            Choice {
+                treasury: -2.5,
+                groups: &[
+                    (SocialGroupId::Business, 5.0),
+                    (SocialGroupId::Retirees, 3.0),
+                    (SocialGroupId::Workers, -6.0),
+                ],
+                ..c(
+                    "private_vouchers",
+                    "Convenzioni temporanee con cliniche private",
+                    "Spesa più contenuta, gradita alle imprese ma criticata dai sindacati.",
+                    "Cassa -$2.5B | Imprenditori +5 | Operai -6 | Pensionati +3",
+                )
+            },
+            Choice {
+                unrest: 7.0,
+                approval: -4.0,
+                groups: &[
+                    (SocialGroupId::Retirees, -8.0),
+                    (SocialGroupId::MiddleClass, -6.0),
+                    (SocialGroupId::Workers, -4.0),
+                ],
+                ..c(
+                    "reorganize_shifts",
+                    "Riorganizzazione interna senza fondi extra",
+                    "Non grava sul bilancio ma lascia esplodere le proteste dei camici bianchi.",
+                    "Cassa $0 | Pensionati -8 | Famiglie -6 | Proteste +7%",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_youth_housing",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Tende davanti alle Università: Rivolta contro il Caro-Affitti".into(),
+        description: |player| {
+            format!(
+                "Studenti e giovani lavoratori occupano le piazze delle grandi città di {} denunciando affitti insostenibili e fuga di cervelli verso l’estero.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -4.0,
+                unrest: -6.0,
+                groups: &[
+                    (SocialGroupId::Youth, 12.0),
+                    (SocialGroupId::MiddleClass, 5.0),
+                ],
+                ..c(
+                    "student_housing_fund",
+                    "Fondo nazionale studentati e bonus affitto under-35",
+                    "Investimento mirato molto apprezzato dai giovani e dalle famiglie.",
+                    "Cassa -$4.0B | Giovani +12 | Famiglie +5 | Proteste -6%",
+                )
+            },
+            Choice {
+                political: -8.0,
+                groups: &[
+                    (SocialGroupId::Youth, 8.0),
+                    (SocialGroupId::Business, -7.0),
+                    (SocialGroupId::MiddleClass, -3.0),
+                ],
+                ..c(
+                    "short_rent_cap",
+                    "Stretta sugli affitti brevi turistici nei centri storici",
+                    "Poca spesa pubblica ma forte protesta di proprietari e settore turistico.",
+                    "Capitale Politico -8 | Giovani +8 | Imprenditori -7 | Ceto Medio -3",
+                )
+            },
+            Choice {
+                unrest: 5.0,
+                growth: -0.1,
+                groups: &[
+                    (SocialGroupId::Business, 5.0),
+                    (SocialGroupId::Youth, -10.0),
+                ],
+                ..c(
+                    "free_market_housing",
+                    "Difendi la piena libertà del mercato immobiliare",
+                    "Apprezzato dai proprietari ma alimenta protesta giovanile ed emigrazione.",
+                    "Imprenditori +5 | Giovani -10 | Proteste +5% | PIL -0.1%",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_pension_clash",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Piazze dei Pensionati chiedono la Rivalutazione Integrale".into(),
+        description: |_| {
+            "Le federazioni dei pensionati chiedono l’adeguamento completo degli assegni all’inflazione. La Ragioneria dello Stato avverte che la misura peserebbe sui conti pubblici.".into()
+        },
+        choices: &[
+            Choice {
+                treasury: -6.5,
+                debt: 0.6,
+                approval: 4.0,
+                groups: &[
+                    (SocialGroupId::Retirees, 12.0),
+                    (SocialGroupId::Workers, 3.0),
+                    (SocialGroupId::Youth, -4.0),
+                ],
+                ..c(
+                    "full_indexation",
+                    "Concedi la rivalutazione piena delle pensioni",
+                    "Grande popolarità tra gli anziani ma duro colpo alla cassa pubblica.",
+                    "Cassa -$6.5B | Pensionati +12 | Consenso +4 | Debito +0.6%",
+                )
+            },
+            Choice {
+                treasury: -2.8,
+                political: -6.0,
+                groups: &[
+                    (SocialGroupId::Retirees, 5.0),
+                    (SocialGroupId::Workers, 2.0),
+                ],
+                ..c(
+                    "low_pensions_only",
+                    "Rivaluta al 100% solo le pensioni minime",
+                    "Compromesso sostenibile che protegge le fasce fragili limitando la spesa.",
+                    "Cassa -$2.8B | Pensionati +5 | Capitale Politico -6",
+                )
+            },
+            Choice {
+                treasury: 1.5,
+                unrest: 6.0,
+                groups: &[
+                    (SocialGroupId::Retirees, -11.0),
+                    (SocialGroupId::Business, 4.0),
+                ],
+                ..c(
+                    "freeze_indexation",
+                    "Conferma il tetto di spesa per proteggere il bilancio",
+                    "Mantiene la disciplina fiscale ma crolla il consenso della terza età.",
+                    "Cassa +$1.5B | Pensionati -11 | Proteste +6% | Imprenditori +4",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_maritime_tension",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Tensione sulle Rotte Marittime: Noli e Idrocarburi in Rialzo".into(),
+        description: |_| {
+            "Nuove tensioni geopolitiche lungo gli stretti marittimi fanno impennare i costi assicurativi delle navi cargo e i prezzi internazionali di gas e petrolio.".into()
+        },
+        choices: &[
+            Choice {
+                treasury: -5.5,
+                inflation: -0.5,
+                approval: 4.0,
+                groups: &[
+                    (SocialGroupId::Farmers, 6.0),
+                    (SocialGroupId::Workers, 5.0),
+                    (SocialGroupId::MiddleClass, 4.0),
+                ],
+                ..c(
+                    "release_reserves",
+                    "Rilascia scorte strategiche e taglia accise temporanee",
+                    "Attutisce l’impatto su trasporti e inflazione a carico del bilancio.",
+                    "Cassa -$5.5B | Inflazione -0.5% | Consenso +4 | Agricoltori +6",
+                )
+            },
+            Choice {
+                treasury: -3.0,
+                relations: 6.0,
+                stability: 2.0,
+                groups: &[
+                    (SocialGroupId::Business, 4.0),
+                    (SocialGroupId::Greens, -3.0),
+                ],
+                ..c(
+                    "naval_escort_mission",
+                    "Partecipa alla missione navale internazionale di scorta",
+                    "Rafforza prestigio diplomatico e sicurezza rotte con un costo militare contenuto.",
+                    "Cassa -$3.0B | Relazioni +6 | Stabilità +2 | Ambientalisti -3",
+                )
+            },
+            Choice {
+                inflation: 0.6,
+                groups: &[
+                    (SocialGroupId::Greens, 4.0),
+                    (SocialGroupId::Workers, -6.0),
+                    (SocialGroupId::Farmers, -6.0),
+                ],
+                ..c(
+                    "let_market_adjust",
+                    "Lascia agire il mercato senza intervenire",
+                    "Preserva la cassa ma fa salire temporaneamente prezzi e malumore.",
+                    "Inflazione +0.6% | Operai -6 | Agricoltori -6 | Ambientalisti +4",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_export_summit",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Vertice Commerciale Internazionale: Dazi o Apertura?".into(),
+        description: |player| {
+            format!(
+                "Delegazioni estere propongono a {} un grande pacchetto di commesse per manifattura e agroalimentare, ma chiedono in cambio la riduzione di barriere doganali su importazioni concorrenti.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -3.5,
+                growth: 0.25,
+                relations: 5.0,
+                groups: &[
+                    (SocialGroupId::Business, 7.0),
+                    (SocialGroupId::Workers, 4.0),
+                    (SocialGroupId::Farmers, -3.0),
+                ],
+                ..c(
+                    "export_credit",
+                    "Garanzie pubbliche all’export e apertura selettiva",
+                    "Sblocca nuovi ordini esteri e sostiene PIL e relazioni internazionali.",
+                    "Cassa -$3.5B | PIL +0.25% | Relazioni +5 | Imprenditori +7",
+                )
+            },
+            Choice {
+                relations: -5.0,
+                inflation: 0.25,
+                groups: &[
+                    (SocialGroupId::Farmers, 8.0),
+                    (SocialGroupId::Business, -5.0),
+                ],
+                ..c(
+                    "protect_domestic",
+                    "Difendi i dazi nazionali a tutela delle filiere locali",
+                    "Piace ad agricoltori e settori tradizionali ma raffredda i partner commerciali.",
+                    "Relazioni -5 | Agricoltori +8 | Imprenditori -5 | Inflazione +0.25%",
+                )
+            },
+            Choice {
+                political: 10.0,
+                relations: 4.0,
+                groups: &[
+                    (SocialGroupId::Greens, 6.0),
+                    (SocialGroupId::Youth, 5.0),
+                ],
+                ..c(
+                    "green_tech_accord",
+                    "Punta su cooperazione tecnologica e brevetti verdi",
+                    "Accresce capitale politico e immagine internazionale senza grandi spese.",
+                    "Capitale Politico +10 | Relazioni +4 | Ambientalisti +6 | Giovani +5",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_border_pressure",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Pressione Straordinaria su Confini e Rotte di Transito".into(),
+        description: |player| {
+            format!(
+                "Crisi regionali nell’area vicina fanno crescere drasticamente gli arrivi irregolari verso {}, mettendo sotto pressione prefetture, comuni di confine e opinione pubblica.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -4.0,
+                stability: 4.0,
+                relations: -3.0,
+                groups: &[
+                    (SocialGroupId::Retirees, 6.0),
+                    (SocialGroupId::Farmers, 5.0),
+                    (SocialGroupId::Youth, -4.0),
+                ],
+                ..c(
+                    "border_security_surge",
+                    "Rafforza pattugliamenti e centri di gestione confini",
+                    "Risposta ferma apprezzata dai conservatori ma costosa e criticata da alcuni partner.",
+                    "Cassa -$4.0B | Stabilità +4 | Pensionati +6 | Relazioni -3 | Giovani -4",
+                )
+            },
+            Choice {
+                political: -12.0,
+                treasury: -2.0,
+                relations: 6.0,
+                stability: 2.0,
+                groups: &[
+                    (SocialGroupId::MiddleClass, 3.0),
+                    (SocialGroupId::Youth, 3.0),
+                ],
+                ..c(
+                    "multilateral_quota_deal",
+                    "Negozia un piano condiviso di redistribuzione e accordi",
+                    "Usa capitale politico per ottenere cooperazione internazionale.",
+                    "Capitale Politico -12 | Cassa -$2.0B | Relazioni +6 | Stabilità +2",
+                )
+            },
+            Choice {
+                growth: 0.2,
+                unrest: 4.0,
+                groups: &[
+                    (SocialGroupId::Business, 7.0),
+                    (SocialGroupId::Farmers, 4.0),
+                    (SocialGroupId::Retirees, -5.0),
+                ],
+                ..c(
+                    "work_visas_integration",
+                    "Apri canali regolari legati al fabbisogno di imprese e campi",
+                    "Risponde alla carenza di manodopera ma divide l’elettorato.",
+                    "PIL +0.2% | Imprenditori +7 | Agricoltori +4 | Proteste +4% | Pensionati -5",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "gov_cyber_hybrid",
+        role: Role::Government,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Attacco Cyber Ibrido a Banche e Infrastrutture Portuali".into(),
+        description: |player| {
+            format!(
+                "Un’ondata coordinata di attacchi ransomware paralizza per ore sistemi doganali, pagamenti elettronici e nodi logistici di {}. I servizi segnalano matrice straniera.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                treasury: -4.5,
+                stability: 5.0,
+                groups: &[
+                    (SocialGroupId::Business, 6.0),
+                    (SocialGroupId::Youth, 4.0),
+                    (SocialGroupId::MiddleClass, 3.0),
+                ],
+                ..c(
+                    "cyber_shield_emergency",
+                    "Stanzia piano cyber-difesa d’emergenza e task force",
+                    "Ripristina rapidamente i sistemi e blinda le reti critiche.",
+                    "Cassa -$4.5B | Stabilità +5 | Imprenditori +6 | Giovani +4",
+                )
+            },
+            Choice {
+                political: -8.0,
+                relations: 5.0,
+                stability: 2.0,
+                growth: -0.15,
+                ..c(
+                    "public_attribution",
+                    "Attribuzione pubblica e risposta diplomatica con gli alleati",
+                    "Compatta gli alleati ma crea nervosismo sui mercati e tensioni esterne.",
+                    "Capitale Politico -8 | Relazioni +5 | Stabilità +2 | PIL -0.15%",
+                )
+            },
+            Choice {
+                growth: -0.3,
+                stability: -4.0,
+                credibility: -4.0,
+                groups: &[
+                    (SocialGroupId::Business, -6.0),
+                    (SocialGroupId::MiddleClass, -4.0),
+                ],
+                ..c(
+                    "quiet_containment",
+                    "Contenimento riservato senza fondi straordinari",
+                    "Evita panico immediato e spese, ma i disservizi rallentano l’economia.",
+                    "PIL -0.3% | Imprenditori -6 | Stabilità -4 | Credibilità -4",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_gov_scandal_leak",
+        role: Role::Opposition,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.approval_pct > 35.0),
+        title: |_| "Dossier Esplosivo su un Ministro del Governo".into(),
+        description: |player| {
+            format!(
+                "Fonti giornalistiche consegnano a {} documenti riservati su un conflitto di interessi nell’Esecutivo di {}. Come scegli di giocare la carta?",
+                party_label(player),
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                approval: -5.0,
+                party: 3.2,
+                momentum: 6.0,
+                political: -6.0,
+                ..c(
+                    "press_conference_blitz",
+                    "Conferenza stampa esplosiva a reti unificate",
+                    "Colpisce subito il Governo nei sondaggi e mobilita i tuoi elettori.",
+                    "Consenso Governo -5% | Tuo Partito +3.2% | Slancio +6 | CP -6",
+                )
+            },
+            Choice {
+                approval: -3.0,
+                party: 2.0,
+                credibility: 7.0,
+                political: 4.0,
+                ..c(
+                    "parliamentary_commission",
+                    "Chiedi una Commissione Parlamentare d’Inchiesta",
+                    "Approccio istituzionale più lento ma rafforza credibilità e stabilità.",
+                    "Consenso Governo -3% | Tuo Partito +2.0% | Credibilità +7 | CP +4",
+                )
+            },
+            Choice {
+                political: 12.0,
+                funds: 1.8,
+                credibility: -6.0,
+                ..c(
+                    "quiet_leverage",
+                    "Usa il dossier come leva riservata per ottenere concessioni",
+                    "Raccoglie risorse politiche ma rischia di deludere la base se trapela.",
+                    "Capitale Politico +12 | Fondi +$1.8M | Credibilità -6",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_tv_primetime_clash",
+        role: Role::Opposition,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Faccia a Faccia TV in Prima Serata contro il Governo".into(),
+        description: |player| {
+            format!(
+                "Sei invitato al principale talk show nazionale di {} con milioni di spettatori indecisi. Il conduttore ti incalza su bollette, tasse e credibilità della tua alternativa.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                party: 3.5,
+                approval: -4.0,
+                momentum: 7.0,
+                credibility: -5.0,
+                ..c(
+                    "populist_attack",
+                    "Attacco frontale sul carovita e promesse forti",
+                    "Infiamma gli indecisi e abbatte il Governo, ma i commentatori ti accusano di demagogia.",
+                    "Tuo Partito +3.5% | Consenso Governo -4% | Slancio +7 | Credibilità -5",
+                )
+            },
+            Choice {
+                party: 2.2,
+                credibility: 8.0,
+                funds: 1.2,
+                momentum: 4.0,
+                ..c(
+                    "technical_statesman",
+                    "Presenta cifre, coperture e squadra di governo ombra",
+                    "Guadagno più graduale ma enorme autorevolezza verso ceto medio e mercati.",
+                    "Tuo Partito +2.2% | Credibilità +8 | Fondi +$1.2M | Slancio +4",
+                )
+            },
+            Choice {
+                political: 10.0,
+                approval: -3.0,
+                party: 1.5,
+                momentum: 5.0,
+                ..c(
+                    "broad_front_appeal",
+                    "Lancia un appello unitario a tutte le forze d’opposizione",
+                    "Costruisce ponti parlamentari in vista della sfiducia o del voto.",
+                    "Capitale Politico +10 | Consenso Governo -3% | Tuo Partito +1.5% | Slancio +5",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_coalition_pact",
+        role: Role::Opposition,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "I Partiti Minori propongono un Patto di Coalizione".into(),
+        description: |player| {
+            format!(
+                "Due movimenti d’opposizione offrono a {} un’alleanza elettorale coordinata per battere il Governo, ma chiedono di smussare i punti più radicali del tuo programma.",
+                party_label(player)
+            )
+        },
+        choices: &[
+            Choice {
+                party: 2.6,
+                funds: 1.5,
+                political: 8.0,
+                momentum: 4.0,
+                ..c(
+                    "sign_broad_pact",
+                    "Firma l’accordo di coalizione moderando i toni",
+                    "Aumenta le chance di maggioranza e porta fondi, ma raffredda la base dura.",
+                    "Tuo Partito +2.6% | Fondi +$1.5M | CP +8 | Slancio +4",
+                )
+            },
+            Choice {
+                party: 3.0,
+                momentum: 8.0,
+                credibility: 3.0,
+                political: -6.0,
+                ..c(
+                    "go_solo_identity",
+                    "Rifiuta compromessi e corri con identità forte",
+                    "Esalta i tuoi militanti e spinge lo slancio, ma rende più duro costruire alleanze.",
+                    "Tuo Partito +3.0% | Slancio +8 | Credibilità +3 | CP -6",
+                )
+            },
+            Choice {
+                funds: -1.0,
+                party: 2.4,
+                credibility: 6.0,
+                momentum: 6.0,
+                ..c(
+                    "demand_primaries",
+                    "Accetta solo con primarie aperte per la leadership",
+                    "Coinvolge gli elettori con un costo organizzativo iniziale.",
+                    "Fondi -$1.0M | Tuo Partito +2.4% | Credibilità +6 | Slancio +6",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_union_piazza",
+        role: Role::Opposition,
+        priority: Priority::Crisis,
+        condition: Some(|player| {
+            player.unrest_pct > 24.0 || player.inflation_pct > 2.3 || player.energy_reserve_ratio < 1.0
+        }),
+        title: |_| "I Sindacati ti invitano sul Palco dello Sciopero Nazionale".into(),
+        description: |player| {
+            format!(
+                "Migliaia di lavoratori e cittadini scendono in piazza in {} contro il caro bollette e le scelte dell’Esecutivo. Gli organizzatori ti offrono l’intervento di chiusura.",
+                player.name
+            )
+        },
+        choices: &[
+            Choice {
+                approval: -6.0,
+                unrest: 9.0,
+                party: 3.2,
+                momentum: 7.0,
+                credibility: -3.0,
+                ..c(
+                    "lead_protest_stage",
+                    "Sali sul palco e guida la piazza contro il Governo",
+                    "Logora duramente il Governo e fa volare la mobilitazione, ma spaventa i moderati.",
+                    "Consenso Governo -6% | Proteste +9% | Tuo Partito +3.2% | Credibilità -3",
+                )
+            },
+            Choice {
+                approval: -3.0,
+                party: 2.0,
+                credibility: 4.0,
+                momentum: 4.0,
+                ..c(
+                    "constructive_solidarity",
+                    "Partecipa con un messaggio responsabile e proposte concrete",
+                    "Sostiene i lavoratori senza radicalizzare lo scontro sociale.",
+                    "Consenso Governo -3% | Tuo Partito +2.0% | Credibilità +4 | Slancio +4",
+                )
+            },
+            Choice {
+                credibility: 6.0,
+                funds: 1.4,
+                momentum: -3.0,
+                party: 0.8,
+                ..c(
+                    "institutional_distance",
+                    "Resta in Parlamento e proponi una mediazione istituzionale",
+                    "Rassicura imprese e ceto medio moderato, deludendo però le piazze.",
+                    "Credibilità +6 | Fondi +$1.4M | Slancio -3 | Tuo Partito +0.8%",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_internal_rift",
+        role: Role::Opposition,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Correnti Interne contestano la Linea del Tuo Partito".into(),
+        description: |player| {
+            format!(
+                "Alcuni dirigenti storici di {} rilasciano interviste critiche contro la tua strategia elettorale, minacciando una scissione a pochi mesi dal voto.",
+                party_label(player)
+            )
+        },
+        choices: &[
+            Choice {
+                political: -10.0,
+                momentum: 4.0,
+                credibility: 4.0,
+                party: 1.2,
+                ..c(
+                    "assert_leadership",
+                    "Chiudi subito la fronda riaffermando la tua leadership",
+                    "Mostra polso fermo ma costa capitale politico e crea qualche attrito.",
+                    "Capitale Politico -10 | Slancio +4 | Credibilità +4 | Tuo Partito +1.2%",
+                )
+            },
+            Choice {
+                political: 6.0,
+                funds: 0.8,
+                momentum: -2.0,
+                ..c(
+                    "share_roles",
+                    "Apri la segreteria alle correnti per evitare scissioni",
+                    "Mantiene il partito compatto rallentando un po’ la spinta comunicativa.",
+                    "Capitale Politico +6 | Fondi +$0.8M | Slancio -2",
+                )
+            },
+            Choice {
+                party: -1.8,
+                credibility: -4.0,
+                momentum: -3.0,
+                ..c(
+                    "ignore_dissidents",
+                    "Ignora le polemiche e continua la campagna sul territorio",
+                    "Nessun costo immediato, ma le divisioni interne confondono gli elettori.",
+                    "Tuo Partito -1.8% | Credibilità -4 | Slancio -3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_shadow_budget",
+        role: Role::Opposition,
+        priority: Priority::Crisis,
+        condition: Some(|player| player.monthly_balance_b < -1.0 || player.spread_bps > 140.0),
+        title: |_| "La Stampa Economica sfida la Tua Manovra Ombra".into(),
+        description: |player| {
+            format!(
+                "Con il bilancio di {} sotto pressione ({:.1}B/mese, debito {:.0}%), gli editorialisti ti chiedono dove troverai i fondi per le tue promesse.",
+                player.name, player.monthly_balance_b, player.debt_to_gdp_pct
+            )
+        },
+        choices: &[
+            Choice {
+                credibility: 9.0,
+                party: 2.4,
+                approval: -3.0,
+                political: -5.0,
+                ..c(
+                    "credible_coverages",
+                    "Pubblica coperture dettagliate su evasione e sprechi",
+                    "Rassicura i mercati e rafforza la tua immagine da futuro Premier.",
+                    "Credibilità +9 | Tuo Partito +2.4% | Consenso Governo -3% | CP -5",
+                )
+            },
+            Choice {
+                party: 3.8,
+                momentum: 7.0,
+                credibility: -9.0,
+                ..c(
+                    "bold_tax_welfare_promise",
+                    "Prometti subito tagli fiscali e aumento stipendi in deficit",
+                    "Grande presa emotiva sui sondaggi, ma pesante colpo alla credibilità.",
+                    "Tuo Partito +3.8% | Slancio +7 | Credibilità -9",
+                )
+            },
+            Choice {
+                approval: -5.0,
+                party: 1.8,
+                momentum: 4.0,
+                stability: -3.0,
+                ..c(
+                    "attack_gov_record",
+                    "Rovescia la domanda attaccando i fallimenti del Governo",
+                    "Mossa tattica aggressiva che logora la maggioranza in carica.",
+                    "Consenso Governo -5% | Tuo Partito +1.8% | Slancio +4 | Stabilità -3",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_donor_lobby",
+        role: Role::Opposition,
+        priority: Priority::Dilemma,
+        condition: None,
+        title: |_| "Grandi Gruppi Industriali offrono Finanziamenti alla Campagna".into(),
+        description: |_| {
+            "Una cordata di imprenditori e lobby di settore propone un contributo sostanzioso alla tua cassa elettorale, lasciando intendere aspettative su appalti e fiscalità futura.".into()
+        },
+        choices: &[
+            Choice {
+                funds: 3.8,
+                momentum: 3.0,
+                credibility: -8.0,
+                party: -0.8,
+                ..c(
+                    "accept_big_donors",
+                    "Accetta i fondi per potenziare TV e comizi",
+                    "Riempie la cassa elettorale ma espone il partito ad accuse di conflitto d’interessi.",
+                    "Fondi +$3.8M | Slancio +3 | Credibilità -8 | Tuo Partito -0.8%",
+                )
+            },
+            Choice {
+                funds: 0.9,
+                credibility: 9.0,
+                party: 2.5,
+                momentum: 5.0,
+                ..c(
+                    "public_refusal_crowdfund",
+                    "Rifiuta pubblicamente e lancia una sottoscrizione popolare",
+                    "Meno risorse immediate ma grande spinta di immagine e fiducia.",
+                    "Fondi +$0.9M | Credibilità +9 | Tuo Partito +2.5% | Slancio +5",
+                )
+            },
+            Choice {
+                funds: 2.0,
+                credibility: 2.0,
+                party: 1.0,
+                ..c(
+                    "transparent_cap_donors",
+                    "Accetta solo con tetto trasparente e registro pubblico",
+                    "Equilibrio tra risorse utili e integrità politica.",
+                    "Fondi +$2.0M | Credibilità +2 | Tuo Partito +1.0%",
+                )
+            },
+        ],
+    },
+    Template {
+        id: "opp_energy_crisis_attack",
+        role: Role::Opposition,
+        priority: Priority::Crisis,
+        condition: Some(|player| {
+            player.energy_reserve_ratio < 1.01 || player.electricity_price_idx > 106.0
+        }),
+        title: |_| "Caro-Bollette: L’Opposizione lancia l’Offensiva sull’Energia".into(),
+        description: |player| {
+            format!(
+                "La rete elettrica di {} è sotto tensione ({}% copertura, indice prezzi {}). Le famiglie chiedono un’alternativa credibile.",
+                player.name,
+                js_round(player.energy_reserve_ratio * 100.0) as i64,
+                js_round(player.electricity_price_idx) as i64
+            )
+        },
+        choices: &[
+            Choice {
+                approval: -5.0,
+                party: 3.0,
+                momentum: 6.0,
+                funds: -0.8,
+                ..c(
+                    "bill_freeze_campaign",
+                    "Raccolta firme nazionale per il blocco immediato delle bollette",
+                    "Grande mobilitazione di piazze e media contro l’inerzia dell’Esecutivo.",
+                    "Consenso Governo -5% | Tuo Partito +3.0% | Slancio +6 | Fondi -$0.8M",
+                )
+            },
+            Choice {
+                party: 2.1,
+                credibility: 8.0,
+                approval: -2.5,
+                ..c(
+                    "energy_whitepaper",
+                    "Presenta un Piano Energetico 2030 con tecnici indipendenti",
+                    "Rafforza la tua credibilità istituzionale e conquista elettori moderati.",
+                    "Tuo Partito +2.1% | Credibilità +8 | Consenso Governo -2.5%",
+                )
+            },
+            Choice {
+                political: 8.0,
+                party: 2.3,
+                approval: -3.5,
+                ..c(
+                    "regional_townhalls",
+                    "Assemblee nei distretti industriali colpiti dal caro-energia",
+                    "Avvicina PMI e lavoratori aumentando capitale politico e sostegno.",
+                    "Capitale Politico +8 | Tuo Partito +2.3% | Consenso Governo -3.5%",
+                )
+            },
+        ],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos, ClimateState, GlobalMarket};
+    use crate::game::GameClock;
+
+    #[test]
+    fn solar_storm_waits_for_a_player_choice() {
+        let mut clock = GameClock::default();
+        let mut market = GlobalMarket::default();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut nations = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect::<Vec<_>>();
+        let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = CampaignState::default();
+        let mut events = EventState::default();
+        for _ in 0..60 {
+            crate::economy::advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut events,
+                &mut || 0.0,
+            );
+        }
+        let pending = events.pending.as_ref().expect("solar storm");
+        assert_eq!(pending.template_id, "gov_solar_storm");
+        let italy = nations
+            .iter()
+            .position(|nation| nation.iso_num == "380")
+            .expect("italy");
+        assert_eq!(nations[italy].treasury_b, 2.26);
+        assert_eq!(nations[italy].stability_pct, 67.31);
+        assert_eq!(nations[italy].energy_reserve_ratio, 1.01);
+        assert_eq!(nations[italy].electricity_price_idx, 116.81);
+        resolve_choice(
+            &mut events,
+            &mut nations,
+            &mut campaign,
+            &mut intel,
+            &market,
+            &wars,
+            &diplomacy,
+            clock.day,
+            "storm_shield",
+        );
+        assert!(events.pending.is_none());
+        assert_eq!(events.solar_storm_days, 4);
+        assert_eq!(nations[italy].treasury_b, -3.74);
+        assert_eq!(nations[italy].stability_pct, 69.31);
+        assert_eq!(nations[italy].energy_reserve_ratio, 0.93);
+        assert_eq!(nations[italy].electricity_price_idx, 139.64);
+        assert_eq!(nations[italy].gdp_growth_pct, 1.13);
+        assert!(nations[italy].grid_shock);
+    }
+}

@@ -1,0 +1,436 @@
+use crate::cabinet::{self, Party};
+use crate::economy::{NationEconomy, SocialGroupId};
+
+/// Parliamentary elections and coalition math.
+pub fn run_due_elections(
+    nations: &mut [NationEconomy],
+    order: &[String],
+    day: u32,
+    player_only: bool,
+    campaign: &mut crate::campaign::CampaignState,
+) {
+    let player = crate::economy::player_iso();
+    for iso in order {
+        if player_only && iso != player {
+            continue;
+        }
+        let Some(index) = nations.iter().position(|nation| nation.iso_num == *iso) else {
+            continue;
+        };
+        if day < nations[index].next_election_day || nations[index].parties.is_empty() {
+            continue;
+        }
+        let player = nations[index].iso_num == player;
+        run_election(&mut nations[index], day, player, campaign);
+    }
+}
+
+fn run_election(
+    nation: &mut NationEconomy,
+    day: u32,
+    player: bool,
+    campaign: &mut crate::campaign::CampaignState,
+) {
+    let approval = |id| {
+        nation
+            .social_groups
+            .iter()
+            .find(|group| group.id == id)
+            .map(|group| group.approval)
+            .unwrap_or(50.0)
+    };
+    let left = ((approval(SocialGroupId::Workers) + approval(SocialGroupId::Retirees)) / 2.0
+        - 50.0)
+        * 0.04;
+    let market = (approval(SocialGroupId::Business) - 50.0) * 0.04;
+    let green =
+        ((approval(SocialGroupId::Greens) + approval(SocialGroupId::Youth)) / 2.0 - 50.0) * 0.04;
+    let gov = (nation.approval_pct - 48.0) * 0.28
+        - (nation.inflation_pct - 3.0).max(0.0) * 1.3
+        - (nation.unemployment_pct - 7.5).max(0.0) * 1.1
+        + (nation.gdp_growth_pct - 1.2) * 1.5
+        - (nation.unrest_pct - 35.0).max(0.0) * 0.16;
+    let swing = if player {
+        crate::campaign::election_boost(campaign, nation)
+    } else {
+        0.0
+    };
+    let raw: Vec<f64> = nation
+        .parties
+        .iter()
+        .enumerate()
+        .map(|(index, party)| {
+            let perf = if party.in_coalition {
+                gov * 0.5
+            } else {
+                -gov * 0.42
+            };
+            let mood = if party.econ_axis < 0.0 {
+                left * party.econ_axis.abs()
+            } else {
+                market * party.econ_axis.abs()
+            };
+            let shift = (((day + 17) as f64) * ((index + 1) as f64) * 0.73).sin() * 1.1;
+            let campaign_swing = if party.is_player_party { swing } else { 0.0 };
+            clamp(
+                party.support_pct + perf + mood + green * party.green_axis + shift + campaign_swing,
+                3.0,
+                64.0,
+            )
+        })
+        .collect();
+    let total: f64 = raw.iter().sum();
+    let mut support: Vec<f64> = raw
+        .iter()
+        .map(|value| round2(value / total * 100.0))
+        .collect();
+    if !support.is_empty() {
+        let drift = round2(100.0 - support.iter().sum::<f64>());
+        support[0] = round2(support[0] + drift);
+    }
+    for (party, value) in nation.parties.iter_mut().zip(support.iter()) {
+        party.support_pct = *value;
+    }
+    let seats = hamilton(
+        &nation.parties,
+        nation.total_seats,
+        nation.has_law("electoral_stability"),
+    );
+    for (party, seat) in nation.parties.iter_mut().zip(seats) {
+        party.seats = seat;
+    }
+    let majority = nation.total_seats / 2 + 1;
+    let incumbent: u32 = nation
+        .parties
+        .iter()
+        .filter(|party| party.in_coalition)
+        .map(|party| party.seats)
+        .sum();
+    if incumbent < majority {
+        let mut opposition: Vec<usize> = nation
+            .parties
+            .iter()
+            .enumerate()
+            .filter(|(_, party)| !party.in_coalition)
+            .map(|(index, _)| index)
+            .collect();
+        opposition.sort_by(|left, right| {
+            nation.parties[*right]
+                .seats
+                .cmp(&nation.parties[*left].seats)
+        });
+        let anchor = opposition.first().copied().unwrap_or_else(|| {
+            let mut all: Vec<usize> = (0..nation.parties.len()).collect();
+            all.sort_by(|left, right| {
+                nation.parties[*right]
+                    .seats
+                    .cmp(&nation.parties[*left].seats)
+            });
+            all[0]
+        });
+        let mut chosen = vec![nation.parties[anchor].id.clone()];
+        let mut coalition_seats = nation.parties[anchor].seats;
+        let anchor_party = nation.parties[anchor].clone();
+        let mut candidates: Vec<usize> = (0..nation.parties.len())
+            .filter(|index| *index != anchor)
+            .collect();
+        candidates.sort_by(|left, right| {
+            let left_dist = ideology(&anchor_party, &nation.parties[*left])
+                - if nation.parties[*left].in_coalition {
+                    -0.35
+                } else {
+                    0.25
+                };
+            let right_dist = ideology(&anchor_party, &nation.parties[*right])
+                - if nation.parties[*right].in_coalition {
+                    -0.35
+                } else {
+                    0.25
+                };
+            left_dist
+                .partial_cmp(&right_dist)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for index in candidates {
+            if coalition_seats >= majority {
+                break;
+            }
+            chosen.push(nation.parties[index].id.clone());
+            coalition_seats += nation.parties[index].seats;
+        }
+        for party in &mut nation.parties {
+            party.in_coalition = chosen.iter().any(|id| id == &party.id);
+        }
+    }
+    let cycle = nation.election_cycle_days.max(365);
+    nation.next_election_day = day + cycle;
+    nation.stability_pct = round2(clamp(nation.stability_pct + 5.0, 0.0, 100.0));
+    nation.unrest_pct = round2(clamp(nation.unrest_pct - 8.0, 0.0, 100.0));
+    let returning = player
+        && !campaign.player_government
+        && nation
+            .parties
+            .iter()
+            .any(|party| party.is_player_party && party.in_coalition);
+    if returning {
+        nation.political_capital = round2(nation.political_capital.max(55.0));
+    }
+    cabinet::realign(nation);
+    if returning {
+        promote_career_premier(nation);
+    }
+    if player {
+        crate::campaign::finish_election(campaign, nation);
+    }
+}
+
+/// shortcut: career politician id is not stored yet; default starts use pol_{iso}_premier
+fn promote_career_premier(nation: &mut NationEconomy) {
+    let career_id = format!("pol_{}_premier", nation.iso_num);
+    let Some(career) = nation
+        .politicians
+        .iter()
+        .position(|person| person.id == career_id)
+    else {
+        return;
+    };
+    for person in &mut nation.politicians {
+        if person.ministry == Some(crate::cabinet::Ministry::HeadOfGovernment) {
+            person.ministry = None;
+        }
+    }
+    nation.politicians[career].ministry = Some(crate::cabinet::Ministry::HeadOfGovernment);
+    nation.politicians[career].loyalty = 100.0;
+}
+
+#[derive(Clone, Copy)]
+pub enum OppositionAction {
+    Rally,
+    NoConfidence,
+    MediaCampaign,
+    ShadowBudget,
+}
+
+impl OppositionAction {
+    pub const ALL: [Self; 4] = [
+        Self::MediaCampaign,
+        Self::ShadowBudget,
+        Self::Rally,
+        Self::NoConfidence,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Rally => "Comizio opposizione",
+            Self::NoConfidence => "Mozione di sfiducia",
+            Self::MediaCampaign => "Campagna mediatica",
+            Self::ShadowBudget => "Contro-manovra",
+        }
+    }
+}
+
+pub fn perform_opposition(
+    nation: &mut NationEconomy,
+    campaign: &mut crate::campaign::CampaignState,
+    day: u32,
+    action: OppositionAction,
+) -> Result<String, String> {
+    if campaign.player_government {
+        return Err("Disponibile solo all'opposizione".into());
+    }
+    if !nation.parties.iter().any(|party| party.is_player_party) {
+        return Err("Partito del giocatore assente".into());
+    }
+    match action {
+        OppositionAction::Rally => {
+            spend(nation, 10.0)?;
+            nation.shift_groups(&[
+                (SocialGroupId::Workers, -4.0),
+                (SocialGroupId::Youth, -4.0),
+                (SocialGroupId::MiddleClass, -2.0),
+                (SocialGroupId::Business, -2.0),
+                (SocialGroupId::Retirees, -2.0),
+                (SocialGroupId::Farmers, -2.0),
+                (SocialGroupId::Greens, -2.0),
+            ]);
+            boost_party_support(nation, 3.5, 0.0);
+            nation.unrest_pct = round2(clamp(nation.unrest_pct + 3.5, 0.0, 100.0));
+            nation.stability_pct = round2(clamp(nation.stability_pct - 2.5, 0.0, 100.0));
+            Ok("Manifestazione riuscita".into())
+        }
+        OppositionAction::MediaCampaign => {
+            spend(nation, 12.0)?;
+            nation.shift_groups(&[
+                (SocialGroupId::Workers, -4.5),
+                (SocialGroupId::Youth, -4.5),
+                (SocialGroupId::MiddleClass, -4.5),
+                (SocialGroupId::Business, -4.5),
+                (SocialGroupId::Retirees, -4.5),
+                (SocialGroupId::Farmers, -4.5),
+                (SocialGroupId::Greens, -4.5),
+            ]);
+            boost_party_support(nation, 2.6, 0.8);
+            nation.stability_pct = round2(clamp(nation.stability_pct - 4.5, 0.0, 100.0));
+            Ok("Campagna mediatica efficace".into())
+        }
+        OppositionAction::ShadowBudget => {
+            spend(nation, 14.0)?;
+            nation.shift_groups(&[
+                (SocialGroupId::MiddleClass, -3.5),
+                (SocialGroupId::Business, -3.5),
+                (SocialGroupId::Workers, -2.0),
+                (SocialGroupId::Youth, -2.0),
+                (SocialGroupId::Retirees, -2.0),
+                (SocialGroupId::Farmers, -2.0),
+                (SocialGroupId::Greens, -2.0),
+            ]);
+            boost_party_support(nation, 4.4, 0.0);
+            nation.stability_pct = round2(clamp(nation.stability_pct - 2.5, 0.0, 100.0));
+            Ok("Contro-manovra presentata".into())
+        }
+        OppositionAction::NoConfidence => {
+            if nation.political_capital < 20.0 {
+                return Err("Capitale politico insufficiente".into());
+            }
+            if nation.approval_pct >= 42.0 && nation.stability_pct >= 45.0 {
+                return Err("La maggioranza regge ancora".into());
+            }
+            spend(nation, 20.0)?;
+            nation.stability_pct = round2(clamp(nation.stability_pct - 6.0, 0.0, 100.0));
+            run_election(nation, day, true, campaign);
+            Ok(if campaign.player_government {
+                "Sfiducia approvata, sei tornato al governo".into()
+            } else {
+                "Sfiducia approvata, resti all'opposizione".into()
+            })
+        }
+    }
+}
+
+fn spend(nation: &mut NationEconomy, cost: f64) -> Result<(), String> {
+    if nation.political_capital < cost {
+        return Err("Capitale politico insufficiente".into());
+    }
+    nation.political_capital = round2(nation.political_capital - cost);
+    Ok(())
+}
+
+fn boost_party_support(nation: &mut NationEconomy, player_delta: f64, allies_delta: f64) {
+    for party in &mut nation.parties {
+        if party.is_player_party {
+            party.support_pct = clamp(party.support_pct + player_delta, 3.0, 65.0);
+        } else if !party.in_coalition && allies_delta != 0.0 {
+            party.support_pct = clamp(party.support_pct + allies_delta, 3.0, 60.0);
+        } else if party.in_coalition {
+            party.support_pct = clamp(party.support_pct - player_delta * 0.45, 3.0, 60.0);
+        }
+    }
+    let sum: f64 = nation.parties.iter().map(|party| party.support_pct).sum();
+    if sum <= 0.0 {
+        return;
+    }
+    for party in &mut nation.parties {
+        party.support_pct = round2(party.support_pct / sum * 100.0);
+    }
+}
+
+fn hamilton(parties: &[Party], total_seats: u32, has_stability_bonus: bool) -> Vec<u32> {
+    if parties.is_empty() || total_seats == 0 {
+        return Vec::new();
+    }
+    let bonus_seats = if has_stability_bonus {
+        js_round(f64::from(total_seats) * 0.05).max(1.0) as u32
+    } else {
+        0
+    };
+    let distributable = total_seats
+        .saturating_sub(bonus_seats)
+        .max(parties.len() as u32);
+    let support_sum: f64 = parties.iter().map(|party| party.support_pct.max(0.1)).sum();
+    let exact: Vec<f64> = parties
+        .iter()
+        .map(|party| party.support_pct.max(0.1) / support_sum * f64::from(distributable))
+        .collect();
+    let mut floors: Vec<u32> = exact.iter().map(|value| value.floor() as u32).collect();
+    let mut assigned: u32 = floors.iter().sum();
+    let mut remainders: Vec<(usize, f64)> = exact
+        .iter()
+        .enumerate()
+        .map(|(index, value)| (index, value - f64::from(floors[index])))
+        .collect();
+    remainders.sort_by(|left, right| {
+        right
+            .1
+            .partial_cmp(&left.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut cursor = 0;
+    while assigned < distributable && !remainders.is_empty() {
+        floors[remainders[cursor % remainders.len()].0] += 1;
+        assigned += 1;
+        cursor += 1;
+    }
+    if bonus_seats > 0 {
+        let mut top = 0;
+        for index in 1..parties.len() {
+            if parties[index].support_pct > parties[top].support_pct {
+                top = index;
+            }
+        }
+        floors[top] += bonus_seats;
+    }
+    let mut current: u32 = floors.iter().sum();
+    while current > total_seats {
+        let Some(index) = floors.iter().position(|seat| *seat > 1) else {
+            break;
+        };
+        floors[index] -= 1;
+        current -= 1;
+    }
+    while current < total_seats {
+        floors[0] += 1;
+        current += 1;
+    }
+    floors
+}
+
+fn ideology(left: &Party, right: &Party) -> f64 {
+    let econ = left.econ_axis - right.econ_axis;
+    let social = left.social_axis - right.social_axis;
+    let green = left.green_axis - right.green_axis;
+    (econ * econ + social * social + green * green).sqrt()
+}
+
+fn clamp(value: f64, min: f64, max: f64) -> f64 {
+    value.max(min).min(max)
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0 + 0.5).floor() / 100.0
+}
+
+fn js_round(value: f64) -> f64 {
+    (value + 0.5).floor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::economy::economy_for;
+
+    #[test]
+    fn electoral_stability_gives_the_leader_the_bonus_seats() {
+        let nation = economy_for("380").expect("italy");
+        let plain = hamilton(&nation.parties, nation.total_seats, false);
+        let boosted = hamilton(&nation.parties, nation.total_seats, true);
+        let fdi = nation
+            .parties
+            .iter()
+            .position(|party| party.id == "it_fdi")
+            .expect("fdi");
+        assert_eq!(plain.iter().sum::<u32>(), 400);
+        assert_eq!(boosted.iter().sum::<u32>(), 400);
+        assert_eq!(plain[fdi], 123);
+        assert_eq!(boosted[fdi], 137);
+    }
+}

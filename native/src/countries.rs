@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bevy::{
@@ -86,9 +87,15 @@ fn load_countries() -> Result<Vec<CountryShape>, String> {
         return Err("expected a FeatureCollection".into());
     };
 
-    let mut countries = Vec::new();
+    // Same 110m rules as loadWorldGeography: skip features without an ISO id and Antarctica.
+    let mut by_iso: BTreeMap<String, CountryShape> = BTreeMap::new();
     for feature in collection.features {
-        let iso_num = feature_id(&feature).unwrap_or_else(|| "000".into());
+        let Some(iso_num) = feature_iso(&feature) else {
+            continue;
+        };
+        if iso_num == "010" {
+            continue;
+        }
         let name = feature
             .property("name")
             .and_then(|value| value.as_str())
@@ -101,19 +108,35 @@ fn load_countries() -> Result<Vec<CountryShape>, String> {
         if polygons.is_empty() {
             continue;
         }
-        countries.push(CountryShape {
-            iso_num,
-            name,
-            polygons,
-        });
+        if let Some(country) = by_iso.get_mut(&iso_num) {
+            country.polygons.extend(polygons);
+        } else {
+            by_iso.insert(
+                iso_num.clone(),
+                CountryShape {
+                    iso_num,
+                    name,
+                    polygons,
+                },
+            );
+        }
     }
-    Ok(countries)
+    Ok(by_iso.into_values().collect())
 }
 
-fn feature_id(feature: &geojson::Feature) -> Option<String> {
-    match feature.id.as_ref()? {
-        geojson::feature::Id::String(id) => Some(id.clone()),
-        geojson::feature::Id::Number(id) => Some(id.to_string()),
+fn feature_iso(feature: &geojson::Feature) -> Option<String> {
+    let raw = match feature.id.as_ref()? {
+        geojson::feature::Id::String(id) => id.trim().to_string(),
+        geojson::feature::Id::Number(id) => id.to_string(),
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let padded = format!("{raw:0>3}");
+    if padded.len() == 3 && padded.bytes().all(|byte| byte.is_ascii_digit()) {
+        Some(padded)
+    } else {
+        None
     }
 }
 
@@ -266,12 +289,21 @@ mod tests {
     #[test]
     fn loads_world_countries_and_builds_italy() {
         let countries = load_countries().expect("world geojson");
-        assert!(countries.len() > 150);
+        assert_eq!(countries.len(), 173);
+        assert!(countries.iter().all(|country| country.iso_num != "010"));
+        assert!(countries.iter().all(|country| country.iso_num != "000"));
         let italy = countries
             .iter()
             .find(|country| country.iso_num == "380" || country.name == "Italy")
             .expect("Italy");
         let mesh = country_mesh(&italy.polygons).expect("Italy mesh");
         assert!(mesh.count_vertices() > 3);
+        for country in &countries {
+            assert!(
+                crate::economy::economy_for(&country.iso_num).is_some(),
+                "{} has no economy",
+                country.iso_num
+            );
+        }
     }
 }

@@ -2,11 +2,18 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 
 use crate::{
+    campaign::CampaignState,
     countries::Nation,
-    economy::NationEconomy,
+    diplomacy::DiplomacyState,
+    economy::player_iso,
+    economy::{advance_world, ClimateState, GlobalMarket, NationEconomy},
+    events::{resolve_choice, EventState},
     game::GameClock,
+    intel::IntelState,
+    mandate::{self, MandateState},
     picking::NationFocus,
     save::{read_save, save_path, write_save, NativeSave, SaveNotice},
+    war::ActiveWars,
 };
 
 pub struct NationUiPlugin;
@@ -19,25 +26,61 @@ impl Plugin for NationUiPlugin {
     }
 }
 
+type WorldResources<'w> = (
+    ResMut<'w, GlobalMarket>,
+    ResMut<'w, ClimateState>,
+    ResMut<'w, ActiveWars>,
+    ResMut<'w, IntelState>,
+    ResMut<'w, DiplomacyState>,
+    ResMut<'w, CampaignState>,
+    ResMut<'w, EventState>,
+    ResMut<'w, MandateState>,
+);
+
 fn draw_nation_panel(
     mut contexts: EguiContexts,
     mut clock: ResMut<GameClock>,
-    focus: Res<NationFocus>,
-    nations: Query<&Nation>,
+    mut world: WorldResources,
+    mut focus: ResMut<NationFocus>,
+    nations: Query<(Entity, &Nation)>,
     mut economies: Query<(&Nation, &mut NationEconomy)>,
     mut notice: ResMut<SaveNotice>,
 ) -> Result {
-    let selected = focus.selected.and_then(|entity| nations.get(entity).ok());
-    let selected_economy = focus
+    let selected = focus
         .selected
-        .and_then(|entity| economies.get(entity).ok().map(|(_, economy)| *economy));
-    let hovered = focus.hovered.and_then(|entity| nations.get(entity).ok());
+        .and_then(|entity| nations.get(entity).ok().map(|(_, nation)| nation));
+    let selected_economy = focus.selected.and_then(|entity| {
+        economies
+            .get(entity)
+            .ok()
+            .map(|(_, economy)| economy.clone())
+    });
+    let hovered = focus
+        .hovered
+        .and_then(|entity| nations.get(entity).ok().map(|(_, nation)| nation));
+    let (year, month, day) = clock.date_parts();
+    if world.7.objectives.is_empty() {
+        if let Some(nation) = player_nation(&economies) {
+            mandate::evaluate(
+                &mut world.7,
+                &nation,
+                &world.5,
+                clock.day,
+                clock.is_month_end(),
+            );
+        }
+    }
 
     egui::Window::new("GeoNexus")
         .default_pos([12.0, 12.0])
         .resizable(false)
         .show(contexts.ctx_mut()?, |ui| {
-            ui.label(format!("{:04}-{:02}", clock.year, clock.month));
+            ui.label(format!("{year:04}-{month:02}-{day:02}"));
+            if ui.button("Italia").clicked() {
+                focus.selected = nations.iter().find_map(|(entity, nation)| {
+                    (nation.iso_num == player_iso()).then_some(entity)
+                });
+            }
             match selected {
                 Some(nation) => {
                     ui.label(format!("{} ({})", nation.name, nation.iso_num));
@@ -59,6 +102,41 @@ fn draw_nation_panel(
                                 "Prezzo elettricità {:.2}",
                                 economy.electricity_price_idx
                             ));
+                            ui.label(format!("Logoramento {:.2}", economy.war_exhaustion));
+                            ui.label(format!(
+                                "Forze {:.2} / {:.2} / {:.2}",
+                                economy.forces.land, economy.forces.air, economy.forces.sea
+                            ));
+                            if economy.occupied {
+                                ui.label(format!("Occupata da {}", economy.controller_iso));
+                            }
+                            ui.label(format!(
+                                "Ricerca {:.1} / {:.1} / {:.1}",
+                                economy.research[0], economy.research[1], economy.research[2]
+                            ));
+                            if economy.building_plants() > 0 {
+                                ui.label(format!("Cantieri {}", economy.building_plants()));
+                            }
+                            if let Some(bloc) = economy.bloc {
+                                ui.label(format!("Blocco {}", bloc.label()));
+                            }
+                            if nation.iso_num != player_iso() {
+                                ui.label(format!(
+                                    "Relazioni {:.0}",
+                                    world.3.relation(player_iso(), &nation.iso_num)
+                                ));
+                            }
+                            if let Some(war) = world.2.involves(&nation.iso_num) {
+                                let foe = if war.attacker == nation.iso_num {
+                                    war.defender.as_str()
+                                } else {
+                                    war.attacker.as_str()
+                                };
+                                ui.label(format!(
+                                    "Fronte vs {foe}: {:.2}  intensità {:.2}",
+                                    war.attacker_progress, war.intensity
+                                ));
+                            }
                         }
                         None => {
                             ui.label("Economia non ancora portata");
@@ -72,15 +150,368 @@ fn draw_nation_panel(
             if let Some(nation) = hovered {
                 ui.label(format!("Hover: {}", nation.name));
             }
-            if ui.button("Avanza turno").clicked() {
-                clock.advance_month();
-                for (_, mut economy) in &mut economies {
-                    economy.settle_month(clock.year, clock.month);
+            if let Some(outcome) = world.7.outcome.clone() {
+                ui.separator();
+                ui.label(&outcome);
+                if ui.button("Continua").clicked() {
+                    acknowledge_player(&mut world.7, &mut economies);
+                }
+            } else if !world.7.objectives.is_empty() {
+                ui.separator();
+                for objective in &world.7.objectives {
+                    let mark = if objective.done {
+                        "ok"
+                    } else if objective.failed {
+                        "no"
+                    } else {
+                        ".."
+                    };
+                    ui.label(format!(
+                        "{mark} {} {:.0}/{:.0} {}%",
+                        objective.title, objective.current, objective.target, objective.progress
+                    ));
+                }
+            }
+            let incoming: Vec<_> = world
+                .4
+                .proposals
+                .iter()
+                .filter(|proposal| proposal.to_iso == player_iso())
+                .cloned()
+                .collect();
+            if !incoming.is_empty() {
+                ui.separator();
+                for proposal in incoming {
+                    ui.label(&proposal.title);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(format!("Accetta {}", proposal.from_iso))
+                            .clicked()
+                        {
+                            answer_proposal(
+                                &mut world.4,
+                                &mut world.3,
+                                &world.2,
+                                &world.5,
+                                &clock,
+                                &mut economies,
+                                &proposal.id,
+                                true,
+                            );
+                        }
+                        if ui
+                            .button(format!("Rifiuta {}", proposal.from_iso))
+                            .clicked()
+                        {
+                            answer_proposal(
+                                &mut world.4,
+                                &mut world.3,
+                                &world.2,
+                                &world.5,
+                                &clock,
+                                &mut economies,
+                                &proposal.id,
+                                false,
+                            );
+                        }
+                    });
+                }
+            }
+            if world.5.player_government
+                && selected.is_some_and(|nation| nation.iso_num != player_iso())
+            {
+                ui.separator();
+                let target = selected
+                    .map(|nation| nation.iso_num.clone())
+                    .unwrap_or_default();
+                for action in crate::foreign::ForeignAction::ALL {
+                    if ui.button(action.title()).clicked() {
+                        notice.message = run_foreign_action(
+                            &mut world.3,
+                            &mut world.2,
+                            &mut world.4,
+                            &world.5,
+                            &mut economies,
+                            &target,
+                            action,
+                        );
+                    }
+                }
+            }
+            if selected.is_some_and(|nation| nation.iso_num == player_iso()) {
+                ui.separator();
+                ui.label(format!(
+                    "Campagna slancio {:.1} fondi {:.1} cred {:.0}",
+                    world.5.momentum, world.5.funds_m, world.5.credibility
+                ));
+                for action in crate::campaign::CampaignAction::ALL {
+                    if ui.button(action.title()).clicked() {
+                        notice.message =
+                            run_campaign_action(&mut world.5, &clock, &mut economies, action);
+                    }
+                }
+                if world.5.player_government && ui.button("Elezioni anticipate").clicked() {
+                    notice.message = run_snap_election(&mut world.5, &clock, &mut economies);
+                }
+                if !world.5.player_government {
+                    for action in crate::politics::OppositionAction::ALL {
+                        if ui.button(action.title()).clicked() {
+                            notice.message =
+                                run_opposition_action(&mut world.5, &clock, &mut economies, action);
+                        }
+                    }
+                }
+                if world.5.player_government {
+                    if let Some(economy) = player_nation(&economies) {
+                        for ministry in [
+                            crate::cabinet::Ministry::Economy,
+                            crate::cabinet::Ministry::Foreign,
+                            crate::cabinet::Ministry::Defense,
+                            crate::cabinet::Ministry::Interior,
+                            crate::cabinet::Ministry::Energy,
+                            crate::cabinet::Ministry::Health,
+                            crate::cabinet::Ministry::Justice,
+                            crate::cabinet::Ministry::Intelligence,
+                        ] {
+                            let holder = economy
+                                .politicians
+                                .iter()
+                                .find(|person| person.ministry == Some(ministry))
+                                .map(|person| person.id.clone())
+                                .unwrap_or_else(|| "vacante".into());
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{}: {holder}", ministry.label()));
+                                if ui.button(format!("Revoca {}", ministry.label())).clicked() {
+                                    notice.message =
+                                        run_cabinet(&world.5, &mut economies, Some(ministry), None);
+                                }
+                            });
+                        }
+                        let reserves: Vec<String> = economy
+                            .politicians
+                            .iter()
+                            .filter(|person| person.ministry.is_none())
+                            .map(|person| person.id.clone())
+                            .collect();
+                        for id in reserves {
+                            ui.label(&id);
+                            ui.horizontal(|ui| {
+                                for ministry in [
+                                    crate::cabinet::Ministry::Economy,
+                                    crate::cabinet::Ministry::Foreign,
+                                    crate::cabinet::Ministry::Defense,
+                                    crate::cabinet::Ministry::Interior,
+                                    crate::cabinet::Ministry::Energy,
+                                    crate::cabinet::Ministry::Health,
+                                    crate::cabinet::Ministry::Justice,
+                                    crate::cabinet::Ministry::Intelligence,
+                                ] {
+                                    if ui.button(ministry.label()).clicked() {
+                                        notice.message = run_cabinet(
+                                            &world.5,
+                                            &mut economies,
+                                            Some(ministry),
+                                            Some(id.clone()),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("IRPEF +1").clicked() {
+                            notice.message = run_fiscal(
+                                &world.0,
+                                &world.2,
+                                &world.4,
+                                &world.5,
+                                &clock,
+                                &mut economies,
+                                "income",
+                                1.0,
+                                true,
+                            );
+                        }
+                        if ui.button("Sanita +0.2").clicked() {
+                            notice.message = run_fiscal(
+                                &world.0,
+                                &world.2,
+                                &world.4,
+                                &world.5,
+                                &clock,
+                                &mut economies,
+                                "healthcare",
+                                0.2,
+                                false,
+                            );
+                        }
+                        for (label, kind) in [
+                            ("Solare", "solar"),
+                            ("Eolico", "wind"),
+                            ("Gas", "gas"),
+                            ("Idro", "hydro"),
+                            ("Carbone", "coal"),
+                            ("Nucleare", "nuclear"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                notice.message = run_plant(
+                                    &world.0,
+                                    &world.2,
+                                    &world.4,
+                                    &world.5,
+                                    &clock,
+                                    &mut economies,
+                                    kind,
+                                );
+                            }
+                        }
+                    });
+                    if let Some(economy) = player_nation(&economies) {
+                        let lines = economy.plant_lines();
+                        for (index, line) in lines.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(line);
+                                if ui.button(format!("Dismetti {index}")).clicked() {
+                                    notice.message = run_decommission(
+                                        &world.0,
+                                        &world.2,
+                                        &world.4,
+                                        &world.5,
+                                        &clock,
+                                        &mut economies,
+                                        index,
+                                    );
+                                }
+                            });
+                        }
+                    }
+                    ui.separator();
+                    let active = player_nation(&economies)
+                        .map(|nation| nation.law_ids.clone())
+                        .unwrap_or_default();
+                    for law in crate::laws::catalog() {
+                        if active.iter().any(|id| id == law.id) {
+                            ui.label(format!("In vigore: {}", law.title));
+                            continue;
+                        }
+                        if ui.button(format!("Proponi {}", law.title)).clicked() {
+                            propose_player_law(&world.5, &mut economies, law.id);
+                            if let Some(nation) = player_nation(&economies) {
+                                mandate::evaluate(
+                                    &mut world.7,
+                                    &nation,
+                                    &world.5,
+                                    clock.day,
+                                    clock.is_month_end(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(pending) = world.6.pending.clone() {
+                ui.separator();
+                ui.label(&pending.title);
+                ui.label(&pending.description);
+                for choice in &pending.choices {
+                    if ui.button(&choice.label).clicked() {
+                        let mut nations: Vec<NationEconomy> = economies
+                            .iter()
+                            .map(|(_, economy)| economy.clone())
+                            .collect();
+                        resolve_choice(
+                            &mut world.6,
+                            &mut nations,
+                            &mut world.5,
+                            &mut world.3,
+                            &world.0,
+                            &world.2,
+                            &world.4,
+                            clock.day,
+                            &choice.id,
+                        );
+                        for (_, mut economy) in economies.iter_mut() {
+                            if let Some(next) = nations
+                                .iter()
+                                .find(|nation| nation.iso_num == economy.iso_num)
+                            {
+                                *economy = next.clone();
+                            }
+                        }
+                        if let Some(nation) = player_nation(&economies) {
+                            mandate::evaluate(
+                                &mut world.7,
+                                &nation,
+                                &world.5,
+                                clock.day,
+                                clock.is_month_end(),
+                            );
+                        }
+                    }
+                    ui.label(&choice.preview);
                 }
             }
             ui.horizontal(|ui| {
+                let blocked = world.6.pending.is_some() || world.7.outcome.is_some();
+                if ui.button("Avanza giorno").clicked() && !blocked {
+                    advance_live(
+                        &mut clock,
+                        &mut world.0,
+                        &mut world.1,
+                        &mut world.2,
+                        &mut world.3,
+                        &mut world.4,
+                        &mut world.5,
+                        &mut world.6,
+                        &mut economies,
+                    );
+                    if let Some(nation) = player_nation(&economies) {
+                        mandate::evaluate(
+                            &mut world.7,
+                            &nation,
+                            &world.5,
+                            clock.day,
+                            clock.is_month_end(),
+                        );
+                    }
+                }
+                if ui.button("Avanza mese").clicked() && !blocked {
+                    loop {
+                        advance_live(
+                            &mut clock,
+                            &mut world.0,
+                            &mut world.1,
+                            &mut world.2,
+                            &mut world.3,
+                            &mut world.4,
+                            &mut world.5,
+                            &mut world.6,
+                            &mut economies,
+                        );
+                        if let Some(nation) = player_nation(&economies) {
+                            mandate::evaluate(
+                                &mut world.7,
+                                &nation,
+                                &world.5,
+                                clock.day,
+                                clock.is_month_end(),
+                            );
+                        }
+                        if clock.is_month_end()
+                            || world.6.pending.is_some()
+                            || world.7.outcome.is_some()
+                        {
+                            break;
+                        }
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
                 if ui.button("Salva").clicked() {
-                    let snapshot = NativeSave::capture(&clock, &economies);
+                    let snapshot = NativeSave::capture(
+                        &clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5,
+                        &world.6, &world.7, &economies,
+                    );
                     notice.message = match write_save(&save_path(), &snapshot) {
                         Ok(()) => "Salvato".into(),
                         Err(err) => format!("Salvataggio fallito: {err}"),
@@ -88,10 +519,23 @@ fn draw_nation_panel(
                 }
                 if ui.button("Carica").clicked() {
                     notice.message = match read_save(&save_path()) {
-                        Ok(save) => match save.apply(&mut clock, &mut economies) {
-                            Ok(()) => "Caricato".into(),
-                            Err(err) => format!("Caricamento fallito: {err}"),
-                        },
+                        Ok(save) => {
+                            match save.apply(
+                                &mut clock,
+                                &mut world.0,
+                                &mut world.1,
+                                &mut world.2,
+                                &mut world.3,
+                                &mut world.4,
+                                &mut world.5,
+                                &mut world.6,
+                                &mut world.7,
+                                &mut economies,
+                            ) {
+                                Ok(()) => "Caricato".into(),
+                                Err(err) => format!("Caricamento fallito: {err}"),
+                            }
+                        }
                         Err(err) => format!("Caricamento fallito: {err}"),
                     };
                 }
@@ -101,4 +545,347 @@ fn draw_nation_panel(
             }
         });
     Ok(())
+}
+
+fn player_nation(economies: &Query<(&Nation, &mut NationEconomy)>) -> Option<NationEconomy> {
+    economies
+        .iter()
+        .find(|(nation, _)| nation.iso_num == player_iso())
+        .map(|(_, economy)| economy.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn answer_proposal(
+    diplomacy: &mut crate::diplomacy::DiplomacyState,
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    proposal_id: &str,
+    accept: bool,
+) {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let _ = crate::diplomacy::respond(
+        diplomacy,
+        intel,
+        wars,
+        &mut nations,
+        clock.day,
+        campaign.player_government,
+        proposal_id,
+        accept,
+    );
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+}
+
+fn run_foreign_action(
+    intel: &mut IntelState,
+    wars: &mut ActiveWars,
+    diplomacy: &mut DiplomacyState,
+    campaign: &CampaignState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+    action: crate::foreign::ForeignAction,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let message = match crate::foreign::act(
+        action,
+        intel,
+        wars,
+        diplomacy,
+        &mut nations,
+        target,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_fiscal(
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    field: &str,
+    delta: f64,
+    tax: bool,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let result = if tax {
+        crate::economy::nudge_player_tax(
+            &mut nations,
+            market,
+            wars,
+            diplomacy,
+            clock.day,
+            field,
+            delta,
+            campaign.player_government,
+        )
+    } else {
+        crate::economy::nudge_player_budget(
+            &mut nations,
+            market,
+            wars,
+            diplomacy,
+            clock.day,
+            field,
+            delta,
+            campaign.player_government,
+        )
+    };
+    write_back(economies, &nations);
+    match result {
+        Ok(()) => "Bilancio aggiornato".into(),
+        Err(message) => message,
+    }
+}
+
+fn run_plant(
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    kind: &str,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let message = match crate::economy::build_player_plant(
+        &mut nations,
+        market,
+        wars,
+        diplomacy,
+        clock.day,
+        kind,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    write_back(economies, &nations);
+    message
+}
+
+fn write_back(economies: &mut Query<(&Nation, &mut NationEconomy)>, nations: &[NationEconomy]) {
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+}
+
+fn run_campaign_action(
+    campaign: &mut CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    action: crate::campaign::CampaignAction,
+) -> String {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            return match crate::campaign::execute(campaign, &mut economy, clock.day, action) {
+                Ok(message) | Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+fn run_cabinet(
+    campaign: &CampaignState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    ministry: Option<crate::cabinet::Ministry>,
+    politician_id: Option<String>,
+) -> String {
+    let Some(ministry) = ministry else {
+        return "Dicastero assente".into();
+    };
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            let result = if let Some(id) = politician_id {
+                crate::cabinet::appoint(&mut economy, ministry, &id, campaign.player_government)
+            } else {
+                crate::cabinet::dismiss(&mut economy, ministry, campaign.player_government)
+            };
+            return match result {
+                Ok(message) | Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+fn run_decommission(
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    index: usize,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let message = match crate::economy::decommission_player_plant(
+        &mut nations,
+        market,
+        wars,
+        diplomacy,
+        clock.day,
+        index,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    write_back(economies, &nations);
+    message
+}
+
+fn run_opposition_action(
+    campaign: &mut CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    action: crate::politics::OppositionAction,
+) -> String {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            return match crate::politics::perform_opposition(
+                &mut economy,
+                campaign,
+                clock.day,
+                action,
+            ) {
+                Ok(message) | Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+fn run_snap_election(
+    campaign: &mut CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> String {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            return match crate::campaign::call_snap_election(campaign, &mut economy, clock.day) {
+                Ok(()) => "Elezioni anticipate convocate".into(),
+                Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+fn propose_player_law(
+    campaign: &CampaignState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    law_id: &str,
+) {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            let _ = crate::laws::propose(&mut economy, campaign.player_government, law_id, false);
+            break;
+        }
+    }
+}
+
+fn acknowledge_player(
+    mandate: &mut MandateState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            mandate::acknowledge(mandate, &mut economy);
+            break;
+        }
+    }
+}
+
+fn live_roll() -> f64 {
+    // shortcut: the live roll is not saved, so a load starts a new sequence
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(0xA5A5_1F3C_9E37_79B9);
+    let mut state = STATE.load(Ordering::Relaxed);
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    STATE.store(state, Ordering::Relaxed);
+    (state >> 11) as f64 / ((1u64 << 53) as f64)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_live(
+    clock: &mut GameClock,
+    market: &mut GlobalMarket,
+    climate: &mut ClimateState,
+    wars: &mut ActiveWars,
+    intel: &mut IntelState,
+    diplomacy: &mut DiplomacyState,
+    campaign: &mut CampaignState,
+    events: &mut EventState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+    advance_world(
+        clock,
+        market,
+        climate,
+        wars,
+        &mut nations,
+        intel,
+        diplomacy,
+        campaign,
+        events,
+        &mut live_roll,
+    );
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
 }
