@@ -54,6 +54,7 @@ fn draw_nation_panel(
                             ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
                             ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
                             ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
+                            ui.label(format!("Spread {:.2} pb", economy.spread_bps));
                             ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
                             ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
                         }

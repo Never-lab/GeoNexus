@@ -23,6 +23,9 @@ pub struct NationEconomy {
     pub treasury_b: f64,
     pub monthly_balance_b: f64,
     pub stability_pct: f64,
+    pub unrest_pct: f64,
+    pub in_eu: bool,
+    pub in_g7: bool,
     pub tax_share: f64,
     pub budget_pct: f64,
     pub plant_maint_b: f64,
@@ -30,6 +33,8 @@ pub struct NationEconomy {
 
 impl NationEconomy {
     pub fn settle_month(&mut self) {
+        // Spread and balance are refreshed before growth, same order as recalculateNationEconomy.
+        self.refresh_books();
         let gdp_per_capita_k = self.gdp_b / self.population_m.max(0.2);
         let convergence_base = 0.72 + clamp(2.1 - gdp_per_capita_k / 20.0, 0.0, 2.5);
         let debt_overhang_drag = -((self.debt_to_gdp_pct - 95.0).max(0.0)) * 0.0085;
@@ -41,7 +46,7 @@ impl NationEconomy {
         );
 
         // Balance is taken from the books before GDP grows, same order as settleNationMonthly.
-        let balance = self.live_balance();
+        let balance = self.monthly_balance_b;
 
         let next_growth = round2(self.gdp_growth_pct * 0.55 + target_growth * 0.45);
         let prev_gdp = self.gdp_b;
@@ -72,14 +77,41 @@ impl NationEconomy {
         self.inflation_pct = next_inflation;
         self.treasury_b = next_treasury;
         self.debt_to_gdp_pct = next_debt;
-        self.monthly_balance_b = self.live_balance();
+        self.refresh_books();
     }
 
-    fn live_balance(&self) -> f64 {
+    fn refresh_books(&mut self) {
         let monthly_gdp = self.gdp_b / 12.0;
         let compliance = 0.88 + (self.stability_pct / 100.0) * 0.16;
         let revenue = round2((monthly_gdp * self.tax_share * compliance).max(0.01));
         let expense = round2(monthly_gdp * ((self.budget_pct + 8.95) / 100.0) + self.plant_maint_b);
+        let primary_deficit = if monthly_gdp > 0.0 {
+            ((expense - revenue) / monthly_gdp) * 100.0
+        } else {
+            0.0
+        };
+        let overdraft = if self.treasury_b < 0.0 {
+            (-self.treasury_b * 1.25).min(180.0)
+        } else {
+            0.0
+        };
+        // shortcut: energy deficit, wars, sanctions, laws, and cabinet stay out of the spread
+        let mut spread = 34.0
+            + (self.debt_to_gdp_pct - 55.0).max(0.0) * 1.18
+            + (self.debt_to_gdp_pct - 120.0).max(0.0) * 1.28
+            + (primary_deficit - 0.5).max(0.0) * 14.0
+            + overdraft
+            + (68.0 - self.stability_pct).max(0.0) * 1.65
+            + (self.unrest_pct - 25.0).max(0.0) * 1.2
+            - clamp(self.gdp_growth_pct, -2.0, 4.0) * 9.0;
+        if self.in_eu {
+            spread -= 22.0;
+        }
+        if self.in_g7 {
+            spread -= 12.0;
+        }
+        self.spread_bps = round2(clamp(spread, 15.0, 1200.0));
+
         let debt_stock = self.gdp_b * (self.debt_to_gdp_pct / 100.0);
         let yield_rate = clamp(
             (2.5 + self.inflation_pct * 0.25 + self.spread_bps / 100.0) / 100.0,
@@ -87,7 +119,7 @@ impl NationEconomy {
             0.16,
         );
         let interest = round2((debt_stock * yield_rate * 0.88) / 12.0);
-        round2(revenue - expense - interest)
+        self.monthly_balance_b = round2(revenue - expense - interest);
     }
 }
 
@@ -111,6 +143,9 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
                 treasury_b: 0.0,
                 monthly_balance_b: 0.0,
                 stability_pct: seed.stability_pct,
+                unrest_pct: seed.unrest_pct,
+                in_eu: seed.in_eu,
+                in_g7: seed.in_g7,
                 tax_share,
                 budget_pct: seed.budget_pct,
                 plant_maint_b: seed.plant_maint_b,
@@ -146,6 +181,9 @@ struct FeaturedSeed {
     spread_bps: f64,
     inflation_pct: f64,
     stability_pct: f64,
+    unrest_pct: f64,
+    in_eu: bool,
+    in_g7: bool,
     income_tax: f64,
     corporate_tax: f64,
     vat_tax: f64,
@@ -191,6 +229,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 128.0,
         inflation_pct: 2.1,
         stability_pct: 71.0,
+        unrest_pct: 24.0,
+        in_eu: true,
+        in_g7: true,
         income_tax: 36.0,
         corporate_tax: 24.0,
         vat_tax: 22.0,
@@ -209,6 +250,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 45.0,
         inflation_pct: 2.5,
         stability_pct: 74.0,
+        unrest_pct: 26.0,
+        in_eu: false,
+        in_g7: true,
         income_tax: 28.0,
         corporate_tax: 21.0,
         vat_tax: 8.0,
@@ -227,6 +271,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 92.0,
         inflation_pct: 1.3,
         stability_pct: 79.0,
+        unrest_pct: 17.0,
+        in_eu: false,
+        in_g7: false,
         income_tax: 22.0,
         corporate_tax: 25.0,
         vat_tax: 13.0,
@@ -245,6 +292,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 0.0,
         inflation_pct: 2.2,
         stability_pct: 76.0,
+        unrest_pct: 21.0,
+        in_eu: true,
+        in_g7: true,
         income_tax: 39.0,
         corporate_tax: 29.0,
         vat_tax: 19.0,
@@ -263,6 +313,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 74.0,
         inflation_pct: 2.0,
         stability_pct: 68.0,
+        unrest_pct: 31.0,
+        in_eu: true,
+        in_g7: true,
         income_tax: 38.0,
         corporate_tax: 25.0,
         vat_tax: 20.0,
@@ -281,6 +334,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 88.0,
         inflation_pct: 2.6,
         stability_pct: 75.0,
+        unrest_pct: 22.0,
+        in_eu: false,
+        in_g7: true,
         income_tax: 33.0,
         corporate_tax: 25.0,
         vat_tax: 20.0,
@@ -299,6 +355,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 420.0,
         inflation_pct: 7.8,
         stability_pct: 68.0,
+        unrest_pct: 26.0,
+        in_eu: false,
+        in_g7: false,
         income_tax: 18.0,
         corporate_tax: 25.0,
         vat_tax: 20.0,
@@ -317,6 +376,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 540.0,
         inflation_pct: 9.2,
         stability_pct: 58.0,
+        unrest_pct: 32.0,
+        in_eu: false,
+        in_g7: false,
         income_tax: 22.0,
         corporate_tax: 18.0,
         vat_tax: 20.0,
@@ -335,6 +397,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 32.0,
         inflation_pct: 2.3,
         stability_pct: 83.0,
+        unrest_pct: 10.0,
+        in_eu: false,
+        in_g7: true,
         income_tax: 33.0,
         corporate_tax: 29.0,
         vat_tax: 10.0,
@@ -353,6 +418,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 175.0,
         inflation_pct: 4.8,
         stability_pct: 74.0,
+        unrest_pct: 23.0,
+        in_eu: false,
+        in_g7: false,
         income_tax: 22.0,
         corporate_tax: 25.0,
         vat_tax: 18.0,
@@ -371,6 +439,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 215.0,
         inflation_pct: 4.4,
         stability_pct: 70.0,
+        unrest_pct: 25.0,
+        in_eu: false,
+        in_g7: false,
         income_tax: 25.0,
         corporate_tax: 32.0,
         vat_tax: 20.0,
@@ -389,6 +460,9 @@ const FEATURED: &[FeaturedSeed] = &[
         spread_bps: 275.0,
         inflation_pct: 24.5,
         stability_pct: 67.0,
+        unrest_pct: 28.0,
+        in_eu: false,
+        in_g7: false,
         income_tax: 26.0,
         corporate_tax: 25.0,
         vat_tax: 20.0,
@@ -419,6 +493,7 @@ mod tests {
         assert_eq!(italy.gdp_b, 2370.0);
         assert_eq!(italy.gdp_growth_pct, 0.9);
         assert_eq!(italy.inflation_pct, 2.1);
+        assert_eq!(italy.spread_bps, 128.0);
         assert_eq!(italy.treasury_b, 18.84);
         assert_eq!(italy.monthly_balance_b, -10.11);
         assert!(economy_for("604").is_none());
@@ -428,34 +503,30 @@ mod tests {
     fn italy_month_uses_the_catalog_settlement() {
         let mut italy = economy_for("380").expect("Italy is featured");
         italy.settle_month();
-
-        let gdp_per_capita_k = 2370.0 / 58.9;
-        let target_growth = 0.72
-            + clamp(2.1 - gdp_per_capita_k / 20.0, 0.0, 2.5)
-            - (137.0 - 95.0) * 0.0085
-            - (128.0 - 115.0) * 0.005;
-        let next_growth = round2(0.9 * 0.55 + target_growth * 0.45);
-        let next_gdp = round2(2370.0 * (1.0 + next_growth / 1200.0));
-        let next_inflation = round2(2.1 * 0.62 + 2.0 * 0.38);
-        assert_eq!(italy.gdp_growth_pct, next_growth);
-        assert_eq!(italy.gdp_b, next_gdp);
-        assert_eq!(italy.inflation_pct, next_inflation);
-        assert!(italy.treasury_b < 18.84);
-        assert!(italy.gdp_b > 2370.0);
+        // Books refresh before growth: EU/G7 spread, then the post-month spread.
+        assert_eq!(italy.gdp_growth_pct, 0.67);
+        assert_eq!(italy.gdp_b, 2371.32);
+        assert_eq!(italy.inflation_pct, 2.06);
+        assert_eq!(italy.debt_to_gdp_pct, 136.69);
+        assert_eq!(italy.treasury_b, 5.22);
+        assert_eq!(italy.spread_bps, 128.74);
+        assert_eq!(italy.monthly_balance_b, -13.62);
     }
 
     #[test]
     fn brazil_month_matches_the_rounded_settlement() {
         let mut brazil = economy_for("076").expect("Brazil is featured");
+        assert_eq!(brazil.spread_bps, 215.0);
         assert_eq!(brazil.treasury_b, 38.79);
         assert_eq!(brazil.monthly_balance_b, -8.48);
         brazil.settle_month();
-        assert_eq!(brazil.gdp_growth_pct, 2.06);
-        assert_eq!(brazil.gdp_b, 2344.02);
+        assert_eq!(brazil.gdp_growth_pct, 2.29);
+        assert_eq!(brazil.gdp_b, 2344.47);
         assert_eq!(brazil.inflation_pct, 3.49);
-        assert_eq!(brazil.debt_to_gdp_pct, 79.13);
-        assert_eq!(brazil.treasury_b, 26.65);
-        assert_eq!(brazil.monthly_balance_b, -11.82);
+        assert_eq!(brazil.debt_to_gdp_pct, 79.12);
+        assert_eq!(brazil.treasury_b, 28.68);
+        assert_eq!(brazil.spread_bps, 65.74);
+        assert_eq!(brazil.monthly_balance_b, -9.79);
     }
 
     #[test]
@@ -470,6 +541,9 @@ mod tests {
             treasury_b: 4.0,
             monthly_balance_b: -0.2,
             stability_pct: 70.0,
+            unrest_pct: 20.0,
+            in_eu: false,
+            in_g7: false,
             tax_share: 0.4,
             budget_pct: 30.0,
             plant_maint_b: 0.1,
