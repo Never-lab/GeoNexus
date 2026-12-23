@@ -29,6 +29,9 @@ pub struct NationEconomy {
     pub in_g7: bool,
     pub corporate_tax: f64,
     pub education_quality: f64,
+    pub vat_tax: f64,
+    pub energy_excise: f64,
+    pub tariffs: f64,
     pub tax_share: f64,
     pub budget_pct: f64,
     pub plant_maint_b: f64,
@@ -55,7 +58,18 @@ impl NationEconomy {
         let prev_gdp = self.gdp_b;
         let next_gdp = round2((prev_gdp * (1.0 + next_growth / 1200.0)).max(0.5));
 
-        let target_inflation = clamp(2.0 + (next_growth - 2.8).max(0.0) * 0.25, -1.0, 35.0);
+        let monthly_gdp = (next_gdp / 12.0).max(0.1);
+        let fiscal_deficit = ((-balance / monthly_gdp) * 100.0).max(0.0);
+        // shortcut: electricity, resource prices, wars, sanctions, and laws stay out of inflation
+        let target_inflation = clamp(
+            2.0 + (self.vat_tax - 18.0) * 0.07
+                + (self.energy_excise - 15.0) * 0.03
+                + self.tariffs * 0.05
+                + (next_growth - 2.8).max(0.0) * 0.25
+                + (fiscal_deficit - 4.0).max(0.0) * 0.12,
+            -1.0,
+            35.0,
+        );
         let next_inflation = round2(self.inflation_pct * 0.62 + target_inflation * 0.38);
 
         let raw_treasury = self.treasury_b + balance;
@@ -159,6 +173,9 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
                 in_g7: seed.in_g7,
                 corporate_tax: seed.corporate_tax,
                 education_quality: seed.education_quality,
+                vat_tax: seed.vat_tax,
+                energy_excise: seed.energy_excise,
+                tariffs: seed.tariffs,
                 tax_share,
                 budget_pct: seed.budget_pct,
                 plant_maint_b: seed.plant_maint_b,
@@ -546,11 +563,11 @@ mod tests {
         // Books refresh before growth: EU/G7 spread, then the post-month spread.
         assert_eq!(italy.gdp_growth_pct, 0.67);
         assert_eq!(italy.gdp_b, 2371.32);
-        assert_eq!(italy.inflation_pct, 2.06);
-        assert_eq!(italy.debt_to_gdp_pct, 136.69);
+        assert_eq!(italy.inflation_pct, 2.48);
+        assert_eq!(italy.debt_to_gdp_pct, 136.64);
         assert_eq!(italy.treasury_b, 5.22);
-        assert_eq!(italy.spread_bps, 128.74);
-        assert_eq!(italy.monthly_balance_b, -13.62);
+        assert_eq!(italy.spread_bps, 128.62);
+        assert_eq!(italy.monthly_balance_b, -13.86);
         assert_eq!(italy.unemployment_pct, 6.42);
     }
 
@@ -563,11 +580,11 @@ mod tests {
         brazil.settle_month();
         assert_eq!(brazil.gdp_growth_pct, 2.29);
         assert_eq!(brazil.gdp_b, 2344.47);
-        assert_eq!(brazil.inflation_pct, 3.49);
-        assert_eq!(brazil.debt_to_gdp_pct, 79.12);
+        assert_eq!(brazil.inflation_pct, 3.80);
+        assert_eq!(brazil.debt_to_gdp_pct, 79.10);
         assert_eq!(brazil.treasury_b, 28.68);
-        assert_eq!(brazil.spread_bps, 65.74);
-        assert_eq!(brazil.monthly_balance_b, -9.79);
+        assert_eq!(brazil.spread_bps, 65.71);
+        assert_eq!(brazil.monthly_balance_b, -9.90);
         assert_eq!(brazil.unemployment_pct, 6.83);
     }
 
@@ -589,6 +606,9 @@ mod tests {
             in_g7: false,
             corporate_tax: 24.0,
             education_quality: 55.0,
+            vat_tax: 18.0,
+            energy_excise: 15.0,
+            tariffs: 0.0,
             tax_share: 0.4,
             budget_pct: 30.0,
             plant_maint_b: 0.1,
