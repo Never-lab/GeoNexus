@@ -197,6 +197,7 @@ export interface CampaignPlankMeta {
   socialAxis: number; // -1..1
   greenAxis: number; // -1..1
   groupAppeal: Partial<Record<SocialGroupId, number>>; // -2..+4
+  relatedLawIds?: string[];
   promiseTargetSummary: string;
   checkFulfilled: (nation: Nation, euProgress: number) => boolean;
 }
@@ -212,11 +213,13 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: 0.25,
     greenAxis: -0.2,
     groupAppeal: { business: 4, middleClass: 2.5, farmers: 1.5, workers: -0.5 },
-    promiseTargetSummary: 'IRPEF ≤ 32% o IRES ≤ 21% oppure approva Flat Tax',
+    relatedLawIds: ['tax_wedge_cut', 'deregulation_market'],
+    promiseTargetSummary: 'IRPEF ≤ 32% o IRES ≤ 21% oppure Cuneo Fiscale / Liberalizzazioni',
     checkFulfilled: (n) =>
       n.taxes.incomeTax <= 32 ||
       n.taxes.corporateTax <= 21 ||
-      n.activeLawIds.includes('flat_tax_growth'),
+      n.activeLawIds.includes('tax_wedge_cut') ||
+      n.activeLawIds.includes('deregulation_market'),
   },
   {
     id: 'salario_welfare',
@@ -228,12 +231,13 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: -0.35,
     greenAxis: 0.15,
     groupAppeal: { workers: 4, retirees: 3, youth: 2, business: -1 },
-    promiseTargetSummary: 'Sanità ≥ 7.4% PIL o Welfare ≥ 17% PIL o legge Salario Minimo',
+    relatedLawIds: ['minimum_wage', 'healthcare_hiring'],
+    promiseTargetSummary: 'Sanità ≥ 7.4% PIL o Welfare ≥ 17% PIL o legge Salario Minimo / Ospedali',
     checkFulfilled: (n) =>
       n.budget.healthcare >= 7.4 ||
       n.budget.welfare >= 17 ||
-      n.activeLawIds.includes('minimum_wage_charter') ||
-      n.activeLawIds.includes('healthcare_modernization'),
+      n.activeLawIds.includes('minimum_wage') ||
+      n.activeLawIds.includes('healthcare_hiring'),
   },
   {
     id: 'scudo_bollette',
@@ -245,9 +249,13 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: 0.05,
     greenAxis: -0.1,
     groupAppeal: { workers: 3, retirees: 3, middleClass: 2.8, farmers: 1.8 },
-    promiseTargetSummary: 'Accise energia ≤ 18% o IVA ≤ 20% oppure Inflazione ≤ 2.4%',
+    relatedLawIds: ['energy_price_cap'],
+    promiseTargetSummary: 'Accise energia ≤ 18%, IVA ≤ 20%, Inflazione ≤ 2.4% o legge Scudo Bollette',
     checkFulfilled: (n) =>
-      n.taxes.energyExcise <= 18 || n.taxes.vatTax <= 20 || n.inflationPct <= 2.4,
+      n.taxes.energyExcise <= 18 ||
+      n.taxes.vatTax <= 20 ||
+      n.inflationPct <= 2.4 ||
+      n.activeLawIds.includes('energy_price_cap'),
   },
   {
     id: 'sicurezza_confini',
@@ -259,6 +267,7 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: 0.85,
     greenAxis: -0.3,
     groupAppeal: { retirees: 3.2, farmers: 2.5, business: 1.5, middleClass: 1.2, youth: -0.8 },
+    relatedLawIds: ['defense_modernization'],
     promiseTargetSummary: 'Sicurezza ≥ 2.5% PIL o Difesa ≥ 2.2% PIL oppure Stabilità ≥ 76%',
     checkFulfilled: (n) =>
       n.budget.security >= 2.5 ||
@@ -276,11 +285,11 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: -0.55,
     greenAxis: 0.92,
     groupAppeal: { greens: 4.5, youth: 3.2, middleClass: 1.2, farmers: -0.4 },
-    promiseTargetSummary: 'Ricerca & Green ≥ 2.2% PIL o approva legge Rinnovabili / Carbon Tax',
+    relatedLawIds: ['green_grid_act'],
+    promiseTargetSummary: 'Ricerca & Green ≥ 2.2% PIL o approva Decreto Transizione Verde',
     checkFulfilled: (n) =>
       n.budget.researchGreen >= 2.2 ||
-      n.activeLawIds.includes('green_grid_accelerator') ||
-      n.activeLawIds.includes('carbon_tax_eu'),
+      n.activeLawIds.includes('green_grid_act'),
   },
   {
     id: 'nucleare_industria',
@@ -292,9 +301,10 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: 0.15,
     greenAxis: -0.05,
     groupAppeal: { business: 3.5, workers: 2.4, middleClass: 1.8, greens: -1.4 },
+    relatedLawIds: ['nuclear_revival'],
     promiseTargetSummary: 'Approva Piano Nucleare SMR oppure Margine Elettrico ≥ 108%',
     checkFulfilled: (n) =>
-      n.activeLawIds.includes('nuclear_smr_plan') || n.energyReserveRatio >= 1.08,
+      n.activeLawIds.includes('nuclear_revival') || n.energyReserveRatio >= 1.08,
   },
   {
     id: 'europa_forte',
@@ -306,11 +316,13 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: -0.5,
     greenAxis: 0.45,
     groupAppeal: { youth: 3, business: 2.6, middleClass: 2.4, greens: 1.8, farmers: -0.6 },
+    relatedLawIds: ['eu_fiscal_union', 'eu_federal_referendum'],
     promiseTargetSummary: 'Spread ≤ 115 bps oppure Integrazione UE ≥ 35% o legge Pro-UE',
     checkFulfilled: (n, euProgress) =>
       n.spreadBps <= 115 ||
       euProgress >= 35 ||
-      n.activeLawIds.includes('eu_fiscal_defense_pact'),
+      n.activeLawIds.includes('eu_fiscal_union') ||
+      n.activeLawIds.includes('eu_federal_referendum'),
   },
   {
     id: 'sovranita_agricola',
@@ -322,9 +334,13 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: 0.55,
     greenAxis: -0.25,
     groupAppeal: { farmers: 4.5, workers: 2.2, retirees: 1.8, business: 0.6 },
-    promiseTargetSummary: 'Dazi ≥ 8% o Infrastrutture ≥ 3.1% PIL oppure Crescita PIL ≥ 1.6%',
+    relatedLawIds: ['agro_protection'],
+    promiseTargetSummary: 'Dazi ≥ 8%, Infrastrutture ≥ 3.1%, PIL ≥ 1.6% o legge Sovranità Alimentare',
     checkFulfilled: (n) =>
-      n.taxes.tariffs >= 8 || n.budget.infrastructure >= 3.1 || n.gdpGrowthPct >= 1.6,
+      n.taxes.tariffs >= 8 ||
+      n.budget.infrastructure >= 3.1 ||
+      n.gdpGrowthPct >= 1.6 ||
+      n.activeLawIds.includes('agro_protection'),
   },
   {
     id: 'giovani_digitale',
@@ -336,11 +352,14 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: -0.65,
     greenAxis: 0.45,
     groupAppeal: { youth: 4.5, middleClass: 2.5, business: 2, greens: 1.5 },
-    promiseTargetSummary: 'Istruzione ≥ 5.0% PIL o Ricerca ≥ 2.2% PIL o Disoccupazione ≤ 5.8%',
+    relatedLawIds: ['housing_youth_plan', 'semiconductor_chips_act'],
+    promiseTargetSummary: 'Istruzione ≥ 5.0%, Ricerca ≥ 2.2%, Disoccupazione ≤ 5.8% o Piano Casa / AI',
     checkFulfilled: (n) =>
       n.budget.education >= 5.0 ||
       n.budget.researchGreen >= 2.2 ||
-      n.unemploymentPct <= 5.8,
+      n.unemploymentPct <= 5.8 ||
+      n.activeLawIds.includes('housing_youth_plan') ||
+      n.activeLawIds.includes('semiconductor_chips_act'),
   },
   {
     id: 'mani_pulite',
@@ -352,10 +371,11 @@ export const CAMPAIGN_PLANKS: CampaignPlankMeta[] = [
     socialAxis: 0.05,
     greenAxis: 0.1,
     groupAppeal: { middleClass: 3.2, youth: 2.5, workers: 2.2, retirees: 2.0 },
-    promiseTargetSummary: 'Nessuno scandalo attivo nei ministeri e Stabilità ≥ 72%',
+    relatedLawIds: ['anti_corruption_digital'],
+    promiseTargetSummary: 'Nessuno scandalo attivo nei ministeri con Stabilità ≥ 72% o Stato Digitale',
     checkFulfilled: (n) => {
       const hasScandal = (n.politicians ?? []).some((p) => p.ministryId && p.inScandal);
-      return !hasScandal && n.stabilityPct >= 72;
+      return !hasScandal && (n.stabilityPct >= 72 || n.activeLawIds.includes('anti_corruption_digital'));
     },
   },
 ];

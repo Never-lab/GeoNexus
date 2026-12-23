@@ -1262,10 +1262,19 @@ function settleNationMonthly(
   );
   const nextInflation = round2(fresh.inflationPct * 0.62 + targetInflation * 0.38);
 
-  // 3. Treasury & Debt-to-GDP
-  const nextTreasuryB = round2(clamp(fresh.treasuryB + fresh.monthlyBalanceB, -250, 2500));
+  // 3. Treasury & Debt-to-GDP (no double-counting between cash reserves and sovereign debt)
+  const rawNextTreasuryB = fresh.treasuryB + fresh.monthlyBalanceB;
+  const nextTreasuryB = round2(clamp(rawNextTreasuryB, -250, 2500));
   const prevDebtB = prevGdpB * (fresh.debtToGdpPct / 100);
-  const nextDebtB = Math.max(0, prevDebtB - fresh.monthlyBalanceB);
+  let debtDeltaB = 0;
+  if (fresh.monthlyBalanceB < 0 && rawNextTreasuryB < 0) {
+    // Only deficit uncovered by positive cash reserves issues new sovereign debt
+    debtDeltaB = Math.min(-fresh.monthlyBalanceB, -rawNextTreasuryB);
+  } else if (fresh.monthlyBalanceB > 0 && fresh.treasuryB < 0) {
+    // Surplus pays down existing negative cash overdraft first; excess builds cash reserves
+    debtDeltaB = -Math.min(fresh.monthlyBalanceB, -fresh.treasuryB);
+  }
+  const nextDebtB = Math.max(0, prevDebtB + debtDeltaB);
   const nominalGdpB = nextGdpB * (1 + Math.max(-0.02, nextInflation / 1200));
   const nextDebtToGdp = round2(clamp((nextDebtB / Math.max(1, nominalGdpB)) * 100, 0, 320));
 

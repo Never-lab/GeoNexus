@@ -887,4 +887,108 @@ describe('GeoNexus 2026 — Simulation Engine', () => {
     expect(legacySystems.nations['380'].researchCompleted).toEqual([]);
     expect(legacySystems.nations['380'].bloc).toBe('western');
   });
+
+  it('Monthly settlement does not double-count surplus or deficit between treasury cash and sovereign debt', () => {
+    const base = makeMockWorldState();
+    // 1. Positive cash + strong surplus: cash increases, debt stock is NOT double-counted downward
+    const surplusItaly = makeMockNation({
+      treasuryB: 50,
+      debtToGdpPct: 100,
+      taxes: {
+        incomeTax: 42,
+        corporateTax: 32,
+        vatTax: 25,
+        energyExcise: 25,
+        tariffs: 6,
+        wealthTax: 3,
+      },
+      budget: {
+        healthcare: 5,
+        education: 3.5,
+        infrastructure: 2,
+        defense: 1.2,
+        welfare: 10,
+        researchGreen: 1.2,
+        security: 1.2,
+      },
+    });
+    expect(surplusItaly.monthlyBalanceB).toBeGreaterThan(15);
+
+    let surplusState = makeMockWorldState({
+      day: 29,
+      nations: { ...base.nations, '380': surplusItaly },
+    });
+    const prevDebtStock = surplusItaly.gdpB * (surplusItaly.debtToGdpPct / 100);
+    surplusState = advanceSimulationDay(surplusState);
+    const settledSurplus = surplusState.nations['380'];
+    const expectedNominalGdp =
+      settledSurplus.gdpB * (1 + Math.max(-0.02, settledSurplus.inflationPct / 1200));
+    const settledDebtStock = expectedNominalGdp * (settledSurplus.debtToGdpPct / 100);
+
+    expect(settledSurplus.treasuryB).toBeGreaterThan(surplusItaly.treasuryB + 10);
+    // Debt stock in dollars stays ~equal to prevDebtStock (tolerance for 2-decimal rounding on debtToGdpPct)
+    expect(Math.abs(settledDebtStock - prevDebtStock)).toBeLessThan(1.5);
+
+    // 2. Overdraft deficit (treasury starts at +2, large deficit pushes below 0): only overdraft portion adds to debt
+    const deficitItaly = makeMockNation({
+      treasuryB: 2,
+      debtToGdpPct: 100,
+      taxes: {
+        incomeTax: 18,
+        corporateTax: 14,
+        vatTax: 12,
+        energyExcise: 5,
+        tariffs: 2,
+        wealthTax: 0,
+      },
+      budget: {
+        healthcare: 11,
+        education: 8,
+        infrastructure: 6,
+        defense: 5,
+        welfare: 18,
+        researchGreen: 4,
+        security: 3,
+      },
+    });
+    expect(deficitItaly.monthlyBalanceB).toBeLessThan(-20);
+
+    let deficitState = makeMockWorldState({
+      day: 29,
+      nations: { ...base.nations, '380': deficitItaly },
+    });
+    const prevDeficitDebt = deficitItaly.gdpB * (deficitItaly.debtToGdpPct / 100);
+    deficitState = advanceSimulationDay(deficitState);
+    const settledDeficit = deficitState.nations['380'];
+    const deficitNominalGdp =
+      settledDeficit.gdpB * (1 + Math.max(-0.02, settledDeficit.inflationPct / 1200));
+    const settledDeficitDebt = deficitNominalGdp * (settledDeficit.debtToGdpPct / 100);
+    const actualOverdraftBorrowed = -settledDeficit.treasuryB;
+
+    expect(settledDeficit.treasuryB).toBeLessThan(0);
+    // New debt equals overdraft borrowed (excluding the $2B paid from initial cash reserve)
+    expect(Math.abs((settledDeficitDebt - prevDeficitDebt) - actualOverdraftBorrowed)).toBeLessThan(2);
+
+    // 3. Recovery from negative treasury: surplus repays overdraft first and keeps remainder in cash without extra debt drop
+    const recoveryItaly = makeMockNation({
+      treasuryB: -5,
+      debtToGdpPct: 100,
+      taxes: surplusItaly.taxes,
+      budget: surplusItaly.budget,
+    });
+    let recoveryState = makeMockWorldState({
+      day: 29,
+      nations: { ...base.nations, '380': recoveryItaly },
+    });
+    const prevRecoveryDebt = recoveryItaly.gdpB * (recoveryItaly.debtToGdpPct / 100);
+    recoveryState = advanceSimulationDay(recoveryState);
+    const settledRecovery = recoveryState.nations['380'];
+    const recoveryNominalGdp =
+      settledRecovery.gdpB * (1 + Math.max(-0.02, settledRecovery.inflationPct / 1200));
+    const settledRecoveryDebt = recoveryNominalGdp * (settledRecovery.debtToGdpPct / 100);
+
+    expect(settledRecovery.treasuryB).toBeGreaterThan(5);
+    // Only the $5B overdraft is repaid from debt stock, NOT the full ~$20B+ surplus
+    expect(Math.abs((prevRecoveryDebt - settledRecoveryDebt) - 5)).toBeLessThan(1.5);
+  });
 });

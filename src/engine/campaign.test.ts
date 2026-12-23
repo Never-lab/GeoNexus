@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LAWS } from '../data/laws';
 import { createInitialWorldState } from '../data/world2026';
 import { getHeadOfGovernment } from '../data/politicians';
 import {
@@ -190,5 +191,74 @@ describe('GeoNexus 2026 — Modulo 2: Carriera Politica, Propaganda & Elezioni',
     expect(hydrated.career).toBeDefined();
     expect(hydrated.campaign).toBeDefined();
     expect(hydrated.campaign!.selectedPlanks.length).toBe(3);
+  });
+
+  it('references only valid law IDs in CAMPAIGN_PLANKS and fulfills promises when those real laws are enacted', () => {
+    const validLawIds = new Set(LAWS.map((law) => law.id));
+
+    for (const plank of CAMPAIGN_PLANKS) {
+      for (const lawId of plank.relatedLawIds ?? []) {
+        expect(validLawIds.has(lawId)).toBe(true);
+      }
+    }
+
+    const baseWorld = createInitialWorldState('380', 'government');
+    // Baseline nation that fails all numeric fallback thresholds so fulfillment must come purely from activeLawIds
+    const strictNation = {
+      ...baseWorld.nations['380'],
+      taxes: {
+        incomeTax: 40,
+        corporateTax: 30,
+        vatTax: 25,
+        energyExcise: 26,
+        tariffs: 2,
+        wealthTax: 0,
+      },
+      budget: {
+        healthcare: 5,
+        education: 3,
+        infrastructure: 2,
+        defense: 1,
+        welfare: 10,
+        researchGreen: 1,
+        security: 1,
+      },
+      inflationPct: 4.5,
+      stabilityPct: 55,
+      energyReserveRatio: 0.95,
+      spreadBps: 180,
+      gdpGrowthPct: 0.4,
+      unemploymentPct: 9.5,
+      activeLawIds: [] as string[],
+      politicians: (baseWorld.nations['380'].politicians ?? []).map((p) => ({
+        ...p,
+        inScandal: false,
+      })),
+    };
+
+    const lawToPlankChecks: Array<{ plankId: string; lawId: string }> = [
+      { plankId: 'flat_tax_imprese', lawId: 'tax_wedge_cut' },
+      { plankId: 'flat_tax_imprese', lawId: 'deregulation_market' },
+      { plankId: 'salario_welfare', lawId: 'minimum_wage' },
+      { plankId: 'salario_welfare', lawId: 'healthcare_hiring' },
+      { plankId: 'scudo_bollette', lawId: 'energy_price_cap' },
+      { plankId: 'sicurezza_confini', lawId: 'defense_modernization' },
+      { plankId: 'transizione_verde', lawId: 'green_grid_act' },
+      { plankId: 'nucleare_industria', lawId: 'nuclear_revival' },
+      { plankId: 'europa_forte', lawId: 'eu_fiscal_union' },
+      { plankId: 'europa_forte', lawId: 'eu_federal_referendum' },
+      { plankId: 'sovranita_agricola', lawId: 'agro_protection' },
+      { plankId: 'giovani_digitale', lawId: 'housing_youth_plan' },
+      { plankId: 'giovani_digitale', lawId: 'semiconductor_chips_act' },
+      { plankId: 'mani_pulite', lawId: 'anti_corruption_digital' },
+    ];
+
+    for (const { plankId, lawId } of lawToPlankChecks) {
+      const plank = CAMPAIGN_PLANKS.find((p) => p.id === plankId)!;
+      expect(plank.checkFulfilled(strictNation, 10)).toBe(false);
+      expect(
+        plank.checkFulfilled({ ...strictNation, activeLawIds: [lawId] }, 10)
+      ).toBe(true);
+    }
   });
 });
