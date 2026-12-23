@@ -1,22 +1,27 @@
 mod camera;
 mod countries;
 mod globe;
+mod picking;
 
 use bevy::prelude::*;
 use camera::OrbitCameraPlugin;
 use countries::CountriesPlugin;
 use globe::GlobePlugin;
+use picking::PickingPlugin;
 
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "GeoNexus".into(),
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "GeoNexus".into(),
+                    ..default()
+                }),
                 ..default()
             }),
-            ..default()
-        }))
+            MeshPickingPlugin,
+        ))
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
-        .add_plugins((GlobePlugin, CountriesPlugin, OrbitCameraPlugin))
+        .add_plugins((GlobePlugin, CountriesPlugin, OrbitCameraPlugin, PickingPlugin))
         .run();
 }

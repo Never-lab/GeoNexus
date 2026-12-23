@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use crate::picking::Ocean;
+
 pub const GLOBE_RADIUS: f32 = 2.0;
 
 pub struct GlobePlugin;
@@ -17,6 +19,7 @@ fn spawn_globe(
 ) {
     commands.spawn((
         Name::new("Ocean"),
+        Ocean,
         Mesh3d(meshes.add(Sphere::new(GLOBE_RADIUS).mesh().uv(64, 32))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(0.08, 0.22, 0.38),

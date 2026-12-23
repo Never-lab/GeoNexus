@@ -21,10 +21,14 @@ impl Plugin for CountriesPlugin {
 }
 
 #[derive(Component)]
-#[allow(dead_code)]
 pub struct Nation {
     pub iso_num: String,
     pub name: String,
+}
+
+#[derive(Component)]
+pub struct NationPaint {
+    pub base: Color,
 }
 
 fn spawn_countries(
@@ -42,15 +46,17 @@ fn spawn_countries(
             warn!("Skipping {} ({}): no triangulated mesh", country.name, country.iso_num);
             continue;
         };
+        let base = nation_color(&country.iso_num);
         commands.spawn((
             Name::new(country.name.clone()),
             Nation {
                 iso_num: country.iso_num.clone(),
                 name: country.name,
             },
+            NationPaint { base },
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: nation_color(&country.iso_num),
+                base_color: base,
                 perceptual_roughness: 0.7,
                 metallic: 0.0,
                 ..default()
