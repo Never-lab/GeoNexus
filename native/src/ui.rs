@@ -3,6 +3,7 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 
 use crate::{
     countries::Nation,
+    economy::NationEconomy,
     game::GameClock,
     picking::NationFocus,
 };
@@ -22,10 +23,14 @@ fn draw_nation_panel(
     mut clock: ResMut<GameClock>,
     focus: Res<NationFocus>,
     nations: Query<&Nation>,
+    mut economies: Query<&mut NationEconomy>,
 ) -> Result {
     let selected = focus
         .selected
         .and_then(|entity| nations.get(entity).ok());
+    let selected_economy = focus
+        .selected
+        .and_then(|entity| economies.get(entity).ok().copied());
     let hovered = focus
         .hovered
         .and_then(|entity| nations.get(entity).ok());
@@ -38,6 +43,17 @@ fn draw_nation_panel(
             match selected {
                 Some(nation) => {
                     ui.label(format!("{} ({})", nation.name, nation.iso_num));
+                    match selected_economy {
+                        Some(economy) => {
+                            ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
+                            ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
+                            ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
+                            ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
+                        }
+                        None => {
+                            ui.label("Economia non ancora portata");
+                        }
+                    }
                 }
                 None => {
                     ui.label("Nessuna nazione selezionata");
@@ -48,6 +64,9 @@ fn draw_nation_panel(
             }
             if ui.button("Avanza turno").clicked() {
                 clock.advance_month();
+                for mut economy in &mut economies {
+                    economy.settle_month();
+                }
             }
         });
     Ok(())

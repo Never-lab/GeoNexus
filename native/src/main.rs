@@ -1,5 +1,6 @@
 mod camera;
 mod countries;
+mod economy;
 mod game;
 mod globe;
 mod picking;
@@ -8,6 +9,7 @@ mod ui;
 use bevy::prelude::*;
 use camera::OrbitCameraPlugin;
 use countries::CountriesPlugin;
+use economy::EconomyPlugin;
 use globe::GlobePlugin;
 use picking::PickingPlugin;
 use ui::NationUiPlugin;
@@ -28,6 +30,7 @@ fn main() {
         .add_plugins((
             GlobePlugin,
             CountriesPlugin,
+            EconomyPlugin,
             OrbitCameraPlugin,
             PickingPlugin,
             NationUiPlugin,
