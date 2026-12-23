@@ -64,7 +64,8 @@ impl NationEconomy {
         // Growth and unemployment use the rounded reserve, same as settleNationMonthly.
         let reserve_deficit = (1.0 - self.energy_reserve_ratio).max(0.0);
         let energy_growth_impact = if reserve_deficit > 0.0 {
-            -(reserve_deficit * 14.5 + ((self.electricity_price_idx - 110.0).max(0.0) / 100.0) * 1.2)
+            -(reserve_deficit * 14.5
+                + ((self.electricity_price_idx - 110.0).max(0.0) / 100.0) * 1.2)
         } else if self.energy_reserve_ratio >= 1.07 {
             0.18
         } else {
@@ -149,10 +150,15 @@ impl NationEconomy {
         let season_wave = 1.0 + winter_load + summer_cooling - 0.008;
         let electrification = 1.0 + (day / 365.0 * 0.022).min(0.14);
         let gdp_scale = (self.gdp_b / self.base_gdp_b.max(0.2)).max(0.2).powf(0.78);
-        let grid = clamp(1.0 + (58.0 - self.infrastructure_quality) * 0.001, 0.94, 1.06);
+        let grid = clamp(
+            1.0 + (58.0 - self.infrastructure_quality) * 0.001,
+            0.94,
+            1.06,
+        );
         // shortcut: laws, cabinet, and grid storage stay out of demand
         let demand = round2(
-            (self.base_energy_demand_gw * gdp_scale * grid * season_wave * electrification).max(0.3),
+            (self.base_energy_demand_gw * gdp_scale * grid * season_wave * electrification)
+                .max(0.3),
         );
 
         let mut raw_gw = 0.0;
@@ -163,7 +169,11 @@ impl NationEconomy {
                 fossil_gw += plant.capacity_gw;
             }
         }
-        let fossil_share = if raw_gw > 0.0 { fossil_gw / raw_gw } else { 0.4 };
+        let fossil_share = if raw_gw > 0.0 {
+            fossil_gw / raw_gw
+        } else {
+            0.4
+        };
 
         // Opening market stays at oil/gas 108 and shock 8. shortcut: daily market prices stay out
         let base_scale = (self.gdp_b.max(1.0).sqrt() * 4.5).max(10.0);
@@ -173,13 +183,13 @@ impl NationEconomy {
             0.0
         };
         let oil_demand = round2(base_scale * (0.95 + fossil_share * 0.55));
-        let oil_prod = round2((base_scale * self.oil_gas_endowment * (1.0 - war_prod * 0.85)).max(0.1));
+        let oil_prod =
+            round2((base_scale * self.oil_gas_endowment * (1.0 - war_prod * 0.85)).max(0.1));
         let oil_net = round2(oil_prod - oil_demand);
         let mut oil_shortage = 0.0;
         if oil_net < 0.0 {
             let coverage = clamp(
-                0.92 + self.trade_partners * 0.02
-                    + self.energy_partners * 0.045
+                0.92 + self.trade_partners * 0.02 + self.energy_partners * 0.045
                     - self.sanction_energy * 0.17
                     - self.war_count * 0.16
                     - self.tariffs * 0.004
@@ -195,20 +205,20 @@ impl NationEconomy {
             ));
         }
         let oil_price = round2(clamp(
-            108.0 * (1.0
-                + (oil_shortage / 100.0) * 1.5
-                + if oil_net < 0.0 {
-                    self.tariffs * 0.004
-                } else {
-                    0.0
-                }),
+            108.0
+                * (1.0
+                    + (oil_shortage / 100.0) * 1.5
+                    + if oil_net < 0.0 {
+                        self.tariffs * 0.004
+                    } else {
+                        0.0
+                    }),
             65.0,
             360.0,
         ));
         let fuel_derate = 1.0 - ((oil_shortage / 100.0) * 0.5).min(0.25);
         // shortcut: strikes, drought, grid shock, sabotage, and treaties stay out of supply
-        let war_energy = 1.0
-            - (self.war_count * 0.06 + self.war_exhaustion * 0.0008).min(0.16);
+        let war_energy = 1.0 - (self.war_count * 0.06 + self.war_exhaustion * 0.0008).min(0.16);
         let mut supply_raw = 0.0;
         for plant in self.plants {
             let mut output = plant.capacity_gw;
@@ -394,7 +404,9 @@ fn laffer(rate: f64, peak: f64) -> f64 {
 
 fn opening_balance(economy: &NationEconomy) -> f64 {
     let revenue = round2(((economy.gdp_b * economy.tax_share) / 12.0) * 1.02);
-    let expense = round2((economy.gdp_b * ((economy.budget_pct + 8.95) / 100.0)) / 12.0 + economy.plant_maint_b);
+    let expense = round2(
+        (economy.gdp_b * ((economy.budget_pct + 8.95) / 100.0)) / 12.0 + economy.plant_maint_b,
+    );
     let debt_stock = economy.gdp_b * (economy.debt_to_gdp_pct / 100.0);
     let annual_rate = clamp((2.5 + economy.spread_bps / 100.0) / 100.0, 0.014, 0.16) * 0.88;
     let interest = round2((debt_stock * annual_rate) / 12.0);

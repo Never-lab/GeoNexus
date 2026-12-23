@@ -12,7 +12,12 @@ impl Plugin for PickingPlugin {
             .init_resource::<DragDistance>()
             .add_systems(
                 Update,
-                (track_drag_distance, attach_nation_picking, refresh_nation_look, update_window_title)
+                (
+                    track_drag_distance,
+                    attach_nation_picking,
+                    refresh_nation_look,
+                    update_window_title,
+                )
                     .chain(),
             )
             .add_observer(clear_selection_on_ocean_click);

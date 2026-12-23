@@ -72,7 +72,13 @@ fn orbit_camera(
     **transform = orbit_transform(orbit);
 }
 
-pub fn apply_orbit(yaw: f32, pitch: f32, delta: Vec2, yaw_speed: f32, pitch_speed: f32) -> (f32, f32) {
+pub fn apply_orbit(
+    yaw: f32,
+    pitch: f32,
+    delta: Vec2,
+    yaw_speed: f32,
+    pitch_speed: f32,
+) -> (f32, f32) {
     let yaw = yaw - delta.x * yaw_speed;
     let pitch = (pitch + delta.y * pitch_speed).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     (yaw, pitch)

@@ -37,6 +37,12 @@ mod tests {
             month: 12,
         };
         clock.advance_month();
-        assert_eq!(clock, GameClock { year: 2027, month: 1 });
+        assert_eq!(
+            clock,
+            GameClock {
+                year: 2027,
+                month: 1
+            }
+        );
     }
 }

@@ -27,18 +27,11 @@ fn draw_nation_panel(
     mut economies: Query<(&Nation, &mut NationEconomy)>,
     mut notice: ResMut<SaveNotice>,
 ) -> Result {
-    let selected = focus
+    let selected = focus.selected.and_then(|entity| nations.get(entity).ok());
+    let selected_economy = focus
         .selected
-        .and_then(|entity| nations.get(entity).ok());
-    let selected_economy = focus.selected.and_then(|entity| {
-        economies
-            .get(entity)
-            .ok()
-            .map(|(_, economy)| *economy)
-    });
-    let hovered = focus
-        .hovered
-        .and_then(|entity| nations.get(entity).ok());
+        .and_then(|entity| economies.get(entity).ok().map(|(_, economy)| *economy));
+    let hovered = focus.hovered.and_then(|entity| nations.get(entity).ok());
 
     egui::Window::new("GeoNexus")
         .default_pos([12.0, 12.0])
@@ -58,8 +51,14 @@ fn draw_nation_panel(
                             ui.label(format!("Spread {:.2} pb", economy.spread_bps));
                             ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
                             ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
-                            ui.label(format!("Riserva energia {:.2}", economy.energy_reserve_ratio));
-                            ui.label(format!("Prezzo elettricità {:.2}", economy.electricity_price_idx));
+                            ui.label(format!(
+                                "Riserva energia {:.2}",
+                                economy.energy_reserve_ratio
+                            ));
+                            ui.label(format!(
+                                "Prezzo elettricità {:.2}",
+                                economy.electricity_price_idx
+                            ));
                         }
                         None => {
                             ui.label("Economia non ancora portata");

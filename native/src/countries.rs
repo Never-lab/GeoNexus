@@ -43,7 +43,10 @@ fn spawn_countries(
 
     for country in countries {
         let Some(mesh) = country_mesh(&country.polygons) else {
-            warn!("Skipping {} ({}): no triangulated mesh", country.name, country.iso_num);
+            warn!(
+                "Skipping {} ({}): no triangulated mesh",
+                country.name, country.iso_num
+            );
             continue;
         };
         let base = nation_color(&country.iso_num);
@@ -74,8 +77,11 @@ struct CountryShape {
 fn load_countries() -> Result<Vec<CountryShape>, String> {
     // shortcut: load from the crate assets folder, package a copied asset path when shipping a binary
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/world_countries.geojson");
-    let text = std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let geojson: GeoJson = text.parse().map_err(|err| format!("geojson parse: {err}"))?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let geojson: GeoJson = text
+        .parse()
+        .map_err(|err| format!("geojson parse: {err}"))?;
     let GeoJson::FeatureCollection(collection) = geojson else {
         return Err("expected a FeatureCollection".into());
     };
@@ -148,7 +154,10 @@ fn unwrapped_ring(ring: &[geojson::Position], seed_lon: f64) -> LineString<f64> 
             continue;
         }
         let lon = unwrap_lon(prev, point[0]);
-        coords.push(Coord { x: lon, y: point[1] });
+        coords.push(Coord {
+            x: lon,
+            y: point[1],
+        });
         prev = lon;
     }
     if let (Some(first), Some(last)) = (coords.first().copied(), coords.last().copied()) {
@@ -183,11 +192,15 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
             positions.push(point.to_array());
             normals.push(point.normalize_or_zero().to_array());
         }
-        for tri in triangulation.triangle_indices.chunks_exact(3) {
+        for tri in triangulation.triangle_indices.as_chunks::<3>().0 {
             let i0 = base + tri[0] as u32;
             let mut i1 = base + tri[1] as u32;
             let mut i2 = base + tri[2] as u32;
-            if !faces_outward(positions[i0 as usize], positions[i1 as usize], positions[i2 as usize]) {
+            if !faces_outward(
+                positions[i0 as usize],
+                positions[i1 as usize],
+                positions[i2 as usize],
+            ) {
                 std::mem::swap(&mut i1, &mut i2);
             }
             indices.extend([i0, i1, i2]);
