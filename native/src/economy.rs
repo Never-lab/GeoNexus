@@ -20,12 +20,15 @@ pub struct NationEconomy {
     pub debt_to_gdp_pct: f64,
     pub spread_bps: f64,
     pub inflation_pct: f64,
+    pub unemployment_pct: f64,
     pub treasury_b: f64,
     pub monthly_balance_b: f64,
     pub stability_pct: f64,
     pub unrest_pct: f64,
     pub in_eu: bool,
     pub in_g7: bool,
+    pub corporate_tax: f64,
+    pub education_quality: f64,
     pub tax_share: f64,
     pub budget_pct: f64,
     pub plant_maint_b: f64,
@@ -72,9 +75,16 @@ impl NationEconomy {
             320.0,
         ));
 
+        // shortcut: energy deficit, manufacturing shortage, and laws stay out of unemployment
+        let delta_unemp = -(next_growth - 1.35) * 0.14
+            + (self.corporate_tax - 24.0) * 0.015
+            - (self.education_quality - 55.0) * 0.004;
+        let next_unemployment = round2(clamp(self.unemployment_pct + delta_unemp, 1.8, 35.0));
+
         self.gdp_b = next_gdp;
         self.gdp_growth_pct = next_growth;
         self.inflation_pct = next_inflation;
+        self.unemployment_pct = next_unemployment;
         self.treasury_b = next_treasury;
         self.debt_to_gdp_pct = next_debt;
         self.refresh_books();
@@ -140,12 +150,15 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
                 debt_to_gdp_pct: seed.debt_to_gdp_pct,
                 spread_bps: seed.spread_bps,
                 inflation_pct: seed.inflation_pct,
+                unemployment_pct: seed.unemployment_pct,
                 treasury_b: 0.0,
                 monthly_balance_b: 0.0,
                 stability_pct: seed.stability_pct,
                 unrest_pct: seed.unrest_pct,
                 in_eu: seed.in_eu,
                 in_g7: seed.in_g7,
+                corporate_tax: seed.corporate_tax,
+                education_quality: seed.education_quality,
                 tax_share,
                 budget_pct: seed.budget_pct,
                 plant_maint_b: seed.plant_maint_b,
@@ -180,6 +193,8 @@ struct FeaturedSeed {
     debt_to_gdp_pct: f64,
     spread_bps: f64,
     inflation_pct: f64,
+    unemployment_pct: f64,
+    education_quality: f64,
     stability_pct: f64,
     unrest_pct: f64,
     in_eu: bool,
@@ -228,6 +243,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 137.0,
         spread_bps: 128.0,
         inflation_pct: 2.1,
+        unemployment_pct: 6.4,
+        education_quality: 74.0,
         stability_pct: 71.0,
         unrest_pct: 24.0,
         in_eu: true,
@@ -249,6 +266,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 124.5,
         spread_bps: 45.0,
         inflation_pct: 2.5,
+        unemployment_pct: 4.1,
+        education_quality: 83.0,
         stability_pct: 74.0,
         unrest_pct: 26.0,
         in_eu: false,
@@ -270,6 +289,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 88.5,
         spread_bps: 92.0,
         inflation_pct: 1.3,
+        unemployment_pct: 5.1,
+        education_quality: 81.0,
         stability_pct: 79.0,
         unrest_pct: 17.0,
         in_eu: false,
@@ -291,6 +312,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 64.0,
         spread_bps: 0.0,
         inflation_pct: 2.2,
+        unemployment_pct: 3.6,
+        education_quality: 84.0,
         stability_pct: 76.0,
         unrest_pct: 21.0,
         in_eu: true,
@@ -312,6 +335,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 113.5,
         spread_bps: 74.0,
         inflation_pct: 2.0,
+        unemployment_pct: 7.4,
+        education_quality: 82.0,
         stability_pct: 68.0,
         unrest_pct: 31.0,
         in_eu: true,
@@ -333,6 +358,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 103.5,
         spread_bps: 88.0,
         inflation_pct: 2.6,
+        unemployment_pct: 4.3,
+        education_quality: 85.0,
         stability_pct: 75.0,
         unrest_pct: 22.0,
         in_eu: false,
@@ -354,6 +381,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 22.5,
         spread_bps: 420.0,
         inflation_pct: 7.8,
+        unemployment_pct: 2.9,
+        education_quality: 74.0,
         stability_pct: 68.0,
         unrest_pct: 26.0,
         in_eu: false,
@@ -375,6 +404,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 96.0,
         spread_bps: 540.0,
         inflation_pct: 9.2,
+        unemployment_pct: 14.5,
+        education_quality: 74.0,
         stability_pct: 58.0,
         unrest_pct: 32.0,
         in_eu: false,
@@ -396,6 +427,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 248.0,
         spread_bps: 32.0,
         inflation_pct: 2.3,
+        unemployment_pct: 2.5,
+        education_quality: 90.0,
         stability_pct: 83.0,
         unrest_pct: 10.0,
         in_eu: false,
@@ -417,6 +450,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 81.5,
         spread_bps: 175.0,
         inflation_pct: 4.8,
+        unemployment_pct: 7.4,
+        education_quality: 66.0,
         stability_pct: 74.0,
         unrest_pct: 23.0,
         in_eu: false,
@@ -438,6 +473,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 79.5,
         spread_bps: 215.0,
         inflation_pct: 4.4,
+        unemployment_pct: 6.9,
+        education_quality: 69.0,
         stability_pct: 70.0,
         unrest_pct: 25.0,
         in_eu: false,
@@ -459,6 +496,8 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 31.0,
         spread_bps: 275.0,
         inflation_pct: 24.5,
+        unemployment_pct: 8.8,
+        education_quality: 73.0,
         stability_pct: 67.0,
         unrest_pct: 28.0,
         in_eu: false,
@@ -493,6 +532,7 @@ mod tests {
         assert_eq!(italy.gdp_b, 2370.0);
         assert_eq!(italy.gdp_growth_pct, 0.9);
         assert_eq!(italy.inflation_pct, 2.1);
+        assert_eq!(italy.unemployment_pct, 6.4);
         assert_eq!(italy.spread_bps, 128.0);
         assert_eq!(italy.treasury_b, 18.84);
         assert_eq!(italy.monthly_balance_b, -10.11);
@@ -511,6 +551,7 @@ mod tests {
         assert_eq!(italy.treasury_b, 5.22);
         assert_eq!(italy.spread_bps, 128.74);
         assert_eq!(italy.monthly_balance_b, -13.62);
+        assert_eq!(italy.unemployment_pct, 6.42);
     }
 
     #[test]
@@ -527,6 +568,7 @@ mod tests {
         assert_eq!(brazil.treasury_b, 28.68);
         assert_eq!(brazil.spread_bps, 65.74);
         assert_eq!(brazil.monthly_balance_b, -9.79);
+        assert_eq!(brazil.unemployment_pct, 6.83);
     }
 
     #[test]
@@ -538,12 +580,15 @@ mod tests {
             debt_to_gdp_pct: 40.0,
             spread_bps: 80.0,
             inflation_pct: 2.0,
+            unemployment_pct: 6.0,
             treasury_b: 4.0,
             monthly_balance_b: -0.2,
             stability_pct: 70.0,
             unrest_pct: 20.0,
             in_eu: false,
             in_g7: false,
+            corporate_tax: 24.0,
+            education_quality: 55.0,
             tax_share: 0.4,
             budget_pct: 30.0,
             plant_maint_b: 0.1,
@@ -552,5 +597,6 @@ mod tests {
         assert!(nation.gdp_b >= 0.5);
         assert!(nation.gdp_growth_pct >= -9.5);
         assert!(nation.gdp_growth_pct <= 11.0);
+        assert!(nation.unemployment_pct >= 1.8 && nation.unemployment_pct <= 35.0);
     }
 }

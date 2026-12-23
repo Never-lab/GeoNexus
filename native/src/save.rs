@@ -38,6 +38,7 @@ pub struct SavedNation {
     pub debt_to_gdp_pct: f64,
     pub spread_bps: f64,
     pub inflation_pct: f64,
+    pub unemployment_pct: f64,
     pub treasury_b: f64,
     pub monthly_balance_b: f64,
 }
@@ -54,6 +55,7 @@ impl NativeSave {
                 debt_to_gdp_pct: economy.debt_to_gdp_pct,
                 spread_bps: economy.spread_bps,
                 inflation_pct: economy.inflation_pct,
+                unemployment_pct: economy.unemployment_pct,
                 treasury_b: economy.treasury_b,
                 monthly_balance_b: economy.monthly_balance_b,
             });
@@ -97,12 +99,15 @@ impl NativeSave {
                 debt_to_gdp_pct: saved.debt_to_gdp_pct,
                 spread_bps: saved.spread_bps,
                 inflation_pct: saved.inflation_pct,
+                unemployment_pct: saved.unemployment_pct,
                 treasury_b: saved.treasury_b,
                 monthly_balance_b: saved.monthly_balance_b,
                 stability_pct: seed.stability_pct,
                 unrest_pct: seed.unrest_pct,
                 in_eu: seed.in_eu,
                 in_g7: seed.in_g7,
+                corporate_tax: seed.corporate_tax,
+                education_quality: seed.education_quality,
                 tax_share: seed.tax_share,
                 budget_pct: seed.budget_pct,
                 plant_maint_b: seed.plant_maint_b,
@@ -132,6 +137,7 @@ impl NativeSave {
                 || !nation.debt_to_gdp_pct.is_finite()
                 || !nation.spread_bps.is_finite()
                 || !nation.inflation_pct.is_finite()
+                || !nation.unemployment_pct.is_finite()
                 || !nation.treasury_b.is_finite()
                 || !nation.monthly_balance_b.is_finite()
             {
@@ -141,6 +147,7 @@ impl NativeSave {
                 || nation.gdp_b < 0.5
                 || !(-9.5..=11.0).contains(&nation.gdp_growth_pct)
                 || !(-1.0..=35.0).contains(&nation.inflation_pct)
+                || !(1.8..=35.0).contains(&nation.unemployment_pct)
                 || !(0.0..=320.0).contains(&nation.debt_to_gdp_pct)
                 || nation.spread_bps < 0.0
                 || !(-250.0..=2500.0).contains(&nation.treasury_b)
@@ -202,6 +209,7 @@ mod tests {
                     debt_to_gdp_pct: economy.debt_to_gdp_pct,
                     spread_bps: economy.spread_bps,
                     inflation_pct: economy.inflation_pct,
+                    unemployment_pct: economy.unemployment_pct,
                     treasury_b: economy.treasury_b,
                     monthly_balance_b: economy.monthly_balance_b,
                 }
