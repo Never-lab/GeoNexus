@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     countries::Nation,
-    economy::{featured_isos, NationEconomy},
+    economy::{economy_for, featured_isos, NationEconomy},
     game::GameClock,
 };
 
@@ -38,6 +38,8 @@ pub struct SavedNation {
     pub debt_to_gdp_pct: f64,
     pub spread_bps: f64,
     pub inflation_pct: f64,
+    pub treasury_b: f64,
+    pub monthly_balance_b: f64,
 }
 
 impl NativeSave {
@@ -52,6 +54,8 @@ impl NativeSave {
                 debt_to_gdp_pct: economy.debt_to_gdp_pct,
                 spread_bps: economy.spread_bps,
                 inflation_pct: economy.inflation_pct,
+                treasury_b: economy.treasury_b,
+                monthly_balance_b: economy.monthly_balance_b,
             });
         }
         saved.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
@@ -83,6 +87,9 @@ impl NativeSave {
             else {
                 return Err(format!("missing economy for {}", nation.iso_num));
             };
+            let Some(seed) = economy_for(&nation.iso_num) else {
+                return Err(format!("missing economy for {}", nation.iso_num));
+            };
             *economy = NationEconomy {
                 population_m: saved.population_m,
                 gdp_b: saved.gdp_b,
@@ -90,6 +97,12 @@ impl NativeSave {
                 debt_to_gdp_pct: saved.debt_to_gdp_pct,
                 spread_bps: saved.spread_bps,
                 inflation_pct: saved.inflation_pct,
+                treasury_b: saved.treasury_b,
+                monthly_balance_b: saved.monthly_balance_b,
+                stability_pct: seed.stability_pct,
+                tax_share: seed.tax_share,
+                budget_pct: seed.budget_pct,
+                plant_maint_b: seed.plant_maint_b,
             };
         }
         Ok(())
@@ -116,6 +129,8 @@ impl NativeSave {
                 || !nation.debt_to_gdp_pct.is_finite()
                 || !nation.spread_bps.is_finite()
                 || !nation.inflation_pct.is_finite()
+                || !nation.treasury_b.is_finite()
+                || !nation.monthly_balance_b.is_finite()
             {
                 return Err(format!("non-finite economy for {}", nation.iso_num));
             }
@@ -125,6 +140,7 @@ impl NativeSave {
                 || !(-1.0..=35.0).contains(&nation.inflation_pct)
                 || !(0.0..=320.0).contains(&nation.debt_to_gdp_pct)
                 || nation.spread_bps < 0.0
+                || !(-250.0..=2500.0).contains(&nation.treasury_b)
             {
                 return Err(format!("economy out of range for {}", nation.iso_num));
             }
@@ -183,6 +199,8 @@ mod tests {
                     debt_to_gdp_pct: economy.debt_to_gdp_pct,
                     spread_bps: economy.spread_bps,
                     inflation_pct: economy.inflation_pct,
+                    treasury_b: economy.treasury_b,
+                    monthly_balance_b: economy.monthly_balance_b,
                 }
             })
             .collect();
@@ -202,6 +220,7 @@ mod tests {
             .find(|nation| nation.iso_num == "076")
             .expect("Brazil");
         brazil.gdp_b = 2344.02;
+        brazil.treasury_b = 26.65;
         let text = serde_json::to_string(&save).expect("encode");
         let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
         loaded.validate().expect("valid save");
@@ -213,6 +232,7 @@ mod tests {
             .find(|nation| nation.iso_num == "076")
             .expect("Brazil");
         assert_eq!(brazil.gdp_b, 2344.02);
+        assert_eq!(brazil.treasury_b, 26.65);
     }
 
     #[test]

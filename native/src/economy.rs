@@ -11,7 +11,7 @@ impl Plugin for EconomyPlugin {
 }
 
 /// Monthly macro slice for the featured nations in `world2026.ts`.
-/// shortcut: energy, taxes, budget, wars, laws, and the treasury balance stay out, port them with the fiscal tick
+/// shortcut: wars, laws, strikes, and cabinet stay out of the fiscal tick, port them with politics
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct NationEconomy {
     pub population_m: f64,
@@ -20,6 +20,12 @@ pub struct NationEconomy {
     pub debt_to_gdp_pct: f64,
     pub spread_bps: f64,
     pub inflation_pct: f64,
+    pub treasury_b: f64,
+    pub monthly_balance_b: f64,
+    pub stability_pct: f64,
+    pub tax_share: f64,
+    pub budget_pct: f64,
+    pub plant_maint_b: f64,
 }
 
 impl NationEconomy {
@@ -34,6 +40,9 @@ impl NationEconomy {
             11.0,
         );
 
+        // Balance is taken from the books before GDP grows, same order as settleNationMonthly.
+        let balance = self.live_balance();
+
         let next_growth = round2(self.gdp_growth_pct * 0.55 + target_growth * 0.45);
         let prev_gdp = self.gdp_b;
         let next_gdp = round2((prev_gdp * (1.0 + next_growth / 1200.0)).max(0.5));
@@ -41,11 +50,19 @@ impl NationEconomy {
         let target_inflation = clamp(2.0 + (next_growth - 2.8).max(0.0) * 0.25, -1.0, 35.0);
         let next_inflation = round2(self.inflation_pct * 0.62 + target_inflation * 0.38);
 
-        // Debt stock stays put until the treasury balance is ported, so the ratio follows nominal GDP.
-        let debt_stock_b = prev_gdp * (self.debt_to_gdp_pct / 100.0);
+        let raw_treasury = self.treasury_b + balance;
+        let next_treasury = round2(clamp(raw_treasury, -250.0, 2500.0));
+        let prev_debt_b = prev_gdp * (self.debt_to_gdp_pct / 100.0);
+        let mut debt_delta_b = 0.0;
+        if balance < 0.0 && raw_treasury < 0.0 {
+            debt_delta_b = (-balance).min(-raw_treasury);
+        } else if balance > 0.0 && self.treasury_b < 0.0 {
+            debt_delta_b = -balance.min(-self.treasury_b);
+        }
+        let next_debt_b = (prev_debt_b + debt_delta_b).max(0.0);
         let nominal_gdp_b = next_gdp * (1.0 + (-0.02_f64).max(next_inflation / 1200.0));
         let next_debt = round2(clamp(
-            (debt_stock_b / nominal_gdp_b.max(1.0)) * 100.0,
+            (next_debt_b / nominal_gdp_b.max(1.0)) * 100.0,
             0.0,
             320.0,
         ));
@@ -53,7 +70,24 @@ impl NationEconomy {
         self.gdp_b = next_gdp;
         self.gdp_growth_pct = next_growth;
         self.inflation_pct = next_inflation;
+        self.treasury_b = next_treasury;
         self.debt_to_gdp_pct = next_debt;
+        self.monthly_balance_b = self.live_balance();
+    }
+
+    fn live_balance(&self) -> f64 {
+        let monthly_gdp = self.gdp_b / 12.0;
+        let compliance = 0.88 + (self.stability_pct / 100.0) * 0.16;
+        let revenue = round2((monthly_gdp * self.tax_share * compliance).max(0.01));
+        let expense = round2(monthly_gdp * ((self.budget_pct + 8.95) / 100.0) + self.plant_maint_b);
+        let debt_stock = self.gdp_b * (self.debt_to_gdp_pct / 100.0);
+        let yield_rate = clamp(
+            (2.5 + self.inflation_pct * 0.25 + self.spread_bps / 100.0) / 100.0,
+            0.014,
+            0.16,
+        );
+        let interest = round2((debt_stock * yield_rate * 0.88) / 12.0);
+        round2(revenue - expense - interest)
     }
 }
 
@@ -65,13 +99,30 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
     FEATURED
         .iter()
         .find(|seed| seed.iso_num == iso_num)
-        .map(|seed| NationEconomy {
-            population_m: seed.population_m,
-            gdp_b: seed.gdp_b,
-            gdp_growth_pct: seed.gdp_growth_pct,
-            debt_to_gdp_pct: seed.debt_to_gdp_pct,
-            spread_bps: seed.spread_bps,
-            inflation_pct: seed.inflation_pct,
+        .map(|seed| {
+            let tax_share = tax_share(seed);
+            let mut economy = NationEconomy {
+                population_m: seed.population_m,
+                gdp_b: seed.gdp_b,
+                gdp_growth_pct: seed.gdp_growth_pct,
+                debt_to_gdp_pct: seed.debt_to_gdp_pct,
+                spread_bps: seed.spread_bps,
+                inflation_pct: seed.inflation_pct,
+                treasury_b: 0.0,
+                monthly_balance_b: 0.0,
+                stability_pct: seed.stability_pct,
+                tax_share,
+                budget_pct: seed.budget_pct,
+                plant_maint_b: seed.plant_maint_b,
+            };
+            let liquidity = clamp(
+                0.021 - (seed.debt_to_gdp_pct - 50.0).max(0.0) * 0.00015,
+                0.007,
+                0.021,
+            );
+            economy.treasury_b = round2((seed.gdp_b * liquidity).max(1.5));
+            economy.monthly_balance_b = opening_balance(&economy);
+            economy
         })
 }
 
@@ -94,6 +145,39 @@ struct FeaturedSeed {
     debt_to_gdp_pct: f64,
     spread_bps: f64,
     inflation_pct: f64,
+    stability_pct: f64,
+    income_tax: f64,
+    corporate_tax: f64,
+    vat_tax: f64,
+    energy_excise: f64,
+    tariffs: f64,
+    wealth_tax: f64,
+    budget_pct: f64,
+    plant_maint_b: f64,
+}
+
+fn tax_share(seed: &FeaturedSeed) -> f64 {
+    laffer(seed.income_tax, 40.0) * 0.0042
+        + laffer(seed.corporate_tax, 32.0) * 0.0028
+        + laffer(seed.vat_tax, 24.0) * 0.0052
+        + seed.energy_excise * 0.0012
+        + laffer(seed.tariffs, 22.0) * 0.001
+        + laffer(seed.wealth_tax, 8.0) * 0.0022
+        + 0.068
+}
+
+fn laffer(rate: f64, peak: f64) -> f64 {
+    let excess = (rate - peak).max(0.0);
+    rate * (1.0 - excess * 0.011).max(0.45)
+}
+
+fn opening_balance(economy: &NationEconomy) -> f64 {
+    let revenue = round2(((economy.gdp_b * economy.tax_share) / 12.0) * 1.02);
+    let expense = round2((economy.gdp_b * ((economy.budget_pct + 8.95) / 100.0)) / 12.0 + economy.plant_maint_b);
+    let debt_stock = economy.gdp_b * (economy.debt_to_gdp_pct / 100.0);
+    let annual_rate = clamp((2.5 + economy.spread_bps / 100.0) / 100.0, 0.014, 0.16) * 0.88;
+    let interest = round2((debt_stock * annual_rate) / 12.0);
+    round2(revenue - expense - interest)
 }
 
 // Opening figures copied from FEATURED_NATIONS in src/data/world2026.ts.
@@ -106,6 +190,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 137.0,
         spread_bps: 128.0,
         inflation_pct: 2.1,
+        stability_pct: 71.0,
+        income_tax: 36.0,
+        corporate_tax: 24.0,
+        vat_tax: 22.0,
+        energy_excise: 24.0,
+        tariffs: 4.0,
+        wealth_tax: 1.5,
+        budget_pct: 35.5,
+        plant_maint_b: 1.33,
     },
     FeaturedSeed {
         iso_num: "840",
@@ -115,6 +208,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 124.5,
         spread_bps: 45.0,
         inflation_pct: 2.5,
+        stability_pct: 74.0,
+        income_tax: 28.0,
+        corporate_tax: 21.0,
+        vat_tax: 8.0,
+        energy_excise: 8.0,
+        tariffs: 10.0,
+        wealth_tax: 0.0,
+        budget_pct: 33.1,
+        plant_maint_b: 13.4,
     },
     FeaturedSeed {
         iso_num: "156",
@@ -124,6 +226,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 88.5,
         spread_bps: 92.0,
         inflation_pct: 1.3,
+        stability_pct: 79.0,
+        income_tax: 22.0,
+        corporate_tax: 25.0,
+        vat_tax: 13.0,
+        energy_excise: 12.0,
+        tariffs: 11.0,
+        wealth_tax: 1.0,
+        budget_pct: 29.7,
+        plant_maint_b: 26.3,
     },
     FeaturedSeed {
         iso_num: "276",
@@ -133,6 +244,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 64.0,
         spread_bps: 0.0,
         inflation_pct: 2.2,
+        stability_pct: 76.0,
+        income_tax: 39.0,
+        corporate_tax: 29.0,
+        vat_tax: 19.0,
+        energy_excise: 26.0,
+        tariffs: 4.0,
+        wealth_tax: 1.0,
+        budget_pct: 38.8,
+        plant_maint_b: 1.81,
     },
     FeaturedSeed {
         iso_num: "250",
@@ -142,6 +262,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 113.5,
         spread_bps: 74.0,
         inflation_pct: 2.0,
+        stability_pct: 68.0,
+        income_tax: 38.0,
+        corporate_tax: 25.0,
+        vat_tax: 20.0,
+        energy_excise: 22.0,
+        tariffs: 4.0,
+        wealth_tax: 2.5,
+        budget_pct: 41.5,
+        plant_maint_b: 1.29,
     },
     FeaturedSeed {
         iso_num: "826",
@@ -151,6 +280,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 103.5,
         spread_bps: 88.0,
         inflation_pct: 2.6,
+        stability_pct: 75.0,
+        income_tax: 33.0,
+        corporate_tax: 25.0,
+        vat_tax: 20.0,
+        energy_excise: 18.0,
+        tariffs: 5.0,
+        wealth_tax: 1.0,
+        budget_pct: 35.4,
+        plant_maint_b: 1.21,
     },
     FeaturedSeed {
         iso_num: "643",
@@ -160,6 +298,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 22.5,
         spread_bps: 420.0,
         inflation_pct: 7.8,
+        stability_pct: 68.0,
+        income_tax: 18.0,
+        corporate_tax: 25.0,
+        vat_tax: 20.0,
+        energy_excise: 18.0,
+        tariffs: 15.0,
+        wealth_tax: 1.0,
+        budget_pct: 32.4,
+        plant_maint_b: 5.45,
     },
     FeaturedSeed {
         iso_num: "804",
@@ -169,6 +316,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 96.0,
         spread_bps: 540.0,
         inflation_pct: 9.2,
+        stability_pct: 58.0,
+        income_tax: 22.0,
+        corporate_tax: 18.0,
+        vat_tax: 20.0,
+        energy_excise: 12.0,
+        tariffs: 6.0,
+        wealth_tax: 0.0,
+        budget_pct: 37.1,
+        plant_maint_b: 0.27,
     },
     FeaturedSeed {
         iso_num: "392",
@@ -178,6 +334,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 248.0,
         spread_bps: 32.0,
         inflation_pct: 2.3,
+        stability_pct: 83.0,
+        income_tax: 33.0,
+        corporate_tax: 29.0,
+        vat_tax: 10.0,
+        energy_excise: 16.0,
+        tariffs: 4.0,
+        wealth_tax: 1.0,
+        budget_pct: 38.6,
+        plant_maint_b: 3.66,
     },
     FeaturedSeed {
         iso_num: "356",
@@ -187,6 +352,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 81.5,
         spread_bps: 175.0,
         inflation_pct: 4.8,
+        stability_pct: 74.0,
+        income_tax: 22.0,
+        corporate_tax: 25.0,
+        vat_tax: 18.0,
+        energy_excise: 18.0,
+        tariffs: 14.0,
+        wealth_tax: 0.5,
+        budget_pct: 26.0,
+        plant_maint_b: 6.32,
     },
     FeaturedSeed {
         iso_num: "076",
@@ -196,6 +370,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 79.5,
         spread_bps: 215.0,
         inflation_pct: 4.4,
+        stability_pct: 70.0,
+        income_tax: 25.0,
+        corporate_tax: 32.0,
+        vat_tax: 20.0,
+        energy_excise: 15.0,
+        tariffs: 11.0,
+        wealth_tax: 0.5,
+        budget_pct: 31.6,
+        plant_maint_b: 1.97,
     },
     FeaturedSeed {
         iso_num: "792",
@@ -205,6 +388,15 @@ const FEATURED: &[FeaturedSeed] = &[
         debt_to_gdp_pct: 31.0,
         spread_bps: 275.0,
         inflation_pct: 24.5,
+        stability_pct: 67.0,
+        income_tax: 26.0,
+        corporate_tax: 25.0,
+        vat_tax: 20.0,
+        energy_excise: 22.0,
+        tariffs: 9.0,
+        wealth_tax: 0.5,
+        budget_pct: 29.2,
+        plant_maint_b: 1.23,
     },
 ];
 
@@ -227,6 +419,8 @@ mod tests {
         assert_eq!(italy.gdp_b, 2370.0);
         assert_eq!(italy.gdp_growth_pct, 0.9);
         assert_eq!(italy.inflation_pct, 2.1);
+        assert_eq!(italy.treasury_b, 18.84);
+        assert_eq!(italy.monthly_balance_b, -10.11);
         assert!(economy_for("604").is_none());
     }
 
@@ -243,25 +437,25 @@ mod tests {
         let next_growth = round2(0.9 * 0.55 + target_growth * 0.45);
         let next_gdp = round2(2370.0 * (1.0 + next_growth / 1200.0));
         let next_inflation = round2(2.1 * 0.62 + 2.0 * 0.38);
-        let debt_stock = 2370.0 * 1.37;
-        let nominal = next_gdp * (1.0 + next_inflation / 1200.0);
-        let next_debt = round2((debt_stock / nominal) * 100.0);
-
         assert_eq!(italy.gdp_growth_pct, next_growth);
         assert_eq!(italy.gdp_b, next_gdp);
         assert_eq!(italy.inflation_pct, next_inflation);
-        assert_eq!(italy.debt_to_gdp_pct, next_debt);
+        assert!(italy.treasury_b < 18.84);
         assert!(italy.gdp_b > 2370.0);
     }
 
     #[test]
     fn brazil_month_matches_the_rounded_settlement() {
         let mut brazil = economy_for("076").expect("Brazil is featured");
+        assert_eq!(brazil.treasury_b, 38.79);
+        assert_eq!(brazil.monthly_balance_b, -8.48);
         brazil.settle_month();
         assert_eq!(brazil.gdp_growth_pct, 2.06);
         assert_eq!(brazil.gdp_b, 2344.02);
         assert_eq!(brazil.inflation_pct, 3.49);
         assert_eq!(brazil.debt_to_gdp_pct, 79.13);
+        assert_eq!(brazil.treasury_b, 26.65);
+        assert_eq!(brazil.monthly_balance_b, -11.82);
     }
 
     #[test]
@@ -273,6 +467,12 @@ mod tests {
             debt_to_gdp_pct: 40.0,
             spread_bps: 80.0,
             inflation_pct: 2.0,
+            treasury_b: 4.0,
+            monthly_balance_b: -0.2,
+            stability_pct: 70.0,
+            tax_share: 0.4,
+            budget_pct: 30.0,
+            plant_maint_b: 0.1,
         };
         nation.settle_month();
         assert!(nation.gdp_b >= 0.5);
