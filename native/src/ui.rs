@@ -237,6 +237,38 @@ fn draw_nation_panel(
                         );
                     }
                 }
+                ui.horizontal(|ui| {
+                    for kind in crate::intel::OpKind::ALL {
+                        if ui.button(kind.label()).clicked() {
+                            notice.message = run_intel_op(
+                                &mut world.3,
+                                &world.2,
+                                &world.5,
+                                &clock,
+                                &mut economies,
+                                &target,
+                                kind,
+                            );
+                        }
+                    }
+                });
+                let ready = world
+                    .3
+                    .agency(player_iso())
+                    .map(|agency| agency.ready_agent_ids())
+                    .unwrap_or_default();
+                ui.horizontal(|ui| {
+                    for id in ready {
+                        if ui.button(format!("Assegna {id}")).clicked() {
+                            notice.message =
+                                run_intel_assign(&mut world.3, &world.5, &economies, &target, &id);
+                        }
+                    }
+                    if ui.button("Ripiega rete").clicked() {
+                        notice.message =
+                            run_intel_exfil(&mut world.3, &world.5, &economies, &target);
+                    }
+                });
             }
             if selected.is_some_and(|nation| nation.iso_num == player_iso()) {
                 ui.separator();
@@ -262,6 +294,48 @@ fn draw_nation_panel(
                     }
                 }
                 if world.5.player_government {
+                    if let Some(agency) = world.3.agency(player_iso()) {
+                        ui.separator();
+                        ui.label(format!(
+                            "Intelligence {:.0} IP  agenti {}  {}  {}",
+                            agency.intel_points(),
+                            agency.agent_count(),
+                            agency.budget_level.label(),
+                            agency.posture.label()
+                        ));
+                        ui.horizontal(|ui| {
+                            for level in crate::intel::BudgetLevel::ALL {
+                                if ui.button(level.label()).clicked() {
+                                    notice.message =
+                                        run_intel_budget(&mut world.3, &world.5, &economies, level);
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            for posture in crate::intel::Posture::ALL {
+                                if ui.button(posture.label()).clicked() {
+                                    notice.message = run_intel_posture(
+                                        &mut world.3,
+                                        &world.5,
+                                        &economies,
+                                        posture,
+                                    );
+                                }
+                            }
+                            if ui.button("Rastrella").clicked() {
+                                notice.message =
+                                    run_intel_sweep(&mut world.3, &world.5, &clock, &mut economies);
+                            }
+                            if ui.button("Recluta").clicked() {
+                                notice.message = run_intel_recruit(
+                                    &mut world.3,
+                                    &world.5,
+                                    &clock,
+                                    &mut economies,
+                                );
+                            }
+                        });
+                    }
                     if let Some(economy) = player_nation(&economies) {
                         for ministry in [
                             crate::cabinet::Ministry::Economy,
@@ -587,6 +661,152 @@ fn answer_proposal(
             *economy = next.clone();
         }
     }
+}
+
+fn nation_slice(economies: &Query<(&Nation, &mut NationEconomy)>) -> Vec<NationEconomy> {
+    economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect()
+}
+
+fn run_intel_budget(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    level: crate::intel::BudgetLevel,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::set_budget_level(intel, &nations, campaign.player_government, level) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+fn run_intel_posture(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    posture: crate::intel::Posture,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::set_posture(intel, &nations, campaign.player_government, posture) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+fn run_intel_sweep(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> String {
+    let mut nations = nation_slice(economies);
+    let message = match crate::intel::player_sweep(
+        intel,
+        &mut nations,
+        clock.day,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+fn run_intel_recruit(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> String {
+    let mut nations = nation_slice(economies);
+    let message = match crate::intel::recruit_agent(
+        intel,
+        &mut nations,
+        clock.day,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+fn run_intel_assign(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+    agent_id: &str,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::assign_agent(
+        intel,
+        &nations,
+        campaign.player_government,
+        target,
+        agent_id,
+    ) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+fn run_intel_exfil(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::exfiltrate_network(intel, &nations, campaign.player_government, target) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+fn run_intel_op(
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+    kind: crate::intel::OpKind,
+) -> String {
+    let mut nations = nation_slice(economies);
+    let message = match crate::intel::launch_player_op(
+        intel,
+        &mut nations,
+        wars,
+        clock.day,
+        campaign.player_government,
+        target,
+        kind,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
 }
 
 fn run_foreign_action(

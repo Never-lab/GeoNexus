@@ -9,7 +9,7 @@ use crate::economy::{player_iso, NationEconomy};
 use crate::war::ActiveWars;
 
 /// Covert agencies, networks, and monthly AI.
-/// shortcut: dossier text, news, and recruiting stay out until the intel panel exists
+/// shortcut: dossier text, agent names, and news stay out until the intel panel lists them
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IntelState {
     pub agencies: Vec<Agency>,
@@ -24,6 +24,8 @@ pub struct Agency {
     pub iso: String,
     specialty: Specialty,
     intel_points: f64,
+    #[serde(default = "standard_budget")]
+    pub budget_level: BudgetLevel,
     pub posture: Posture,
     last_sweep_day: i32,
     director_competence: Option<f64>,
@@ -80,10 +82,92 @@ enum Specialty {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum BudgetLevel {
+    Minimal,
+    Standard,
+    Expanded,
+    Wartime,
+}
+
+impl BudgetLevel {
+    pub const ALL: [Self; 4] = [Self::Minimal, Self::Standard, Self::Expanded, Self::Wartime];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Minimal => "Minimo",
+            Self::Standard => "Ordinario",
+            Self::Expanded => "Potenziato",
+            Self::Wartime => "Emergenza",
+        }
+    }
+
+    fn monthly_cost(self) -> f64 {
+        match self {
+            Self::Minimal => 0.2,
+            Self::Standard => 0.6,
+            Self::Expanded => 1.4,
+            Self::Wartime => 2.5,
+        }
+    }
+
+    fn monthly_points(self) -> f64 {
+        match self {
+            Self::Minimal => 4.0,
+            Self::Standard => 8.0,
+            Self::Expanded => 13.0,
+            Self::Wartime => 18.0,
+        }
+    }
+
+    fn op_bonus(self) -> f64 {
+        match self {
+            Self::Minimal => -10.0,
+            Self::Standard => 0.0,
+            Self::Expanded => 12.0,
+            Self::Wartime => 22.0,
+        }
+    }
+
+    fn max_ops(self) -> usize {
+        match self {
+            Self::Minimal => 2,
+            Self::Standard | Self::Expanded => 3,
+            Self::Wartime => 4,
+        }
+    }
+
+    fn defense_bonus(self) -> f64 {
+        match self {
+            Self::Minimal => -5.0,
+            Self::Standard => 0.0,
+            Self::Expanded => 8.0,
+            Self::Wartime => 14.0,
+        }
+    }
+}
+
+fn standard_budget() -> BudgetLevel {
+    BudgetLevel::Standard
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Posture {
     Passive,
     Vigilant,
     Lockdown,
+}
+
+impl Posture {
+    pub const ALL: [Self; 3] = [Self::Passive, Self::Vigilant, Self::Lockdown];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Passive => "Passiva",
+            Self::Vigilant => "Vigilante",
+            Self::Lockdown => "Allerta",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +189,30 @@ pub enum OpKind {
     IndustrialCyberSabotage,
     MilitarySabotage,
     LeakCompromat,
+}
+
+impl OpKind {
+    pub const ALL: [Self; 7] = [
+        Self::InfiltrateNetwork,
+        Self::ExtractDossier,
+        Self::DisinformationUnrest,
+        Self::GridSabotage,
+        Self::IndustrialCyberSabotage,
+        Self::MilitarySabotage,
+        Self::LeakCompromat,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::InfiltrateNetwork => "Infiltra",
+            Self::ExtractDossier => "Dossier",
+            Self::DisinformationUnrest => "Disinforma",
+            Self::GridSabotage => "Rete elettrica",
+            Self::IndustrialCyberSabotage => "Cyber",
+            Self::MilitarySabotage => "Sabotaggio",
+            Self::LeakCompromat => "Compromat",
+        }
+    }
 }
 
 struct OpBlueprint {
@@ -209,15 +317,316 @@ fn refresh_directors(intel: &mut IntelState, nations: &[NationEconomy]) {
     }
 }
 
-#[cfg(test)]
 impl Agency {
     pub fn intel_points(&self) -> f64 {
         self.intel_points
     }
 
+    pub fn agent_count(&self) -> usize {
+        self.agents
+            .iter()
+            .filter(|agent| agent.status != AgentStatus::Arrested)
+            .count()
+    }
+
+    pub fn ready_agent_ids(&self) -> Vec<String> {
+        self.agents
+            .iter()
+            .filter(|agent| agent.status == AgentStatus::Ready)
+            .map(|agent| agent.id.clone())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+impl Agency {
     pub fn network_count(&self) -> usize {
         self.networks.len()
     }
+
+    pub fn newest_agent(&self) -> Option<(&str, f64, f64)> {
+        self.agents
+            .last()
+            .map(|agent| (agent.id.as_str(), agent.skill, agent.stealth))
+    }
+
+    pub fn network(&self, target: &str) -> Option<(f64, f64, f64)> {
+        self.networks
+            .get(target)
+            .map(|network| (network.strength, network.cover, network.infiltration))
+    }
+
+    pub fn running_ops(&self) -> usize {
+        self.operations.len()
+    }
+
+    pub fn dossier(&self, target: &str) -> f64 {
+        self.dossiers.get(target).copied().unwrap_or(0.0)
+    }
+
+    pub fn agent_skill(&self, id: &str) -> Option<(bool, f64, u32)> {
+        self.agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .map(|agent| {
+                (
+                    agent.status == AgentStatus::Deployed,
+                    agent.skill,
+                    agent.completed,
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+pub fn defense_of(intel: &IntelState, nations: &[NationEconomy], iso: &str) -> f64 {
+    counterintel_defense(intel, nations, iso)
+}
+
+#[cfg(test)]
+pub fn preview_success(
+    intel: &IntelState,
+    nations: &[NationEconomy],
+    actor: &str,
+    target: &str,
+    kind: OpKind,
+) -> f64 {
+    preview_pct(intel, nations, actor, target, kind, None).0
+}
+
+pub fn set_budget_level(
+    intel: &mut IntelState,
+    nations: &[NationEconomy],
+    government: bool,
+    level: BudgetLevel,
+) -> Result<String, String> {
+    let agency = player_agency(intel, nations, government)?;
+    if agency.budget_level == level {
+        return Err(format!("Bilancio già impostato su {}", level.label()));
+    }
+    agency.budget_level = level;
+    Ok(format!(
+        "Bilancio {} ({:.1} mld/mese, +{:.0} IP)",
+        level.label(),
+        level.monthly_cost(),
+        level.monthly_points()
+    ))
+}
+
+pub fn set_posture(
+    intel: &mut IntelState,
+    nations: &[NationEconomy],
+    government: bool,
+    posture: Posture,
+) -> Result<String, String> {
+    let agency = player_agency(intel, nations, government)?;
+    if agency.posture == posture {
+        return Err(format!("Postura già impostata su {}", posture.label()));
+    }
+    agency.posture = posture;
+    Ok(format!("Postura {}", posture.label()))
+}
+
+pub fn assign_agent(
+    intel: &mut IntelState,
+    nations: &[NationEconomy],
+    government: bool,
+    target: &str,
+    agent_id: &str,
+) -> Result<String, String> {
+    player_agency(intel, nations, government)?;
+    let Some(agency) = intel
+        .agencies
+        .iter_mut()
+        .find(|agency| agency.iso == player_iso())
+    else {
+        return Err("Agenzia assente".into());
+    };
+    if !agency.networks.contains_key(target) {
+        return Err("Nessuna rete su questo bersaglio".into());
+    }
+    let Some(agent) = agency.agents.iter().find(|agent| agent.id == agent_id) else {
+        return Err("Agente assente".into());
+    };
+    if agent.status != AgentStatus::Ready {
+        return Err("Agente non disponibile".into());
+    }
+    let previous = agency
+        .networks
+        .get(target)
+        .and_then(|network| network.assigned.clone());
+    for agent in &mut agency.agents {
+        if previous.as_deref() == Some(agent.id.as_str()) && agent.id != agent_id {
+            agent.status = AgentStatus::Ready;
+            agent.assigned = None;
+        }
+        if agent.id == agent_id {
+            agent.status = AgentStatus::Deployed;
+            agent.assigned = Some(target.to_string());
+        }
+    }
+    if let Some(network) = agency.networks.get_mut(target) {
+        network.assigned = Some(agent_id.to_string());
+    }
+    Ok(format!("{agent_id} assegnato a {target}"))
+}
+
+pub fn exfiltrate_network(
+    intel: &mut IntelState,
+    nations: &[NationEconomy],
+    government: bool,
+    target: &str,
+) -> Result<String, String> {
+    player_agency(intel, nations, government)?;
+    let Some(agency) = intel
+        .agencies
+        .iter_mut()
+        .find(|agency| agency.iso == player_iso())
+    else {
+        return Err("Agenzia assente".into());
+    };
+    let Some(network) = agency.networks.remove(target) else {
+        return Err("Nessuna rete da ripiegare".into());
+    };
+    if let Some(agent_id) = network.assigned {
+        for agent in &mut agency.agents {
+            if agent.id == agent_id && agent.status != AgentStatus::Arrested {
+                agent.status = AgentStatus::Ready;
+                agent.assigned = None;
+            }
+        }
+    }
+    agency.operations.retain(|op| op.target != target);
+    Ok(format!("Rete ritirata da {target}"))
+}
+
+pub fn launch_player_op(
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    wars: &ActiveWars,
+    day: u32,
+    government: bool,
+    target: &str,
+    kind: OpKind,
+) -> Result<String, String> {
+    if !government {
+        return Err("Solo il governo dirige i servizi".into());
+    }
+    if target == player_iso() {
+        return Err("Non puoi operare contro la tua nazione".into());
+    }
+    if let Some(reason) = launch_block(intel, nations, player_iso(), target, kind, day) {
+        return Err(reason.into());
+    }
+    if launch(intel, nations, wars, player_iso(), target, kind, day) {
+        Ok(format!("{} avviata contro {target}", kind.label()))
+    } else {
+        Err("Operazione rifiutata".into())
+    }
+}
+
+pub fn recruit_agent(
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    day: u32,
+    government: bool,
+) -> Result<String, String> {
+    let player = player_iso().to_string();
+    let slot = {
+        let agency = player_agency(intel, nations, government)?;
+        let active = agency
+            .agents
+            .iter()
+            .filter(|agent| agent.status != AgentStatus::Arrested)
+            .count();
+        if active >= 6 {
+            return Err("Organico completo: massimo 6 agenti".into());
+        }
+        if agency.intel_points < 15.0 {
+            return Err(format!(
+                "Servono 15 IP, ne hai {:.0}",
+                agency.intel_points.floor()
+            ));
+        }
+        agency.agents.len()
+    };
+    let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
+        return Err("Nazione giocatore assente".into());
+    };
+    if nation.treasury_b <= -30.0 {
+        return Err("Cassa al limite di -30 mld".into());
+    }
+    nation.treasury_b = round2(nation.treasury_b - 0.4);
+    let seed = format!("agent:{player}:{}:{day}", slot + 1);
+    let skill = seeded_int(&format!("{seed}:skill"), 62, 86) as f64;
+    let stealth = seeded_int(&format!("{seed}:stealth"), 64, 86) as f64;
+    let Some(agency) = intel
+        .agencies
+        .iter_mut()
+        .find(|agency| agency.iso == player)
+    else {
+        return Err("Agenzia assente".into());
+    };
+    agency.intel_points = round2(clamp(agency.intel_points - 15.0, 0.0, 100.0));
+    agency.agents.push(Agent {
+        id: format!("agent_{player}_{day}_{}", slot + 1),
+        skill,
+        stealth,
+        status: AgentStatus::Ready,
+        assigned: None,
+        completed: 0,
+    });
+    Ok(format!("Reclutato agente, skill {skill:.0}"))
+}
+
+pub fn player_sweep(
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    day: u32,
+    government: bool,
+) -> Result<String, String> {
+    let player = player_iso();
+    refresh_directors(intel, nations);
+    {
+        let agency = player_agency(intel, nations, government)?;
+        let waited = day as i32 - agency.last_sweep_day;
+        if waited < 30 {
+            return Err(format!(
+                "Rastrellamento disponibile tra {} giorni",
+                30 - waited
+            ));
+        }
+        if agency.intel_points < 12.0 {
+            return Err(format!(
+                "Servono 12 IP, ne hai {:.0}",
+                agency.intel_points.floor()
+            ));
+        }
+    }
+    run_sweep(intel, nations, player, day);
+    Ok("Rastrellamento completato".into())
+}
+
+fn player_agency<'a>(
+    intel: &'a mut IntelState,
+    nations: &[NationEconomy],
+    government: bool,
+) -> Result<&'a mut Agency, String> {
+    if !government {
+        return Err("Solo il governo dirige i servizi".into());
+    }
+    let player = player_iso();
+    let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
+        return Err("Nazione giocatore assente".into());
+    };
+    if !nation.is_major || nation.annexed {
+        return Err("Questa nazione non ha un servizio autonomo".into());
+    }
+    intel
+        .agencies
+        .iter_mut()
+        .find(|agency| agency.iso == player)
+        .ok_or_else(|| "Agenzia assente".into())
 }
 
 /// Daily operation countdown and resolution. Returns nations whose books changed.
@@ -273,8 +682,9 @@ pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: 
         if !nations[nation_index].is_major || nations[nation_index].annexed {
             continue;
         }
+        let budget = intel.agencies[index].budget_level;
         nations[nation_index].treasury_b = round2(clamp(
-            nations[nation_index].treasury_b - 0.6,
+            nations[nation_index].treasury_b - budget.monthly_cost(),
             -250.0,
             2500.0,
         ));
@@ -293,7 +703,7 @@ pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: 
             Posture::Vigilant => 2.0,
             Posture::Lockdown => 5.0,
         };
-        let gain = 8.0 + security + director + spy - posture_cost;
+        let gain = budget.monthly_points() + security + director + spy - posture_cost;
         intel.agencies[index].intel_points =
             round2(clamp(intel.agencies[index].intel_points + gain, 0.0, 100.0));
 
@@ -599,28 +1009,39 @@ fn can_launch(
     kind: OpKind,
     day: u32,
 ) -> bool {
+    launch_block(intel, nations, actor, target, kind, day).is_none()
+}
+
+fn launch_block(
+    intel: &IntelState,
+    nations: &[NationEconomy],
+    actor: &str,
+    target: &str,
+    kind: OpKind,
+    day: u32,
+) -> Option<&'static str> {
     let Some(actor_nation) = nations.iter().find(|nation| nation.iso_num == actor) else {
-        return false;
+        return Some("Nazione giocatore assente");
     };
     let Some(target_nation) = nations.iter().find(|nation| nation.iso_num == target) else {
-        return false;
+        return Some("Nazione bersaglio assente");
     };
     let Some(agency) = intel.agency(actor) else {
-        return false;
+        return Some("Agenzia assente");
     };
     if !actor_nation.is_major || actor_nation.annexed || target_nation.annexed || actor == target {
-        return false;
+        return Some("Bersaglio non operativo");
     }
     let blueprint = blueprint(kind);
-    if agency.operations.len() >= 3 {
-        return false;
+    if agency.operations.len() >= agency.budget_level.max_ops() {
+        return Some("Operazioni simultanee al massimo");
     }
     if agency
         .operations
         .iter()
         .any(|op| op.target == target && op.kind == kind)
     {
-        return false;
+        return Some("Missione già in corso");
     }
     if day
         < agency
@@ -629,7 +1050,7 @@ fn can_launch(
             .copied()
             .unwrap_or(0)
     {
-        return false;
+        return Some("Operazione in ricarica");
     }
     let infiltration = agency
         .networks
@@ -637,15 +1058,30 @@ fn can_launch(
         .map(|network| network.infiltration)
         .unwrap_or(0.0);
     let dossier = agency.dossiers.get(target).copied().unwrap_or(0.0);
-    infiltration >= blueprint.min_infiltration
-        && dossier >= blueprint.min_dossier
-        && agency.intel_points >= blueprint.cost_ip
-        && actor_nation.treasury_b > -30.0
-        && actor_nation.political_capital >= blueprint.cost_cp
+    if infiltration < blueprint.min_infiltration {
+        return Some("Infiltrazione insufficiente");
+    }
+    if dossier < blueprint.min_dossier {
+        return Some("Dossier insufficiente");
+    }
+    if agency.intel_points < blueprint.cost_ip {
+        return Some("Punti intelligence insufficienti");
+    }
+    if actor_nation.treasury_b <= -30.0 {
+        return Some("Cassa al limite di -30 mld");
+    }
+    if actor_nation.political_capital < blueprint.cost_cp {
+        return Some("Capitale politico insufficiente");
+    }
+    None
 }
 
 fn run_sweep(intel: &mut IntelState, nations: &mut [NationEconomy], actor: &str, day: u32) {
     let defense = counterintel_defense(intel, nations, actor);
+    let sweep_bonus = intel
+        .agency(actor)
+        .map(|agency| agency.budget_level.op_bonus() * 0.5)
+        .unwrap_or(0.0);
     let Some(agency) = intel.agencies.iter_mut().find(|agency| agency.iso == actor) else {
         return;
     };
@@ -668,7 +1104,7 @@ fn run_sweep(intel: &mut IntelState, nations: &mut [NationEconomy], actor: &str,
         };
         let roll = deterministic_roll(&format!("sweep:{day}:{actor}:{foreign}"));
         let chance = clamp(
-            defense + (100.0 - network.cover) * 0.45 - network.strength * 0.15,
+            defense + sweep_bonus + (100.0 - network.cover) * 0.45 - network.strength * 0.15,
             15.0,
             96.0,
         );
@@ -1032,7 +1468,8 @@ fn preview_pct(
         .map(|network| (network.infiltration * 0.15).min(12.0))
         .unwrap_or(0.0);
     let success = round1(clamp(
-        blueprint.success + specialty + director + skill + infil - (defense - 45.0) * 0.38,
+        blueprint.success + agency.budget_level.op_bonus() + specialty + director + skill + infil
+            - (defense - 45.0) * 0.38,
         12.0,
         95.0,
     ));
@@ -1070,7 +1507,9 @@ fn counterintel_defense(intel: &IntelState, nations: &[NationEconomy], iso: &str
         ));
     }
     let agency = intel.agency(iso);
-    let budget = 0.0;
+    let budget = agency
+        .map(|agency| agency.budget_level.defense_bonus())
+        .unwrap_or(0.0);
     let posture = agency
         .map(|agency| match agency.posture {
             Posture::Passive => 0.0,
@@ -1306,6 +1745,7 @@ fn load_opening() -> Result<IntelState, String> {
             iso: seed.iso,
             specialty: seed.specialty,
             intel_points: 35.0,
+            budget_level: BudgetLevel::Standard,
             posture: Posture::Passive,
             last_sweep_day: -999,
             director_competence: seed.director_competence,

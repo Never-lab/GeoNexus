@@ -3143,4 +3143,265 @@ mod tests {
             .expect("italy pm");
         assert_eq!(pm.id, "pol_380_premier");
     }
+
+    #[test]
+    fn italy_intel_budget_and_posture_match_typescript() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let mut intel = IntelState::default();
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 35.0);
+        assert_eq!(
+            intel.agency("380").expect("Italy").budget_level,
+            crate::intel::BudgetLevel::Standard
+        );
+        assert_eq!(crate::intel::defense_of(&intel, &nations, "380"), 72.38);
+        assert_eq!(
+            crate::intel::preview_success(
+                &intel,
+                &nations,
+                "380",
+                "250",
+                crate::intel::OpKind::InfiltrateNetwork
+            ),
+            85.3
+        );
+        assert!(crate::intel::set_budget_level(
+            &mut intel,
+            &nations,
+            false,
+            crate::intel::BudgetLevel::Expanded
+        )
+        .is_err());
+        assert!(crate::intel::set_budget_level(
+            &mut intel,
+            &nations,
+            true,
+            crate::intel::BudgetLevel::Standard
+        )
+        .is_err());
+
+        crate::intel::set_budget_level(
+            &mut intel,
+            &nations,
+            true,
+            crate::intel::BudgetLevel::Expanded,
+        )
+        .unwrap();
+        assert_eq!(crate::intel::defense_of(&intel, &nations, "380"), 80.38);
+        assert_eq!(
+            crate::intel::preview_success(
+                &intel,
+                &nations,
+                "380",
+                "250",
+                crate::intel::OpKind::InfiltrateNetwork
+            ),
+            95.0
+        );
+        let (nations_expanded, intel_expanded) = advance_intel(nations.clone(), intel.clone(), 30);
+        assert_eq!(nation(&nations_expanded, "380").treasury_b, 10.19);
+        assert_eq!(
+            intel_expanded.agency("380").expect("Italy").intel_points(),
+            54.0
+        );
+        assert_eq!(
+            crate::intel::defense_of(&intel_expanded, &nations_expanded, "380"),
+            79.95
+        );
+
+        let mut intel = IntelState::default();
+        crate::intel::set_posture(&mut intel, &nations, true, crate::intel::Posture::Lockdown)
+            .unwrap();
+        assert_eq!(crate::intel::defense_of(&intel, &nations, "380"), 95.0);
+        let (nations_lock, intel_lock) = advance_intel(nations.clone(), intel, 30);
+        assert_eq!(nation(&nations_lock, "380").treasury_b, 10.99);
+        assert_eq!(
+            intel_lock.agency("380").expect("Italy").intel_points(),
+            44.0
+        );
+
+        let mut intel = IntelState::default();
+        crate::intel::set_posture(&mut intel, &nations, true, crate::intel::Posture::Lockdown)
+            .unwrap();
+        crate::intel::set_budget_level(
+            &mut intel,
+            &nations,
+            true,
+            crate::intel::BudgetLevel::Wartime,
+        )
+        .unwrap();
+        let (nations_war, intel_war) = advance_intel(nations.clone(), intel, 30);
+        assert_eq!(nation(&nations_war, "380").treasury_b, 9.09);
+        assert_eq!(intel_war.agency("380").expect("Italy").intel_points(), 54.0);
+
+        let mut intel = IntelState::default();
+        crate::intel::player_sweep(&mut intel, &mut nations, 0, true).unwrap();
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 23.0);
+        assert!(crate::intel::player_sweep(&mut intel, &mut nations, 0, true).is_err());
+        assert_eq!(nation(&nations, "380").treasury_b, 18.84);
+
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let mut intel = IntelState::default();
+        assert_eq!(intel.agency("380").expect("Italy").agent_count(), 3);
+        crate::intel::recruit_agent(&mut intel, &mut nations, 0, true).unwrap();
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 20.0);
+        assert_eq!(nation(&nations, "380").treasury_b, 18.44);
+        assert_eq!(
+            intel.agency("380").expect("Italy").newest_agent(),
+            Some(("agent_380_0_4", 68.0, 78.0))
+        );
+        crate::intel::recruit_agent(&mut intel, &mut nations, 0, true).unwrap();
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 5.0);
+        assert_eq!(nation(&nations, "380").treasury_b, 18.04);
+        assert_eq!(
+            intel.agency("380").expect("Italy").newest_agent(),
+            Some(("agent_380_0_5", 79.0, 75.0))
+        );
+        assert!(crate::intel::recruit_agent(&mut intel, &mut nations, 0, true).is_err());
+        assert_eq!(intel.agency("380").expect("Italy").agent_count(), 5);
+
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let mut intel = IntelState::default();
+        let mut clock = GameClock::default();
+        let mut market = GlobalMarket::default();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = crate::campaign::CampaignState::default();
+        assert_eq!(nation(&nations, "380").political_capital, 68.0);
+        crate::intel::launch_player_op(
+            &mut intel,
+            &mut nations,
+            &wars,
+            clock.day,
+            true,
+            "124",
+            crate::intel::OpKind::InfiltrateNetwork,
+        )
+        .unwrap();
+        assert_eq!(nation(&nations, "380").treasury_b, 18.64);
+        assert_eq!(nation(&nations, "380").political_capital, 66.0);
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 25.0);
+        assert_eq!(intel.agency("380").expect("Italy").running_ops(), 1);
+        assert!(crate::intel::launch_player_op(
+            &mut intel,
+            &mut nations,
+            &wars,
+            clock.day,
+            true,
+            "643",
+            crate::intel::OpKind::ExtractDossier,
+        )
+        .is_err());
+        for _ in 0..12 {
+            advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut crate::events::EventState::default(),
+                &mut || 0.99,
+            );
+        }
+        assert_eq!(nation(&nations, "380").treasury_b, 18.64);
+        assert_eq!(nation(&nations, "380").political_capital, 66.0);
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 25.0);
+        assert_eq!(intel.agency("380").expect("Italy").running_ops(), 0);
+        assert_eq!(
+            intel.agency("380").expect("Italy").network("124"),
+            Some((22.0, 75.0, 18.0))
+        );
+        assert_eq!(intel.relation("380", "124"), 71.0);
+
+        crate::intel::assign_agent(&mut intel, &nations, true, "124", "agent_380_0_1").unwrap();
+        let mut pulled = intel.clone();
+        crate::intel::exfiltrate_network(&mut pulled, &nations, true, "124").unwrap();
+        assert_eq!(pulled.agency("380").expect("Italy").network("124"), None);
+        assert_eq!(
+            pulled
+                .agency("380")
+                .expect("Italy")
+                .agent_skill("agent_380_0_1"),
+            Some((false, 83.0, 0))
+        );
+        crate::intel::launch_player_op(
+            &mut intel,
+            &mut nations,
+            &wars,
+            clock.day,
+            true,
+            "124",
+            crate::intel::OpKind::ExtractDossier,
+        )
+        .unwrap();
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 13.0);
+        assert_eq!(nation(&nations, "380").treasury_b, 18.44);
+        assert_eq!(nation(&nations, "380").political_capital, 64.0);
+        for _ in 0..15 {
+            advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut crate::events::EventState::default(),
+                &mut || 0.99,
+            );
+        }
+        assert_eq!(intel.agency("380").expect("Italy").dossier("124"), 28.0);
+        assert_eq!(
+            intel.agency("380").expect("Italy").network("124"),
+            Some((22.0, 75.0, 18.0))
+        );
+        assert_eq!(intel.relation("380", "124"), 71.0);
+        assert_eq!(intel.agency("380").expect("Italy").intel_points(), 13.0);
+        assert_eq!(nation(&nations, "380").treasury_b, 18.44);
+        assert_eq!(
+            intel
+                .agency("380")
+                .expect("Italy")
+                .agent_skill("agent_380_0_1"),
+            Some((true, 84.0, 1))
+        );
+    }
+
+    fn advance_intel(
+        mut nations: Vec<NationEconomy>,
+        mut intel: IntelState,
+        days: u32,
+    ) -> (Vec<NationEconomy>, IntelState) {
+        let mut clock = GameClock::default();
+        let mut market = GlobalMarket::default();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = crate::campaign::CampaignState::default();
+        for _ in 0..days {
+            advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut crate::events::EventState::default(),
+                &mut || 0.99,
+            );
+        }
+        (nations, intel)
+    }
 }
