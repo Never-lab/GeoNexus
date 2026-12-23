@@ -18,6 +18,9 @@ graphify-out/.graphify_*
 # Local learning notes
 docs/apprendimenti/
 
+# Rust native prototype
+native/target/
+
 # Logs & OS files
 *.log
 npm-debug.log*
