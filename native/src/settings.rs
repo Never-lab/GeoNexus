@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::prelude::*;
 use bevy::window::{
-    Monitor, MonitorSelection, PrimaryMonitor, PrimaryWindow, VideoModeSelection, WindowMode,
-    WindowPosition,
+    Monitor, MonitorSelection, PrimaryMonitor, PrimaryWindow, WindowMode, WindowPosition,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -211,11 +210,27 @@ pub fn save_settings_to(path: &Path, settings: &GameSettings) -> Result<(), Stri
     Ok(())
 }
 
-/// Pure mapping `DisplayMode` -> Bevy `WindowMode` (three distinct modes).
+/// Pure mapping `DisplayMode` -> Bevy `WindowMode`.
+///
+/// "Schermo Intero" uses exclusive fullscreen where it is stable; on Windows
+/// exclusive fullscreen `WindowMode::Fullscreen(Primary, Current)` loses the
+/// wgpu surface/device at startup on the tested AMD driver (Bevy 0.20/wgpu 30),
+/// so it falls back to borderless fullscreen (`DisplayMode::Borderless` stays
+/// borderless fullscreen, `Windowed` stays windowed).
 pub fn window_mode_for(mode: DisplayMode) -> WindowMode {
     match mode {
         DisplayMode::Fullscreen => {
-            WindowMode::Fullscreen(MonitorSelection::Primary, VideoModeSelection::Current)
+            #[cfg(target_os = "windows")]
+            {
+                WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                WindowMode::Fullscreen(
+                    MonitorSelection::Primary,
+                    bevy::window::VideoModeSelection::Current,
+                )
+            }
         }
         DisplayMode::Borderless => WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
         DisplayMode::Windowed => WindowMode::Windowed,
@@ -315,8 +330,16 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
+        // `main.rs` already creates the primary window with the saved display
+        // mode. Mark it as applied so the first Update does not reassign the
+        // same fullscreen mode (which reconfigures the swapchain mid-first
+        // frame and can lose the surface/device on some Windows drivers).
+        let initial_mode = app
+            .world()
+            .get_resource::<GameSettings>()
+            .map(|settings| settings.graphics.display_mode);
         app.init_resource::<GameSettings>()
-            .init_resource::<AppliedDisplayMode>()
+            .insert_resource(AppliedDisplayMode(initial_mode))
             .init_resource::<FpsMeter>()
             .add_systems(
                 Update,
@@ -541,9 +564,18 @@ mod tests {
 
     #[test]
     fn display_mode_mapping_uses_distinct_window_modes() {
+        #[cfg(target_os = "windows")]
         assert_eq!(
             window_mode_for(DisplayMode::Fullscreen),
-            WindowMode::Fullscreen(MonitorSelection::Primary, VideoModeSelection::Current)
+            WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+        );
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(
+            window_mode_for(DisplayMode::Fullscreen),
+            WindowMode::Fullscreen(
+                MonitorSelection::Primary,
+                bevy::window::VideoModeSelection::Current
+            )
         );
         assert_eq!(
             window_mode_for(DisplayMode::Borderless),
