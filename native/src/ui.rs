@@ -57,6 +57,33 @@ fn draw_nation_panel(
     mut shell: ShellState,
     mut block: ResMut<ShellPointerBlock>,
 ) -> Result {
+    // §4: apply egui style each frame before panels
+    let ctx = contexts.ctx_mut()?;
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        // spacing button_padding = (13,8), item_spacing.x = 7
+        style.spacing.button_padding = egui::vec2(13.0, 8.0);
+        style.spacing.item_spacing = egui::vec2(7.0, 4.0);
+        // visuals.widgets inativa/hovered/active = base .btn
+        // fill/border/text + corner_radius = 5
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(31, 38, 47);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgba_premultiplied(42, 51, 62, 245);
+        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(22, 27, 34);
+        style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
+        style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
+        style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
+        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(154, 165, 177, 43));
+        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(170, 180, 192, 71));
+        style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(200, 174, 116, 115));
+        style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(5);
+        style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(5);
+        style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(5);
+        style.visuals.panel_fill = egui::Color32::from_rgb(25, 31, 39);
+        style.visuals.window_fill = egui::Color32::from_rgb(18, 23, 29);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgba_premultiplied(200, 174, 116, 46);
+        style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(200, 174, 116));
+    });
+    // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = &mut shell.phase;
     let view = &mut shell.view;
     let focus = &mut shell.focus;
