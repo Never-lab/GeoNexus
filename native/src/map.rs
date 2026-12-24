@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -491,11 +490,10 @@ struct Admin1Province {
 /// (source of truth: `scripts/build-admin1.mjs`); keep the two in sync by
 /// re-copying after regeneration.
 pub(crate) fn load_provinces() -> Result<Vec<ProvinceShape>, String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/admin1.json");
-    let text =
-        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+    // Embedded at compile time: the release EXE is standalone (no assets folder).
+    let text = include_str!("../assets/admin1.json");
     let file: Admin1File =
-        serde_json::from_str(&text).map_err(|err| format!("admin1 parse: {err}"))?;
+        serde_json::from_str(text).map_err(|err| format!("admin1 parse: {err}"))?;
     let mut provinces = Vec::with_capacity(file.provinces.len());
     for raw in file.provinces {
         let rings: Vec<Vec<(f64, f64)>> = raw

@@ -156,6 +156,25 @@ pub fn act_detailed(
                 (SocialGroupId::Workers, 1.0),
             ]);
             intel.set_relation_pair(player, target_iso, clamp(relation + 10.0, -100.0, 100.0));
+            let has_treaty = diplomacy.treaties.iter().any(|treaty| {
+                treaty.active
+                    && treaty.kind == crate::diplomacy::TreatyKind::PreferentialTrade
+                    && ((treaty.a == player && treaty.b == target_iso)
+                        || (treaty.a == target_iso && treaty.b == player))
+            });
+            if !has_treaty {
+                diplomacy.treaties.insert(
+                    0,
+                    crate::diplomacy::Treaty {
+                        kind: crate::diplomacy::TreatyKind::PreferentialTrade,
+                        a: player.to_string(),
+                        b: target_iso.to_string(),
+                        level: 1,
+                        expires_day: day + 720,
+                        active: true,
+                    },
+                );
+            }
             completed("Accordo commerciale firmato".into())
         }
         ForeignAction::EnergyDeal => {
@@ -184,6 +203,25 @@ pub fn act_detailed(
                 (SocialGroupId::Workers, 2.0),
             ]);
             intel.set_relation_pair(player, target_iso, clamp(relation + 8.0, -100.0, 100.0));
+            let has_treaty = diplomacy.treaties.iter().any(|treaty| {
+                treaty.active
+                    && treaty.kind == crate::diplomacy::TreatyKind::EnergyCorridor
+                    && ((treaty.a == player && treaty.b == target_iso)
+                        || (treaty.a == target_iso && treaty.b == player))
+            });
+            if !has_treaty {
+                diplomacy.treaties.insert(
+                    0,
+                    crate::diplomacy::Treaty {
+                        kind: crate::diplomacy::TreatyKind::EnergyCorridor,
+                        a: player.to_string(),
+                        b: target_iso.to_string(),
+                        level: 1,
+                        expires_day: day + 720,
+                        active: true,
+                    },
+                );
+            }
             completed("Accordo energetico firmato".into())
         }
         ForeignAction::Alliance => {
@@ -784,6 +822,149 @@ mod tests {
         assert_eq!(intel.relation("380", "040"), -100.0);
         assert_eq!(nation(&nations, "380").stability_pct, 61.0);
         assert_eq!(nation(&nations, "380").unrest_pct, unrest + 8.0);
+    }
+
+    #[test]
+    fn legacy_trade_and_energy_deals_sync_unified_treaties() {
+        use crate::diplomacy::{Treaty, TreatyKind};
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let before_trade = diplomacy.treaties.len();
+        let outcome = act_detailed(
+            ForeignAction::TradeDeal,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "100",
+            true,
+            7,
+            None,
+        )
+        .expect("trade deal");
+        assert!(outcome.message.contains("Accordo commerciale"));
+        let trade_treaties: Vec<&Treaty> = diplomacy
+            .treaties
+            .iter()
+            .filter(|treaty| {
+                treaty.active
+                    && treaty.kind == TreatyKind::PreferentialTrade
+                    && ((treaty.a == "380" && treaty.b == "100")
+                        || (treaty.a == "100" && treaty.b == "380"))
+            })
+            .collect();
+        assert_eq!(trade_treaties.len(), 1);
+        assert_eq!(trade_treaties[0].level, 1);
+        assert_eq!(trade_treaties[0].expires_day, 7 + 720);
+        assert_eq!(diplomacy.treaties[0].kind, TreatyKind::PreferentialTrade);
+        assert_eq!(diplomacy.treaties.len(), before_trade + 1);
+
+        // An already active pair treaty is not duplicated (either signatory order).
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        diplomacy.treaties.insert(
+            0,
+            Treaty {
+                kind: TreatyKind::PreferentialTrade,
+                a: "100".into(),
+                b: "380".into(),
+                level: 2,
+                expires_day: 999,
+                active: true,
+            },
+        );
+        let before_len = diplomacy.treaties.len();
+        act_detailed(
+            ForeignAction::TradeDeal,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "100",
+            true,
+            7,
+            None,
+        )
+        .expect("trade deal duplicate guard");
+        assert_eq!(diplomacy.treaties.len(), before_len);
+        assert_eq!(
+            diplomacy
+                .treaties
+                .iter()
+                .filter(|treaty| treaty.active
+                    && treaty.kind == TreatyKind::PreferentialTrade
+                    && ((treaty.a == "380" && treaty.b == "100")
+                        || (treaty.a == "100" && treaty.b == "380")))
+                .count(),
+            1
+        );
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let before_energy = diplomacy.treaties.len();
+        let outcome = act_detailed(
+            ForeignAction::EnergyDeal,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "100",
+            true,
+            7,
+            None,
+        )
+        .expect("energy deal");
+        assert!(outcome.message.contains("Accordo energetico"));
+        let energy_treaty = diplomacy
+            .treaties
+            .iter()
+            .find(|treaty| {
+                treaty.active
+                    && treaty.kind == TreatyKind::EnergyCorridor
+                    && ((treaty.a == "380" && treaty.b == "100")
+                        || (treaty.a == "100" && treaty.b == "380"))
+            })
+            .expect("energy corridor treaty");
+        assert_eq!(energy_treaty.level, 1);
+        assert_eq!(energy_treaty.expires_day, 7 + 720);
+        assert_eq!(diplomacy.treaties[0].kind, TreatyKind::EnergyCorridor);
+        assert_eq!(diplomacy.treaties.len(), before_energy + 1);
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        diplomacy.treaties.insert(
+            0,
+            Treaty {
+                kind: TreatyKind::EnergyCorridor,
+                a: "380".into(),
+                b: "100".into(),
+                level: 3,
+                expires_day: 1200,
+                active: true,
+            },
+        );
+        let before_len = diplomacy.treaties.len();
+        act_detailed(
+            ForeignAction::EnergyDeal,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "100",
+            true,
+            7,
+            None,
+        )
+        .expect("energy deal duplicate guard");
+        assert_eq!(diplomacy.treaties.len(), before_len);
+        assert_eq!(
+            diplomacy
+                .treaties
+                .iter()
+                .filter(|treaty| treaty.active
+                    && treaty.kind == TreatyKind::EnergyCorridor
+                    && ((treaty.a == "380" && treaty.b == "100")
+                        || (treaty.a == "100" && treaty.b == "380")))
+                .count(),
+            1
+        );
     }
 
     #[test]

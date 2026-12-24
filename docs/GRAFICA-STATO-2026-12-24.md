@@ -1,3 +1,5 @@
+> **STATO: storico** — documento superato dallo stato attuale. Per la fotografia aggiornata vedi [STATUS.md](STATUS.md) o l'indice [README.md](README.md).
+
 # Grafica native — stato 2026-12-24
 
 ## Base

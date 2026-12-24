@@ -54,6 +54,8 @@ pub struct UiOverlayState {
     pub save_slots: Vec<SaveSlotMeta>,
     pub save_notice: String,
     pub save_notice_is_error: bool,
+    /// Slot armed for deletion in the Save/Load modal (two-step confirm).
+    pub save_delete_confirm: Option<String>,
     pub settings_test_notice: Option<String>,
     pub settings_test_notice_timer: f32,
     pub menu_confirm_quit: bool,
@@ -74,6 +76,7 @@ impl Default for UiOverlayState {
             save_slots: Vec::new(),
             save_notice: String::new(),
             save_notice_is_error: false,
+            save_delete_confirm: None,
             settings_test_notice: None,
             settings_test_notice_timer: 0.0,
             menu_confirm_quit: false,
@@ -137,11 +140,13 @@ impl UiOverlayState {
         self.pause_confirm = PauseConfirm::None;
         self.save_notice.clear();
         self.save_notice_is_error = false;
+        self.save_delete_confirm = None;
         self.refresh_saves();
     }
 
     pub fn close_save_load(&mut self) {
         self.save_load_open = false;
+        self.save_delete_confirm = None;
     }
 
     pub fn refresh_saves(&mut self) {
@@ -152,6 +157,7 @@ impl UiOverlayState {
         self.pause_open = false;
         self.settings_open = false;
         self.save_load_open = false;
+        self.save_delete_confirm = None;
         self.pause_confirm = PauseConfirm::None;
         self.saved_clock = None;
         self.settings_test_notice = None;

@@ -205,6 +205,127 @@ pub const SCROLLBAR_THUMB: Color32 = Color32::from_rgba_unmultiplied_const(148, 
 pub const SCROLLBAR_THUMB_HOVER: Color32 =
     Color32::from_rgba_unmultiplied_const(200, 174, 116, 122);
 
+// --- Semantic status, HUD chrome and rail/ticker tokens --------------------
+// Sources: layout.css:323-545 (HUD chips, date box, speed controls),
+// 548-628 (nav rail), 630-720 (command drawer), 907-1106 (dock, ticker).
+
+/// Deep popover surface rgba(16,21,27,0.98) (`.hud-kpi-popover`, layout.css:349).
+#[allow(dead_code)]
+pub const BG_POPOVER: Color32 = Color32::from_rgba_unmultiplied_const(16, 21, 27, 250);
+/// Chrome surface rgba(18,23,29,0.96) (`.nav-rail`, `.command-drawer`, `.news-ticker`).
+#[allow(dead_code)]
+pub const BG_CHROME: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 245);
+/// Dark select/input surface rgba(14,18,23,0.92) (`.map-mode-select`).
+#[allow(dead_code)]
+pub const BG_INPUT_DARK: Color32 = Color32::from_rgba_unmultiplied_const(14, 18, 23, 235);
+/// Active pill/segment outline rgba(200,174,116,0.50) (`.nav-rail-btn.active`).
+#[allow(dead_code)]
+pub const SELECTED_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 128);
+
+/// Positive KPI/feedback text #84c294 (`.tone-positive`).
+#[allow(dead_code)]
+pub const TEXT_OK: Color32 = Color32::from_rgb(0x84, 0xc2, 0x94);
+/// Neutral/caution KPI text #dec084 (`.tone-neutral`).
+#[allow(dead_code)]
+pub const TEXT_WARN: Color32 = Color32::from_rgb(0xde, 0xc0, 0x84);
+/// Negative KPI/feedback text #e07b7b (`.tone-negative`).
+#[allow(dead_code)]
+pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xe0, 0x7b, 0x7b);
+/// Warning ticker/title text #fde68a (`.severity-warning`).
+#[allow(dead_code)]
+pub const TEXT_WARNING_SOFT: Color32 = Color32::from_rgb(0xfd, 0xe6, 0x8a);
+/// Critical ticker/title text #fda4af (`.severity-critical`).
+#[allow(dead_code)]
+pub const TEXT_CRITICAL: Color32 = Color32::from_rgb(0xfd, 0xa4, 0xaf);
+/// Crimson accent legible on dark surfaces #f0b8b8.
+#[allow(dead_code)]
+pub const ACCENT_CRIMSON_TEXT: Color32 = Color32::from_rgb(0xf0, 0xb8, 0xb8);
+
+/// HUD chip idle surface rgba(25,31,39,0.88) (layout.css:329).
+#[allow(dead_code)]
+pub const HUD_CHIP_BG: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 224);
+/// `.hud-kpi-chip.state-ok` border rgba(110,168,125,0.34).
+#[allow(dead_code)]
+pub const HUD_CHIP_OK_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(110, 168, 125, 87);
+/// `.hud-kpi-chip.state-warn` fill rgba(201,157,80,0.11).
+#[allow(dead_code)]
+pub const HUD_CHIP_WARN_BG: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 28);
+/// `.hud-kpi-chip.state-warn` border rgba(201,157,80,0.44).
+#[allow(dead_code)]
+pub const HUD_CHIP_WARN_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 112);
+/// `.hud-kpi-chip.state-danger` fill rgba(194,93,93,0.15).
+#[allow(dead_code)]
+pub const HUD_CHIP_DANGER_BG: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 38);
+/// `.hud-kpi-chip.state-danger` border rgba(194,93,93,0.54).
+#[allow(dead_code)]
+pub const HUD_CHIP_DANGER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 138);
+/// `.hud-date-box` surface rgba(25,31,39,0.92).
+#[allow(dead_code)]
+pub const HUD_DATE_BOX_BG: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 235);
+/// `.hud-date-box.is-paused` surface rgba(58,45,22,0.92).
+#[allow(dead_code)]
+pub const HUD_PAUSED_BG: Color32 = Color32::from_rgba_unmultiplied_const(58, 45, 22, 235);
+/// `.hud-date-box.is-paused` border rgba(201,157,80,0.72).
+#[allow(dead_code)]
+pub const HUD_PAUSED_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 184);
+/// `.hud-pause-pill` background #c99d50.
+#[allow(dead_code)]
+pub const HUD_PAUSE_PILL_BG: Color32 = Color32::from_rgb(0xc9, 0x9d, 0x50);
+/// `.hud-pause-pill` text #161107.
+#[allow(dead_code)]
+pub const HUD_PAUSE_PILL_TEXT: Color32 = Color32::from_rgb(0x16, 0x11, 0x07);
+/// `.speed-controls` surface rgba(20,25,32,0.94).
+#[allow(dead_code)]
+pub const SPEED_BG: Color32 = Color32::from_rgba_unmultiplied_const(20, 25, 32, 240);
+/// `.speed-btn.active` background #5b7256.
+#[allow(dead_code)]
+pub const SPEED_ACTIVE_BG: Color32 = Color32::from_rgb(0x5b, 0x72, 0x56);
+/// `.speed-btn.active` text #f3eee0.
+#[allow(dead_code)]
+pub const SPEED_ACTIVE_TEXT: Color32 = Color32::from_rgb(0xf3, 0xee, 0xe0);
+/// `.speed-btn.paused` background #c99d50.
+#[allow(dead_code)]
+pub const SPEED_PAUSED_BG: Color32 = Color32::from_rgb(0xc9, 0x9d, 0x50);
+/// `.speed-btn.paused` text #171208.
+#[allow(dead_code)]
+pub const SPEED_PAUSED_TEXT: Color32 = Color32::from_rgb(0x17, 0x12, 0x08);
+/// `.speed-btn.selected-paused` background rgba(201,157,80,0.20).
+#[allow(dead_code)]
+pub const SPEED_SELECTED_PAUSED_BG: Color32 =
+    Color32::from_rgba_unmultiplied_const(201, 157, 80, 51);
+/// `.speed-btn.selected-paused` text #f0dfa8.
+#[allow(dead_code)]
+pub const SPEED_SELECTED_PAUSED_TEXT: Color32 = Color32::from_rgb(0xf0, 0xdf, 0xa8);
+/// `.speed-btn.selected-paused` inset outline rgba(201,157,80,0.62).
+#[allow(dead_code)]
+pub const SPEED_SELECTED_PAUSED_BORDER: Color32 =
+    Color32::from_rgba_unmultiplied_const(201, 157, 80, 158);
+/// `.speed-btn:hover` wash rgba(154,165,177,0.14).
+#[allow(dead_code)]
+pub const SPEED_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 36);
+
+/// `.nav-rail-btn:hover` background rgba(42,50,61,0.78).
+#[allow(dead_code)]
+pub const RAIL_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(42, 50, 61, 199);
+/// `.nav-rail-btn.active` background rgba(200,174,116,0.15).
+#[allow(dead_code)]
+pub const RAIL_ACTIVE_BG: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 38);
+/// `.nav-rail-btn.active` border rgba(200,174,116,0.50).
+#[allow(dead_code)]
+pub const RAIL_ACTIVE_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 128);
+/// `.news-ticker` top border rgba(196,174,118,0.24).
+#[allow(dead_code)]
+pub const TICKER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(196, 174, 118, 61);
+/// `.ticker-label` wash rgba(200,174,116,0.14).
+#[allow(dead_code)]
+pub const TICKER_LABEL_BG: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 36);
+/// `.ticker-label` divider rgba(200,174,116,0.30).
+#[allow(dead_code)]
+pub const TICKER_LABEL_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 77);
+/// `.ticker-item:hover` wash rgba(148,163,184,0.10).
+#[allow(dead_code)]
+pub const TICKER_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(148, 163, 184, 26);
+
 // --- Corner radii (theme.css:52-57) -----------------------------------------
 
 /// `--radius-xs` 3px (theme.css:52).
@@ -1482,6 +1603,111 @@ pub fn text_input(
     response
 }
 
+// --- Shared widget helpers (segmented pills, meters) ------------------------
+
+/// Segmented tab / toggle pill: active gets the brass tint + `SELECTED_BORDER`,
+/// idle is transparent with a muted hover wash, disabled fades to 45%.
+#[allow(dead_code)]
+pub fn segmented_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    enabled: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(11.5);
+    let probe = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), TEXT_SECONDARY);
+    let size = egui::vec2((probe.size().x + 20.0).max(40.0), 28.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let (fill, stroke, text) = if active {
+            (
+                SELECTED_BG,
+                Stroke::new(1.0, SELECTED_BORDER),
+                SELECTED_TEXT,
+            )
+        } else if pressed {
+            (
+                BUTTON_BG_PRESSED,
+                Stroke::new(1.0, BORDER_SUBTLE),
+                TEXT_PRIMARY,
+            )
+        } else if hovered {
+            (
+                TICKER_HOVER_BG,
+                Stroke::new(1.0, Color32::TRANSPARENT),
+                TEXT_PRIMARY,
+            )
+        } else {
+            (
+                Color32::TRANSPARENT,
+                Stroke::new(1.0, Color32::TRANSPARENT),
+                TEXT_SECONDARY,
+            )
+        };
+        let alpha = if enabled { 1.0 } else { 0.45 };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(RADIUS_XS),
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        let galley = painter.layout_no_wrap(label.to_string(), font, with_opacity(text, alpha));
+        painter.galley(rect.center() - galley.size() * 0.5, galley, text);
+    }
+    response
+}
+
+/// Compact rounded meter (replaces raw egui `ProgressBar`): rounded track,
+/// rounded coloured fill clamped to 0..=1. `width <= 0` fills available width.
+#[allow(dead_code)]
+pub fn meter(
+    ui: &mut egui::Ui,
+    progress: f32,
+    color: Color32,
+    width: f32,
+    height: f32,
+) -> egui::Response {
+    let width = if width > 0.0 {
+        width
+    } else {
+        ui.available_width()
+    }
+    .max(4.0);
+    let height = height.max(2.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let radius = CornerRadius::same((height * 0.5).round().clamp(1.0, 255.0) as u8);
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            radius,
+            Color32::from_rgba_unmultiplied(154, 165, 177, 38),
+        );
+        let progress = if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if progress > 0.0 {
+            let fill_w = (rect.width() * progress).max(height.min(rect.width()));
+            let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, rect.height()));
+            painter.rect_filled(fill_rect, radius, color);
+        }
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1711,6 +1937,43 @@ mod tests {
                     Some(Icon::Search),
                 );
             });
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn semantic_status_and_chrome_tokens_match_layout_css() {
+        assert_eq!(TEXT_OK, Color32::from_rgb(0x84, 0xc2, 0x94));
+        assert_eq!(TEXT_WARN, Color32::from_rgb(0xde, 0xc0, 0x84));
+        assert_eq!(TEXT_DANGER, Color32::from_rgb(0xe0, 0x7b, 0x7b));
+        assert_eq!(TEXT_WARNING_SOFT, Color32::from_rgb(0xfd, 0xe6, 0x8a));
+        assert_eq!(TEXT_CRITICAL, Color32::from_rgb(0xfd, 0xa4, 0xaf));
+        assert_eq!(SPEED_ACTIVE_BG, Color32::from_rgb(0x5b, 0x72, 0x56));
+        assert_eq!(SPEED_PAUSED_BG, Color32::from_rgb(0xc9, 0x9d, 0x50));
+        assert_eq!(HUD_PAUSE_PILL_BG, SPEED_PAUSED_BG);
+        approx_rgba(HUD_PAUSED_BG, [58, 45, 22, 235]);
+        assert_eq!(HUD_PAUSED_BORDER.to_srgba_unmultiplied()[3], 184);
+        assert_eq!(SELECTED_BORDER.to_srgba_unmultiplied()[3], 128);
+        approx_rgba(BG_CHROME, [18, 23, 29, 245]);
+        assert_eq!(RAIL_ACTIVE_BG.to_srgba_unmultiplied()[3], 38);
+        assert_eq!(TICKER_BORDER.to_srgba_unmultiplied()[3], 61);
+    }
+
+    #[test]
+    fn segmented_button_and_meter_paint_headless_in_every_state() {
+        let ctx = egui::Context::default();
+        apply_theme(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(360.0);
+            ui.horizontal_wrapped(|ui| {
+                let _ = segmented_button(ui, "Attivo", true, true);
+                let _ = segmented_button(ui, "Idle", false, true);
+                let _ = segmented_button(ui, "Disabilitato", false, false);
+            });
+            let _ = meter(ui, 0.0, ACCENT_EMERALD, 200.0, 5.0);
+            let _ = meter(ui, 0.5, ACCENT_AMBER, 200.0, 5.0);
+            let _ = meter(ui, 1.4, ACCENT_CRIMSON, 200.0, 5.0);
+            let _ = meter(ui, f32::NAN, TEXT_DANGER, 0.0, 4.0);
         });
         output.textures_delta.clear();
     }

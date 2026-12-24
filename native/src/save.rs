@@ -238,10 +238,23 @@ impl NativeSave {
     }
 }
 
+/// Base folder for writable runtime files. Debug builds keep the historic
+/// crate folder (`native/saves`, `native/_userdata`); release builds use the
+/// folder that contains the portable EXE (and fall back to the crate folder
+/// only if the executable path is unavailable).
+pub fn runtime_base_dir() -> PathBuf {
+    if cfg!(debug_assertions) {
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+}
+
 #[allow(dead_code)] // legacy single-slot helpers kept for existing tests/format compat
 pub fn save_path() -> PathBuf {
-    // shortcut: write beside the crate, move the file next to the shipped binary later
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("saves/slot.json")
+    runtime_base_dir().join("saves/slot.json")
 }
 
 #[allow(dead_code)]
@@ -310,18 +323,20 @@ pub struct SaveSlotMeta {
 
 /// Directory for multi-slot saves (`native/saves`, legacy `slot.json` lives here).
 pub fn save_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("saves")
+    runtime_base_dir().join("saves")
 }
 
-/// Reset the live world to the opening 2026 state (web `createInitialWorldState(iso, role)`):
-/// day 0, paused clock, empty news, default market/climate/wars/intel/diplomacy/campaign/
-/// events/mandate and freshly seeded `NationEconomy`s, player back to default ISO `380`
-/// with the day-zero diplomacy proposal re-seated for that player.
+/// Reset the live world to the opening 2026 Day-0 synced state
+/// (web `createInitialWorldState('380','government')`): day 0, paused clock,
+/// 5 live initial news, default market/climate/wars/intel/diplomacy/campaign/
+/// events/mandate and Day-0 synced `NationEconomy`s, player back to default ISO
+/// `380` with the day-zero diplomacy proposal re-seated for that player.
 ///
 /// Pure over a nation slice so it can be unit-tested without the UI; called by
 /// `ui::return_to_main_menu` (so the start menu shows fresh 2026 values) and by
 /// `ui::begin_run` (so every new game starts from a clean world regardless of path).
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn reset_opening_world(
     clock: &mut GameClock,
     time_speed: &mut ClockSpeed,
@@ -336,10 +351,40 @@ pub fn reset_opening_world(
     news: &mut NewsLog,
     nations: &mut [NationEconomy],
 ) {
+    reset_opening_world_as(
+        "380", true, clock, time_speed, market, climate, wars, intel, diplomacy, campaign, events,
+        mandate, news, nations,
+    );
+}
+
+/// Parametric opening reset for `begin_run` (player nation and Government /
+/// Opposition role chosen on StartScreen).
+#[allow(clippy::too_many_arguments)]
+pub fn reset_opening_world_as(
+    player_iso: &str,
+    role_government: bool,
+    clock: &mut GameClock,
+    time_speed: &mut ClockSpeed,
+    market: &mut GlobalMarket,
+    climate: &mut ClimateState,
+    wars: &mut ActiveWars,
+    intel: &mut IntelState,
+    diplomacy: &mut DiplomacyState,
+    campaign: &mut CampaignState,
+    events: &mut EventState,
+    mandate: &mut MandateState,
+    news: &mut NewsLog,
+    nations: &mut [NationEconomy],
+) {
+    let player = if crate::economy::world_isos().any(|iso| iso == player_iso) {
+        player_iso
+    } else {
+        "380"
+    };
+    let snapshot = crate::economy::opening_snapshot(player, role_government);
     clock.day = 0;
     *time_speed = ClockSpeed::default();
-    news.items.clear();
-    *market = GlobalMarket::default();
+    *market = snapshot.market;
     *climate = ClimateState::default();
     *wars = ActiveWars::default();
     *intel = IntelState::default();
@@ -347,10 +392,18 @@ pub fn reset_opening_world(
     *campaign = CampaignState::default();
     *events = EventState::default();
     *mandate = MandateState::default();
-    let _ = crate::economy::set_player_iso("380");
+    let _ = crate::economy::set_player_iso(player);
+    news.clear();
+    for draft in snapshot.news.iter().rev() {
+        news.push_draft(draft);
+    }
     for nation in nations.iter_mut() {
-        if let Some(fresh) = crate::economy::economy_for(&nation.iso_num) {
-            *nation = fresh;
+        if let Some(fresh) = snapshot
+            .nations
+            .iter()
+            .find(|fresh| fresh.iso_num == nation.iso_num)
+        {
+            *nation = fresh.clone();
         }
     }
     crate::diplomacy::reseat_opening(diplomacy, intel, wars, nations);
@@ -1017,7 +1070,6 @@ mod slot_tests {
                 nation.controller_iso.clear();
             }
         }
-        let _ = crate::economy::set_player_iso("076");
 
         reset_opening_world(
             &mut clock,
@@ -1036,8 +1088,14 @@ mod slot_tests {
 
         assert_eq!(clock.day, 0);
         assert_eq!(time_speed, ClockSpeed::default());
-        assert!(news.items.is_empty());
+        assert_eq!(news.items.len(), 5);
+        assert_eq!(news.structured_items().len(), 5);
+        assert_eq!(news.structured_items().last().unwrap().category, "energy");
+        assert_eq!(news.structured_items().last().unwrap().severity, "warning");
+        assert!(news.items.last().unwrap().1.contains("98%"));
+        assert!(news.items[3].1.contains("113 punti"));
         assert_eq!(market, GlobalMarket::default());
+        assert_eq!(market.oil_shock, 5.0);
         assert_eq!(climate, ClimateState::default());
         assert_eq!(wars, ActiveWars::default());
         assert_eq!(intel, IntelState::default());
@@ -1078,6 +1136,14 @@ mod slot_tests {
         assert_eq!(italy.law_ids, italy_seed.law_ids);
         assert_eq!(italy.politicians.len(), italy_seed.politicians.len());
         assert!(!italy.occupied);
+        // Day-0 synced pipeline (not the raw seed): live KPIs match the web.
+        assert_eq!(italy.energy_reserve_ratio, 0.98);
+        assert_eq!(italy.spread_bps, 113.37);
+        assert_eq!(italy.monthly_balance_b, -7.28);
+        assert_eq!(italy.electricity_price_idx, 120.95);
+        let last_history = italy.history.last().expect("history");
+        assert_eq!(last_history.energy_ratio_pct, 98.0);
+        assert_eq!(last_history.monthly_balance_b, -7.28);
         let ukraine = nations
             .iter()
             .find(|nation| nation.iso_num == "804")

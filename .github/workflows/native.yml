@@ -6,11 +6,27 @@ on:
       - main
     paths:
       - "native/**"
+      - "rust-toolchain.toml"
+      - "deny.toml"
       - ".github/workflows/native.yml"
+      - ".github/dependabot.yml"
+      - "scripts/validate-agent-assets.py"
+      - "AGENTS.md"
+      - ".agents/**"
+      - "docs/skills/**"
+      - "docs/rules/**"
   pull_request:
     paths:
       - "native/**"
+      - "rust-toolchain.toml"
+      - "deny.toml"
       - ".github/workflows/native.yml"
+      - ".github/dependabot.yml"
+      - "scripts/validate-agent-assets.py"
+      - "AGENTS.md"
+      - ".agents/**"
+      - "docs/skills/**"
+      - "docs/rules/**"
   workflow_dispatch:
 
 permissions:
@@ -43,4 +59,20 @@ jobs:
         run: cargo test
 
       - name: Release build
-        run: cargo build --release
+        run: cargo build --release --locked
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: native/Cargo.toml
+          arguments: --all-features
+
+  agent-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate agent skills, rules and manifests
+        run: python3 scripts/validate-agent-assets.py

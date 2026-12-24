@@ -755,6 +755,12 @@ impl VoteStance {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct VoteFactor {
+    pub label: &'static str,
+    pub delta: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct PartyVote {
     pub party_id: String,
     pub party_name: String,
@@ -763,6 +769,8 @@ pub struct PartyVote {
     pub seats: u32,
     pub stance: VoteStance,
     pub score: f64,
+    pub factors: Vec<VoteFactor>,
+    pub primary_reason: String,
 }
 
 /// Web `VoteForecast` (`types.ts:475-490`).
@@ -806,7 +814,11 @@ pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> Vo
         -0.22,
         0.28,
     );
-    let vote_bonus = crate::cabinet::law_vote_bonus(nation);
+    let vote_bonus = if nation.politicians.is_empty() {
+        0.0
+    } else {
+        crate::cabinet::law_vote_bonus(nation)
+    };
     let mut yes = 0;
     let mut no = 0;
     let mut abstain = 0;
@@ -822,8 +834,40 @@ pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> Vo
         } else {
             -0.48
         };
-        let score =
-            round2((ideology - 0.35) * 1.25 + coalition + public_mod + concessions + vote_bonus);
+        let ideology_score = (ideology - 0.35) * 1.25;
+        let score = round2(ideology_score + coalition + public_mod + concessions + vote_bonus);
+        let mut factors = vec![
+            VoteFactor {
+                label: "Ideologia",
+                delta: round2(ideology_score),
+            },
+            VoteFactor {
+                label: if party.in_coalition {
+                    "Coalizione"
+                } else {
+                    "Opposizione"
+                },
+                delta: round2(coalition),
+            },
+        ];
+        if public_mod.abs() >= 0.01 {
+            factors.push(VoteFactor {
+                label: "Opinione pubblica",
+                delta: round2(public_mod),
+            });
+        }
+        if vote_bonus.abs() >= 0.01 {
+            factors.push(VoteFactor {
+                label: "Gabinetto",
+                delta: round2(vote_bonus),
+            });
+        }
+        if concessions > 0.0 {
+            factors.push(VoteFactor {
+                label: "Concessioni",
+                delta: round2(concessions),
+            });
+        }
         let stance = if score >= 0.12 {
             yes += party.seats;
             VoteStance::Yes
@@ -834,6 +878,34 @@ pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> Vo
             abstain += party.seats;
             VoteStance::Abstain
         };
+        let aligned: Vec<&VoteFactor> = match stance {
+            VoteStance::Yes => factors.iter().filter(|factor| factor.delta > 0.0).collect(),
+            VoteStance::No => factors.iter().filter(|factor| factor.delta < 0.0).collect(),
+            VoteStance::Abstain => factors.iter().collect(),
+        };
+        let mut pool = if aligned.is_empty() {
+            factors.iter().collect::<Vec<_>>()
+        } else {
+            aligned
+        };
+        pool.sort_by(|left, right| {
+            right
+                .delta
+                .abs()
+                .partial_cmp(&left.delta.abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let primary_reason = pool.first().map_or_else(
+            || "Equilibrio in aula".to_string(),
+            |dominant| {
+                format!(
+                    "{} ({}{:.2})",
+                    dominant.label,
+                    if dominant.delta >= 0.0 { "+" } else { "" },
+                    dominant.delta
+                )
+            },
+        );
         party_votes.push(PartyVote {
             party_id: party.id.clone(),
             party_name: party.name.clone(),
@@ -842,6 +914,8 @@ pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> Vo
             seats: party.seats,
             stance,
             score,
+            factors,
+            primary_reason,
         });
     }
     let quorum = ((f64::from(nation.total_seats) * 0.45).ceil()) as u32;
@@ -1204,6 +1278,63 @@ mod b3_laws_tests {
             assert!(!vote.short_name.is_empty());
             assert!(!vote.color.is_empty());
             assert!(vote.score.is_finite());
+            assert!(vote.factors.len() >= 2);
+            assert_eq!(vote.factors[0].label, "Ideologia");
+            let party = italy
+                .parties
+                .iter()
+                .find(|party| party.id == vote.party_id)
+                .expect("party");
+            assert_eq!(
+                vote.factors[1].label,
+                if party.in_coalition {
+                    "Coalizione"
+                } else {
+                    "Opposizione"
+                }
+            );
+            assert!(!vote.primary_reason.is_empty());
+            assert!(vote.primary_reason.len() > 3);
+            assert!(vote
+                .factors
+                .iter()
+                .all(|factor| factor.delta.is_finite() && !factor.label.is_empty()));
+            assert!(
+                vote.primary_reason.starts_with(vote.factors[0].label)
+                    || vote
+                        .factors
+                        .iter()
+                        .any(|factor| vote.primary_reason.starts_with(factor.label))
+            );
+            if vote.stance == crate::laws::VoteStance::Yes {
+                let dominant = vote
+                    .factors
+                    .iter()
+                    .filter(|factor| factor.delta > 0.0)
+                    .max_by(|left, right| {
+                        left.delta
+                            .abs()
+                            .partial_cmp(&right.delta.abs())
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                if let Some(dominant) = dominant {
+                    assert!(vote.primary_reason.starts_with(dominant.label));
+                }
+            }
+        }
+        let with_concessions = forecast_votes(&italy, tax_cut, 0.28);
+        assert!(forecast.party_votes.iter().all(|vote| !vote
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Concessioni")));
+        for vote in &with_concessions.party_votes {
+            let concession = vote
+                .factors
+                .iter()
+                .find(|factor| factor.label == "Concessioni")
+                .expect("Concessioni factor");
+            assert_eq!(concession.delta, 0.28);
+            assert!(vote.factors.len() >= 3);
         }
         let avs = forecast
             .party_votes

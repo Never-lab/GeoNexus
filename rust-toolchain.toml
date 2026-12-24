@@ -1,0 +1,4 @@
+[toolchain]
+# Workshop toolchain for the Rust crate in native/. MSRV stays in native/Cargo.toml.
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]

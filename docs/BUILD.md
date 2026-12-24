@@ -1,67 +1,110 @@
-# Build e CI
+# Build, CI e release
+
+Il build attivo è quello del motore Rust in `native/`. Node/npm non servono più per
+il gioco: il frontend TypeScript è congelato ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## Requisiti
 
-- Node.js 20 o successivo. La CI usa Node 22.
-- Windows x64 per produrre gli EXE. Il gioco web si costruisce anche altrove con `npm run build:web`.
+- Windows x64 per l'EXE desktop (Bevy usa wgpu/DirectX; la CI usa `windows-latest`).
+- Toolchain Rust via `rustup`. La versione di lavoro è fissata in
+  `rust-toolchain.toml` alla radice (`1.99.1`, con `rustfmt` e `clippy`); la MSRV del
+  crate resta `rust-version = "1.97.1"` in `native/Cargo.toml`.
+- Al primo uso di `cargo` nella repo, `rustup` scarica la toolchain indicata se manca.
+- Non servono asset esterni: mondo 2026, province, confini e ritratti sono inclusi
+  nel binario.
 
-Su npm 11 gli script di installazione delle dipendenze sono bloccati finché non sono in `allowScripts`. Questo repo consente `electron` e `esbuild`, così `npm ci` scarica il binario di Electron.
-
-## Comandi
-
-```bash
-npm ci
-npm run typecheck
-npm test
-npm run build:web
-npm run dist:win
-```
-
-`dist:win` scrive in `release/`:
-
-- `GeoNexus-2026-<versione>-portable.exe` — un solo file, senza installazione
-- `GeoNexus-2026-<versione>-setup.exe` — installer NSIS per utente, cartella modificabile
-- `win-unpacked/` — cartella dell'app non compressa, usata dallo smoke test
-
-Gli EXE non sono firmati. electron-builder 26 firma solo se trova un certificato; in CI `CSC_IDENTITY_AUTO_DISCOVERY=false` evita la ricerca automatica. Non serve un certificato.
-
-## Cosa entra nell'EXE
-
-electron-builder include `dist/`, `electron/` e `package.json`. Il renderer è già un bundle Vite, quindi le dipendenze di produzione non servono a runtime.
-
-L'output degli installer è `release/`, non `dist/`: `dist/` resta la build web di Vite. electron-builder userebbe `dist` come default e sovrascriverebbe quella cartella.
-
-## Smoke test
-
-Il processo principale accetta `--smoke-test=<cartella>`. Apre la finestra, controlla titolo e root React, clicca "Inizia Simulazione", apre Politica e scrive `smoke_result.json` più tre PNG. Esce con codice diverso da 0 se il renderer segnala errori.
+## Comandi locali (da `native/`)
 
 ```powershell
-$exe = "release\win-unpacked\GeoNexus 2026.exe"
-& $exe --smoke-test="$PWD\release\smoke"
+cd native
+cargo run                        # avvio debug
+cargo run --features dev         # avvio debug con dynamic linking (rebuild più rapidi)
+cargo fmt --check                # formattazione
+cargo clippy --all-targets -- -D warnings
+cargo test                       # suite unit test
+cargo build --release --locked   # EXE standalone: target/release/geonexus-native.exe
 ```
 
-## GitHub Actions
+Per verificare le dipendenze (tool esterno, non è una dipendenza del crate):
 
-Workflow: `.github/workflows/build-windows.yml`.
+```powershell
+cargo install cargo-deny --locked   # una volta, oppure usa il binario prebuilt
+cargo deny check                    # da native/ o dalla radice; legge deny.toml
+```
 
-Parte su push a `main`, sulle pull request, sui tag `v*` e con `workflow_dispatch`. Il job `windows-exe` gira su `windows-latest`:
+Per validare skill e regole agenti:
 
-1. `npm ci`
-2. typecheck e test
-3. `npm run dist:win`
-4. smoke test sull'EXE unpacked e sul portable
-5. upload dell'artefatto `geonexus-windows-exe` con i due EXE, conservazione 14 giorni
-6. se il run parte da un tag `v*` uguale alla versione in `package.json`, pubblica portable e setup nella GitHub Release
+```powershell
+python scripts/validate-agent-assets.py
+```
 
-Gli artefatti si scaricano dalla pagina della run, sezione Artifacts. La Release resta la pagina da cui un utente scarica l'EXE.
+## Eseguibile e file scrivibili
 
-## Avvio locale senza CI
+- `cargo build --release --locked` produce `native/target/release/geonexus-native.exe`.
+- L'EXE release è autonomo: asset embedded, nessuna cartella `assets` richiesta.
+- Percorsi in esecuzione:
+  - debug: `native/saves/`, `native/_userdata/` (comportamento storico);
+  - release: `saves/` e `_userdata/` accanto all'EXE (portable). Estrarre l'EXE in
+    una cartella scrivibile.
+- In `native/target/` non va committato nulla (già in `.gitignore`).
 
-- Windows, senza Node: scarica il portable dalla GitHub Release e fai doppio clic.
-- Browser: `npm run dev:web`, poi `http://localhost:5173`.
-- Desktop da sorgente: `npm run dev`.
-- Il server Vite non osserva `_userdata/`, `_cache/`, `_runtime/`, `saves/` e `release/`, così Electron può scrivere il profilo mentre `dev:web` è acceso.
+## CI GitHub Actions
 
-## Node 26 e extract-zip
+### `.github/workflows/native.yml` — Native Rust
 
-Su Node 26.12, `extract-zip` usato da Electron può fermarsi dopo il primo file dello zip e lasciare `node_modules/electron/dist` incompleto. Se succede, usare Node 22, oppure estrarre a mano lo zip dalla cache di Electron in `node_modules/electron/dist` e scrivere `electron.exe` in `node_modules/electron/path.txt`.
+Trigger: push su `main` e pull request sui path `native/**`, toolchain, `deny.toml`,
+workflow, manifest agenti e skill/regole; più `workflow_dispatch`.
+
+| Job | Runner | Cosa fa |
+|---|---|---|
+| `native` | windows-latest | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build --release --locked` |
+| `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`): advisories, bans, licenses, sources |
+| `agent-assets` | ubuntu-latest | `python3 scripts/validate-agent-assets.py`: manifest `.agents/*.json`, frontmatter `SKILL.md` e regole |
+
+### `.github/workflows/native-release.yml` — Native Release
+
+Trigger: tag `v*` e `workflow_dispatch`.
+
+1. Builda `native/target/release/geonexus-native.exe` con `--locked` e lo carica come
+   artefatto `geonexus-native-windows-x64` (conservazione 14 giorni).
+2. Su tag: verifica che il tag sia `v<versione di native/Cargo.toml>` e pubblica
+   l'asset `GeoNexus-2026-<versione>-native-windows-x64.exe` nella GitHub Release
+   (la crea se manca, altrimenti aggiorna l'asset).
+
+### Workflow ritirato
+
+`build-windows.yml` (Electron/TypeScript) è stato rimosso il 2026-12-24: il
+frontend TypeScript è congelato e la pubblicazione delle release passa alla
+pipeline nativa.
+
+## Dipendenze automatiche
+
+- `.github/dependabot.yml`: Cargo in `/native` settimanale (gruppi minor/patch e
+  major separati, limite 5 PR), GitHub Actions mensile; nessun npm.
+- `deny.toml`: policy licenze (allowlist SPDX), advisory RustSec, sorgenti solo
+  crates.io, wildcard vietate, duplicati segnalati.
+- Dettaglio e criteri in [DEPENDENCIES.md](DEPENDENCIES.md).
+
+## Verifica manuale e smoke
+
+Non esiste uno smoke test automatico della UI nativa. Dopo le modifiche a UI, mappa,
+globo, audio o salvataggi:
+
+1. avvia `cargo run` (o l'EXE release);
+2. verifica schermata iniziale → Inizia simulazione → tab/pannelli → mappa/globo;
+3. salva/carica uno slot e controlla `saves/`/`_userdata/`;
+4. salva uno screenshot in `docs/` se il cambiamento è visibile e riportalo nella PR.
+
+La verifica visiva/uditiva e la dichiarazione "fatto" spettano a Nicholas.
+
+## Troubleshooting
+
+- **La toolchain non parte**: esegui `rustup show` nella repo; deve risultare
+  `1.99.1` per effetto di `rust-toolchain.toml`.
+- **`cargo deny` non trovato**: è un tool di sviluppo; installalo con
+  `cargo install cargo-deny --locked` oppure usa il binario prebuilt della release
+  EmbarkStudios/cargo-deny.
+- **Salvataggi in posto inatteso**: in debug stanno in `native/saves/`, in release
+  accanto all'EXE; l'etichetta nella modale Salva/Carica mostra il percorso reale.
+- **Build lenta la prima volta**: Bevy compila molti crate; usa
+  `Swatinem/rust-cache` in CI e `cargo run --features dev` in locale.

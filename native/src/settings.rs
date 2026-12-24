@@ -19,7 +19,7 @@ pub const DEFAULT_MUSIC_VOLUME: f32 = 0.45;
 pub const DEFAULT_SFX_VOLUME: f32 = 0.75;
 
 pub fn settings_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("_userdata/settings.json")
+    crate::save::runtime_base_dir().join("_userdata/settings.json")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -671,12 +671,16 @@ pub fn draw_settings_modal(
     let mut tab = overlay.settings_tab;
     let mut notice = overlay.settings_test_notice.clone();
     let mut notice_timer = overlay.settings_test_notice_timer;
+    let reset_confirm_id = egui::Id::new("settings-reset-confirm");
+    let mut reset_armed =
+        ctx.memory(|m| m.data.get_temp::<bool>(reset_confirm_id).unwrap_or(false));
 
     // Backdrop click closes Settings (web SettingsModal z 92), with click sound.
     let backdrop_response = backdrop(ctx, "settings-backdrop", 176);
     if backdrop_response.clicked() {
         sfx.play(SfxKind::UiClick);
         close = true;
+        reset_armed = false;
     }
     let width = 680.0_f32.min(ctx.viewport_rect().width() - 32.0).max(320.0);
     egui::Window::new("Impostazioni e Comandi")
@@ -847,19 +851,42 @@ pub fn draw_settings_modal(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if theme::button_sized_surface(
+                        let reset_label = if reset_armed {
+                            "Conferma Ripristino"
+                        } else {
+                            "Ripristina Predefiniti"
+                        };
+                        let reset_variant = if reset_armed {
+                            ButtonVariant::Danger
+                        } else {
+                            ButtonVariant::Ghost
+                        };
+                        let reset = theme::button_sized_surface(
                             ui,
-                            "Ripristina Predefiniti",
-                            ButtonVariant::Ghost,
+                            reset_label,
+                            reset_variant,
                             ButtonSize::Medium,
                             egui::vec2(190.0, 32.0),
                             ButtonSurface::Standard,
                             true,
-                        )
-                        .clicked()
-                        {
+                        );
+                        let reset = if reset_armed {
+                            reset.on_hover_text(
+                                "Clicca di nuovo per ripristinare audio, grafica e comandi",
+                            )
+                        } else {
+                            reset.on_hover_text(
+                                "Riporta audio, grafica e comandi ai valori di fabbrica",
+                            )
+                        };
+                        if reset.clicked() {
                             sfx.play(SfxKind::UiClick);
-                            *settings = GameSettings::default();
+                            if reset_armed {
+                                *settings = GameSettings::default();
+                                reset_armed = false;
+                            } else {
+                                reset_armed = true;
+                            }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if theme::button_sized_surface(
@@ -875,6 +902,7 @@ pub fn draw_settings_modal(
                             {
                                 sfx.play(SfxKind::UiClick);
                                 close = true;
+                                reset_armed = false;
                             }
                         });
                     });
@@ -899,6 +927,11 @@ pub fn draw_settings_modal(
                 Stroke::new(1.0, theme::BORDER_SUBTLE),
             );
         });
+    if reset_armed && !close {
+        ctx.memory_mut(|m| m.data.insert_temp(reset_confirm_id, true));
+    } else {
+        ctx.memory_mut(|m| m.data.remove::<bool>(reset_confirm_id));
+    }
     overlay.settings_tab = tab;
     overlay.settings_test_notice = notice;
     overlay.settings_test_notice_timer = notice_timer;
@@ -1543,6 +1576,7 @@ pub fn draw_save_load_modal(
         save_slots,
         save_notice,
         save_notice_is_error,
+        save_delete_confirm,
         ..
     } = overlay;
     egui::Window::new("Salvataggi Locali")
@@ -1579,17 +1613,26 @@ pub fn draw_save_load_modal(
                                 outcome = SaveOutcome::Close;
                             }
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(format!(
-                                            "Salvataggi Locali ({saves_dir_label})"
-                                        ))
-                                        .size(17.0)
-                                        .strong()
-                                        .color(theme::TEXT_PRIMARY),
+                                let text_w = ui.available_width();
+                                ui.set_max_width(text_w);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.label(
+                                        egui::RichText::new("Salvataggi Locali")
+                                            .size(17.0)
+                                            .strong()
+                                            .color(theme::TEXT_PRIMARY),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(saves_dir_label)
+                                                .size(10.0)
+                                                .color(theme::TEXT_MUTED),
+                                        )
+                                        .truncate(),
                                     )
-                                    .wrap(),
-                                );
+                                    .on_hover_text(saves_dir_label);
+                                });
                             });
                         });
                     });
@@ -1700,7 +1743,42 @@ pub fn draw_save_load_modal(
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    if theme::button_with_icon_colored(
+                                                    let armed = save_delete_confirm.as_deref()
+                                                        == Some(slot.slot.as_str());
+                                                    if armed {
+                                                        if theme::button_sized_surface(
+                                                            ui,
+                                                            "Elimina",
+                                                            ButtonVariant::Danger,
+                                                            ButtonSize::Small,
+                                                            egui::vec2(62.0, 28.0),
+                                                            ButtonSurface::Standard,
+                                                            true,
+                                                        )
+                                                        .on_hover_text(
+                                                            "Conferma eliminazione definitiva",
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            outcome = SaveOutcome::Delete(
+                                                                slot.slot.clone(),
+                                                            );
+                                                            *save_delete_confirm = None;
+                                                        }
+                                                        if theme::button_sized_surface(
+                                                            ui,
+                                                            "Annulla",
+                                                            ButtonVariant::Ghost,
+                                                            ButtonSize::Small,
+                                                            egui::vec2(58.0, 28.0),
+                                                            ButtonSurface::Standard,
+                                                            true,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            *save_delete_confirm = None;
+                                                        }
+                                                    } else if theme::button_with_icon_colored(
                                                         ui,
                                                         "",
                                                         Icon::Trash,
@@ -1713,8 +1791,8 @@ pub fn draw_save_load_modal(
                                                     .on_hover_text("Elimina")
                                                     .clicked()
                                                     {
-                                                        outcome =
-                                                            SaveOutcome::Delete(slot.slot.clone());
+                                                        *save_delete_confirm =
+                                                            Some(slot.slot.clone());
                                                     }
                                                     if theme::button_with_icon_sized(
                                                         ui,
@@ -1728,6 +1806,7 @@ pub fn draw_save_load_modal(
                                                     )
                                                     .clicked()
                                                     {
+                                                        *save_delete_confirm = None;
                                                         outcome =
                                                             SaveOutcome::Load(slot.slot.clone());
                                                     }

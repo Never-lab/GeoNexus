@@ -1,9 +1,41 @@
-//! Port of `src/engine/audio.ts`: procedural war-room drone + tactical SFX,
-//! generated as PCM in memory (no asset files, no new dependencies).
+//! Procedural war-room soundtrack + tactical SFX ported/expanded from
+//! `src/engine/audio.ts`, generated as PCM in memory (no asset files, no new
+//! dependencies).
 //!
-//! Web Audio's node graph is rendered offline into mono 48 kHz buffers:
-//! bus gains (`muted`, master, music, sfx) are applied on `AudioSink` handles,
-//! `masterTone` (lowpass 6400 Hz Q 0.5) and the click lowpass are baked into
+//! # Music
+//!
+//! Two mono 48 kHz stems, both exactly 96 s (32 bars at 80 BPM, 4/4) in D
+//! minor, played together as looping `AudioPlayer<SynthClip>` entities:
+//!
+//! - **Base score** (`synth_music_base`), grand-strategy / war-room cue over
+//!   the 8-bar progression `Dm – Bb – F – C – Gm – Dm – Bb – A` (A major with
+//!   C# leading tone as dominant). Form:
+//!   - Intro, bars 1-8 (0-24 s): warm detuned pad, deep bass, distant bells,
+//!     clock tick-tock.
+//!   - Development, bars 9-16 (24-48 s): felt-piano eighth-note arpeggio,
+//!     soft horn swells, quiet martial war drum / snare.
+//!   - Climax, bars 17-24 (48-72 s): full arpeggio with octave accents, horn
+//!     melody, bells, stronger march drums and low brass bed.
+//!   - Release, bars 25-32 (72-96 s): thinning arpeggio and percussion, horn
+//!     resolution chord, bells and clock lead back into the intro.
+//! - **Tension stem** (`synth_music_tension`), layered on top and faded in
+//!   when in `PlayPhase::Running` with an active war (`ActiveWars` with a
+//!   non-capitulated front) and/or a pending crisis (`EventState.pending`),
+//!   faded out in peace/menu: spiccato low-string ostinato, cello drone, E5
+//!   tremolo pedal (9th/tritone colour), dark brass stabs, deep war drums,
+//!   marching snare and a slow breathing lowpass filter.
+//! - Seamless loop: each stem is rendered for `96 s + 1 beat` and the 0.75 s
+//!   tail is folded into the head with an equal-power `sin/cos` crossfade.
+//! - Mix: base is peak-normalized to 0.60 and tension to 0.55; tension bus
+//!   gain is capped at 0.45, so even at master=music=1 the two stems sum to
+//!   at most 0.85 peak (headroom, no clipping). Sink gains follow
+//!   `master * music` (`drone_bus_volume`), with base presence 0.65 in menu
+//!   and 1.0 in game, smoothed per frame; SFX (`synth_sfx`) is unchanged
+//!   from the web parity port.
+//!
+//! Web Audio's node graph is rendered offline into these buffers: bus gains
+//! (`muted`, master, music, sfx) are applied on `AudioSink` handles, and the
+//! `masterTone` (lowpass 6400 Hz Q 0.5) plus the click lowpass are baked into
 //! the buffers. Playback uses a custom `SynthClip: Decodable` asset because
 //! `AudioSource` would require the `wav` feature (and panics without it).
 
@@ -21,9 +53,30 @@ use bevy::prelude::*;
 use crate::events::EventState;
 use crate::game::PlayPhase;
 use crate::settings::{AudioSettings, GameSettings};
+use crate::war::ActiveWars;
 
 pub const SAMPLE_RATE: u32 = 48_000;
-pub const DRONE_LOOP_HZ: f64 = 0.065;
+
+/// Soundtrack grid: 80 BPM, 4/4, 32 bars = 96 s = four 8-bar sections.
+pub const MUSIC_BPM: f64 = 80.0;
+pub const MUSIC_BEATS_PER_BAR: usize = 4;
+pub const MUSIC_BARS: usize = 32;
+const MUSIC_PROGRESSION_BARS: usize = 8;
+const SECTION_BARS: usize = 8;
+const CROSSFADE_BEATS: f64 = 1.0;
+pub const MUSIC_LOOP_SECONDS: f64 = 96.0;
+
+const MUSIC_BASE_PEAK: f64 = 0.60;
+const MUSIC_TENSION_PEAK: f64 = 0.55;
+const MUSIC_TENSION_MAX_MIX: f32 = 0.45;
+const MENU_MUSIC_PRESENCE: f32 = 0.65;
+const GAME_MUSIC_PRESENCE: f32 = 1.0;
+const TENSION_WAR_LEVEL: f32 = 0.72;
+const TENSION_CRISIS_LEVEL: f32 = 0.90;
+const MIX_BASE_TAU: f32 = 1.5;
+const MIX_TENSION_ATTACK_TAU: f32 = 1.8;
+const MIX_TENSION_RELEASE_TAU: f32 = 3.0;
+
 const MASTER_LOWPASS_HZ: f64 = 6400.0;
 const MASTER_LOWPASS_Q: f64 = 0.5;
 
@@ -107,7 +160,8 @@ pub fn master_gain(audio: &AudioSettings) -> f32 {
     }
 }
 
-/// Drone sink volume = masterBus * musicBus.
+/// Music bus sink volume = masterBus * musicBus (name kept for existing
+/// callers; applies to both base score and tension stem).
 pub fn drone_bus_volume(audio: &AudioSettings) -> f32 {
     master_gain(audio) * clamp01(audio.music_volume)
 }
@@ -125,6 +179,77 @@ pub fn sfx_allowed(audio: &AudioSettings) -> bool {
 /// Settings "Test Suono" guard (<= 0.01, same as `SettingsModal.tsx`).
 pub fn test_sound_allowed(audio: &AudioSettings) -> bool {
     !audio.muted && audio.master_volume > 0.01 && audio.sfx_volume > 0.01
+}
+
+/// Base-score presence on the music bus: calmer in menu, fuller in game.
+fn music_base_presence(phase: PlayPhase) -> f32 {
+    match phase {
+        PlayPhase::Menu => MENU_MUSIC_PRESENCE,
+        PlayPhase::Running => GAME_MUSIC_PRESENCE,
+    }
+}
+
+/// Tension-stem target (0..1) before the 0.45 bus cap. Only active in game,
+/// driven by war fronts and pending crisis events.
+fn tension_intensity(phase: PlayPhase, at_war: bool, crisis_pending: bool) -> f32 {
+    if phase != PlayPhase::Running {
+        return 0.0;
+    }
+    match (at_war, crisis_pending) {
+        (true, true) => 1.0,
+        (false, true) => TENSION_CRISIS_LEVEL,
+        (true, false) => TENSION_WAR_LEVEL,
+        (false, false) => 0.0,
+    }
+}
+
+/// Any war front still fighting (capitulated fronts do not count).
+fn active_war(wars: &ActiveWars) -> bool {
+    wars.fronts.iter().any(|front| !front.is_capitulated())
+}
+
+/// Frame-rate independent exponential volume glide.
+fn smooth_towards(current: f32, target: f32, dt: f32, tau: f32) -> f32 {
+    if !target.is_finite() {
+        return current;
+    }
+    if !current.is_finite() {
+        return target;
+    }
+    if !dt.is_finite() || dt <= 0.0 {
+        return current;
+    }
+    if tau <= 0.0 {
+        return target;
+    }
+    let alpha = (1.0 - (-dt / tau).exp()).clamp(0.0, 1.0);
+    current + (target - current) * alpha
+}
+
+/// Smoothed music mix state (base presence and tension level).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+struct MusicMixState {
+    base: f32,
+    tension: f32,
+}
+
+impl Default for MusicMixState {
+    fn default() -> Self {
+        Self {
+            base: GAME_MUSIC_PRESENCE,
+            tension: 0.0,
+        }
+    }
+}
+
+fn advance_music_mix(mix: &mut MusicMixState, base_target: f32, tension_target: f32, dt: f32) {
+    mix.base = smooth_towards(mix.base, base_target, dt, MIX_BASE_TAU);
+    let tau = if tension_target > mix.tension {
+        MIX_TENSION_ATTACK_TAU
+    } else {
+        MIX_TENSION_RELEASE_TAU
+    };
+    mix.tension = smooth_towards(mix.tension, tension_target, dt, tau);
 }
 
 #[derive(Asset, TypePath, Clone)]
@@ -222,7 +347,10 @@ impl AudioAssets {
 }
 
 #[derive(Component)]
-struct DroneAudio;
+struct MusicBaseAudio;
+
+#[derive(Component)]
+struct MusicTensionAudio;
 
 #[derive(Component)]
 struct SfxLifetime {
@@ -236,6 +364,7 @@ impl Plugin for WarRoomAudioPlugin {
         app.add_audio_source::<SynthClip>()
             .init_resource::<SfxRequests>()
             .init_resource::<PendingSfx>()
+            .init_resource::<MusicMixState>()
             .add_systems(Startup, setup_audio_assets)
             .add_systems(
                 Update,
@@ -255,8 +384,13 @@ fn setup_audio_assets(
     mut commands: Commands,
     mut clips: ResMut<Assets<SynthClip>>,
     settings: Option<Res<GameSettings>>,
+    phase: Option<Res<PlayPhase>>,
+    wars: Option<Res<ActiveWars>>,
+    events: Option<Res<EventState>>,
+    mut mix: ResMut<MusicMixState>,
 ) {
-    let drone = clips.add(SynthClip::from_mono(synth_drone(SAMPLE_RATE)));
+    let score = clips.add(SynthClip::from_mono(synth_music_base(SAMPLE_RATE)));
+    let tension = clips.add(SynthClip::from_mono(synth_music_tension(SAMPLE_RATE)));
     let ui_click = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::UiClick)));
     let nation_select = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::NationSelect)));
     let pause = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Pause)));
@@ -266,11 +400,29 @@ fn setup_audio_assets(
         .as_deref()
         .map(|settings| settings.audio.clone())
         .unwrap_or_default();
+    let phase = phase.as_deref().copied().unwrap_or_default();
+    let at_war = wars.as_deref().is_some_and(active_war);
+    let crisis = events
+        .as_deref()
+        .is_some_and(|events| events.pending.is_some());
+    let base_presence = music_base_presence(phase);
+    let tension_level = tension_intensity(phase, at_war, crisis);
+    mix.base = base_presence;
+    mix.tension = tension_level;
+    let music_bus = drone_bus_volume(&audio);
     commands.spawn((
-        Name::new("WarRoomDrone"),
-        DroneAudio,
-        AudioPlayer::<SynthClip>(drone.clone()),
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(drone_bus_volume(&audio))),
+        Name::new("WarRoomScore"),
+        MusicBaseAudio,
+        AudioPlayer::<SynthClip>(score),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(music_bus * base_presence)),
+    ));
+    commands.spawn((
+        Name::new("WarRoomTensionStem"),
+        MusicTensionAudio,
+        AudioPlayer::<SynthClip>(tension),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(
+            music_bus * tension_level * MUSIC_TENSION_MAX_MIX,
+        )),
     ));
     commands.insert_resource(AudioAssets {
         ui_click,
@@ -282,21 +434,45 @@ fn setup_audio_assets(
 }
 
 fn apply_audio_volumes(
+    time: Res<Time>,
     settings: Option<Res<GameSettings>>,
-    mut sinks: Query<(&mut AudioSink, Option<&DroneAudio>)>,
+    phase: Option<Res<PlayPhase>>,
+    wars: Option<Res<ActiveWars>>,
+    events: Option<Res<EventState>>,
+    mut mix: ResMut<MusicMixState>,
+    mut sinks: Query<(
+        &mut AudioSink,
+        Option<&MusicBaseAudio>,
+        Option<&MusicTensionAudio>,
+    )>,
 ) {
     let audio = settings
         .map(|settings| settings.audio.clone())
         .unwrap_or_default();
-    let drone_target = drone_bus_volume(&audio);
+    let phase = phase.as_deref().copied().unwrap_or_default();
+    let at_war = wars.as_deref().is_some_and(active_war);
+    let crisis = events
+        .as_deref()
+        .is_some_and(|events| events.pending.is_some());
+    let base_target = music_base_presence(phase);
+    let tension_target = tension_intensity(phase, at_war, crisis);
+    // Clamp dt so a frame hitch cannot snap the musical crossfade.
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    advance_music_mix(&mut mix, base_target, tension_target, dt);
+
+    let music_bus = drone_bus_volume(&audio);
+    let base_volume = music_bus * mix.base;
+    let tension_volume = music_bus * mix.tension * MUSIC_TENSION_MAX_MIX;
     let sfx_target = sfx_bus_volume(&audio);
-    for (mut sink, drone) in &mut sinks {
-        let desired = if drone.is_some() {
-            drone_target
+    for (mut sink, base, tension) in &mut sinks {
+        let desired = if base.is_some() {
+            base_volume
+        } else if tension.is_some() {
+            tension_volume
         } else {
             sfx_target
         };
-        if (sink.volume().to_linear() - desired).abs() > 1e-4 {
+        if (sink.volume().to_linear() - desired).abs() > 1e-5 {
             sink.set_volume(Volume::Linear(desired));
         }
     }
@@ -438,6 +614,21 @@ impl Biquad {
         }
     }
 
+    fn highpass(sample_rate: f64, freq: f64, q: f64) -> Self {
+        let (sin, cos) = (TAU * freq / sample_rate).sin_cos();
+        let alpha = sin / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        Self {
+            b0: (1.0 + cos) * 0.5 / a0,
+            b1: -(1.0 + cos) / a0,
+            b2: (1.0 + cos) * 0.5 / a0,
+            a1: -2.0 * cos / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
     fn lowshelf(sample_rate: f64, freq: f64, gain_db: f64) -> Self {
         let a = 10f64.powf(gain_db / 40.0);
         let (sin, cos) = (TAU * freq / sample_rate).sin_cos();
@@ -474,73 +665,1170 @@ impl Biquad {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Wave {
-    Sine,
-    Triangle,
-}
-
 fn triangle(phase: f64, harmonics: usize) -> f64 {
     let mut sum = 0.0;
     for i in 0..harmonics {
         let m = (2 * i + 1) as f64;
-        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let sign = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
         sum += sign * (m * phase).sin() / (m * m);
     }
     sum * 8.0 / (PI * PI)
 }
 
-fn wave_sample(wave: Wave, phase: f64, harmonics: usize) -> f64 {
-    match wave {
-        Wave::Sine => phase.sin(),
-        Wave::Triangle => triangle(phase, harmonics),
+// ---------------------------------------------------------------------------
+// Music DSP: wavetables, envelopes, pure instrument renderers
+// ---------------------------------------------------------------------------
+
+const TABLE_LEN: usize = 2048;
+const TABLE_MASK: usize = TABLE_LEN - 1;
+
+/// Single-cycle band-limited-ish wavetable (phase in turns, linear interp).
+#[derive(Clone)]
+struct Wavetable {
+    samples: Vec<f32>,
+}
+
+impl Wavetable {
+    fn from_harmonics(partials: &[(f64, f64)]) -> Self {
+        let mut samples = vec![0.0f32; TABLE_LEN];
+        let mut peak = 0.0f64;
+        for (i, slot) in samples.iter_mut().enumerate() {
+            let phase = TAU * i as f64 / TABLE_LEN as f64;
+            let value: f64 = partials
+                .iter()
+                .map(|(harmonic, amp)| amp * (harmonic * phase).sin())
+                .sum();
+            peak = peak.max(value.abs());
+            *slot = value as f32;
+        }
+        let scale = if peak > 1e-12 { 1.0 / peak as f32 } else { 1.0 };
+        for slot in &mut samples {
+            *slot *= scale;
+        }
+        Self { samples }
+    }
+
+    #[inline]
+    fn at(&self, phase: f64) -> f64 {
+        let p = phase * TABLE_LEN as f64;
+        let idx = (p as usize) & TABLE_MASK;
+        let frac = p - p.floor();
+        let a = self.samples[idx] as f64;
+        let b = self.samples[(idx + 1) & TABLE_MASK] as f64;
+        a + (b - a) * frac
     }
 }
 
-/// Drone voices: (Hz, wave, gain, detune cents) — D minor 9 open voicing.
-const DRONE_VOICES: [(f64, Wave, f64, f64); 5] = [
-    (73.42, Wave::Sine, 0.42, -2.0),
-    (110.0, Wave::Triangle, 0.24, 3.0),
-    (146.83, Wave::Sine, 0.22, -4.0),
-    (174.61, Wave::Triangle, 0.13, 5.0),
-    (164.81, Wave::Sine, 0.10, -5.0),
-];
+struct InstrumentTables {
+    sine: Wavetable,
+    warm_pad: Wavetable,
+    bass: Wavetable,
+    pluck: Wavetable,
+    brass: Wavetable,
+    dark_brass: Wavetable,
+    strings: Wavetable,
+}
 
-/// Procedural D minor 9 drone: one exact LFO cycle per loop, loop-seamless
-/// via integer-cycle voice phases and one filter warm-up pass.
-pub fn synth_drone(sample_rate: u32) -> Vec<f32> {
-    let sr = sample_rate as f64;
-    let n = (sr / DRONE_LOOP_HZ).round() as usize;
-    let mut dry = vec![0.0f64; n];
-    for (freq, wave, gain, detune) in DRONE_VOICES {
-        let eff = freq * 2f64.powf(detune / 1200.0);
-        let cycles = (eff * n as f64 / sr).round();
-        let step = TAU * cycles / n as f64;
-        for (i, sample) in dry.iter_mut().enumerate() {
-            let phase = step * i as f64;
-            *sample += wave_sample(wave, phase, 8) * gain;
+impl InstrumentTables {
+    fn new() -> Self {
+        Self {
+            sine: Wavetable::from_harmonics(&[(1.0, 1.0)]),
+            warm_pad: Wavetable::from_harmonics(&[
+                (1.0, 1.0),
+                (2.0, 0.42),
+                (3.0, 0.22),
+                (4.0, 0.12),
+                (5.0, 0.06),
+            ]),
+            bass: Wavetable::from_harmonics(&[(1.0, 1.0), (2.0, 0.34), (3.0, 0.11)]),
+            pluck: Wavetable::from_harmonics(&[
+                (1.0, 1.0),
+                (2.0, 0.38),
+                (3.0, 0.17),
+                (4.0, 0.08),
+                (5.0, 0.035),
+            ]),
+            brass: Wavetable::from_harmonics(&[
+                (1.0, 1.0),
+                (2.0, 0.62),
+                (3.0, 0.42),
+                (4.0, 0.24),
+                (5.0, 0.14),
+                (6.0, 0.08),
+            ]),
+            dark_brass: Wavetable::from_harmonics(&[
+                (1.0, 1.0),
+                (2.0, 0.42),
+                (3.0, 0.22),
+                (4.0, 0.09),
+            ]),
+            strings: Wavetable::from_harmonics(&[
+                (1.0, 1.0),
+                (2.0, 0.5),
+                (3.0, 0.32),
+                (4.0, 0.19),
+                (5.0, 0.12),
+                (6.0, 0.075),
+                (7.0, 0.045),
+            ]),
         }
     }
-    // Chained filters: modulated lowpass -> lowshelf -> gain -> masterTone.
-    // Both passes share state; the first is warm-up and is discarded so the
-    // rendered loop starts at the filter's periodic steady state.
-    let mut drone_filter = Biquad::lowpass(sr, 340.0, 0.7);
-    let mut shelf = Biquad::lowshelf(sr, 130.0, 2.5);
-    let mut master = Biquad::lowpass(sr, MASTER_LOWPASS_HZ, MASTER_LOWPASS_Q);
-    let mut out = vec![0.0f32; n];
-    for pass in 0..2 {
-        for i in 0..n {
-            let lfo = (TAU * i as f64 / n as f64).sin();
-            drone_filter.set_lowpass(sr, 340.0 + 95.0 * lfo, 0.7);
-            let mut value = drone_filter.process(dry[i]);
-            value = shelf.process(value) * 0.14;
-            value = master.process(value);
-            if pass == 1 {
-                out[i] = value as f32;
+}
+
+struct MusicTiming {
+    sr: f64,
+    beat_secs: f64,
+    bar_secs: f64,
+    loop_samples: usize,
+    xfade_samples: usize,
+    total_samples: usize,
+}
+
+impl MusicTiming {
+    fn new(sample_rate: u32) -> Self {
+        let sr = sample_rate as f64;
+        let beat_secs = 60.0 / MUSIC_BPM;
+        let bar_secs = beat_secs * MUSIC_BEATS_PER_BAR as f64;
+        let loop_samples = (MUSIC_LOOP_SECONDS * sr).round() as usize;
+        let xfade_samples = (beat_secs * CROSSFADE_BEATS * sr).round() as usize;
+        Self {
+            sr,
+            beat_secs,
+            bar_secs,
+            loop_samples,
+            xfade_samples,
+            total_samples: loop_samples + xfade_samples,
+        }
+    }
+
+    fn bar_start(&self, bar: usize) -> f64 {
+        bar as f64 * self.bar_secs
+    }
+}
+
+struct MusicCtx<'a> {
+    timing: &'a MusicTiming,
+    tables: &'a InstrumentTables,
+}
+
+struct Chord {
+    bass: i32,
+    pad: [i32; 4],
+    arp: [i32; 4],
+}
+
+/// 8-bar D minor progression in eighth-bar cycles:
+/// Dm – Bb – F – C – Gm – Dm – Bb – A (A major, C# leading tone).
+const PROGRESSION: [Chord; MUSIC_PROGRESSION_BARS] = [
+    // Dm: D F A
+    Chord {
+        bass: 38,
+        pad: [50, 57, 62, 65],
+        arp: [62, 65, 69, 74],
+    },
+    // Bb: Bb D F
+    Chord {
+        bass: 34,
+        pad: [46, 53, 58, 62],
+        arp: [58, 62, 65, 70],
+    },
+    // F: F A C
+    Chord {
+        bass: 41,
+        pad: [53, 57, 60, 65],
+        arp: [60, 65, 69, 72],
+    },
+    // C: C E G
+    Chord {
+        bass: 36,
+        pad: [48, 55, 60, 64],
+        arp: [60, 64, 67, 72],
+    },
+    // Gm: G Bb D
+    Chord {
+        bass: 43,
+        pad: [43, 50, 55, 58],
+        arp: [55, 62, 67, 70],
+    },
+    // Dm
+    Chord {
+        bass: 38,
+        pad: [50, 57, 62, 65],
+        arp: [62, 65, 69, 74],
+    },
+    // Bb
+    Chord {
+        bass: 34,
+        pad: [46, 53, 58, 62],
+        arp: [58, 62, 65, 70],
+    },
+    // A major: A C# E
+    Chord {
+        bass: 33,
+        pad: [45, 52, 57, 61],
+        arp: [57, 61, 64, 69],
+    },
+];
+
+/// Climax horn theme, bars 17-24: (bar offset from bar 16, beat offset, length
+/// in beats, MIDI note).
+const CLIMAX_HORN_MELODY: [(usize, f64, f64, i32); 24] = [
+    (0, 0.0, 1.5, 62),
+    (0, 1.5, 0.5, 65),
+    (0, 2.0, 2.0, 69),
+    (1, 0.0, 1.5, 70),
+    (1, 1.5, 0.5, 69),
+    (1, 2.0, 2.0, 65),
+    (2, 0.0, 1.0, 69),
+    (2, 1.0, 1.0, 72),
+    (2, 2.0, 2.0, 69),
+    (3, 0.0, 1.5, 67),
+    (3, 1.5, 0.5, 64),
+    (3, 2.0, 2.0, 67),
+    (4, 0.0, 1.0, 67),
+    (4, 1.0, 1.0, 70),
+    (4, 2.0, 2.0, 74),
+    (5, 0.0, 1.0, 74),
+    (5, 1.0, 1.0, 69),
+    (5, 2.0, 2.0, 65),
+    (6, 0.0, 1.0, 65),
+    (6, 1.0, 1.0, 70),
+    (6, 2.0, 2.0, 74),
+    (7, 0.0, 1.0, 64),
+    (7, 1.0, 1.0, 61),
+    (7, 2.0, 1.5, 64),
+];
+
+const PAD_DETUNE_CENTS: [f64; 2] = [-5.0, 5.0];
+const BELL_RATIOS: [f64; 3] = [1.0, 2.0, 2.76];
+const BELL_AMPS: [f64; 3] = [1.0, 0.24, 0.20];
+const BELL_DECAYS: [f64; 3] = [2.0, 3.2, 4.6];
+const TREMOLO_HZ: f64 = 11.0;
+
+#[inline]
+fn midi_hz(midi: f64) -> f64 {
+    440.0 * 2f64.powf((midi - 69.0) / 12.0)
+}
+
+#[inline]
+fn smoothstep(u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// Smooth attack, flat hold, smooth release; zero outside `[0, hold + release)`.
+#[inline]
+fn note_envelope(t: f64, attack: f64, hold: f64, release: f64) -> f64 {
+    if t < 0.0 || t >= hold + release {
+        0.0
+    } else if t < attack {
+        smoothstep(t / attack)
+    } else if t < hold {
+        1.0
+    } else {
+        1.0 - smoothstep((t - hold) / release)
+    }
+}
+
+fn start_index(timing: &MusicTiming, secs: f64) -> usize {
+    (secs.max(0.0) * timing.sr).round() as usize
+}
+
+fn seconds_to_samples(timing: &MusicTiming, secs: f64) -> usize {
+    (secs * timing.sr).round() as usize
+}
+
+fn section_of(bar: usize) -> usize {
+    (bar / SECTION_BARS).min(3)
+}
+
+/// Deterministic white noise in [-1, 1) (xorshift64* style LCG state).
+struct Noise(u64);
+
+impl Noise {
+    fn new(seed: u64) -> Self {
+        Self(seed.max(1))
+    }
+
+    #[inline]
+    fn next(&mut self) -> f64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        let unit = (x >> 11) as f64 / (1u64 << 53) as f64;
+        unit * 2.0 - 1.0
+    }
+}
+
+fn snare_seed(bar: usize, step: usize) -> u64 {
+    (bar as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (step as u64).wrapping_mul(0xD1B5_4A32_D192_ED03)
+        ^ 0xA24B_AED4_963E_E407
+}
+
+/// Slow detuned pad chord: 4 voices x 2 oscillators, 0.55 s attack and 1.15 s
+/// release overlapping the next bar.
+fn add_pad_chord(buf: &mut [f64], ctx: &MusicCtx, chord: &Chord, bar: usize, gain_per_osc: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, timing.bar_start(bar));
+    let hold = timing.bar_secs;
+    let attack = 0.55;
+    let release = 1.15;
+    let len = seconds_to_samples(timing, hold + release);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let env_gain: Vec<f64> = (0..len)
+        .map(|i| note_envelope(i as f64 / timing.sr, attack, hold, release) * gain_per_osc)
+        .collect();
+    let slice = &mut buf[start_idx..end];
+    for (voice_idx, midi) in chord.pad.iter().enumerate() {
+        let base_freq = midi_hz(*midi as f64);
+        for (osc_idx, cents) in PAD_DETUNE_CENTS.iter().enumerate() {
+            let freq = base_freq * 2f64.powf(cents / 1200.0);
+            let inc = freq / timing.sr;
+            let mut phase =
+                (bar as f64 * 0.113 + voice_idx as f64 * 0.271 + osc_idx as f64 * 0.419).fract();
+            for (i, slot) in slice.iter_mut().enumerate() {
+                *slot += ctx.tables.warm_pad.at(phase) * env_gain[i];
+                phase += inc;
+                if phase >= 1.0 {
+                    phase -= 1.0;
+                }
             }
         }
     }
+}
+
+/// Deep bass root per bar: warm table, 45 ms attack, 0.32 s release.
+fn add_bass_note(buf: &mut [f64], ctx: &MusicCtx, chord: &Chord, bar: usize, gain: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, timing.bar_start(bar));
+    let hold = timing.bar_secs - 0.12;
+    let attack = 0.045;
+    let release = 0.32;
+    let len = seconds_to_samples(timing, hold + release);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let inc = midi_hz(chord.bass as f64) / timing.sr;
+    let mut phase = (bar as f64 * 0.093).fract();
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let env = note_envelope(i as f64 / timing.sr, attack, hold, release);
+        *slot += ctx.tables.bass.at(phase) * env * gain;
+        phase += inc;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+    }
+}
+
+/// Felt-piano / plucked arpeggio note: 6 ms attack, exponential decay ~0.26 s
+/// time constant, 0.95 s total.
+fn add_pluck(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, gain: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let dur = 0.95;
+    let len = seconds_to_samples(timing, dur);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let inc = midi_hz(midi) / timing.sr;
+    let decay_step = (-3.8 / timing.sr).exp();
+    let attack = 0.006;
+    let fade_start = dur - 0.18;
+    let mut decay = 1.0f64;
+    let mut phase = 0.0f64;
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let attack_env = if t < attack {
+            smoothstep(t / attack)
+        } else {
+            1.0
+        };
+        let fade = if t > fade_start {
+            1.0 - smoothstep((t - fade_start) / (dur - fade_start))
+        } else {
+            1.0
+        };
+        *slot += ctx.tables.pluck.at(phase) * gain * attack_env * decay * fade;
+        decay *= decay_step;
+        phase += inc;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+    }
+}
+
+struct BellPartial {
+    phase: f64,
+    inc: f64,
+    decay: f64,
+    step: f64,
+    amp: f64,
+}
+
+/// Glockenspiel / campanella: three inharmonic sine partials with faster
+/// decay on the upper partials, 2.1 s.
+fn add_bell(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, gain: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let dur = 2.1;
+    let len = seconds_to_samples(timing, dur);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let freq = midi_hz(midi);
+    let mut partials: [BellPartial; 3] = std::array::from_fn(|k| BellPartial {
+        phase: 0.0,
+        inc: freq * BELL_RATIOS[k] / timing.sr,
+        decay: 1.0,
+        step: (-BELL_DECAYS[k] / timing.sr).exp(),
+        amp: BELL_AMPS[k],
+    });
+    let fade_start = dur - 0.25;
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let attack_env = smoothstep(t / 0.004);
+        let fade = if t > fade_start {
+            1.0 - smoothstep((t - fade_start) / (dur - fade_start))
+        } else {
+            1.0
+        };
+        let mut tone = 0.0;
+        for partial in &mut partials {
+            tone += ctx.tables.sine.at(partial.phase) * partial.amp * partial.decay;
+            partial.phase += partial.inc;
+            if partial.phase >= 1.0 {
+                partial.phase -= 1.0;
+            }
+            partial.decay *= partial.step;
+        }
+        *slot += tone * gain * attack_env * fade;
+    }
+}
+
+struct BrassNote {
+    midi: f64,
+    hold: f64,
+    attack: f64,
+    release: f64,
+    gain: f64,
+    detune_cents: f64,
+}
+
+/// Horn/brass note; `detune_cents > 0` doubles it with two detuned voices
+/// (ignored for stabs/harmony where 0 selects a single voice).
+fn add_brass_voice(
+    buf: &mut [f64],
+    ctx: &MusicCtx,
+    table: &Wavetable,
+    start_secs: f64,
+    note: BrassNote,
+) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let len = seconds_to_samples(timing, note.hold + note.release);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let freq = midi_hz(note.midi);
+    let two_voices = note.detune_cents > 0.0;
+    let spread = 2f64.powf(note.detune_cents / 1200.0);
+    let inc_a = if two_voices {
+        freq / spread / timing.sr
+    } else {
+        freq / timing.sr
+    };
+    let inc_b = if two_voices {
+        freq * spread / timing.sr
+    } else {
+        freq / timing.sr
+    };
+    let mut phase_a = 0.0f64;
+    let mut phase_b = 0.37f64;
+    let voice_gain = if two_voices {
+        note.gain * 0.5
+    } else {
+        note.gain
+    };
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let env = note_envelope(i as f64 / timing.sr, note.attack, note.hold, note.release);
+        let mut tone = table.at(phase_a);
+        phase_a += inc_a;
+        if phase_a >= 1.0 {
+            phase_a -= 1.0;
+        }
+        if two_voices {
+            tone += table.at(phase_b);
+            phase_b += inc_b;
+            if phase_b >= 1.0 {
+                phase_b -= 1.0;
+            }
+        }
+        *slot += tone * env * voice_gain;
+    }
+}
+
+fn add_horn(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, hold: f64, gain: f64) {
+    add_brass_voice(
+        buf,
+        ctx,
+        &ctx.tables.brass,
+        start_secs,
+        BrassNote {
+            midi,
+            hold,
+            attack: 0.09,
+            release: 0.22,
+            gain,
+            detune_cents: 4.0,
+        },
+    );
+}
+
+fn add_horn_pad(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, hold: f64, gain: f64) {
+    add_brass_voice(
+        buf,
+        ctx,
+        &ctx.tables.brass,
+        start_secs,
+        BrassNote {
+            midi,
+            hold,
+            attack: 0.38,
+            release: 0.65,
+            gain,
+            detune_cents: 0.0,
+        },
+    );
+}
+
+fn add_brass_stab(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, gain: f64) {
+    add_brass_voice(
+        buf,
+        ctx,
+        &ctx.tables.dark_brass,
+        start_secs,
+        BrassNote {
+            midi,
+            hold: 0.62,
+            attack: 0.055,
+            release: 0.28,
+            gain,
+            detune_cents: 0.0,
+        },
+    );
+}
+
+/// Tactical clock tick-tock: alternating 1760 Hz (tick) / 1318.5 Hz (tock)
+/// sine ping with a fast inharmonic partial and a tiny noise click (~90 ms).
+fn add_clock_tick(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, high: bool, gain: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let dur = 0.09;
+    let len = seconds_to_samples(timing, dur);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let freq = if high { 1760.0 } else { 1318.5 };
+    let inc = freq / timing.sr;
+    let partial_inc = freq * 2.76 / timing.sr;
+    let decay_step = (-150.0 / timing.sr).exp();
+    let partial_step = (-320.0 / timing.sr).exp();
+    let noise_step = (-420.0 / timing.sr).exp();
+    let mut phase = 0.0f64;
+    let mut partial_phase = 0.0f64;
+    let mut decay = 1.0f64;
+    let mut partial_decay = 1.0f64;
+    let mut noise_decay = 1.0f64;
+    let mut rng = Noise::new(if high { 0x51A7_3C2D } else { 0x7B2E_9F11 });
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let attack = smoothstep(t / 0.0012);
+        let tone = ctx.tables.sine.at(phase) * decay
+            + ctx.tables.sine.at(partial_phase) * 0.38 * partial_decay;
+        let click = rng.next() * 0.22 * noise_decay;
+        *slot += (tone + click) * attack * gain;
+        phase += inc;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+        partial_phase += partial_inc;
+        if partial_phase >= 1.0 {
+            partial_phase -= 1.0;
+        }
+        decay *= decay_step;
+        partial_decay *= partial_step;
+        noise_decay *= noise_step;
+    }
+}
+
+/// War drum / taiko-style pitch-dropping sine thump (96*pitch -> 44*pitch,
+/// 4 ms attack, exponential decay, 0.85 s).
+fn add_war_drum(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, gain: f64, pitch_scale: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let dur = 0.85;
+    let len = seconds_to_samples(timing, dur);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let f_start = 96.0 * pitch_scale;
+    let f_end = 44.0 * pitch_scale;
+    let drop_time = 0.09;
+    let decay_step = (-6.5 / timing.sr).exp();
+    let mut phase = 0.0f64;
+    let mut decay = 1.0f64;
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let freq = if t < drop_time {
+            let u = 1.0 - t / drop_time;
+            f_end + (f_start - f_end) * u * u
+        } else {
+            f_end
+        };
+        phase += freq / timing.sr;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+        let body = ctx.tables.sine.at(phase) + 0.22 * ctx.tables.sine.at((phase * 2.0).fract());
+        let attack = smoothstep(t / 0.004);
+        *slot += body * decay * attack * gain;
+        decay *= decay_step;
+    }
+}
+
+/// Marching snare: deterministic bandpassed noise + 182 Hz body, fast decay
+/// (0.24 s).
+fn add_snare(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, gain: f64, seed: u64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let dur = 0.24;
+    let len = seconds_to_samples(timing, dur);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let mut rng = Noise::new(seed);
+    let mut highpass = Biquad::highpass(timing.sr, 850.0, 0.7);
+    let mut lowpass = Biquad::lowpass(timing.sr, 3800.0, 0.7);
+    let noise_step = (-24.0 / timing.sr).exp();
+    let body_step = (-34.0 / timing.sr).exp();
+    let body_inc = 182.0 / timing.sr;
+    let mut noise_decay = 1.0f64;
+    let mut body_decay = 1.0f64;
+    let mut body_phase = 0.0f64;
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let attack = smoothstep(t / 0.0025);
+        let noise = lowpass.process(highpass.process(rng.next()));
+        let body = ctx.tables.sine.at(body_phase);
+        *slot += (noise * noise_decay * 0.8 + body * body_decay * 0.32) * attack * gain;
+        noise_decay *= noise_step;
+        body_decay *= body_step;
+        body_phase += body_inc;
+        if body_phase >= 1.0 {
+            body_phase -= 1.0;
+        }
+    }
+}
+
+/// Tension-stem low-string spiccato: short bowed attack, quick decay to 0.55
+/// sustain, 0.32 s total.
+fn add_spiccato(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, gain: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let attack = 0.014;
+    let decay = 0.075;
+    let sustain = 0.55;
+    let hold = 0.20;
+    let release = 0.12;
+    let len = seconds_to_samples(timing, hold + release);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let inc = midi_hz(midi) / timing.sr;
+    let mut phase = 0.0f64;
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let env = if t < attack {
+            smoothstep(t / attack)
+        } else if t < attack + decay {
+            1.0 + (sustain - 1.0) * (t - attack) / decay
+        } else if t < hold {
+            sustain
+        } else {
+            let u = (t - hold) / release;
+            sustain * (1.0 - smoothstep(u))
+        };
+        *slot += ctx.tables.strings.at(phase) * env * gain;
+        phase += inc;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+    }
+}
+
+/// Sustained low strings bed (cello/bass drone) per tension bar.
+fn add_string_drone(
+    buf: &mut [f64],
+    ctx: &MusicCtx,
+    start_secs: f64,
+    midi: f64,
+    hold: f64,
+    release: f64,
+    gain: f64,
+) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let attack = 0.28;
+    let len = seconds_to_samples(timing, hold + release);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let inc = midi_hz(midi) / timing.sr;
+    let mut phase = 0.0f64;
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let env = note_envelope(i as f64 / timing.sr, attack, hold, release);
+        *slot += ctx.tables.strings.at(phase) * env * gain;
+        phase += inc;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+    }
+}
+
+/// High tremolo strings (11 Hz amplitude modulation, phase continuous across
+/// bars), 0.32 s attack / 0.55 s release.
+fn add_tremolo_string(buf: &mut [f64], ctx: &MusicCtx, start_secs: f64, midi: f64, gain: f64) {
+    let timing = ctx.timing;
+    let start_idx = start_index(timing, start_secs);
+    let attack = 0.32;
+    let hold = timing.bar_secs - 0.15;
+    let release = 0.55;
+    let len = seconds_to_samples(timing, hold + release);
+    let end = (start_idx + len).min(buf.len());
+    if start_idx >= end {
+        return;
+    }
+    let inc = midi_hz(midi) / timing.sr;
+    let lfo_inc = TREMOLO_HZ / timing.sr;
+    let mut phase = 0.0f64;
+    let mut lfo_phase = (start_secs * TREMOLO_HZ).fract();
+    let slice = &mut buf[start_idx..end];
+    for (i, slot) in slice.iter_mut().enumerate() {
+        let env = note_envelope(i as f64 / timing.sr, attack, hold, release);
+        let lfo = 0.55 + 0.45 * ctx.tables.sine.at(lfo_phase);
+        *slot += ctx.tables.strings.at(phase) * env * lfo * gain;
+        phase += inc;
+        if phase >= 1.0 {
+            phase -= 1.0;
+        }
+        lfo_phase += lfo_inc;
+        if lfo_phase >= 1.0 {
+            lfo_phase -= 1.0;
+        }
+    }
+}
+
+/// One bar of felt-piano eighth notes over the chord arpeggio tones.
+fn add_arp_bar(
+    buf: &mut [f64],
+    ctx: &MusicCtx,
+    chord: &Chord,
+    bar: usize,
+    velocity: f64,
+    double_octave: bool,
+    sparse: bool,
+) {
+    const PATTERN: [usize; 8] = [0, 1, 2, 3, 2, 1, 2, 3];
+    let bar_start = ctx.timing.bar_start(bar);
+    for (step, tone) in PATTERN.iter().enumerate() {
+        if sparse && !step.is_multiple_of(2) {
+            continue;
+        }
+        let start = bar_start + step as f64 * ctx.timing.beat_secs * 0.5;
+        let accent = match step {
+            0 | 4 => 1.0,
+            2 | 6 => 0.86,
+            _ => 0.72,
+        };
+        let gain = velocity * accent * 0.13;
+        let midi = chord.arp[*tone] as f64;
+        add_pluck(buf, ctx, start, midi, gain);
+        if double_octave && matches!(step, 0 | 4) {
+            add_pluck(buf, ctx, start, midi + 12.0, gain * 0.35);
+        }
+    }
+}
+
+/// Macro dynamic arc (0.84 intro -> 0.93 development -> 1.0 climax -> 0.86
+/// release) applied before the master filter; periodic and flat at the seam.
+fn apply_section_arc(mix: &mut [f64], timing: &MusicTiming) {
+    const LEVELS: [f64; 4] = [0.84, 0.93, 1.0, 0.86];
+    let section_secs = timing.bar_secs * SECTION_BARS as f64;
+    for (i, sample) in mix.iter_mut().enumerate() {
+        let t = i as f64 / timing.sr;
+        let wrapped = if t >= MUSIC_LOOP_SECONDS {
+            t - MUSIC_LOOP_SECONDS
+        } else {
+            t
+        };
+        let pos = (wrapped / section_secs).clamp(0.0, 4.0 - 1e-9);
+        let idx = pos as usize;
+        let u = pos - idx as f64;
+        let next = (idx + 1) % 4;
+        let level = LEVELS[idx] + (LEVELS[next] - LEVELS[idx]) * smoothstep(u);
+        *sample *= level;
+    }
+}
+
+/// Base-score master chain: 30 Hz highpass -> +2 dB low shelf @ 115 Hz ->
+/// `masterTone` lowpass 6400 Hz.
+fn master_base(raw: &mut [f64], sr: f64) {
+    let mut highpass = Biquad::highpass(sr, 30.0, 0.7);
+    let mut shelf = Biquad::lowshelf(sr, 115.0, 2.0);
+    let mut lowpass = Biquad::lowpass(sr, MASTER_LOWPASS_HZ, MASTER_LOWPASS_Q);
+    for sample in raw.iter_mut() {
+        let v = highpass.process(*sample);
+        let v = shelf.process(v);
+        *sample = lowpass.process(v);
+    }
+}
+
+/// Tension master chain: slow breathing resonant lowpass (0.125 Hz, 8 s
+/// period = 12 exact cycles per loop, coefficients updated every 64 samples)
+/// -> 32 Hz highpass -> `masterTone` lowpass.
+fn master_tension(raw: &mut [f64], sr: f64) {
+    const BLOCK: usize = 64;
+    let mut breathe = Biquad::lowpass(sr, 2500.0, 0.8);
+    for (block_idx, chunk) in raw.chunks_mut(BLOCK).enumerate() {
+        let t = (block_idx * BLOCK) as f64 / sr;
+        let cutoff = 2500.0 + 650.0 * (TAU * 0.125 * t).sin();
+        breathe.set_lowpass(sr, cutoff, 0.8);
+        for sample in chunk.iter_mut() {
+            *sample = breathe.process(*sample);
+        }
+    }
+    let mut highpass = Biquad::highpass(sr, 32.0, 0.7);
+    let mut lowpass = Biquad::lowpass(sr, MASTER_LOWPASS_HZ, MASTER_LOWPASS_Q);
+    for sample in raw.iter_mut() {
+        let v = highpass.process(*sample);
+        *sample = lowpass.process(v);
+    }
+}
+
+/// Fold the rendered tail extension into the head with an equal-power
+/// (sin/cos) crossfade over one beat: `out[0]` is the tail continuation of
+/// `raw[loop - 1]`, and the head fades in by the end of the crossfade.
+fn fold_loop_crossfade(raw: &[f64], timing: &MusicTiming) -> Vec<f64> {
+    let n = timing.loop_samples;
+    let x = timing.xfade_samples.min(n).max(1);
+    let mut out = vec![0.0f64; n];
+    for (i, slot) in out.iter_mut().enumerate() {
+        if i < x {
+            let theta = (i as f64 / x as f64) * (PI * 0.5);
+            *slot = raw[i] * theta.sin() + raw[n + i] * theta.cos();
+        } else {
+            *slot = raw[i];
+        }
+    }
     out
+}
+
+/// Peak-normalize to `target_peak` (headroom) and convert to finite f32.
+fn normalize_to_f32(samples: &[f64], target_peak: f64) -> Vec<f32> {
+    let peak = samples.iter().fold(0.0f64, |acc, s| acc.max(s.abs()));
+    let scale = if peak > 1e-12 {
+        target_peak / peak
+    } else {
+        0.0
+    };
+    samples
+        .iter()
+        .map(|s| {
+            let v = (*s * scale) as f32;
+            if v.is_finite() {
+                v.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// Procedural base score: 96 s 48 kHz mono loop, 80 BPM, D minor war-room
+/// theme (pad, bass, arpeggio, bells, horn, clock, march percussion).
+pub fn synth_music_base(sample_rate: u32) -> Vec<f32> {
+    let timing = MusicTiming::new(sample_rate);
+    let tables = InstrumentTables::new();
+    let ctx = MusicCtx {
+        timing: &timing,
+        tables: &tables,
+    };
+    let mut mix = vec![0.0f64; timing.total_samples];
+
+    for bar in 0..MUSIC_BARS {
+        let section = section_of(bar);
+        let chord = &PROGRESSION[bar % MUSIC_PROGRESSION_BARS];
+        let bar_start = timing.bar_start(bar);
+        let beat = timing.beat_secs;
+
+        let pad_gain = match section {
+            0 => 0.062,
+            1 => 0.070,
+            2 => 0.080,
+            _ => 0.064,
+        };
+        add_pad_chord(&mut mix, &ctx, chord, bar, pad_gain);
+
+        let bass_gain = match section {
+            0 => 0.20,
+            1 => 0.23,
+            2 => 0.25,
+            _ => 0.21,
+        };
+        add_bass_note(&mut mix, &ctx, chord, bar, bass_gain);
+
+        let clock_gain = match section {
+            0 => 0.030,
+            1 => 0.029,
+            2 => 0.022,
+            _ => 0.028,
+        };
+        for tick in 0..MUSIC_BEATS_PER_BAR {
+            let high = (bar * MUSIC_BEATS_PER_BAR + tick).is_multiple_of(2);
+            add_clock_tick(
+                &mut mix,
+                &ctx,
+                bar_start + tick as f64 * beat,
+                high,
+                clock_gain,
+            );
+        }
+
+        match section {
+            1 => add_arp_bar(&mut mix, &ctx, chord, bar, 0.55, false, false),
+            2 => add_arp_bar(&mut mix, &ctx, chord, bar, 0.78, true, false),
+            3 => {
+                let fade = 1.0 - 0.4 * (bar - 24) as f64 / SECTION_BARS as f64;
+                add_arp_bar(&mut mix, &ctx, chord, bar, 0.50 * fade, false, bar >= 30);
+            }
+            _ => {}
+        }
+
+        if section == 0 && bar.is_multiple_of(2) {
+            add_bell(&mut mix, &ctx, bar_start, chord.arp[3] as f64, 0.055);
+        } else if section == 1 && bar.is_multiple_of(2) {
+            add_bell(
+                &mut mix,
+                &ctx,
+                bar_start + 2.0 * beat,
+                chord.arp[3] as f64,
+                0.040,
+            );
+        } else if section == 2 {
+            add_bell(&mut mix, &ctx, bar_start, chord.arp[3] as f64, 0.062);
+            if bar.is_multiple_of(4) {
+                add_bell(&mut mix, &ctx, bar_start, chord.arp[3] as f64 + 12.0, 0.028);
+            }
+        } else if section == 3 && bar.is_multiple_of(2) {
+            add_bell(
+                &mut mix,
+                &ctx,
+                bar_start + 2.0 * beat,
+                chord.arp[3] as f64,
+                0.038,
+            );
+        }
+
+        match section {
+            1 if bar.is_multiple_of(2) => {
+                add_horn_pad(&mut mix, &ctx, bar_start, chord.pad[1] as f64, 2.1, 0.055);
+                add_horn_pad(&mut mix, &ctx, bar_start, chord.pad[2] as f64, 2.1, 0.045);
+            }
+            2 => {
+                add_horn_pad(&mut mix, &ctx, bar_start, chord.pad[1] as f64, 2.4, 0.034);
+                add_horn_pad(&mut mix, &ctx, bar_start, chord.pad[2] as f64, 2.4, 0.030);
+            }
+            3 if bar == 24 => {
+                for midi in [50, 57, 62] {
+                    add_horn_pad(&mut mix, &ctx, bar_start, midi as f64, 2.2, 0.055);
+                }
+            }
+            _ => {}
+        }
+
+        if section == 2 {
+            for &(bar_offset, beat_pos, length_beats, midi) in CLIMAX_HORN_MELODY.iter() {
+                if bar == 16 + bar_offset {
+                    let start = bar_start + beat_pos * beat;
+                    let hold = length_beats * beat * 0.92;
+                    add_horn(&mut mix, &ctx, start, midi as f64, hold, 0.18);
+                }
+            }
+        }
+
+        match section {
+            1 => {
+                add_war_drum(&mut mix, &ctx, bar_start, 0.095, 1.0);
+                add_war_drum(&mut mix, &ctx, bar_start + 2.0 * beat, 0.060, 1.0);
+                add_snare(&mut mix, &ctx, bar_start + beat, 0.055, snare_seed(bar, 1));
+                add_snare(
+                    &mut mix,
+                    &ctx,
+                    bar_start + 3.0 * beat,
+                    0.055,
+                    snare_seed(bar, 3),
+                );
+            }
+            2 => {
+                add_war_drum(&mut mix, &ctx, bar_start, 0.160, 1.0);
+                add_war_drum(&mut mix, &ctx, bar_start + 2.0 * beat, 0.120, 1.0);
+                add_war_drum(&mut mix, &ctx, bar_start + 2.75 * beat, 0.065, 1.0);
+                for (pos, gain) in [
+                    (1.0, 0.095),
+                    (1.5, 0.048),
+                    (1.75, 0.035),
+                    (3.0, 0.095),
+                    (3.5, 0.048),
+                    (3.75, 0.035),
+                ] {
+                    add_snare(
+                        &mut mix,
+                        &ctx,
+                        bar_start + pos * beat,
+                        gain,
+                        snare_seed(bar, (pos * 4.0) as usize),
+                    );
+                }
+            }
+            3 if bar <= 26 => {
+                let fade = 1.0 - (bar - 24) as f64 * 0.3;
+                add_war_drum(&mut mix, &ctx, bar_start, 0.070 * fade, 1.0);
+                if bar == 24 {
+                    add_war_drum(&mut mix, &ctx, bar_start + 2.0 * beat, 0.042, 1.0);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    apply_section_arc(&mut mix, &timing);
+    master_base(&mut mix, timing.sr);
+    let folded = fold_loop_crossfade(&mix, &timing);
+    normalize_to_f32(&folded, MUSIC_BASE_PEAK)
+}
+
+/// Procedural tension stem: 96 s 48 kHz mono loop, 80 BPM, same progression;
+/// driving strings, war drums, snare, tremolo pedal, brass stabs.
+pub fn synth_music_tension(sample_rate: u32) -> Vec<f32> {
+    let timing = MusicTiming::new(sample_rate);
+    let tables = InstrumentTables::new();
+    let ctx = MusicCtx {
+        timing: &timing,
+        tables: &tables,
+    };
+    let mut mix = vec![0.0f64; timing.total_samples];
+
+    for bar in 0..MUSIC_BARS {
+        let chord = &PROGRESSION[bar % MUSIC_PROGRESSION_BARS];
+        let bar_start = timing.bar_start(bar);
+        let beat = timing.beat_secs;
+        let eighth = beat * 0.5;
+
+        // Driving low-string spiccato ostinato in eighths (fifth on offbeats).
+        for step in 0..8 {
+            let accent = match step {
+                0 | 4 => 1.0,
+                2 | 6 => 0.72,
+                _ => 0.56,
+            };
+            let midi = if matches!(step, 3 | 7) {
+                chord.bass + 19
+            } else {
+                chord.bass + 12
+            };
+            add_spiccato(
+                &mut mix,
+                &ctx,
+                bar_start + step as f64 * eighth,
+                midi as f64,
+                0.115 * accent,
+            );
+        }
+
+        // Sustained low strings bed.
+        add_string_drone(
+            &mut mix,
+            &ctx,
+            bar_start,
+            chord.bass as f64,
+            timing.bar_secs - 0.1,
+            0.45,
+            0.075,
+        );
+
+        // High tremolo tension: E natural pedal + chord voice.
+        add_tremolo_string(&mut mix, &ctx, bar_start, 76.0, 0.036);
+        add_tremolo_string(&mut mix, &ctx, bar_start, (chord.pad[2] + 12) as f64, 0.028);
+
+        // Dark low brass stabs: downbeat chord + syncopated push every 4 bars.
+        for midi in [chord.pad[1], chord.pad[2], chord.pad[3]] {
+            add_brass_stab(&mut mix, &ctx, bar_start, midi as f64, 0.052);
+        }
+        if bar % 4 == 3 {
+            for midi in [chord.pad[1], chord.pad[2], chord.pad[3]] {
+                add_brass_stab(&mut mix, &ctx, bar_start + 2.5 * beat, midi as f64, 0.040);
+            }
+        }
+
+        // War-drum heartbeat + marching snare.
+        for (pos, gain) in [(0.0, 0.165), (1.5, 0.070), (2.0, 0.125), (3.5, 0.080)] {
+            add_war_drum(&mut mix, &ctx, bar_start + pos * beat, gain, 0.92);
+        }
+        for (pos, gain) in [
+            (1.0, 0.085),
+            (1.5, 0.040),
+            (1.75, 0.030),
+            (3.0, 0.085),
+            (3.5, 0.040),
+            (3.75, 0.030),
+        ] {
+            add_snare(
+                &mut mix,
+                &ctx,
+                bar_start + pos * beat,
+                gain,
+                snare_seed(bar + 100, (pos * 4.0) as usize),
+            );
+        }
+    }
+
+    master_tension(&mut mix, timing.sr);
+    let folded = fold_loop_crossfade(&mix, &timing);
+    normalize_to_f32(&folded, MUSIC_TENSION_PEAK)
 }
 
 /// Exponential ramp phase: frequency `f0 -> f1` over `dur`, then constant
@@ -693,6 +1981,7 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::war::{CampaignDirective, ForceCommit, ReinforcementPriority, WarFront, WarPhase};
 
     fn peak(samples: &[f32]) -> f32 {
         samples.iter().fold(0.0f32, |acc, s| acc.max(s.abs()))
@@ -701,6 +1990,29 @@ mod tests {
     fn rms(samples: &[f32]) -> f32 {
         let sum: f64 = samples.iter().map(|s| (*s as f64) * (*s as f64)).sum();
         (sum / samples.len().max(1) as f64).sqrt() as f32
+    }
+
+    fn min_window_rms(samples: &[f32], window: usize) -> f32 {
+        samples
+            .chunks_exact(window)
+            .map(rms)
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    fn assert_loop_seamless(samples: &[f32], label: &str) {
+        let n = samples.len();
+        let seam = (samples[0] - samples[n - 1]).abs();
+        assert!(seam < 0.02, "{label} loop seam jump {seam}");
+        let local = 4096.min(n / 2);
+        let local_max = samples[..local]
+            .windows(2)
+            .chain(samples[n - local..].windows(2))
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            seam <= local_max.max(1e-4) * 1.25 + 1e-4,
+            "{label} seam {seam} exceeds local sample slope {local_max}"
+        );
     }
 
     fn zero_crossings(samples: &[f32]) -> usize {
@@ -729,10 +2041,6 @@ mod tests {
         assert_eq!(synth_sfx(SfxKind::Pause).len(), 5040);
         assert_eq!(synth_sfx(SfxKind::Resume).len(), 5040);
         assert_eq!(synth_sfx(SfxKind::Alert).len(), 17760);
-        let drone = synth_drone(SAMPLE_RATE);
-        assert_eq!(drone.len(), 738_462);
-        let seconds = drone.len() as f64 / SAMPLE_RATE as f64;
-        assert!((seconds - 1.0 / DRONE_LOOP_HZ).abs() < 1e-3);
     }
 
     #[test]
@@ -752,23 +2060,175 @@ mod tests {
     }
 
     #[test]
-    fn drone_is_bounded_in_low_band_seamless_and_deterministic() {
-        let first = synth_drone(SAMPLE_RATE);
-        let second = synth_drone(SAMPLE_RATE);
-        assert_eq!(first, second, "drone synthesis must be deterministic");
-        assert!(first.iter().all(|s| s.is_finite()));
-        let drone_peak = peak(&first);
-        assert!((0.05..0.5).contains(&drone_peak), "drone peak {drone_peak}");
-        assert!(rms(&first) > 0.02);
-        // 0.14 * music 0.45 * master 0.7 ≈ 0.044 sink volume keeps it quiet.
-        let seam = (first[0] - first[first.len() - 1]).abs();
-        assert!(seam < 0.02, "loop seam discontinuity {seam}");
-        // Low-passed D-minor drone: very few zero crossings (fundamental 73 Hz).
-        let crossings = zero_crossings(&first);
+    fn music_grid_is_96_seconds_at_80_bpm() {
+        let timing = MusicTiming::new(SAMPLE_RATE);
+        assert_eq!(timing.loop_samples, 4_608_000);
+        assert_eq!(timing.xfade_samples, 36_000);
+        assert_eq!(timing.total_samples, 4_644_000);
+        assert!((timing.beat_secs - 0.75).abs() < 1e-12);
+        assert!((timing.bar_secs - 3.0).abs() < 1e-12);
+        assert_eq!(PROGRESSION.len(), 8);
+        assert_eq!(MUSIC_BARS * MUSIC_BEATS_PER_BAR, 128);
+        let seconds = timing.loop_samples as f64 / SAMPLE_RATE as f64;
+        assert!((seconds - MUSIC_LOOP_SECONDS).abs() < 1e-12);
+    }
+
+    #[test]
+    fn music_stems_are_bounded_seamless_and_distinct() {
+        let base = synth_music_base(SAMPLE_RATE);
+        let tension = synth_music_tension(SAMPLE_RATE);
+        assert_eq!(base.len(), 4_608_000);
+        assert_eq!(tension.len(), 4_608_000);
+        for (label, clip, expected_peak) in [
+            ("base", &base, MUSIC_BASE_PEAK as f32),
+            ("tension", &tension, MUSIC_TENSION_PEAK as f32),
+        ] {
+            assert!(clip.iter().all(|s| s.is_finite()), "{label} non-finite");
+            let p = peak(clip);
+            assert!((p - expected_peak).abs() < 0.02, "{label} peak {p}");
+            assert!(p < 0.9, "{label} too hot: {p}");
+            let level = rms(clip);
+            assert!((0.03..0.35).contains(&level), "{label} rms {level}");
+            let quietest = min_window_rms(clip, SAMPLE_RATE as usize);
+            assert!(quietest > 0.005, "{label} has a silent second: {quietest}");
+            assert_loop_seamless(clip, label);
+        }
+
+        // The tension stem must be a different, non-empty layer, not a copy.
+        let n = base.len();
+        let (mut dot, mut aa, mut bb, mut diff_sum) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        for i in 0..n {
+            let a = base[i] as f64;
+            let b = tension[i] as f64;
+            dot += a * b;
+            aa += a * a;
+            bb += b * b;
+            diff_sum += (a - b) * (a - b);
+        }
+        let corr = dot / (aa * bb).sqrt();
+        let diff_rms = (diff_sum / n as f64).sqrt() as f32;
+        assert!(corr.abs() < 0.5, "tension too correlated with base: {corr}");
         assert!(
-            crossings < SAMPLE_RATE as usize / 8,
-            "drone too bright: {crossings} crossings"
+            diff_rms > 0.4 * rms(&tension),
+            "tension not distinct enough: {diff_rms}"
         );
+    }
+
+    #[test]
+    fn music_stems_are_deterministic() {
+        assert_eq!(
+            synth_music_base(SAMPLE_RATE),
+            synth_music_base(SAMPLE_RATE),
+            "base score synthesis must be deterministic"
+        );
+        assert_eq!(
+            synth_music_tension(SAMPLE_RATE),
+            synth_music_tension(SAMPLE_RATE),
+            "tension stem synthesis must be deterministic"
+        );
+    }
+
+    fn war_front(capitulated: bool) -> WarFront {
+        WarFront {
+            attacker: "ITA".into(),
+            defender: "FRA".into(),
+            start_day: 0,
+            intensity: 40.0,
+            attacker_progress: 0.4,
+            attacker_commit: ForceCommit {
+                land: 1.0,
+                air: 0.5,
+                sea: 0.2,
+            },
+            defender_commit: ForceCommit {
+                land: 1.0,
+                air: 0.5,
+                sea: 0.2,
+            },
+            attacker_directive: CampaignDirective::default(),
+            defender_directive: CampaignDirective::default(),
+            attacker_priority: ReinforcementPriority::default(),
+            defender_priority: ReinforcementPriority::default(),
+            phase: if capitulated {
+                WarPhase::Capitulated
+            } else {
+                WarPhase::Fighting
+            },
+            capitulated,
+            winner: String::new(),
+            loser: String::new(),
+        }
+    }
+
+    #[test]
+    fn music_mix_tracks_phase_war_crisis_and_glides_smoothly() {
+        assert!(music_base_presence(PlayPhase::Running) > music_base_presence(PlayPhase::Menu));
+        assert_eq!(tension_intensity(PlayPhase::Menu, true, true), 0.0);
+        assert_eq!(tension_intensity(PlayPhase::Running, false, false), 0.0);
+        let war = tension_intensity(PlayPhase::Running, true, false);
+        let crisis = tension_intensity(PlayPhase::Running, false, true);
+        let both = tension_intensity(PlayPhase::Running, true, true);
+        assert!(war > 0.5 && crisis > war && both > crisis && both <= 1.0);
+
+        let peace = ActiveWars { fronts: Vec::new() };
+        assert!(!active_war(&peace));
+        let ended = ActiveWars {
+            fronts: vec![war_front(true)],
+        };
+        assert!(!active_war(&ended));
+        let fighting = ActiveWars {
+            fronts: vec![war_front(true), war_front(false)],
+        };
+        assert!(active_war(&fighting));
+
+        // Smooth glide: zero/non-finite dt holds, non-finite target ignored.
+        assert_eq!(smooth_towards(0.2, 0.8, 0.0, 1.0), 0.2);
+        assert_eq!(smooth_towards(0.2, 0.8, f32::NAN, 1.0), 0.2);
+        assert_eq!(smooth_towards(0.2, f32::NAN, 0.016, 1.0), 0.2);
+        assert_eq!(smooth_towards(0.2, 0.8, 0.016, 0.0), 0.8);
+
+        let mut mix = MusicMixState {
+            base: MENU_MUSIC_PRESENCE,
+            tension: 0.0,
+        };
+        advance_music_mix(&mut mix, GAME_MUSIC_PRESENCE, 1.0, 0.25);
+        assert!(mix.base > MENU_MUSIC_PRESENCE && mix.base < GAME_MUSIC_PRESENCE);
+        assert!(mix.tension > 0.0 && mix.tension < 1.0);
+
+        // Attack is faster than release (different time constants).
+        let mut attack = MusicMixState {
+            base: 1.0,
+            tension: 0.0,
+        };
+        let mut release = MusicMixState {
+            base: 1.0,
+            tension: 1.0,
+        };
+        advance_music_mix(&mut attack, 1.0, 1.0, 1.0);
+        advance_music_mix(&mut release, 1.0, 0.0, 1.0);
+        assert!(
+            attack.tension > 1.0 - release.tension,
+            "attack should be faster than release"
+        );
+
+        // Many frames converge to targets and stay bounded.
+        for _ in 0..600 {
+            advance_music_mix(&mut mix, GAME_MUSIC_PRESENCE, 1.0, 0.1);
+        }
+        assert!((mix.base - GAME_MUSIC_PRESENCE).abs() < 1e-3);
+        assert!((mix.tension - 1.0).abs() < 1e-3);
+
+        // Worst-case headroom at full settings: base + capped tension < 1.0.
+        let loudest = drone_bus_volume(&AudioSettings {
+            muted: false,
+            master_volume: 1.0,
+            music_volume: 1.0,
+            sfx_volume: 1.0,
+        });
+        let combined =
+            loudest * (MUSIC_BASE_PEAK as f32 + MUSIC_TENSION_MAX_MIX * MUSIC_TENSION_PEAK as f32);
+        assert!((combined - 0.8475).abs() < 1e-3, "combined peak {combined}");
+        assert!(combined < 1.0, "music stems would clip at max volume");
     }
 
     #[test]

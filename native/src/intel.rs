@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
@@ -1826,10 +1825,8 @@ fn opening() -> &'static IntelState {
 }
 
 fn load_opening() -> Result<IntelState, String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/world_2026.json");
-    let text =
-        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let file: IntelFile = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+    let text = include_str!("../assets/world_2026.json");
+    let file: IntelFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
     let mut relations = HashMap::new();
     let mut sanctions_against = HashMap::new();
     for nation in file.nations {

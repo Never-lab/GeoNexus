@@ -1,0 +1,83 @@
+name: Native Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build native release executable
+        run: cargo build --release --locked
+
+      - name: Check portable executable
+        shell: pwsh
+        run: |
+          $exe = "target\release\geonexus-native.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $size = (Get-Item $exe).Length
+          if ($size -lt 5000000) { throw "Unexpectedly small release exe: $size bytes" }
+          Write-Host "geonexus-native.exe: $size bytes"
+
+      - name: Upload native executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: geonexus-native-windows-x64
+          path: native/target/release/geonexus-native.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: geonexus-native-windows-x64
+          path: release
+
+      - name: Publish native GitHub Release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="$(python3 -c "import tomllib; print(tomllib.load(open('native/Cargo.toml','rb'))['package']['version'])")"
+          if [ "$tag" != "v$version" ]; then
+            echo "Tag $tag does not match native/Cargo.toml version $version"
+            exit 1
+          fi
+          exe="$(find release -name 'geonexus-native.exe' | head -n 1)"
+          if [ -z "$exe" ]; then
+            echo "Native executable not found"
+            exit 1
+          fi
+          asset="GeoNexus-2026-${version}-native-windows-x64.exe"
+          cp "$exe" "release/$asset"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "release/$asset" --clobber
+          else
+            gh release create "$tag" "release/$asset" --title "GeoNexus 2026 $tag (native)" --generate-notes
+          fi

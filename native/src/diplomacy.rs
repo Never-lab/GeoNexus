@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
@@ -85,6 +84,132 @@ pub enum SummitTrack {
     Energy,
     Defense,
     Intelligence,
+}
+
+/// UI metadata for a bilateral summit track (web `SUMMIT_TRACKS`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SummitTrackMeta {
+    pub track: SummitTrack,
+    pub label: &'static str,
+    pub short_label: &'static str,
+    pub description: &'static str,
+    pub political_cost: f64,
+    pub treasury_cost_b: f64,
+    pub cooldown_days: u32,
+    pub effects_preview: &'static str,
+}
+
+impl SummitTrack {
+    /// Web `SUMMIT_TRACK_ORDER`.
+    #[allow(dead_code)]
+    pub const ORDER: [Self; 6] = [
+        Self::HeadsOfGovernment,
+        Self::Foreign,
+        Self::Economy,
+        Self::Energy,
+        Self::Defense,
+        Self::Intelligence,
+    ];
+
+    #[allow(dead_code)]
+    pub fn meta(self) -> SummitTrackMeta {
+        let (label, short_label, description, effects_preview) = match self {
+            Self::HeadsOfGovernment => (
+                "Vertice Capi di Governo",
+                "Capi di Governo",
+                "Incontro bilaterale ai massimi livelli tra i Capi di Governo: consolida la linea politica, migliora le relazioni e accelera l'integrazione europea (se entrambi UE).",
+                "Relazioni +8/+24 · Stabilità +1.5 · Unità UE +4/+6% (se UE) · Consenso",
+            ),
+            Self::Foreign => (
+                "Consultazioni Affari Esteri",
+                "Esteri",
+                "Colloqui diretti tra i Ministri degli Esteri per sbloccare crisi diplomatiche, costruire fiducia e preparare nuovi trattati bilaterali.",
+                "Relazioni +10/+26 · Stabilità +1 · +5 CP in caso di Svolta Strategica",
+            ),
+            Self::Economy => (
+                "Tavolo Economico & Industriale",
+                "Economia",
+                "Vertice tra i dicasteri dell'Economia su commesse industriali, scambi commerciali e attrazione di investimenti produttivi.",
+                "Dividendo export +$1B–$5.5B · +0.18% PIL · +2.5 pt Linea Chip · Relazioni +6/+16",
+            ),
+            Self::Energy => (
+                "Cabina di Regia Energia & Reti",
+                "Energia",
+                "Scambio tecnico-ministeriale su interconnessioni elettriche, approvvigionamento gas, accumulo di rete e contenimento bollette.",
+                "Prezzo elettrico -3/-8 pt · +1.4 Infrastrutture · +4.5 pt Accumulo Rete · Partner Energia",
+            ),
+            Self::Defense => (
+                "Consiglio Difesa & Stati Maggiori",
+                "Difesa",
+                "Riunione congiunta dei Ministri della Difesa su esercitazioni alleate, interoperabilità terra-aria-mare e medicina da campo.",
+                "+1.5/+3.6 Forza Militare · Prontezza Forze · +3 pt Medicina da Campo · Stabilità",
+            ),
+            Self::Intelligence => (
+                "Scambio Intelligence & Cyber-Difesa",
+                "Intelligence",
+                "Tavolo riservato tra i vertici dei servizi per condivisione di dossier, mitigazione cyber-sabotaggi e rafforzamento del controspionaggio.",
+                "+6/+15 Punti Intelligence · Aggiornamento Dossier · Mitigazione Cyber · Stabilità",
+            ),
+        };
+        let (political_cost, treasury_cost_b) = summit_cost(self);
+        SummitTrackMeta {
+            track: self,
+            label,
+            short_label,
+            description,
+            political_cost,
+            treasury_cost_b,
+            cooldown_days: summit_cooldown(self),
+            effects_preview,
+        }
+    }
+}
+
+/// Bilateral summit official lookup exposed to the Foreign inspector:
+/// `fallback = false` for the host (vacant ministry blocks the summit),
+/// `fallback = true` for the guest (falls back to the Head of Government).
+#[allow(dead_code)]
+pub fn summit_official(
+    nation: &NationEconomy,
+    track: SummitTrack,
+    fallback: bool,
+) -> Option<&Politician> {
+    official(nation, track, fallback)
+}
+
+/// Remaining cooldown days for `(player, target_iso, track)` at `day`
+/// (web `getSummitCooldownRemaining`); 0 when ready.
+#[allow(dead_code)]
+pub fn summit_cooldown_remaining(
+    diplomacy: &DiplomacyState,
+    target_iso: &str,
+    track: SummitTrack,
+    day: u32,
+) -> u32 {
+    let key = format!("{}:{target_iso}", track_key(track));
+    diplomacy
+        .summit_cooldowns
+        .get(&key)
+        .copied()
+        .unwrap_or(0)
+        .saturating_sub(day)
+}
+
+/// Human label for a treaty kind (web `TREATY_CATALOG[kind].label`).
+#[allow(dead_code)]
+pub fn treaty_kind_label(kind: TreatyKind) -> &'static str {
+    treaty_label(kind)
+}
+
+/// Label/short label of a summit track for news and UI chips.
+#[allow(dead_code)]
+pub fn summit_track_label(track: SummitTrack) -> &'static str {
+    track_label(track)
+}
+
+#[allow(dead_code)]
+pub fn summit_track_short_label(track: SummitTrack) -> &'static str {
+    track_short_label(track)
 }
 
 fn treaty_active() -> bool {
@@ -1099,37 +1224,46 @@ fn deterministic_roll(seed: &str) -> f64 {
     f64::from(hash_deterministic(seed) % 10_000) / 100.0
 }
 
-fn opening() -> &'static DiplomacyState {
-    static DIPLOMACY: OnceLock<DiplomacyState> = OnceLock::new();
-    DIPLOMACY.get_or_init(|| {
-        load_opening().unwrap_or_else(|err| panic!("world_2026.json diplomacy: {err}"))
+/// Raw opening treaties from the world seed (pre-Day-0 sync). Loaded without
+/// touching `economy_for`/`DiplomacyState` so the Day-0 economy snapshot can
+/// compute treaty modifiers without recursion.
+pub(crate) fn opening_treaties() -> &'static [Treaty] {
+    static TREATIES: OnceLock<Vec<Treaty>> = OnceLock::new();
+    TREATIES.get_or_init(|| {
+        read_opening_treaties().unwrap_or_else(|err| panic!("world_2026.json diplomacy: {err}"))
     })
 }
 
-fn load_opening() -> Result<DiplomacyState, String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/world_2026.json");
-    let text =
-        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let file: DiplomacyFile = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+fn read_opening_treaties() -> Result<Vec<Treaty>, String> {
+    let text = include_str!("../assets/world_2026.json");
+    let file: DiplomacyFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if file.treaties.len() != 12 {
         return Err(format!("expected 12 treaties, got {}", file.treaties.len()));
     }
-    let nations: Vec<NationEconomy> = crate::economy::world_isos()
-        .filter_map(crate::economy::economy_for)
-        .collect();
-    let intel = IntelState::default();
-    let wars = ActiveWars::default();
-    let mut proposals = Vec::new();
-    if let Some(proposal) = opening_proposal(&file.treaties, &intel, &wars, &nations) {
-        proposals.push(proposal);
-    }
-    Ok(DiplomacyState {
-        treaties: file.treaties,
-        proposals,
-        exchanges: 0,
-        summit_cooldowns: HashMap::new(),
-        eu_federation_progress: opening_eu_progress(),
-        eu_federated: false,
+    Ok(file.treaties)
+}
+
+fn opening() -> &'static DiplomacyState {
+    static DIPLOMACY: OnceLock<DiplomacyState> = OnceLock::new();
+    DIPLOMACY.get_or_init(|| {
+        let treaties = opening_treaties().to_vec();
+        let nations: Vec<NationEconomy> = crate::economy::world_isos()
+            .filter_map(crate::economy::economy_for)
+            .collect();
+        let intel = IntelState::default();
+        let wars = ActiveWars::default();
+        let mut proposals = Vec::new();
+        if let Some(proposal) = opening_proposal(&treaties, &intel, &wars, &nations) {
+            proposals.push(proposal);
+        }
+        DiplomacyState {
+            treaties,
+            proposals,
+            exchanges: 0,
+            summit_cooldowns: HashMap::new(),
+            eu_federation_progress: opening_eu_progress(),
+            eu_federated: false,
+        }
     })
 }
 
@@ -1523,6 +1657,66 @@ mod b3_treaty_tests {
         );
         assert!(
             treaty_proposal_sanction_block(TreatyKind::DefensePact, false, "Francia").is_none()
+        );
+    }
+
+    #[test]
+    fn summit_track_metadata_and_cooldown_helpers_match_web_catalog() {
+        assert_eq!(SummitTrack::ORDER.len(), 6);
+        let hog = SummitTrack::HeadsOfGovernment.meta();
+        assert_eq!(hog.label, "Vertice Capi di Governo");
+        assert_eq!(hog.short_label, "Capi di Governo");
+        assert_eq!(hog.political_cost, 10.0);
+        assert_eq!(hog.treasury_cost_b, 0.5);
+        assert_eq!(hog.cooldown_days, 60);
+        let costs: Vec<(f64, f64)> = SummitTrack::ORDER
+            .iter()
+            .map(|track| {
+                let meta = track.meta();
+                (meta.political_cost, meta.treasury_cost_b)
+            })
+            .collect();
+        assert_eq!(
+            costs,
+            vec![
+                (10.0, 0.5),
+                (6.0, 0.0),
+                (7.0, 0.0),
+                (7.0, 0.5),
+                (8.0, 0.5),
+                (8.0, 0.0),
+            ]
+        );
+        let cooldowns: Vec<u32> = SummitTrack::ORDER
+            .iter()
+            .map(|track| track.meta().cooldown_days)
+            .collect();
+        assert_eq!(cooldowns, vec![60, 45, 50, 50, 55, 55]);
+        assert!(SummitTrack::ORDER
+            .iter()
+            .all(|track| !track.meta().effects_preview.is_empty()));
+
+        let mut diplomacy = DiplomacyState::default();
+        diplomacy.summit_cooldowns.insert("energy:076".into(), 120);
+        assert_eq!(
+            summit_cooldown_remaining(&diplomacy, "076", SummitTrack::Energy, 40),
+            80
+        );
+        assert_eq!(
+            summit_cooldown_remaining(&diplomacy, "076", SummitTrack::Energy, 120),
+            0
+        );
+        assert_eq!(
+            summit_cooldown_remaining(&diplomacy, "076", SummitTrack::Defense, 40),
+            0
+        );
+        assert_eq!(
+            summit_track_short_label(SummitTrack::Intelligence),
+            "Intelligence"
+        );
+        assert_eq!(
+            treaty_kind_label(TreatyKind::EnergyCorridor),
+            "Corridoio Energetico"
         );
     }
 }

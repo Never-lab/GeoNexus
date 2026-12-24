@@ -1,0 +1,69 @@
+# Contributing — regole di lavoro GeoNexus
+
+Queste regole valgono per tutti (umani e agenti). Le regole sempre attive per gli
+agenti sono in [`../AGENTS.md`](../AGENTS.md); le regole con trigger Antigravity in
+`docs/rules/` e le skill in `docs/skills/`.
+
+## Regole non negoziabili
+
+1. **Solo motore Rust**: sviluppo, fix, refactor e nuove funzioni si fanno in
+   `native/` (Rust/Bevy/egui). Il TypeScript in `src/` ed `electron/` è congelato
+   come riferimento storico: niente modifiche, niente nuove feature, niente
+   aggiornamenti npm.
+2. **Porting 1-1**: se una funzione viene dal web, va registrata con una riga nel
+   [track di migrazione](TRACK-MIGRAZIONE-NATIVA.md) (concetto web → comportamento →
+   implementazione nativa → test → stato) e coperta da test Rust.
+3. **Gate obbligatori** in `native/`: `cargo fmt --check`,
+   `cargo clippy --all-targets -- -D warnings`, `cargo test`. Se tocchi
+   dipendenze/config: anche `cargo deny check`. Nessuna PR senza esito riportato.
+4. **Dipendenze**: nessuna nuova crate senza ok di Nicholas e senza una voce in
+   [DEPENDENCIES.md](DEPENDENCIES.md) (scopo, licenza, compatibilità Bevy 0.20,
+   manutenzione, alternative). `Cargo.lock` resta committato.
+5. **Niente commit, push, PR, tag o release senza richiesta esplicita** di Nicholas.
+   Non aggiungere `Co-authored-by: Cursor` o altri trailer non richiesti.
+6. **"Fatto" lo dichiara Nicholas**. Un agente riporta solo ciò che ha eseguito in
+   sessione (comandi + esito); build verde ≠ testato; la verifica visiva/uditiva a
+   schermo resta manuale.
+7. **Lingua**: UI, documentazione e issue in italiano; codice, nomi file, commit e
+   PR in inglese.
+8. **Documentazione viva**: se cambia lo stato, aggiorna [STATUS.md](STATUS.md); se
+   è un porting, aggiorna il track; niente numeri o "verificato" inventati.
+
+## Flusso di lavoro
+
+1. **Issue** (italiano): usa i template in `.github/ISSUE_TEMPLATE/`. Una issue =
+   un pezzo di lavoro verificabile. Le issue scritte per il vecchio stack TS vanno
+   prima riadattate al nativo.
+2. **Branch**: `feat/<nome>`, `fix/<nome>`, `docs/<nome>` da `main` aggiornato.
+3. **Sviluppo**: modifica minima e mirata (`ponytail`), niente refactor fuori
+   perimetro. Privilegia logica pura testabile fuori da Bevy dove possibile.
+4. **Verifica locale**: esegui i gate e, se il cambiamento è visibile, avvia il gioco
+   e allega screenshot/descrizione. Riporta il conteggio test reale.
+5. **PR**: titolo in inglese con prefisso convenzionale (`feat`, `fix`, `docs`,
+   `chore`); compila il template (gate, TS non toccato, track, stato docs). Il
+   merge e il push li decide Nicholas.
+6. **Chiusura**: aggiorna `STATUS.md`/track/ADR; la dichiarazione "fatto" e la
+   verifica visiva restano a Nicholas.
+
+## Dove scrivere le cose
+
+| Cosa | Dove |
+|---|---|
+| Stato attuale | `docs/STATUS.md` |
+| Architettura | `docs/ARCHITECTURE.md` |
+| Build/CI/release | `docs/BUILD.md` |
+| Dipendenze e ricerca crate | `docs/DEPENDENCIES.md`, `docs/research/` |
+| Decisioni | `docs/adr/NNNN-titolo.md` |
+| Porting e inventari | `docs/TRACK-MIGRAZIONE-NATIVA.md`, `docs/track/` |
+| Spec grafiche | `docs/UI-NATIVE-*.md` |
+| Skill agenti | `docs/skills/<nome>/SKILL.md` + `.agents/skills.json` |
+| Regole agenti | `AGENTS.md`, `docs/rules/*.md` + `.agents/rules.json` |
+| Issue/PR | GitHub, template in `.github/` |
+
+## Igiene repository
+
+- Non committare `_cache/`, `_userdata/`, `native/target/`, `native/saves/`,
+  `saves/`, `release/`, `dist/`, `node_modules/` né segreti/env.
+- `native/assets/` resta la sorgente degli asset embedded; `world_2026.json` e
+  `admin1.json` si rigenerano con gli script in `scripts/` solo quando serve.
+- I documenti datati non si cancellano: banner "STATO: storico" e indice.

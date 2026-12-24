@@ -8,7 +8,7 @@ use crate::{
     campaign::CampaignState,
     countries::{lat_lon_to_vec3, Nation, NationCentroid},
     diplomacy::DiplomacyState,
-    economy::{advance_world, economy_for, world_isos, ClimateState, GlobalMarket, NationEconomy},
+    economy::{advance_world, world_isos, ClimateState, GlobalMarket, NationEconomy},
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
@@ -6555,7 +6555,7 @@ fn draw_tab_politics(
                 for action in crate::politics::OppositionAction::ALL {
                     if ui.button(action.title()).clicked() {
                         notice.message =
-                            run_opposition_action(&mut world.5, clock, economies, action);
+                            run_opposition_action(&mut world.5, clock, economies, news, action);
                     }
                 }
             }
@@ -9289,7 +9289,9 @@ fn draw_start_new_game(
                                         .iter()
                                         .find(|(nation, _)| nation.iso_num == iso)
                                         .map(|(_, economy)| economy.clone())
-                                        .or_else(|| economy_for(iso));
+                                        .or_else(|| {
+                                            crate::economy::opening_nation_for(player_iso(), iso)
+                                        });
                                     if let Some(economy) = economy {
                                         draw_start_dossier(ui, &economy);
                                     }
@@ -9587,12 +9589,16 @@ fn reset_live_world(
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
+    player_iso: &str,
+    role_government: bool,
 ) {
     let mut nations: Vec<NationEconomy> = economies
         .iter()
         .map(|(_, economy)| economy.clone())
         .collect();
-    crate::save::reset_opening_world(
+    crate::save::reset_opening_world_as(
+        player_iso,
+        role_government,
         clock,
         time_speed,
         &mut world.0,
@@ -9627,7 +9633,7 @@ fn return_to_main_menu(
     inspector_tab: &mut InspectorTab,
     menu: &mut StartMenuState,
 ) {
-    reset_live_world(clock, time_speed, world, economies, news);
+    reset_live_world(clock, time_speed, world, economies, news, "380", true);
     overlay.reset_for_main_menu();
     focus.hovered = None;
     focus.hovered_province = None;
@@ -9791,7 +9797,18 @@ fn begin_run(
     // Web handleStartGame always creates `createInitialWorldState(iso, role)`:
     // reset the live world first so a new game never inherits the previous one,
     // even if this is reached without the menu-return reset.
-    reset_live_world(clock, time_speed, world, economies, news);
+    if !world_isos().any(|known| known == iso) {
+        return;
+    }
+    reset_live_world(
+        clock,
+        time_speed,
+        world,
+        economies,
+        news,
+        iso,
+        role_government,
+    );
     if !set_player_iso(iso) {
         return;
     }
@@ -9804,7 +9821,7 @@ fn begin_run(
             .map(|(_, economy)| economy.clone())
             .collect()
     } else {
-        world_isos().filter_map(economy_for).collect()
+        crate::economy::opening_snapshot(iso, role_government).nations
     };
     if let Some(player_nation) = nations.iter_mut().find(|nation| nation.iso_num == iso) {
         world
@@ -10307,17 +10324,22 @@ fn run_opposition_action(
     campaign: &mut CampaignState,
     clock: &GameClock,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
     action: crate::politics::OppositionAction,
 ) -> String {
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
-            return match crate::politics::perform_opposition(
+            return match crate::politics::perform_opposition_detailed(
                 &mut economy,
                 campaign,
                 clock.day,
                 action,
             ) {
-                Ok(message) | Err(message) => message,
+                Ok(outcome) => {
+                    news.push_drafts(&outcome.news);
+                    outcome.message
+                }
+                Err(message) => message,
             };
         }
     }

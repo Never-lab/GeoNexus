@@ -1,48 +1,75 @@
 # GeoNexus 2026 — Simulatore Geopolitico Globale
 
-Simulatore geopolitico, economico, energetico e parlamentare ambientato nel 2026, con **mappa strategica piana in stile Hearts of Iron IV** e **Globo 3D cartografico** selezionabile con un clic.
+Simulatore geopolitico, economico, energetico e parlamentare ambientato nel 2026,
+con **mappa strategica piana in stile Hearts of Iron IV** e **globo 3D cartografico**
+selezionabili. Il motore attuale è un'app desktop **Rust** (Bevy 0.20.1 + egui
+0.43.2/bevy_egui) in `native/`; il vecchio frontend TypeScript è congelato come
+riferimento storico.
 
-## Avvio
+## Stato in breve
 
-Su Windows scarica `GeoNexus-2026-<versione>-portable.exe` dalla [pagina Releases](https://github.com/andreimariocojocaru/GeoNexus/releases/latest) e fai doppio clic. Non serve Node, npm né uno script di avvio.
+- 173 stati sovrani del mondo 2026, simulazione giornaliera con chiusura mensile
+  (economia, energia, clima, politica, leggi, gabinetto, diplomazia, intelligence,
+  guerra, eventi).
+- Blocchi di porting 1-4 implementati e passati in code review; **verifica visiva e
+  uditiva di Nicholas ancora in attesa**.
+- Asset (mondo, province, confini, ritratti, shader) inclusi nel binario: l'EXE
+  release è autonomo.
+- Dettaglio completo: [docs/STATUS.md](docs/STATUS.md) · indice documentazione:
+  [docs/README.md](docs/README.md).
 
-Per sviluppare dal sorgente serve **Node.js 20+**:
+## Avvio da sorgente (Windows, Rust)
 
-```bash
-npm install
-npm run dev:web   # Avvia nel browser (http://localhost:5173)
-# oppure:
-npm run dev       # Compila e avvia come app desktop Electron
+Serve [rustup](https://rustup.rs/) con la toolchain indicata da `rust-toolchain.toml`
+(1.99.1, installata automaticamente). Node/npm non servono.
+
+```powershell
+cd native
+cargo run
 ```
 
-## Comandi Rapidi in Gioco
-- **Trascina col mouse** (o `WASD` / frecce) per spostarti sulla mappa, **rotella** per zoomare sul cursore.
-- **Clicca qualsiasi nazione** (173 stati sovrani reali) per ispezionarla o avviare azioni diplomatiche.
-- **In basso a destra**: passa tra **Mappa** (stile HOI4 con rilievi 3D e bande di confine) e **Globo 3D**, oppure cambia vista (*Politica, PIL/cap, Energia, Stabilità, Diplomazia, Inflazione*).
-- **`Spazio`**: Pausa / Riprendi simulazione.
-- **`1`, `2`, `3`, `4`**: Velocità simulazione (`1x`, `2x`, `4x`, `8x`).
-- **`Esc`**: Chiudi pannelli/modali aperti.
+Per l'EXE standalone:
 
-## Funzionalità Principali
-- **Mappa Strategica stile Hearts of Iron IV + Globo 3D**: confini ad alta definizione (`50m`), rilievi topografici con ombreggiatura direzionale, bande interne colorate di frontiera, oceani con fondali costieri, etichette cartografiche e rotte commerciali/energetiche/belliche.
-- **Economia a Effetto Farfalla & Rete Elettrica**: 6 aliquote fiscali, 7 voci di spesa pubblica, debito/PIL & spread dinamici, 8 filiere produttive reali, centrali elettriche (Nucleare SMR, Gas, Solare, Eolico, Idro, Carbone).
-- **Politica Interna, Parlamento & Opposizione**: emiciclo parlamentare SVG interattivo, proiezione voto legge con negoziato concessioni, 7 gruppi sociali con scioperi, elezioni e **Modalità Opposizione** completa.
-- **Diplomazia Globale & IA Autonoma**: 11 azioni diplomatiche, alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), conflitti attivi, progetto **Federazione Europea** e agenzia stampa globale.
-- **Salvataggi**: salvati in `saves/` su Electron oppure automaticamente in `localStorage` nel browser.
-
-## Script Utili
-```bash
-npm run typecheck  # Controllo TypeScript
-npm test           # Suite test Vitest
-npm run build:web  # Build di produzione in dist/
-npm run dist:win   # EXE Windows: portable e installer NSIS in release/
+```powershell
+cd native
+cargo build --release --locked
+# output: native/target/release/geonexus-native.exe
 ```
 
-Gli eseguibili non sono firmati. Su Windows SmartScreen può chiedere conferma al primo avvio.
+In sviluppo salvataggi e impostazioni stanno in `native/saves/` e
+`native/_userdata/`; nell'EXE release stanno in `saves/` e `_userdata/` accanto
+all'eseguibile (portable).
 
-## Documentazione
-- [Architettura](docs/ARCHITECTURE.md)
-- [Build e CI](docs/BUILD.md)
-- [Grafo del progetto](docs/GRAPH.md)
+## Verifiche
 
-La Action `Build Windows EXE` produce gli artefatti `geonexus-windows-exe` su push a `main`, sulle pull request e su avvio manuale. Un tag `v*` uguale alla versione in `package.json` pubblica gli stessi EXE nella GitHub Release.
+```powershell
+cd native
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Altri comandi (cargo-deny, validazione skill agenti, CI, release) in
+[docs/BUILD.md](docs/BUILD.md).
+
+## Agenti (OpenCode, Antigravity, Claude)
+
+- Regole sempre attive: [AGENTS.md](AGENTS.md)
+- Skill operative: [docs/skills/](docs/skills/) (caricate da Antigravity tramite
+  `.agents/skills.json`)
+- Regole con trigger: [docs/rules/](docs/rules/)
+- Guida per il collega su Antigravity: [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md)
+
+## Documentazione e regole
+
+- [Stato attuale](docs/STATUS.md) · [Architettura](docs/ARCHITECTURE.md) ·
+  [Build/CI/release](docs/BUILD.md) · [Come contribuire](docs/CONTRIBUTING.md)
+- [Dipendenze](docs/DEPENDENCIES.md) · [Roadmap](docs/ROADMAP.md) ·
+  [Track migrazione](docs/TRACK-MIGRAZIONE-NATIVA.md)
+- [Legacy TypeScript](docs/LEGACY-TYPESCRIPT.md): congelato, nessuna manutenzione.
+
+## Vecchio stack (solo storico)
+
+I file in `src/`, `electron/`, `package.json` e simili non fanno più parte del
+percorso di sviluppo o della release. Non aggiornare npm e non modificare il
+TypeScript senza ok esplicito di Nicholas.

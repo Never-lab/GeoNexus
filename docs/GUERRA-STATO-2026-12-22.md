@@ -1,3 +1,5 @@
+> **STATO: storico** — documento superato dallo stato attuale. Per la fotografia aggiornata vedi [STATUS.md](STATUS.md) o l'indice [README.md](README.md).
+
 # Guerra — stato al 22 dicembre 2026
 
 Branch: `feat/war-command`.

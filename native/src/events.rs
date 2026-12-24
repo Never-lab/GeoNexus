@@ -2306,7 +2306,10 @@ mod tests {
     #[test]
     fn solar_storm_waits_for_a_player_choice() {
         let mut clock = GameClock::default();
-        let mut market = GlobalMarket::default();
+        let mut market = GlobalMarket {
+            oil_shock: 8.0,
+            ..GlobalMarket::default()
+        };
         let mut climate = ClimateState::default();
         let mut wars = ActiveWars::default();
         let mut nations = world_isos()

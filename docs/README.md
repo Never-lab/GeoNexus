@@ -1,0 +1,64 @@
+# Documentazione GeoNexus
+
+Indice unico del reparto documentazione. Il motore di riferimento è quello Rust in
+`native/`; il vecchio frontend TypeScript è congelato come riferimento storico
+(vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
+
+## Documenti canonici (da leggere per primi)
+
+| Documento | Cosa contiene |
+|---|---|
+| [STATUS.md](STATUS.md) | Fotografia dello stato attuale: cosa funziona, cosa è in attesa di verifica, limiti |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Architettura del motore Rust/Bevy/egui: moduli, dati, flussi, salvataggi |
+| [BUILD.md](BUILD.md) | Prerequisiti, comandi locali, CI, release nativa, troubleshooting |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Regole di lavoro, flusso issue/branch/PR, gate obbligatori |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | Dipendenze Cargo, tooling, politica aggiornamenti e sicurezza |
+| [ROADMAP.md](ROADMAP.md) | Issue aperte, verifiche in attesa e prossimi passi tracciati |
+| [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md) | Cosa è congelato, perché e criteri di rimozione |
+
+## Agenti
+
+| File | Ruolo |
+|---|---|
+| [`../AGENTS.md`](../AGENTS.md) | Regole sempre attive per qualsiasi agente (OpenCode, Antigravity, Claude) |
+| [AGENT-SETUP.md](AGENT-SETUP.md) | Come il collega su Antigravity carica skill e regole; troubleshooting |
+| [rules/](rules/) | Regole con trigger Antigravity (`docs/rules/*.md`) |
+| [skills/](skills/) | Skill operative (`docs/skills/<nome>/SKILL.md`) |
+| Active manifest | `.agents/rules.json`, `.agents/skills.json` (caricano `docs/rules` e `docs/skills`) |
+
+## Migrazione e specifiche
+
+- [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md) — registro 1-1 del porting
+  web → Rust per i Blocchi 1-4 (storico, aggiornato durante il porting).
+- [track/](track/) — inventari e audit di supporto (incluso l'audit UI del 2026-12-24).
+- [UI-NATIVE-2026-12-24.md](UI-NATIVE-2026-12-24.md) — piano a settori della UI nativa.
+- [UI-NATIVE-MAP-SPEC.md](UI-NATIVE-MAP-SPEC.md) — spec grafica mappa/globo dal web.
+- [UI-NATIVE-SHELL-SPEC.md](UI-NATIVE-SHELL-SPEC.md) — spec shell (HUD, rail, drawer, modali).
+- [research/2026-12-24-ecosystem-tools.md](research/2026-12-24-ecosystem-tools.md) —
+  valutazione crate/tooling per il motore Rust.
+
+## Decisioni (ADR)
+
+- [adr/0001-rust-only-typescript-frozen.md](adr/0001-rust-only-typescript-frozen.md)
+- [adr/0002-antigravity-agent-assets.md](adr/0002-antigravity-agent-assets.md)
+
+## Documenti storici
+
+Questi file sono conservati come evidenza del lavoro passato; non descrivono
+necessariamente lo stato attuale. Portano un banner in testa.
+
+- [AUDIT-2026-12-22.md](AUDIT-2026-12-22.md)
+- [BACKLOG-2026-12-22.md](BACKLOG-2026-12-22.md)
+- [GUERRA-STATO-2026-12-22.md](GUERRA-STATO-2026-12-22.md)
+- [GRAFICA-STATO-2026-12-24.md](GRAFICA-STATO-2026-12-24.md)
+- [GRAPH.md](GRAPH.md) — come rigenerare il grafo (risorsa di sviluppo)
+
+## Regole di manutenzione della documentazione
+
+1. Ogni modifica di stato aggiorna `STATUS.md` e, se è un porting, la riga nel track.
+2. I fatti si scrivono con fonte verificabile (file, commit, comando, issue).
+3. Non si dichiara "fatto" o "verificato" ciò che non è stato eseguito in sessione;
+   la verifica visiva/uditiva e la dichiarazione finale restano di Nicholas.
+4. I documenti datati non si cancellano: si spostano in storico o si aggiunge un banner.
+5. Le decisioni architetturali nuove vanno in `docs/adr/NNNN-titolo.md`.
+6. La ricerca su dipendenze/crate va in `docs/research/` con data e fonti.

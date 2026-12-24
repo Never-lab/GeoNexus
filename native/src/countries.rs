@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -407,10 +406,8 @@ impl CountryShape {
 }
 
 pub(crate) fn load_countries() -> Result<Vec<CountryShape>, String> {
-    // shortcut: load from the crate assets folder, package a copied asset path when shipping a binary
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/world_countries.geojson");
-    let text =
-        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+    // Embedded at compile time: the release EXE is standalone (no assets folder).
+    let text = include_str!("../assets/world_countries.geojson");
     let geojson: GeoJson = text
         .parse()
         .map_err(|err| format!("geojson parse: {err}"))?;

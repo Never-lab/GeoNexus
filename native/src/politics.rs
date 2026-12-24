@@ -273,8 +273,9 @@ fn promote_career_premier(nation: &mut NationEconomy) {
     crate::cabinet::apply_modifiers(nation);
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OppositionAction {
+    Obstruction,
     Rally,
     NoConfidence,
     MediaCampaign,
@@ -282,7 +283,8 @@ pub enum OppositionAction {
 }
 
 impl OppositionAction {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
+        Self::Obstruction,
         Self::MediaCampaign,
         Self::ShadowBudget,
         Self::Rally,
@@ -291,6 +293,7 @@ impl OppositionAction {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Obstruction => "Ostruzionismo Parlamentare",
             Self::Rally => "Comizio opposizione",
             Self::NoConfidence => "Mozione di sfiducia",
             Self::MediaCampaign => "Campagna mediatica",
@@ -299,19 +302,76 @@ impl OppositionAction {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct OppositionOutcome {
+    pub message: String,
+    pub news: Vec<crate::news::NewsDraft>,
+}
+
+#[allow(dead_code)]
 pub fn perform_opposition(
     nation: &mut NationEconomy,
     campaign: &mut crate::campaign::CampaignState,
     day: u32,
     action: OppositionAction,
 ) -> Result<String, String> {
+    perform_opposition_detailed(nation, campaign, day, action).map(|outcome| outcome.message)
+}
+
+pub fn perform_opposition_detailed(
+    nation: &mut NationEconomy,
+    campaign: &mut crate::campaign::CampaignState,
+    day: u32,
+    action: OppositionAction,
+) -> Result<OppositionOutcome, String> {
     if campaign.player_government {
         return Err("Disponibile solo all'opposizione".into());
     }
     if !nation.parties.iter().any(|party| party.is_player_party) {
         return Err("Partito del giocatore assente".into());
     }
+    let outcome = |message: String, news: Vec<crate::news::NewsDraft>| {
+        Ok(OppositionOutcome { message, news })
+    };
     match action {
+        OppositionAction::Obstruction => {
+            let cost = 10.0;
+            if nation.political_capital < cost {
+                return Err(format!(
+                    "Capitale Politico insufficiente per l’ostruzionismo (servono {} punti).",
+                    cost as u32
+                ));
+            }
+            let player_party_name = nation
+                .parties
+                .iter()
+                .find(|party| party.is_player_party)
+                .map(|party| party.name.clone())
+                .unwrap_or_else(|| "l’opposizione".into());
+            nation.political_capital = round2(nation.political_capital - cost);
+            boost_party_support(nation, 1.8, 0.9);
+            nation.shift_all_groups(-2.5, &[]);
+            nation.stability_pct = round2(clamp(nation.stability_pct - 4.5, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct + 2.5, 0.0, 100.0));
+            let news = vec![crate::news::NewsDraft {
+                day,
+                category: "politics",
+                severity: "warning",
+                title: format!(
+                    "Ostruzionismo in Aula a {}: lavori parlamentari rallentati",
+                    nation.capital
+                ),
+                body: format!(
+                    "Centinaia di emendamenti presentati da {player_party_name} mettono in difficoltà la maggioranza, erodendo la tenuta dell’esecutivo."
+                ),
+                nation_iso: nation.iso_num.clone(),
+            }];
+            outcome(
+                "Ostruzionismo efficace! La maggioranza perde stabilità (-4.5%) e consenso in Aula."
+                    .into(),
+                news,
+            )
+        }
         OppositionAction::Rally => {
             spend(nation, 10.0)?;
             nation.shift_groups(&[
@@ -326,7 +386,7 @@ pub fn perform_opposition(
             boost_party_support(nation, 3.5, 0.0);
             nation.unrest_pct = round2(clamp(nation.unrest_pct + 3.5, 0.0, 100.0));
             nation.stability_pct = round2(clamp(nation.stability_pct - 2.5, 0.0, 100.0));
-            Ok("Manifestazione riuscita".into())
+            outcome("Manifestazione riuscita".into(), Vec::new())
         }
         OppositionAction::MediaCampaign => {
             spend(nation, 12.0)?;
@@ -341,7 +401,7 @@ pub fn perform_opposition(
             ]);
             boost_party_support(nation, 2.6, 0.8);
             nation.stability_pct = round2(clamp(nation.stability_pct - 4.5, 0.0, 100.0));
-            Ok("Campagna mediatica efficace".into())
+            outcome("Campagna mediatica efficace".into(), Vec::new())
         }
         OppositionAction::ShadowBudget => {
             spend(nation, 14.0)?;
@@ -356,7 +416,7 @@ pub fn perform_opposition(
             ]);
             boost_party_support(nation, 4.4, 0.0);
             nation.stability_pct = round2(clamp(nation.stability_pct - 2.5, 0.0, 100.0));
-            Ok("Contro-manovra presentata".into())
+            outcome("Contro-manovra presentata".into(), Vec::new())
         }
         OppositionAction::NoConfidence => {
             if nation.political_capital < 20.0 {
@@ -368,11 +428,14 @@ pub fn perform_opposition(
             spend(nation, 20.0)?;
             nation.stability_pct = round2(clamp(nation.stability_pct - 6.0, 0.0, 100.0));
             run_election(nation, day, true, campaign);
-            Ok(if campaign.player_government {
-                "Sfiducia approvata, sei tornato al governo".into()
-            } else {
-                "Sfiducia approvata, resti all'opposizione".into()
-            })
+            outcome(
+                if campaign.player_government {
+                    "Sfiducia approvata, sei tornato al governo".into()
+                } else {
+                    "Sfiducia approvata, resti all'opposizione".into()
+                },
+                Vec::new(),
+            )
         }
     }
 }
@@ -502,5 +565,121 @@ mod tests {
         assert_eq!(boosted.iter().sum::<u32>(), 400);
         assert_eq!(plain[fdi], 123);
         assert_eq!(boosted[fdi], 137);
+    }
+
+    #[test]
+    fn obstruction_matches_web_costs_effects_and_news() {
+        let mut nation = economy_for("380").expect("italy");
+        crate::economy::reseat_player_party_for_role(&mut nation, "380", false);
+        let mut campaign = crate::campaign::CampaignState {
+            player_government: false,
+            ..Default::default()
+        };
+        nation.political_capital = 50.0;
+        let before = nation.clone();
+        let approval_before = before.approval_pct;
+        let stability_before = before.stability_pct;
+        let unrest_before = before.unrest_pct;
+        let result = perform_opposition_detailed(
+            &mut nation,
+            &mut campaign,
+            42,
+            OppositionAction::Obstruction,
+        )
+        .expect("obstruction");
+        assert_eq!(
+            result.message,
+            "Ostruzionismo efficace! La maggioranza perde stabilità (-4.5%) e consenso in Aula."
+        );
+        assert_eq!(nation.political_capital, 40.0);
+        assert_eq!(
+            nation.stability_pct,
+            round2(clamp(stability_before - 4.5, 0.0, 100.0))
+        );
+        assert_eq!(
+            nation.unrest_pct,
+            round2(clamp(unrest_before + 2.5, 0.0, 100.0))
+        );
+        for (old, new) in before.social_groups.iter().zip(&nation.social_groups) {
+            assert_eq!(new.approval, round2(clamp(old.approval - 2.5, 0.0, 100.0)));
+        }
+        assert!(nation.approval_pct < approval_before);
+        let support_sum: f64 = nation.parties.iter().map(|party| party.support_pct).sum();
+        assert!((support_sum - 100.0).abs() < 0.01);
+        let player_before = before
+            .parties
+            .iter()
+            .find(|party| party.is_player_party)
+            .expect("player party");
+        let player_after = nation
+            .parties
+            .iter()
+            .find(|party| party.is_player_party)
+            .expect("player party");
+        assert!(player_after.support_pct > player_before.support_pct);
+        let ally_before = before
+            .parties
+            .iter()
+            .find(|party| !party.is_player_party && !party.in_coalition)
+            .expect("opposition ally");
+        let ally_after = nation
+            .parties
+            .iter()
+            .find(|party| party.id == ally_before.id)
+            .expect("opposition ally");
+        assert!(ally_after.support_pct > ally_before.support_pct);
+        let ruling_before = before
+            .parties
+            .iter()
+            .find(|party| party.in_coalition)
+            .expect("ruling party");
+        let ruling_after = nation
+            .parties
+            .iter()
+            .find(|party| party.id == ruling_before.id)
+            .expect("ruling party");
+        assert!(ruling_after.support_pct < ruling_before.support_pct);
+
+        assert_eq!(result.news.len(), 1);
+        let draft = &result.news[0];
+        assert_eq!(draft.day, 42);
+        assert_eq!(draft.category, "politics");
+        assert_eq!(draft.severity, "warning");
+        assert_eq!(
+            draft.title,
+            format!(
+                "Ostruzionismo in Aula a {}: lavori parlamentari rallentati",
+                before.capital
+            )
+        );
+        assert_eq!(
+            draft.body,
+            format!(
+                "Centinaia di emendamenti presentati da {} mettono in difficoltà la maggioranza, erodendo la tenuta dell’esecutivo.",
+                player_before.name
+            )
+        );
+        assert_eq!(draft.nation_iso, "380");
+
+        nation.political_capital = 9.0;
+        let err = perform_opposition_detailed(
+            &mut nation,
+            &mut campaign,
+            42,
+            OppositionAction::Obstruction,
+        )
+        .expect_err("insufficient capital");
+        assert_eq!(
+            err,
+            "Capitale Politico insufficiente per l’ostruzionismo (servono 10 punti)."
+        );
+        assert_eq!(nation.political_capital, 9.0);
+
+        assert_eq!(OppositionAction::ALL.len(), 5);
+        assert!(OppositionAction::ALL.contains(&OppositionAction::Obstruction));
+        assert_eq!(
+            OppositionAction::Obstruction.title(),
+            "Ostruzionismo Parlamentare"
+        );
     }
 }

@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use bevy::prelude::*;
@@ -6,7 +5,7 @@ use serde::Deserialize;
 
 use crate::{
     countries::Nation,
-    diplomacy::{self, DiplomacyState, TreatyKind},
+    diplomacy::{self, DiplomacyState, Treaty, TreatyKind},
     game::GameClock,
     intel::{self, IntelState},
     war::{
@@ -260,9 +259,56 @@ impl Default for GlobalMarket {
     fn default() -> Self {
         Self {
             prices: [106.0, 108.0, 104.0, 103.0, 100.0, 105.0, 100.0, 112.0],
-            oil_shock: 8.0,
+            oil_shock: 5.0,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum KpiTone {
+    Positive,
+    Negative,
+    Neutral,
+}
+
+impl KpiTone {
+    #[allow(dead_code)]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Positive => "positive",
+            Self::Negative => "negative",
+            Self::Neutral => "neutral",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
+pub struct KpiFactor {
+    pub label: String,
+    pub delta: f64,
+    pub formatted: String,
+    pub tone: KpiTone,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
+pub struct KpiBreakdown {
+    pub title: String,
+    pub summary_value: String,
+    pub subtitle: String,
+    pub factors: Vec<KpiFactor>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
+pub struct NationKpiBreakdowns {
+    pub gdp: KpiBreakdown,
+    pub treasury: KpiBreakdown,
+    pub debt_spread: KpiBreakdown,
+    pub energy: KpiBreakdown,
+    pub approval: KpiBreakdown,
 }
 
 #[derive(Resource, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -495,6 +541,11 @@ pub fn advance_world(
     clock.advance_day();
     let day = clock.day;
     let month = clock.month_index();
+    let player_iso_value = player_iso();
+    let prev_player_energy = nations
+        .iter()
+        .find(|nation| nation.iso_num == player_iso_value)
+        .map(|nation| nation.energy_reserve_ratio);
     if nations.iter().any(|nation| nation.bloc.is_none()) {
         crate::blocs::review(nations, intel, wars);
     }
@@ -544,6 +595,16 @@ pub fn advance_world(
                 nation.inflation_pct =
                     round2(clamp(nation.inflation_pct + deficit * 0.04, -1.5, 35.0));
             }
+        }
+    }
+    if let (Some(prev), Some(next)) = (
+        prev_player_energy,
+        nations
+            .iter()
+            .find(|nation| nation.iso_num == player_iso_value),
+    ) {
+        if let Some(draft) = player_energy_news(prev, next, day) {
+            war_news.push(draft);
         }
     }
     let mutated = intel::advance_day(intel, nations, wars, day);
@@ -601,6 +662,54 @@ pub fn advance_world(
         crate::politics::run_due_elections(nations, &world().nation_order, day, true, campaign);
     }
     war_news
+}
+
+/// Web `publishPlayerEnergyNews`: daily headline when the player grid crosses
+/// the 96%/100% thresholds (used by the Day-1 preview integration test).
+fn player_energy_news(
+    prev_ratio: f64,
+    next: &NationEconomy,
+    day: u32,
+) -> Option<crate::news::NewsDraft> {
+    let next_ratio = next.energy_reserve_ratio;
+    let pct = js_round(next_ratio * 100.0);
+    let supply = format!("{:.1}", next.energy_supply_gw);
+    let demand = format!("{:.1}", next.energy_demand_gw);
+    let (severity, title, body) = if prev_ratio >= 0.96 && next_ratio < 0.96 {
+        (
+            "critical",
+            format!("{}: rete elettrica al {}%", next.name, pct),
+            format!(
+                "La copertura è scesa sotto la soglia critica del 96%. Produzione {supply} GW, domanda {demand} GW."
+            ),
+        )
+    } else if prev_ratio >= 1.0 && next_ratio < 1.0 {
+        (
+            "warning",
+            format!("{}: margine elettrico sotto il 100%", next.name),
+            format!(
+                "La rete è in tensione al {pct}%. Produzione {supply} GW, domanda {demand} GW."
+            ),
+        )
+    } else if prev_ratio < 0.96 && next_ratio >= 0.96 {
+        (
+            "info",
+            format!("{}: rete elettrica di nuovo sopra il 96%", next.name),
+            format!(
+                "La copertura è risalita al {pct}%. Produzione {supply} GW, domanda {demand} GW."
+            ),
+        )
+    } else {
+        return None;
+    };
+    Some(crate::news::NewsDraft {
+        day,
+        category: "energy",
+        severity,
+        title,
+        body,
+        nation_iso: next.iso_num.clone(),
+    })
 }
 
 impl NationEconomy {
@@ -1411,9 +1520,14 @@ fn attach_world_economies(
     mut commands: Commands,
     nations: Query<(Entity, &Nation), FreshGlobeNation>,
 ) {
+    let snapshot = crate::economy::opening_snapshot(player_iso(), true);
     for (entity, nation) in &nations {
-        if let Some(economy) = economy_for(&nation.iso_num) {
-            commands.entity(entity).insert(economy);
+        if let Some(economy) = snapshot
+            .nations
+            .iter()
+            .find(|economy| economy.iso_num == nation.iso_num)
+        {
+            commands.entity(entity).insert(economy.clone());
         }
     }
 }
@@ -2033,8 +2147,676 @@ pub(crate) fn format_signed_billions(value: f64) -> String {
     format!("{prefix}{}", format_billions(value))
 }
 
-fn laffer_init(rate: f64, peak: f64) -> f64 {
-    laffer(rate, peak)
+/// Laffer curve peaks per tax instrument (web `LAFFER_PEAKS`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LafferPeaks {
+    pub income: f64,
+    pub corporate: f64,
+    pub vat: f64,
+    pub tariffs: f64,
+    pub wealth: f64,
+}
+
+pub const LAFFER_PEAKS: LafferPeaks = LafferPeaks {
+    income: 40.0,
+    corporate: 32.0,
+    vat: 24.0,
+    tariffs: 22.0,
+    wealth: 8.0,
+};
+
+impl LafferPeaks {
+    /// Peak for a UI tax key (`income`/`incomeTax`, `corporate`/`corporateTax`, ...).
+    #[allow(dead_code)]
+    pub fn for_key(&self, key: &str) -> Option<f64> {
+        match key {
+            "income" | "incomeTax" => Some(self.income),
+            "corporate" | "corporateTax" => Some(self.corporate),
+            "vat" | "vatTax" => Some(self.vat),
+            "tariffs" => Some(self.tariffs),
+            "wealth" | "wealthTax" => Some(self.wealth),
+            _ => None,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn over_count(
+        &self,
+        income: f64,
+        corporate: f64,
+        vat: f64,
+        tariffs: f64,
+        wealth: f64,
+    ) -> u32 {
+        [
+            (income, self.income),
+            (corporate, self.corporate),
+            (vat, self.vat),
+            (tariffs, self.tariffs),
+            (wealth, self.wealth),
+        ]
+        .into_iter()
+        .filter(|(rate, peak)| *rate > *peak)
+        .count() as u32
+    }
+}
+
+pub fn laffer_rate(rate: f64, peak: f64) -> f64 {
+    let excess = (rate - peak).max(0.0);
+    rate * (1.0 - excess * 0.011).max(0.45)
+}
+
+/// Web `makeFactor`: rounds the delta and classifies the tone, optionally
+/// inverting good/bad (higher spread/debt deltas are negative).
+#[allow(dead_code)]
+pub fn make_factor(label: &str, delta: f64, formatted: String, invert_good: bool) -> KpiFactor {
+    let is_pos = delta > 0.0;
+    let is_neg = delta < 0.0;
+    let tone = if !is_pos && !is_neg {
+        KpiTone::Neutral
+    } else if invert_good {
+        if is_pos {
+            KpiTone::Negative
+        } else {
+            KpiTone::Positive
+        }
+    } else if is_pos {
+        KpiTone::Positive
+    } else {
+        KpiTone::Negative
+    };
+    KpiFactor {
+        label: label.to_string(),
+        delta: round2(delta),
+        formatted,
+        tone,
+    }
+}
+
+#[allow(dead_code)]
+fn sort_by_magnitude(mut factors: Vec<KpiFactor>) -> Vec<KpiFactor> {
+    factors.sort_by(|left, right| {
+        right
+            .delta
+            .abs()
+            .partial_cmp(&left.delta.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    factors.truncate(6);
+    factors
+}
+
+/// Web `computeNationBreakdowns`: transparent KPI factors for the HUD surfaces
+/// (GDP, treasury, debt/spread, energy grid, approval). Pure over the passed
+/// nation slice/diplomacy/wars so it works for any nation and never reads the
+/// global player for sanctions.
+#[allow(dead_code)]
+pub fn compute_nation_breakdowns(
+    nation: &NationEconomy,
+    nations: &[NationEconomy],
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    day: u32,
+) -> NationKpiBreakdowns {
+    let owned_grid;
+    let grid = if nations.iter().any(|entry| entry.iso_num == nation.iso_num) {
+        grid_snapshot(nations)
+    } else {
+        owned_grid = grid_snapshot(std::slice::from_ref(nation));
+        owned_grid
+    };
+    let treaty_mods = treaty_mods_with(&nation.iso_num, &grid, wars, &diplomacy.treaties);
+    let law_effects = nation.law_effects();
+    let cab = (!nation.politicians.is_empty()).then(|| crate::cabinet::compute_modifiers(nation));
+    let strike_intensity = nation.strike_intensity();
+    let war_count = nation.war_count;
+    let sanction_trade = nation.sanction_trade;
+    let sanction_finance = nation.sanction_finance;
+    let deficit_pct = (1.0 - nation.energy_reserve_ratio).max(0.0);
+    let eu_federated = diplomacy.eu_federated;
+
+    // 1. GDP Growth Breakdown
+    let mut gdp_factors: Vec<KpiFactor> = Vec::new();
+    let gdp_per_capita_k = nation.gdp_b / nation.population_m.max(0.2);
+    let convergence_base = round2(0.72 + clamp(2.1 - gdp_per_capita_k / 20.0, 0.0, 2.5));
+    gdp_factors.push(make_factor(
+        "Base strutturale economia",
+        convergence_base,
+        format!("+{convergence_base:.2}%"),
+        false,
+    ));
+
+    let energy_growth_impact = round2(if deficit_pct > 0.0 {
+        -(deficit_pct * 14.5 + ((nation.electricity_price_idx - 110.0).max(0.0) / 100.0) * 1.2)
+    } else if nation.energy_reserve_ratio >= 1.07 {
+        0.18
+    } else {
+        -(nation.electricity_price_idx - 108.0).max(0.0) * 0.011
+    });
+    if energy_growth_impact.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            if deficit_pct > 0.0 {
+                "Deficit e caro energia"
+            } else {
+                "Sicurezza rete elettrica"
+            },
+            energy_growth_impact,
+            format!("{:+.2}%", energy_growth_impact),
+            false,
+        ));
+    }
+
+    let avg_industrial_shortage = (nation.resources[MANUFACTURING].shortage_pct
+        + nation.resources[TECH].shortage_pct
+        + nation.resources[MINERALS].shortage_pct
+        + nation.resources[SERVICES].shortage_pct)
+        / 4.0;
+    let supply_chain_drag = round2(-avg_industrial_shortage * 0.055);
+    if supply_chain_drag.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            "Carenze filiere industriali",
+            supply_chain_drag,
+            format!("{supply_chain_drag:.2}%"),
+            false,
+        ));
+    }
+
+    let tax_stimulus =
+        round2((24.0 - nation.corporate_tax) * 0.045 + (30.0 - nation.income_tax) * 0.025);
+    if tax_stimulus.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            if tax_stimulus >= 0.0 {
+                "Fisco favorevole a imprese/redditi"
+            } else {
+                "Pressione fiscale su imprese/redditi"
+            },
+            tax_stimulus,
+            format!("{:+.2}%", tax_stimulus),
+            false,
+        ));
+    }
+
+    let public_inv_stimulus = round2(
+        (nation.budget_infrastructure - 3.0) * 0.14
+            + (nation.budget_education - 4.5) * 0.09
+            + (nation.budget_research - 1.8) * 0.18
+            + if nation.research_done[2] { 0.12 } else { 0.0 }
+            + ((nation.infrastructure_quality - 55.0) + (nation.education_quality - 55.0)) * 0.0065,
+    );
+    if public_inv_stimulus.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            "Infrastrutture, istruzione & ricerca",
+            public_inv_stimulus,
+            format!("{:+.2}%", public_inv_stimulus),
+            false,
+        ));
+    }
+
+    let debt_spread_drag = round2(
+        -(nation.debt_to_gdp_pct - 95.0).max(0.0) * 0.0085
+            - (nation.spread_bps - 115.0).max(0.0) * 0.005,
+    );
+    if debt_spread_drag.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            "Peso debito & spread",
+            debt_spread_drag,
+            format!("{debt_spread_drag:.2}%"),
+            false,
+        ));
+    }
+
+    let trade_geo_boost = round2(
+        ((nation.partner_isos.len() as f64) * 0.045).min(0.42)
+            + if eu_federated && nation.has_alliance("UE") {
+                0.85
+            } else {
+                0.0
+            }
+            + treaty_mods.gdp_growth,
+    );
+    if trade_geo_boost >= 0.03 {
+        gdp_factors.push(make_factor(
+            "Export, partner & trattati",
+            trade_geo_boost,
+            format!("+{trade_geo_boost:.2}%"),
+            false,
+        ));
+    }
+
+    let geo_shock_drag =
+        round2(-(sanction_trade * 0.55 + war_count * 1.65 + strike_intensity * 1.45));
+    if geo_shock_drag <= -0.03 {
+        gdp_factors.push(make_factor(
+            "Sanzioni, scioperi o conflitti",
+            geo_shock_drag,
+            format!("{geo_shock_drag:.2}%"),
+            false,
+        ));
+    }
+
+    if law_effects.gdp_growth.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            "Riforme e leggi attive",
+            law_effects.gdp_growth,
+            format!("{:+.2}%", law_effects.gdp_growth),
+            false,
+        ));
+    }
+    if let Some(cab) = cab {
+        if cab.gdp_growth_delta.abs() >= 0.03 {
+            gdp_factors.push(make_factor(
+                "Efficacia Consiglio dei Ministri",
+                cab.gdp_growth_delta,
+                format!("{:+.2}%", cab.gdp_growth_delta),
+                false,
+            ));
+        }
+    }
+
+    let target_growth = clamp(
+        convergence_base
+            + energy_growth_impact
+            + supply_chain_drag
+            + tax_stimulus
+            + public_inv_stimulus
+            + debt_spread_drag
+            + trade_geo_boost
+            + geo_shock_drag
+            + law_effects.gdp_growth
+            + cab.map_or(0.0, |cabinet| cabinet.gdp_growth_delta),
+        -9.5,
+        11.0,
+    );
+
+    // 2. Treasury & Monthly Balance Breakdown
+    let mut treasury_factors: Vec<KpiFactor> = vec![
+        make_factor(
+            "Entrate fiscali mensili",
+            nation.monthly_revenue_b,
+            format!("+{}", format_billions(nation.monthly_revenue_b)),
+            false,
+        ),
+        make_factor(
+            "Spesa pubblica & centrali",
+            -nation.monthly_expense_b,
+            format!("-{}", format_billions(nation.monthly_expense_b)),
+            false,
+        ),
+        make_factor(
+            "Interessi sul debito",
+            -nation.monthly_interest_b,
+            format!("-{}", format_billions(nation.monthly_interest_b)),
+            false,
+        ),
+    ];
+    let over_laffer_count = LAFFER_PEAKS.over_count(
+        nation.income_tax,
+        nation.corporate_tax,
+        nation.vat_tax,
+        nation.tariffs,
+        nation.wealth_tax,
+    );
+    if over_laffer_count > 0 {
+        treasury_factors.push(KpiFactor {
+            label: format!(
+                "{over_laffer_count} {} soglia Laffer",
+                if over_laffer_count == 1 {
+                    "aliquota oltre"
+                } else {
+                    "aliquote oltre"
+                }
+            ),
+            delta: -f64::from(over_laffer_count),
+            formatted: "Evasione ↑".into(),
+            tone: KpiTone::Negative,
+        });
+    }
+    if nation.treasury_b < 0.0 {
+        treasury_factors.push(KpiFactor {
+            label: "Scoperto di cassa (emissione titoli)".into(),
+            delta: nation.treasury_b,
+            formatted: format_billions(nation.treasury_b),
+            tone: KpiTone::Negative,
+        });
+    }
+    treasury_factors.truncate(5);
+
+    // 3. Sovereign Spread & Debt Breakdown
+    let mut spread_factors: Vec<KpiFactor> = Vec::new();
+    let monthly_gdp_b = (nation.gdp_b / 12.0).max(0.1);
+    let primary_deficit_pct_gdp =
+        ((nation.monthly_expense_b - nation.monthly_revenue_b) / monthly_gdp_b) * 100.0;
+    let debt_bps = round2(
+        (nation.debt_to_gdp_pct - 55.0).max(0.0) * 1.18
+            + (nation.debt_to_gdp_pct - 120.0).max(0.0) * 1.28,
+    );
+    if debt_bps >= 2.0 {
+        spread_factors.push(make_factor(
+            &format!("Debito/PIL ({:.0}%)", nation.debt_to_gdp_pct),
+            debt_bps,
+            format!("+{} bps", js_round(debt_bps)),
+            true,
+        ));
+    }
+    let primary_def_bps = round2((primary_deficit_pct_gdp - 0.5).max(0.0) * 14.0);
+    if primary_def_bps >= 2.0 {
+        spread_factors.push(make_factor(
+            "Deficit primario mensile",
+            primary_def_bps,
+            format!("+{} bps", js_round(primary_def_bps)),
+            true,
+        ));
+    }
+    let overdraft_bps = if nation.treasury_b < 0.0 {
+        round2((-nation.treasury_b * 1.25).min(180.0))
+    } else {
+        0.0
+    };
+    if overdraft_bps >= 2.0 {
+        spread_factors.push(make_factor(
+            "Scoperto di cassa",
+            overdraft_bps,
+            format!("+{} bps", js_round(overdraft_bps)),
+            true,
+        ));
+    }
+    let social_risk_bps = round2(
+        (68.0 - nation.stability_pct).max(0.0) * 1.65 + (nation.unrest_pct - 25.0).max(0.0) * 1.2,
+    );
+    if social_risk_bps >= 2.0 {
+        spread_factors.push(make_factor(
+            "Rischio stabilità / tensioni",
+            social_risk_bps,
+            format!("+{} bps", js_round(social_risk_bps)),
+            true,
+        ));
+    }
+    let energy_spread_bps = round2(deficit_pct * 180.0);
+    if energy_spread_bps >= 2.0 {
+        spread_factors.push(make_factor(
+            "Deficit rete elettrica",
+            energy_spread_bps,
+            format!("+{} bps", js_round(energy_spread_bps)),
+            true,
+        ));
+    }
+    let geo_spread_bps = round2(war_count * 90.0 + sanction_finance * 32.0);
+    if geo_spread_bps >= 2.0 {
+        spread_factors.push(make_factor(
+            "Guerra / sanzioni finanziarie",
+            geo_spread_bps,
+            format!("+{} bps", js_round(geo_spread_bps)),
+            true,
+        ));
+    }
+    let growth_spread_bps = round2(-clamp(nation.gdp_growth_pct, -2.0, 4.0) * 9.0);
+    if growth_spread_bps.abs() >= 2.0 {
+        spread_factors.push(make_factor(
+            "Dinamica crescita PIL",
+            growth_spread_bps,
+            format!(
+                "{}{} bps",
+                if growth_spread_bps > 0.0 { "+" } else { "" },
+                js_round(growth_spread_bps)
+            ),
+            true,
+        ));
+    }
+    let shield_bps = -(if nation.has_alliance("UE") { 22.0 } else { 0.0 })
+        - (if nation.has_alliance("G7") { 12.0 } else { 0.0 })
+        - (if nation.has_law("austerity_debt_brake") {
+            35.0
+        } else {
+            0.0
+        })
+        - (if nation.has_law("eu_fiscal_union") {
+            30.0
+        } else {
+            0.0
+        })
+        - js_round(treaty_mods.spread_reduction_bps);
+    if shield_bps <= -2.0 {
+        spread_factors.push(make_factor(
+            "Scudo alleanze, leggi & trattati",
+            shield_bps,
+            format!("{} bps", js_round(shield_bps)),
+            true,
+        ));
+    }
+    if let Some(cab) = cab {
+        if cab.spread_delta_bps.abs() >= 2.0 {
+            spread_factors.push(make_factor(
+                "Credibilità Ministero Economia",
+                cab.spread_delta_bps,
+                format!(
+                    "{}{} bps",
+                    if cab.spread_delta_bps > 0.0 { "+" } else { "" },
+                    js_round(cab.spread_delta_bps)
+                ),
+                true,
+            ));
+        }
+    }
+
+    // 4. Energy Grid Breakdown
+    let month = crate::game::GameClock { day }.month_index();
+    let hemi_sign = if nation.lat >= 0.0 { 1.0 } else { -1.0 };
+    let abs_lat = nation.lat.abs();
+    let season_cos = (2.0 * std::f64::consts::PI * f64::from(month) / 12.0).cos();
+    let winter_load = (season_cos * hemi_sign).max(0.0) * 0.048;
+    let summer_cooling_load = if abs_lat < 50.0 {
+        (-season_cos * hemi_sign).max(0.0) * 0.064
+    } else {
+        0.0
+    };
+    let season_pct = js_round((winter_load + summer_cooling_load - 0.008) * 100.0);
+
+    let raw_op_gw: f64 = nation
+        .plants
+        .iter()
+        .filter(|plant| plant.build_days_left == 0)
+        .map(|plant| plant.capacity_gw)
+        .sum();
+    let mut energy_factors: Vec<KpiFactor> = vec![make_factor(
+        "Centrali operative",
+        raw_op_gw,
+        format!("+{raw_op_gw:.1} GW"),
+        false,
+    )];
+    let derate_gw = round2(nation.energy_supply_gw - treaty_mods.energy_bonus_gw - raw_op_gw);
+    if derate_gw.abs() >= 0.2 {
+        energy_factors.push(make_factor(
+            if derate_gw < 0.0 {
+                "Resa stagionale / gas / siccità"
+            } else {
+                "Surplus resa eolica/stagionale"
+            },
+            derate_gw,
+            format!("{:+.1} GW", derate_gw),
+            false,
+        ));
+    }
+    if treaty_mods.energy_bonus_gw >= 0.1 {
+        energy_factors.push(make_factor(
+            "Corridoi energetici (trattati)",
+            treaty_mods.energy_bonus_gw,
+            format!("+{:.1} GW", treaty_mods.energy_bonus_gw),
+            false,
+        ));
+    }
+    let demand_label = if season_pct > 1.0 {
+        format!(
+            "Domanda rete (picco {} +{}%)",
+            if winter_load > summer_cooling_load {
+                "invernale"
+            } else {
+                "estivo"
+            },
+            season_pct
+        )
+    } else {
+        "Domanda elettrica nazionale".into()
+    };
+    energy_factors.push(make_factor(
+        &demand_label,
+        -nation.energy_demand_gw,
+        format!("-{:.1} GW", nation.energy_demand_gw),
+        false,
+    ));
+    if nation.intel_grid_sabotage_days > 0 {
+        energy_factors.push(make_factor(
+            "Sabotaggio rete attivo",
+            -16.0,
+            "-16% resa".into(),
+            false,
+        ));
+    }
+    if nation.grid_shock {
+        energy_factors.push(make_factor(
+            "Tempesta solare (rinnovabili)",
+            -22.0,
+            "-22% solare/eolico".into(),
+            false,
+        ));
+    }
+    energy_factors.truncate(6);
+
+    // 5. Public Approval Breakdown
+    let mut approval_factors: Vec<KpiFactor> = Vec::new();
+    let infl_impact = round2(-(nation.inflation_pct - 2.3).max(0.0) * 2.4);
+    if infl_impact <= -0.4 {
+        approval_factors.push(make_factor(
+            &format!("Inflazione ({:.1}%)", nation.inflation_pct),
+            infl_impact,
+            format!("{infl_impact:.1} pt"),
+            false,
+        ));
+    } else {
+        approval_factors.push(make_factor(
+            &format!("Prezzi stabili ({:.1}%)", nation.inflation_pct),
+            1.2,
+            "+1.2 pt".into(),
+            false,
+        ));
+    }
+    let bill_impact = round2(-(nation.electricity_price_idx - 103.0).max(0.0) * 0.22);
+    if bill_impact <= -0.4 {
+        approval_factors.push(make_factor(
+            &format!(
+                "Bollette elettriche (idx {})",
+                js_round(nation.electricity_price_idx)
+            ),
+            bill_impact,
+            format!("{bill_impact:.1} pt"),
+            false,
+        ));
+    }
+    let unemp_impact = round2(-(nation.unemployment_pct - 6.0).max(0.0) * 1.4);
+    if unemp_impact <= -0.4 {
+        approval_factors.push(make_factor(
+            &format!("Disoccupazione ({:.1}%)", nation.unemployment_pct),
+            unemp_impact,
+            format!("{unemp_impact:.1} pt"),
+            false,
+        ));
+    }
+    let tax_approval = round2(-(nation.income_tax - 28.0) * 0.4 - (nation.vat_tax - 19.0) * 0.5);
+    if tax_approval.abs() >= 0.5 {
+        approval_factors.push(make_factor(
+            if tax_approval >= 0.0 {
+                "Carico fiscale contenuto"
+            } else {
+                "Pressione fiscale su famiglie"
+            },
+            tax_approval,
+            format!("{:+.1} pt", tax_approval),
+            false,
+        ));
+    }
+    let welfare_approval =
+        round2((nation.budget_welfare - 12.0) * 0.8 + (nation.healthcare_quality - 60.0) * 0.16);
+    if welfare_approval.abs() >= 0.5 {
+        approval_factors.push(make_factor(
+            "Welfare & qualità sanità",
+            welfare_approval,
+            format!("{:+.1} pt", welfare_approval),
+            false,
+        ));
+    }
+    let growth_approval = round2(nation.gdp_growth_pct * 1.6);
+    if growth_approval.abs() >= 0.5 {
+        approval_factors.push(make_factor(
+            "Slancio economia (PIL)",
+            growth_approval,
+            format!("{:+.1} pt", growth_approval),
+            false,
+        ));
+    }
+    if let Some(cab) = cab {
+        if (cab.approval_delta * 0.45).abs() >= 0.4 {
+            let cab_app = round2(cab.approval_delta * 0.45);
+            approval_factors.push(make_factor(
+                if cab.active_scandals > 0 {
+                    "Scandali nel Governo"
+                } else {
+                    "Consenso squadra di Governo"
+                },
+                cab_app,
+                format!("{:+.1} pt", cab_app),
+                false,
+            ));
+        }
+    }
+
+    NationKpiBreakdowns {
+        gdp: KpiBreakdown {
+            title: "Crescita PIL — Fattori".into(),
+            summary_value: format!("{:+.2}%/a", nation.gdp_growth_pct),
+            subtitle: format!("Tendenza mensile stimata: {:+.2}%/anno", target_growth),
+            factors: sort_by_magnitude(gdp_factors),
+        },
+        treasury: KpiBreakdown {
+            title: "Cassa & Bilancio Mensile".into(),
+            summary_value: format!("{}/m", format_signed_billions(nation.monthly_balance_b)),
+            subtitle: format!(
+                "Riserve liquide: {} · Commercio: {}/m",
+                format_billions(nation.treasury_b),
+                format_signed_billions(nation.trade_balance_b)
+            ),
+            factors: treasury_factors,
+        },
+        debt_spread: KpiBreakdown {
+            title: "Debito & Spread Sovrano".into(),
+            summary_value: format!("{} bps", js_round(nation.spread_bps)),
+            subtitle: format!(
+                "Debito/PIL {:.1}% · Interessi {}/m",
+                nation.debt_to_gdp_pct,
+                format_billions(nation.monthly_interest_b)
+            ),
+            factors: sort_by_magnitude(spread_factors),
+        },
+        energy: KpiBreakdown {
+            title: "Copertura Rete Elettrica".into(),
+            summary_value: format!("{}%", js_round(nation.energy_reserve_ratio * 100.0)),
+            subtitle: format!(
+                "{:.1} / {:.1} GW · Prezzo idx {}",
+                nation.energy_supply_gw,
+                nation.energy_demand_gw,
+                js_round(nation.electricity_price_idx)
+            ),
+            factors: energy_factors,
+        },
+        approval: KpiBreakdown {
+            title: "Consenso Popolare — Fattori".into(),
+            summary_value: format!("{:.1}%", nation.approval_pct),
+            subtitle: format!(
+                "Stabilità {}% · Tensioni {}%",
+                js_round(nation.stability_pct),
+                js_round(nation.unrest_pct)
+            ),
+            factors: sort_by_magnitude(approval_factors),
+        },
+    }
 }
 
 fn seed_trade_balance(seed: &WorldSeed) -> f64 {
@@ -2060,12 +2842,12 @@ fn seed_trade_balance(seed: &WorldSeed) -> f64 {
 }
 
 fn seed_fiscal_flow(seed: &WorldSeed, plant_maint_b: f64) -> (f64, f64, f64) {
-    let tax_share = laffer_init(seed.income_tax, 40.0) * 0.0042
-        + laffer_init(seed.corporate_tax, 32.0) * 0.0028
-        + laffer_init(seed.vat_tax, 24.0) * 0.0052
+    let tax_share = laffer_rate(seed.income_tax, LAFFER_PEAKS.income) * 0.0042
+        + laffer_rate(seed.corporate_tax, LAFFER_PEAKS.corporate) * 0.0028
+        + laffer_rate(seed.vat_tax, LAFFER_PEAKS.vat) * 0.0052
         + seed.energy_excise * 0.0012
-        + laffer_init(seed.tariffs, 22.0) * 0.001
-        + laffer_init(seed.wealth_tax, 8.0) * 0.0022
+        + laffer_rate(seed.tariffs, LAFFER_PEAKS.tariffs) * 0.001
+        + laffer_rate(seed.wealth_tax, LAFFER_PEAKS.wealth) * 0.0022
         + 0.068;
     let revenue = round2(((seed.gdp_b * tax_share) / 12.0) * 1.02);
     let expense = round2((seed.gdp_b * ((seed.budget_pct + 8.95) / 100.0)) / 12.0 + plant_maint_b);
@@ -2318,6 +3100,147 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         Some(identity),
     );
     economy
+}
+
+/// Deterministic Day-0 opening snapshot mirroring web `createInitialWorldState`:
+/// the JSON seed stays pre-sync and every live/reset path evaluates it with the
+/// same Day-0 pipeline as the web (sanction pressure -> crop month 0 -> recalc
+/// with opening treaty modifiers -> history last point -> causal log ->
+/// initial market/news).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpeningSnapshot {
+    pub nations: Vec<NationEconomy>,
+    pub market: GlobalMarket,
+    pub news: Vec<crate::news::NewsDraft>,
+}
+
+pub fn opening_snapshot(player_iso: &str, role_government: bool) -> OpeningSnapshot {
+    let intel = IntelState::default();
+    let wars = ActiveWars::default();
+    let climate = ClimateState::default();
+    let market = GlobalMarket::default();
+    let treaties = diplomacy::opening_treaties();
+
+    let mut pressured: Vec<NationEconomy> = world()
+        .nations
+        .iter()
+        .map(economy_from_seed)
+        .map(|mut nation| {
+            let (trade, finance, energy) = intel.sanction_pressure(&nation.iso_num);
+            nation.set_sanction_pressure(trade, finance, energy);
+            nation
+        })
+        .collect();
+    let grid = grid_snapshot(&pressured);
+    let mut evaluated = Vec::with_capacity(pressured.len());
+    for mut nation in pressured.drain(..) {
+        let (crop_yield, drought) = crop_conditions(&nation, &climate, 0);
+        nation.crop_yield = crop_yield;
+        nation.drought_severity = drought;
+        let mods = treaty_mods_with(&nation.iso_num, &grid, &wars, treaties);
+        nation.recalculate(&market, 0, 0, mods);
+        if let Some(last) = nation.history.last_mut() {
+            last.gdp_b = nation.gdp_b;
+            last.gdp_growth_pct = nation.gdp_growth_pct;
+            last.approval_pct = nation.approval_pct;
+            last.energy_ratio_pct = round2(nation.energy_reserve_ratio * 100.0);
+            last.inflation_pct = nation.inflation_pct;
+            last.debt_to_gdp_pct = nation.debt_to_gdp_pct;
+            last.monthly_balance_b = nation.monthly_balance_b;
+            last.unemployment_pct = nation.unemployment_pct;
+        }
+        if nation.is_major || nation.iso_num == player_iso {
+            nation.causal_log = build_causal_log(&nation, false, 0);
+        }
+        reseat_player_party_for_role(&mut nation, player_iso, role_government);
+        evaluated.push(nation);
+    }
+    let news = opening_news(&evaluated);
+    OpeningSnapshot {
+        nations: evaluated,
+        market,
+        news,
+    }
+}
+
+/// Synced Day-0 nation for menu/dossier fallbacks (web StartScreen preview).
+#[allow(dead_code)]
+pub fn opening_nation_for(player_iso: &str, iso_num: &str) -> Option<NationEconomy> {
+    opening_snapshot(player_iso, true)
+        .nations
+        .into_iter()
+        .find(|nation| nation.iso_num == iso_num)
+}
+
+/// Web `buildInitialNews(evaluatedNations)`: 5 opening headlines, first three
+/// driven by the live Day-0 Italy/Ukraine values, the last two static.
+pub fn opening_news(nations: &[NationEconomy]) -> Vec<crate::news::NewsDraft> {
+    use crate::news::NewsDraft;
+    let find = |iso: &str| nations.iter().find(|nation| nation.iso_num == iso);
+    let italy = find("380");
+    let ukraine = find("804");
+    let it_energy_pct = js_round(italy.map(|n| n.energy_reserve_ratio).unwrap_or(0.98) * 100.0);
+    let it_spread_bps = js_round(italy.map(|n| n.spread_bps).unwrap_or(128.0));
+    let it_debt_pct = js_round(italy.map(|n| n.debt_to_gdp_pct).unwrap_or(137.0));
+    let ua_energy_pct = js_round(ukraine.map(|n| n.energy_reserve_ratio).unwrap_or(0.88) * 100.0);
+    let it_supply = italy
+        .map(|n| format!("{:.1}", n.energy_supply_gw))
+        .unwrap_or_else(|| "48.0".into());
+    let it_demand = italy
+        .map(|n| format!("{:.1}", n.energy_demand_gw))
+        .unwrap_or_else(|| "49.0".into());
+    vec![
+        NewsDraft {
+            day: 0,
+            category: "energy",
+            severity: if it_energy_pct < 100.0 { "warning" } else { "info" },
+            title: format!(
+                "Italia: rete elettrica al {it_energy_pct}% nei picchi invernali, aperto il dossier nucleare e rinnovabili"
+            ),
+            body: format!(
+                "Con oltre metà della generazione stabile legata al gas estero ({it_supply} GW su {it_demand} GW richiesti), il Parlamento italiano valuta nuovi parchi solari/eolici e la legge sul nucleare SMR per mettere in sicurezza industria e bollette."
+            ),
+            nation_iso: "380".into(),
+        },
+        NewsDraft {
+            day: 0,
+            category: "economy",
+            severity: if it_spread_bps >= 180.0 { "warning" } else { "info" },
+            title: format!(
+                "Legge di Bilancio 2026: mercati vigili su debito pubblico e Spread BTP-Bund a {it_spread_bps} punti"
+            ),
+            body: format!(
+                "Gli investitori internazionali osservano la traiettoria dei conti pubblici italiani ed europei tra stimoli alla crescita manifatturiera e sostenibilità del debito al {it_debt_pct}% del PIL."
+            ),
+            nation_iso: "380".into(),
+        },
+        NewsDraft {
+            day: 0,
+            category: "war",
+            severity: "critical",
+            title: "Fronte orientale 2026: rete ucraina sotto pressione e regime di sanzioni alla Russia confermato".into(),
+            body: format!(
+                "Prosegue il conflitto ad alta intensità tra Mosca e Kyiv. Le infrastrutture energetiche ucraine operano con copertura al {ua_energy_pct}% mentre l’economia russa affronta inflazione e isolamento tecnologico."
+            ),
+            nation_iso: "804".into(),
+        },
+        NewsDraft {
+            day: 0,
+            category: "economy",
+            severity: "warning",
+            title: "Corsa globale a semiconduttori, AI e dazi: Washington e Pechino alzano la competizione".into(),
+            body: "Stati Uniti e Cina rilanciano investimenti miliardari in chip, supercomputer ed energia per data center, ridisegnando le catene globali di fornitura e la domanda di minerali critici.".into(),
+            nation_iso: "840".into(),
+        },
+        NewsDraft {
+            day: 0,
+            category: "diplomacy",
+            severity: "info",
+            title: "Vertice UE di Capodanno: rilanciati difesa comune, interconnessioni elettriche e unione fiscale".into(),
+            body: "Le capitali europee discutono una più stretta integrazione strategica per ridurre lo spread sovrano e rafforzare l’autonomia energetica del continente nel decennio 2026–2035.".into(),
+            nation_iso: "276".into(),
+        },
+    ]
 }
 
 /// Ensure a nation roster exists and its politicians carry full identity data,
@@ -2981,12 +3904,12 @@ fn resource_inputs(res: usize) -> &'static [(usize, f64)] {
 }
 
 fn tax_share_values(nation: &NationEconomy) -> f64 {
-    laffer(nation.income_tax, 40.0) * 0.0042
-        + laffer(nation.corporate_tax, 32.0) * 0.0028
-        + laffer(nation.vat_tax, 24.0) * 0.0052
+    laffer_rate(nation.income_tax, LAFFER_PEAKS.income) * 0.0042
+        + laffer_rate(nation.corporate_tax, LAFFER_PEAKS.corporate) * 0.0028
+        + laffer_rate(nation.vat_tax, LAFFER_PEAKS.vat) * 0.0052
         + nation.energy_excise * 0.0012
-        + laffer(nation.tariffs, 22.0) * 0.001
-        + laffer(nation.wealth_tax, 8.0) * 0.0022
+        + laffer_rate(nation.tariffs, LAFFER_PEAKS.tariffs) * 0.001
+        + laffer_rate(nation.wealth_tax, LAFFER_PEAKS.wealth) * 0.0022
         + 0.068
 }
 
@@ -3002,11 +3925,6 @@ fn weighted_approval(groups: &[SocialGroup]) -> f64 {
         sum += group.approval * share;
     }
     round2(clamp(sum / weight, 0.0, 100.0))
-}
-
-fn laffer(rate: f64, peak: f64) -> f64 {
-    let excess = (rate - peak).max(0.0);
-    rate * (1.0 - excess * 0.011).max(0.45)
 }
 
 #[derive(Debug, Deserialize)]
@@ -3145,10 +4063,8 @@ fn world() -> &'static WorldFile {
 }
 
 fn load_world() -> Result<WorldFile, String> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/world_2026.json");
-    let text =
-        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let world: WorldFile = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+    let text = include_str!("../assets/world_2026.json");
+    let world: WorldFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if world.nations.len() != 173 {
         return Err(format!("expected 173 nations, got {}", world.nations.len()));
     }
@@ -3391,6 +4307,15 @@ fn treaty_mods(
     wars: &ActiveWars,
     diplomacy: &DiplomacyState,
 ) -> TreatyMods {
+    treaty_mods_with(iso, grid, wars, &diplomacy.treaties)
+}
+
+fn treaty_mods_with(
+    iso: &str,
+    grid: &std::collections::BTreeMap<String, GridPoint>,
+    wars: &ActiveWars,
+    treaties: &[Treaty],
+) -> TreatyMods {
     let Some(nation) = grid.get(iso) else {
         return TreatyMods::default();
     };
@@ -3402,7 +4327,7 @@ fn treaty_mods(
     let mut military = 0.0;
     let mut research = 0.0;
     let mut active = 0;
-    for treaty in &diplomacy.treaties {
+    for treaty in treaties {
         if !treaty.active {
             continue;
         }
@@ -3785,6 +4710,17 @@ mod tests {
         run_days_with(days, 0.99)
     }
 
+    /// Raw `economy_for` seed tests preserve the pre-#26 trajectory baseline
+    /// (oil shock 8 clamped to 5 on Day 1); the live Day-0 synced pipeline uses
+    /// `GlobalMarket::default()` (oil shock 5) and is covered by the opening
+    /// snapshot tests.
+    fn legacy_raw_market() -> GlobalMarket {
+        GlobalMarket {
+            oil_shock: 8.0,
+            ..GlobalMarket::default()
+        }
+    }
+
     fn run_days_with(
         days: u32,
         roll: f64,
@@ -3798,7 +4734,7 @@ mod tests {
         DiplomacyState,
     ) {
         let mut clock = GameClock::default();
-        let mut market = GlobalMarket::default();
+        let mut market = legacy_raw_market();
         let mut climate = ClimateState::default();
         let mut wars = ActiveWars::default();
         let mut nations = world_isos()
@@ -4295,7 +5231,7 @@ mod tests {
         roll: f64,
     ) -> (Vec<NationEconomy>, crate::campaign::CampaignState) {
         let mut clock = GameClock::default();
-        let mut market = GlobalMarket::default();
+        let mut market = legacy_raw_market();
         let mut climate = ClimateState::default();
         let mut wars = ActiveWars::default();
         let mut nations = world_isos()
@@ -4380,7 +5316,7 @@ mod tests {
 
     #[test]
     fn italy_plant_tax_and_budget_match_typescript() {
-        let market = GlobalMarket::default();
+        let market = legacy_raw_market();
         let wars = ActiveWars::default();
         let diplomacy = crate::diplomacy::DiplomacyState::default();
         let mut nations: Vec<NationEconomy> = world_isos()
@@ -4802,6 +5738,13 @@ mod b3_tests {
     use super::*;
     use crate::economy::economy_for;
 
+    fn nation<'a>(nations: &'a [NationEconomy], iso: &str) -> &'a NationEconomy {
+        nations
+            .iter()
+            .find(|nation| nation.iso_num == iso)
+            .expect(iso)
+    }
+
     #[test]
     fn seed_history_causal_log_fiscal_and_trade_match_web() {
         let italy = economy_for("380").expect("Italy");
@@ -5059,6 +6002,477 @@ mod b3_tests {
         financed.set_sanction_pressure(0.0, 1.0, 0.0);
         financed.recalculate(&market, 0, 0, TreatyMods::default());
         assert!(financed.spread_bps > clean.spread_bps);
+    }
+
+    #[test]
+    fn opening_snapshot_day_zero_matches_web_sync_and_news() {
+        // GlobalMarket default is the Day-0 opening market (issue #26): same
+        // fixed prices, oil shock 5 instead of the legacy 8.
+        let market = GlobalMarket::default();
+        assert_eq!(
+            market.prices,
+            [106.0, 108.0, 104.0, 103.0, 100.0, 105.0, 100.0, 112.0]
+        );
+        assert_eq!(market.oil_shock, 5.0);
+
+        let snapshot = opening_snapshot("380", true);
+        assert_eq!(snapshot.market, market);
+        let italy = nation(&snapshot.nations, "380");
+        assert_eq!(italy.gdp_b, 2370.0);
+        assert_eq!(italy.energy_reserve_ratio, 0.98);
+        assert_eq!(italy.spread_bps, 113.37);
+        assert_eq!(italy.monthly_balance_b, -7.28);
+        assert_eq!(italy.electricity_price_idx, 120.95);
+        assert_eq!(italy.treasury_b, 18.84);
+        assert_eq!(italy.approval_pct, 49.7);
+        assert_eq!(italy.stability_pct, 71.0);
+        assert_eq!(italy.unrest_pct, 24.0);
+        assert_eq!(italy.inflation_pct, 2.1);
+        assert_eq!(italy.unemployment_pct, 6.4);
+        assert_eq!(italy.debt_to_gdp_pct, 137.0);
+
+        let last = italy.history.last().expect("history");
+        assert_eq!(last.day, 0);
+        assert_eq!(last.gdp_b, 2370.0);
+        assert_eq!(last.gdp_growth_pct, 0.9);
+        assert_eq!(last.approval_pct, 49.7);
+        assert_eq!(last.energy_ratio_pct, 98.0);
+        assert_eq!(last.inflation_pct, 2.1);
+        assert_eq!(last.debt_to_gdp_pct, 137.0);
+        assert_eq!(last.monthly_balance_b, -7.28);
+        assert_eq!(last.unemployment_pct, 6.4);
+
+        assert_eq!(italy.causal_log.len(), 6);
+        assert!(italy
+            .causal_log
+            .iter()
+            .all(|insight| insight.id.starts_with("causal_")));
+        assert!(italy
+            .causal_log
+            .iter()
+            .all(|insight| insight.id != "it_init_energy"));
+        let headlines: Vec<&str> = italy
+            .causal_log
+            .iter()
+            .map(|insight| insight.headline.as_str())
+            .collect();
+        assert!(headlines.contains(&"Equilibrio energetico sottile (98%)"));
+        assert!(headlines.contains(&"Crescita moderata del PIL (+0.90%/anno)"));
+        assert!(headlines.contains(&"Mercati fiduciosi: Spread contenuto (113 bps)"));
+        assert!(headlines.contains(&"Prezzi sotto controllo (inflazione 2.1%)"));
+        assert!(headlines.contains(&"Clima sociale stabile (consenso 49.7%)"));
+        assert!(headlines.contains(&"Esecutivo ad alta competenza (83/100)"));
+
+        // Initial news mirrors buildInitialNews(evaluatedNations).
+        assert_eq!(snapshot.news.len(), 5);
+        let energy_news = &snapshot.news[0];
+        assert_eq!(energy_news.day, 0);
+        assert_eq!(energy_news.category, "energy");
+        assert_eq!(energy_news.severity, "warning");
+        assert_eq!(
+            energy_news.title,
+            "Italia: rete elettrica al 98% nei picchi invernali, aperto il dossier nucleare e rinnovabili"
+        );
+        assert_eq!(energy_news.nation_iso, "380");
+        assert!(energy_news.body.contains(&format!(
+            "{:.1} GW su {:.1} GW richiesti",
+            italy.energy_supply_gw, italy.energy_demand_gw
+        )));
+        let economy_news = &snapshot.news[1];
+        assert_eq!(economy_news.category, "economy");
+        assert_eq!(economy_news.severity, "info");
+        assert!(economy_news.title.contains("Spread BTP-Bund a 113 punti"));
+        assert!(economy_news.body.contains("al 137% del PIL"));
+        let war_news = &snapshot.news[2];
+        let ukraine = nation(&snapshot.nations, "804");
+        assert_eq!(war_news.category, "war");
+        assert_eq!(war_news.severity, "critical");
+        assert_eq!(war_news.nation_iso, "804");
+        assert!(war_news.body.contains(&format!(
+            "copertura al {}%",
+            js_round(ukraine.energy_reserve_ratio * 100.0)
+        )));
+        assert_eq!(snapshot.news[3].category, "economy");
+        assert_eq!(snapshot.news[3].severity, "warning");
+        assert_eq!(snapshot.news[3].nation_iso, "840");
+        assert_eq!(
+            snapshot.news[3].title,
+            "Corsa globale a semiconduttori, AI e dazi: Washington e Pechino alzano la competizione"
+        );
+        assert_eq!(snapshot.news[4].category, "diplomacy");
+        assert_eq!(snapshot.news[4].severity, "info");
+        assert_eq!(snapshot.news[4].nation_iso, "276");
+        assert_eq!(
+            snapshot.news[4].title,
+            "Vertice UE di Capodanno: rilanciati difesa comune, interconnessioni elettriche e unione fiscale"
+        );
+
+        // Germany is synced too: 105% grid and 15 bps spread.
+        let germany = nation(&snapshot.nations, "276");
+        assert_eq!(germany.energy_reserve_ratio, 1.05);
+        assert_eq!(germany.spread_bps, 15.0);
+        let sync_germany = snap_lookup(&snapshot, "276");
+        assert_eq!(sync_germany.causal_log.len(), 6);
+        assert!(sync_germany
+            .causal_log
+            .iter()
+            .all(|insight| insight.id.starts_with("causal_")));
+
+        // Sanction pressure is applied per instrument at Day 0.
+        let russia = nation(&snapshot.nations, "643");
+        assert!(russia.sanction_trade > 0.0);
+        assert!(russia.sanction_finance > 0.0);
+        assert!(russia.sanction_energy > 0.0);
+
+        // A non-major player gets the dynamic causal log for its own nation and
+        // the role-appropriate player party; raw economy_for stays pre-sync.
+        let peru_raw = economy_for("604").expect("Peru raw");
+        assert!(peru_raw
+            .causal_log
+            .iter()
+            .any(|i| i.id.starts_with("cl_604_")));
+        let peru_snapshot = opening_snapshot("604", false);
+        let peru = nation(&peru_snapshot.nations, "604");
+        assert!(!peru.is_major);
+        assert!(!peru.causal_log.is_empty());
+        assert!(peru.causal_log.len() <= 6);
+        assert!(peru
+            .causal_log
+            .iter()
+            .all(|insight| insight.id.starts_with("causal_")));
+        let player_party = peru
+            .parties
+            .iter()
+            .find(|party| party.is_player_party)
+            .expect("player party");
+        assert!(!player_party.in_coalition);
+        let other = peru
+            .parties
+            .iter()
+            .find(|party| party.id != player_party.id)
+            .expect("other party");
+        assert!(!other.is_player_party);
+    }
+
+    fn snap_lookup<'a>(snapshot: &'a OpeningSnapshot, iso: &str) -> &'a NationEconomy {
+        nation(&snapshot.nations, iso)
+    }
+
+    #[test]
+    fn opening_snapshot_day_one_matches_web_preview_and_integration() {
+        let snapshot = opening_snapshot("380", true);
+        let italy0 = nation(&snapshot.nations, "380").clone();
+        let germany0 = nation(&snapshot.nations, "276").clone();
+        let last_hist = italy0.history.last().expect("history").clone();
+
+        // Web simulation.test.ts:1204: Day-0 preview matches the Day-1 live KPIs.
+        let mut clock = GameClock::default();
+        let mut market = snapshot.market.clone();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut nations = snapshot.nations.clone();
+        let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = crate::campaign::CampaignState::default();
+        let mut events = crate::events::EventState::default();
+        let _drafts = advance_world(
+            &mut clock,
+            &mut market,
+            &mut climate,
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            &mut diplomacy,
+            &mut campaign,
+            &mut events,
+            &mut || 0.99,
+        );
+        let italy1 = nation(&nations, "380");
+        assert_eq!(
+            js_round(italy0.energy_reserve_ratio * 100.0),
+            js_round(italy1.energy_reserve_ratio * 100.0)
+        );
+        assert_eq!(js_round(italy0.spread_bps), js_round(italy1.spread_bps));
+        assert!((italy0.monthly_balance_b - italy1.monthly_balance_b).abs() < 0.05);
+        assert_eq!(
+            js_round(last_hist.energy_ratio_pct),
+            js_round(italy0.energy_reserve_ratio * 100.0)
+        );
+        let live_energy = format!("{}%", js_round(italy0.energy_reserve_ratio * 100.0));
+        let live_spread = format!("{}", js_round(italy0.spread_bps));
+        assert!(snapshot.news[0].title.contains(&live_energy));
+        assert!(snapshot.news[1].title.contains(&live_spread));
+        let spread_causal = italy0
+            .causal_log
+            .iter()
+            .find(|insight| insight.id.starts_with("causal_spread_"))
+            .expect("spread causal");
+        assert!(spread_causal.headline.contains(&live_spread));
+        let germany1 = nation(&nations, "276");
+        assert_eq!(
+            js_round(germany0.energy_reserve_ratio * 100.0),
+            js_round(germany1.energy_reserve_ratio * 100.0)
+        );
+        assert_eq!(js_round(germany0.spread_bps), js_round(germany1.spread_bps));
+
+        // The web Day-1 baseline after the Day-0 sync (inventory §4.1).
+        assert_eq!(italy1.energy_reserve_ratio, 0.98);
+        assert_eq!(italy1.electricity_price_idx, 120.77);
+        assert_eq!(italy1.spread_bps, 113.3);
+        assert_eq!(italy1.monthly_balance_b, -7.28);
+
+        // Web integration.test.ts: solar storm drops Italy below 96% and
+        // publishes a fresh critical energy headline on Day 1.
+        let snapshot = opening_snapshot("380", true);
+        let mut clock = GameClock::default();
+        let mut market = snapshot.market.clone();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut nations = snapshot.nations.clone();
+        let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = crate::campaign::CampaignState::default();
+        let mut events = crate::events::EventState {
+            solar_storm_days: 2,
+            ..crate::events::EventState::default()
+        };
+        let drafts = advance_world(
+            &mut clock,
+            &mut market,
+            &mut climate,
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            &mut diplomacy,
+            &mut campaign,
+            &mut events,
+            &mut || 0.99,
+        );
+        let italy = nation(&nations, "380");
+        assert_eq!(clock.day, 1);
+        assert!(italy.energy_reserve_ratio < 0.96);
+        let fresh = drafts
+            .iter()
+            .find(|draft| draft.day == 1 && draft.category == "energy")
+            .expect("fresh energy headline");
+        assert_eq!(fresh.severity, "critical");
+        assert!(fresh.title.contains("rete elettrica al"));
+        assert_eq!(fresh.nation_iso, "380");
+    }
+
+    #[test]
+    fn kpi_breakdowns_and_laffer_match_web() {
+        let snapshot = opening_snapshot("380", true);
+        let nations = &snapshot.nations;
+        let italy = nation(nations, "380");
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        let breakdowns = compute_nation_breakdowns(italy, nations, &wars, &diplomacy, 0);
+
+        assert!(!breakdowns.gdp.factors.is_empty());
+        assert!(!breakdowns.treasury.factors.is_empty());
+        assert!(breakdowns.treasury.factors.len() >= 3);
+        assert!(!breakdowns.debt_spread.factors.is_empty());
+        assert!(!breakdowns.energy.factors.is_empty());
+        assert!(!breakdowns.approval.factors.is_empty());
+        assert_eq!(breakdowns.gdp.title, "Crescita PIL — Fattori");
+        assert_eq!(breakdowns.treasury.title, "Cassa & Bilancio Mensile");
+        assert_eq!(breakdowns.debt_spread.title, "Debito & Spread Sovrano");
+        assert_eq!(breakdowns.energy.title, "Copertura Rete Elettrica");
+        assert_eq!(breakdowns.approval.title, "Consenso Popolare — Fattori");
+        assert_eq!(breakdowns.gdp.summary_value, "+0.90%/a");
+        assert_eq!(breakdowns.treasury.summary_value, "-$7.28B/m");
+        assert_eq!(breakdowns.debt_spread.summary_value, "113 bps");
+        assert_eq!(breakdowns.energy.summary_value, "98%");
+        assert_eq!(breakdowns.approval.summary_value, "49.7%");
+        assert!(breakdowns
+            .gdp
+            .subtitle
+            .starts_with("Tendenza mensile stimata: "));
+        assert!(breakdowns
+            .treasury
+            .subtitle
+            .starts_with("Riserve liquide: $18.8B · Commercio: "));
+        assert!(breakdowns
+            .debt_spread
+            .subtitle
+            .starts_with("Debito/PIL 137.0% · Interessi "));
+        assert!(breakdowns.energy.subtitle.contains("Prezzo idx 121"));
+        assert!(breakdowns.approval.subtitle.contains("Stabilità "));
+        assert!(breakdowns.approval.subtitle.contains("Tensioni "));
+
+        let gdp_labels: Vec<&str> = breakdowns
+            .gdp
+            .factors
+            .iter()
+            .map(|factor| factor.label.as_str())
+            .collect();
+        assert!(gdp_labels.contains(&"Base strutturale economia"));
+        assert!(gdp_labels.contains(&"Export, partner & trattati"));
+        assert!(gdp_labels.contains(&"Peso debito & spread"));
+        assert!(breakdowns
+            .treasury
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Entrate fiscali mensili"
+                && factor.formatted.starts_with("+$")
+                && factor.tone == KpiTone::Positive));
+        assert!(breakdowns
+            .treasury
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Spesa pubblica & centrali"
+                && factor.formatted.starts_with("-$")
+                && factor.tone == KpiTone::Negative));
+        assert!(breakdowns
+            .debt_spread
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Debito/PIL (137%)"
+                && factor.formatted.ends_with(" bps")
+                && factor.tone == KpiTone::Negative));
+        assert!(breakdowns
+            .debt_spread
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Scudo alleanze, leggi & trattati"
+                && factor.tone == KpiTone::Positive));
+        assert_eq!(breakdowns.energy.factors[0].label, "Centrali operative");
+        assert_eq!(
+            breakdowns.energy.factors[0].formatted,
+            format!("+{:.1} GW", breakdowns.energy.factors[0].delta)
+        );
+        assert!(breakdowns
+            .energy
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Domanda rete (picco invernale +4%)"));
+        assert!(breakdowns
+            .approval
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Prezzi stabili (2.1%)"
+                && factor.formatted == "+1.2 pt"
+                && factor.tone == KpiTone::Positive));
+        for factors in [
+            &breakdowns.gdp.factors,
+            &breakdowns.debt_spread.factors,
+            &breakdowns.approval.factors,
+        ] {
+            assert!(factors.len() <= 6);
+            for pair in factors.windows(2) {
+                assert!(pair[0].delta.abs() >= pair[1].delta.abs());
+            }
+            assert!(factors.iter().all(|factor| factor.delta.is_finite()
+                && !factor.label.is_empty()
+                && !factor.formatted.is_empty()));
+        }
+        assert!(breakdowns.energy.factors.len() <= 6);
+        assert!(breakdowns.treasury.factors.len() <= 5);
+        assert!(breakdowns
+            .gdp
+            .factors
+            .iter()
+            .all(|factor| factor.tone.as_str() != ""));
+        assert_eq!(
+            make_factor("Positivo", 1.0, "+1".into(), false).tone,
+            KpiTone::Positive
+        );
+        assert_eq!(
+            make_factor("Negativo", -1.0, "-1".into(), false).tone,
+            KpiTone::Negative
+        );
+        assert_eq!(
+            make_factor("Neutro", 0.0, "0".into(), true).tone,
+            KpiTone::Neutral
+        );
+        assert_eq!(
+            make_factor("Invertito su", 1.0, "+1".into(), true).tone,
+            KpiTone::Negative
+        );
+        assert_eq!(
+            make_factor("Invertito giu", -1.0, "-1".into(), true).tone,
+            KpiTone::Positive
+        );
+        assert_eq!(
+            make_factor("Arrotonda", 0.1234, "+0.12".into(), false).delta,
+            0.12
+        );
+
+        // LAFFER_PEAKS / laffer_rate public contract.
+        assert_eq!(LAFFER_PEAKS.income, 40.0);
+        assert_eq!(LAFFER_PEAKS.corporate, 32.0);
+        assert_eq!(LAFFER_PEAKS.vat, 24.0);
+        assert_eq!(LAFFER_PEAKS.tariffs, 22.0);
+        assert_eq!(LAFFER_PEAKS.wealth, 8.0);
+        assert_eq!(LAFFER_PEAKS.for_key("incomeTax"), Some(40.0));
+        assert_eq!(LAFFER_PEAKS.for_key("energyExcise"), None);
+        assert_eq!(laffer_rate(40.0, 40.0), 40.0);
+        assert!(laffer_rate(50.0, 40.0) < 50.0);
+        assert_eq!(laffer_rate(50.0, 40.0), 44.5);
+
+        // Over-Laffer and treasury overdraft factors use the web labels/thresholds.
+        let mut stressed = italy.clone();
+        stressed.income_tax = 45.0;
+        stressed.corporate_tax = 35.0;
+        stressed.vat_tax = 25.0;
+        stressed.treasury_b = -5.0;
+        let stressed_breakdown =
+            compute_nation_breakdowns(&stressed, nations, &wars, &diplomacy, 0);
+        assert_eq!(stressed_breakdown.treasury.factors.len(), 5);
+        assert!(stressed_breakdown
+            .treasury
+            .factors
+            .iter()
+            .any(|factor| factor.label == "3 aliquote oltre soglia Laffer"
+                && factor.delta == -3.0
+                && factor.formatted == "Evasione ↑"
+                && factor.tone == KpiTone::Negative));
+        assert!(stressed_breakdown
+            .treasury
+            .factors
+            .iter()
+            .any(
+                |factor| factor.label == "Scoperto di cassa (emissione titoli)"
+                    && factor.delta == -5.0
+                    && factor.tone == KpiTone::Negative
+            ));
+        assert!(stressed_breakdown
+            .debt_spread
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Scoperto di cassa"));
+        assert!(stressed_breakdown
+            .gdp
+            .factors
+            .iter()
+            .any(|factor| factor.label == "Riforme e leggi attive"
+                || factor.label == "Pressione fiscale su imprese/redditi"
+                || factor.label == "Fisco favorevole a imprese/redditi"));
+
+        // Energy grid shocks/sabotage add the web factors in construction order.
+        let mut shocked = italy.clone();
+        shocked.grid_shock = true;
+        shocked.intel_grid_sabotage_days = 1;
+        let shocked_energy = compute_nation_breakdowns(&shocked, nations, &wars, &diplomacy, 0);
+        let energy_labels: Vec<&str> = shocked_energy
+            .energy
+            .factors
+            .iter()
+            .map(|factor| factor.label.as_str())
+            .collect();
+        assert!(energy_labels.contains(&"Sabotaggio rete attivo"));
+        assert!(energy_labels.contains(&"Tempesta solare (rinnovabili)"));
+        let sabotage = energy_labels
+            .iter()
+            .position(|label| *label == "Sabotaggio rete attivo")
+            .expect("sabotage");
+        let storm = energy_labels
+            .iter()
+            .position(|label| *label == "Tempesta solare (rinnovabili)")
+            .expect("storm");
+        assert!(sabotage < storm);
+        assert!(shocked_energy.energy.factors.len() <= 6);
     }
 }
 
