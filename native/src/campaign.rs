@@ -13,6 +13,7 @@ pub struct CampaignState {
     pub active: bool,
     pub momentum: f64,
     pub credibility: f64,
+    #[serde(default = "default_true")]
     pub player_government: bool,
     #[serde(default = "opening_funds")]
     pub funds_m: f64,
@@ -97,6 +98,10 @@ impl CampaignAction {
     ];
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn opening_funds() -> f64 {
     6.0
 }
@@ -130,6 +135,51 @@ impl Default for CampaignState {
             announced_election_day: None,
         }
     }
+}
+
+impl CampaignState {
+    /// Start-of-run role selection (`StartScreen` Governo/Opposizione).
+    /// Native reduction documented in the track: opposition starts the career
+    /// campaign with the web XP/funds/momentum/180-day election state, without
+    /// custom leader identity/manifesto planks/poll history.
+    pub fn initialize_role(&mut self, nation: &mut NationEconomy, government: bool, day: u32) {
+        self.player_government = government;
+        self.credibility = 78.0;
+        self.turnout_boost = 0.0;
+        self.cooldowns.clear();
+        self.log_len = 0;
+        let days_to_election = nation.next_election_day.saturating_sub(day);
+        if government {
+            self.active = days_to_election <= 180;
+            self.momentum = 0.0;
+            self.funds_m = 6.0;
+            self.career_xp = 520;
+            self.rank = CareerRank::HeadOfGovernment;
+            self.elections_won = 1;
+            self.announced_election_day =
+                (days_to_election <= 180).then_some(nation.next_election_day);
+        } else {
+            self.active = true;
+            self.momentum = 3.0;
+            self.funds_m = 4.8;
+            self.career_xp = 35;
+            self.rank = CareerRank::Activist;
+            self.elections_won = 0;
+            nation.next_election_day = day + 180;
+            nation.political_capital = nation.political_capital.max(45.0);
+            self.announced_election_day = Some(day + 180);
+        }
+    }
+}
+
+/// Web `CAMPAIGN_PLANKS` `europa_forte.checkFulfilled` (`campaign.ts:321-325`):
+/// both UE reform laws satisfy the plank, not just the fiscal union.
+#[allow(dead_code)]
+pub fn europa_forte_fulfilled(nation: &NationEconomy, eu_federation_progress: f64) -> bool {
+    nation.spread_bps <= 115.0
+        || eu_federation_progress >= 35.0
+        || nation.has_law("eu_fiscal_union")
+        || nation.has_law("eu_federal_referendum")
 }
 
 struct Plank {
@@ -743,5 +793,77 @@ mod tests {
             assert_eq!(campaign.turnout_boost, turnout, "{}", action.id());
             assert!(execute(&mut campaign, &mut nation, 0, action).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod b3_role_tests {
+    use super::*;
+    use crate::economy::{economy_for, reseat_player_party_for_role};
+
+    #[test]
+    fn role_selection_initializes_government_and_opposition_campaign_state() {
+        let mut nation = economy_for("380").expect("Italy");
+        let mut campaign = CampaignState::default();
+        campaign.initialize_role(&mut nation, true, 0);
+        assert!(campaign.player_government);
+        assert!(!campaign.active);
+        assert_eq!(campaign.momentum, 0.0);
+        assert_eq!(campaign.funds_m, 6.0);
+        assert_eq!(campaign.career_xp, 520);
+        assert_eq!(campaign.rank, CareerRank::HeadOfGovernment);
+        assert_eq!(campaign.elections_won, 1);
+        assert_eq!(campaign.credibility, 78.0);
+        assert!(campaign.announced_election_day.is_none());
+
+        let mut nation = economy_for("380").expect("Italy");
+        nation.political_capital = 10.0;
+        let mut campaign = CampaignState::default();
+        campaign.initialize_role(&mut nation, false, 0);
+        assert!(!campaign.player_government);
+        assert!(campaign.active);
+        assert_eq!(campaign.momentum, 3.0);
+        assert_eq!(campaign.funds_m, 4.8);
+        assert_eq!(campaign.career_xp, 35);
+        assert_eq!(campaign.rank, CareerRank::Activist);
+        assert_eq!(campaign.elections_won, 0);
+        assert_eq!(nation.next_election_day, 180);
+        assert_eq!(nation.political_capital, 45.0);
+        assert_eq!(campaign.announced_election_day, Some(180));
+    }
+
+    #[test]
+    fn europa_forte_plank_accepts_both_ue_laws_and_progress() {
+        let mut nation = economy_for("380").expect("Italy");
+        nation.spread_bps = 180.0;
+        assert!(!europa_forte_fulfilled(&nation, 20.0));
+        assert!(europa_forte_fulfilled(&nation, 35.0));
+        nation.spread_bps = 115.0;
+        assert!(europa_forte_fulfilled(&nation, 20.0));
+        nation.spread_bps = 180.0;
+        nation.law_ids = vec!["eu_fiscal_union".into()];
+        assert!(europa_forte_fulfilled(&nation, 20.0));
+        nation.law_ids = vec!["eu_federal_referendum".into()];
+        assert!(europa_forte_fulfilled(&nation, 20.0));
+        nation.law_ids.clear();
+        assert!(!europa_forte_fulfilled(&nation, 20.0));
+    }
+
+    #[test]
+    fn role_party_selection_uses_coalition_or_opposition_pool() {
+        let mut italy = economy_for("380").expect("Italy");
+        reseat_player_party_for_role(&mut italy, "380", true);
+        assert!(italy
+            .parties
+            .iter()
+            .any(|party| party.is_player_party && party.id == "it_fdi" && party.in_coalition));
+        reseat_player_party_for_role(&mut italy, "380", false);
+        let player = italy
+            .parties
+            .iter()
+            .find(|party| party.is_player_party)
+            .expect("opposition player party");
+        assert_eq!(player.id, "it_pd");
+        assert!(!player.in_coalition);
     }
 }

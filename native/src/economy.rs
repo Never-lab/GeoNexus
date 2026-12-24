@@ -60,6 +60,12 @@ pub struct NationEconomy {
     pub unemployment_pct: f64,
     pub treasury_b: f64,
     pub monthly_balance_b: f64,
+    #[serde(default)]
+    pub monthly_revenue_b: f64,
+    #[serde(default)]
+    pub monthly_expense_b: f64,
+    #[serde(default)]
+    pub monthly_interest_b: f64,
     pub stability_pct: f64,
     pub unrest_pct: f64,
     pub approval_pct: f64,
@@ -165,13 +171,83 @@ pub struct NationEconomy {
     pub(crate) politicians: Vec<crate::cabinet::Politician>,
     #[serde(default)]
     pub(crate) last_cabinet_action_day: std::collections::HashMap<String, u32>,
+    /// Web `Nation.history`: seed 6 points + monthly detailed points (cap 48).
+    #[serde(default)]
+    pub history: Vec<HistoryPoint>,
+    /// Web `Nation.causalLog`: seeded or rebuilt monthly (cap 6).
+    #[serde(default)]
+    pub causal_log: Vec<CausalInsight>,
+}
+
+/// Web `HistoryPoint` (`types.ts:333-344`). `day` is signed because the
+/// seeded points sit at -155..=0.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HistoryPoint {
+    #[serde(default)]
+    pub day: i32,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub gdp_b: f64,
+    #[serde(default)]
+    pub gdp_growth_pct: f64,
+    #[serde(default)]
+    pub approval_pct: f64,
+    #[serde(default)]
+    pub energy_ratio_pct: f64,
+    #[serde(default)]
+    pub inflation_pct: f64,
+    #[serde(default)]
+    pub debt_to_gdp_pct: f64,
+    #[serde(default)]
+    pub monthly_balance_b: f64,
+    #[serde(default)]
+    pub unemployment_pct: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CausalCategory {
+    #[default]
+    Energy,
+    Economy,
+    Politics,
+    Diplomacy,
+    Social,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CausalImpact {
+    Positive,
+    Negative,
+    #[default]
+    Neutral,
+}
+
+/// Web `CausalInsight` (`types.ts:325-331`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CausalInsight {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub category: CausalCategory,
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub impact: CausalImpact,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct ActiveStrike {
-    group: SocialGroupId,
-    days_left: u32,
-    intensity: f64,
+pub(crate) struct ActiveStrike {
+    pub(crate) group: SocialGroupId,
+    pub(crate) days_left: u32,
+    pub(crate) intensity: f64,
+    /// Web `ActiveStrike.sector` derived from the striking group.
+    #[serde(default)]
+    pub(crate) sector: String,
 }
 
 #[derive(Resource, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -207,13 +283,134 @@ impl Default for ClimateState {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct ResourceBalance {
-    production: f64,
-    demand: f64,
-    net_export: f64,
-    shortage_pct: f64,
-    local_price_idx: f64,
+pub(crate) struct ResourceBalance {
+    pub(crate) production: f64,
+    pub(crate) demand: f64,
+    pub(crate) net_export: f64,
+    pub(crate) shortage_pct: f64,
+    pub(crate) local_price_idx: f64,
 }
+
+/// Web `RESOURCE_META` (`constants.ts:3-77`) in `RESOURCE_ORDER`.
+pub(crate) struct ResourceMeta {
+    pub(crate) name: &'static str,
+    pub(crate) unit: &'static str,
+    pub(crate) color: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) inputs: &'static [(usize, f64)],
+}
+
+pub(crate) const RESOURCE_ORDER: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+
+pub(crate) const RESOURCE_META: [ResourceMeta; 8] = [
+    ResourceMeta {
+        name: "Energia Elettrica",
+        unit: "GW",
+        color: "#fbbf24",
+        description: "Alimenta industrie, case, trasporti e data center. Un deficit blocca l’intera economia.",
+        inputs: &[(1, 0.35)],
+    },
+    ResourceMeta {
+        name: "Gas & Petrolio",
+        unit: "Mtoe",
+        color: "#f97316",
+        description: "Idrocarburi per centrali termoelettriche, riscaldamento e logistica pesante.",
+        inputs: &[],
+    },
+    ResourceMeta {
+        name: "Minerali & Acciaio",
+        unit: "Mt",
+        color: "#94a3b8",
+        description: "Materie prime critiche, terre rare, acciaio e rame per industria ed edilizia.",
+        inputs: &[(0, 0.25)],
+    },
+    ResourceMeta {
+        name: "Agricoltura & Alimentari",
+        unit: "Mt",
+        color: "#4ade80",
+        description: "Sicurezza alimentare e filiera agroindustriale; impatta direttamente l’inflazione.",
+        inputs: &[(0, 0.12), (1, 0.12)],
+    },
+    ResourceMeta {
+        name: "Manifattura & Industria",
+        unit: "Idx",
+        color: "#38bdf8",
+        description: "Automobili, macchinari, chimica e beni strumentali. Motore dell’occupazione.",
+        inputs: &[(0, 0.35), (2, 0.35)],
+    },
+    ResourceMeta {
+        name: "Alta Tecnologia & Chip",
+        unit: "Idx",
+        color: "#a78bfa",
+        description: "Semiconduttori, AI, software e telecomunicazioni. Moltiplica la crescita del PIL.",
+        inputs: &[(0, 0.3), (2, 0.25), (4, 0.2)],
+    },
+    ResourceMeta {
+        name: "Servizi & Finanza",
+        unit: "Idx",
+        color: "#2dd4bf",
+        description: "Banche, turismo, logistica, commercio e sanità privata.",
+        inputs: &[(0, 0.15), (5, 0.2)],
+    },
+    ResourceMeta {
+        name: "Difesa & Aerospazio",
+        unit: "Idx",
+        color: "#f43f5e",
+        description: "Sistemi militari, difesa aerea, droni e industria aerospaziale.",
+        inputs: &[(2, 0.3), (4, 0.3), (5, 0.25)],
+    },
+];
+
+/// Web `SOCIAL_GROUP_META` (`constants.ts:178-217`).
+pub(crate) struct SocialGroupMeta {
+    pub(crate) name: &'static str,
+    pub(crate) priority_label: &'static str,
+    pub(crate) color: &'static str,
+}
+
+pub(crate) fn social_group_meta(id: SocialGroupId) -> SocialGroupMeta {
+    match id {
+        SocialGroupId::Workers => SocialGroupMeta {
+            name: "Operai & Sindacati",
+            priority_label: "Occupazione, salari, prezzi energia",
+            color: "#f97316",
+        },
+        SocialGroupId::MiddleClass => SocialGroupMeta {
+            name: "Ceto Medio & Famiglie",
+            priority_label: "IRPEF, IVA, inflazione, sanità",
+            color: "#38bdf8",
+        },
+        SocialGroupId::Business => SocialGroupMeta {
+            name: "Imprenditori & Finanza",
+            priority_label: "Tasse imprese, energia stabile, spread basso",
+            color: "#eab308",
+        },
+        SocialGroupId::Retirees => SocialGroupMeta {
+            name: "Pensionati",
+            priority_label: "Welfare, pensioni, sanità pubblica",
+            color: "#a78bfa",
+        },
+        SocialGroupId::Youth => SocialGroupMeta {
+            name: "Giovani & Studenti",
+            priority_label: "Istruzione, lavoro, transizione verde",
+            color: "#2dd4bf",
+        },
+        SocialGroupId::Farmers => SocialGroupMeta {
+            name: "Agricoltori",
+            priority_label: "Dazi mirati, carburanti, filiera alimentare",
+            color: "#84cc16",
+        },
+        SocialGroupId::Greens => SocialGroupMeta {
+            name: "Ambientalisti",
+            priority_label: "Rinnovabili, tagli CO2, ricerca verde",
+            color: "#10b981",
+        },
+    }
+}
+
+pub(crate) const MONTHS_IT: [&str; 12] = [
+    "Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,8 +429,8 @@ pub(crate) struct SocialGroup {
     pub(crate) id: SocialGroupId,
     pub(crate) share_pct: f64,
     pub(crate) approval: f64,
-    disposable_income_idx: f64,
-    strike_risk: f64,
+    pub(crate) disposable_income_idx: f64,
+    pub(crate) strike_risk: f64,
 }
 
 const ENERGY: usize = 0;
@@ -256,6 +453,30 @@ pub fn economy_for(iso_num: &str) -> Option<NationEconomy> {
         .iter()
         .find(|seed| seed.iso_num == iso_num)
         .map(economy_from_seed)
+}
+
+#[derive(Clone)]
+pub(crate) struct NationBrief {
+    pub(crate) iso_num: String,
+    pub(crate) name: String,
+    pub(crate) capital: String,
+    pub(crate) continent: String,
+    pub(crate) gdp_b: f64,
+}
+
+/// Lightweight seed list for StartScreen search and dossier selection.
+pub(crate) fn world_briefs() -> Vec<NationBrief> {
+    world()
+        .nations
+        .iter()
+        .map(|seed| NationBrief {
+            iso_num: seed.iso_num.clone(),
+            name: seed.name.clone(),
+            capital: seed.capital.clone(),
+            continent: seed.continent.clone(),
+            gdp_b: seed.gdp_b,
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -282,9 +503,10 @@ pub fn advance_world(
         nation.grid_shock = shocked;
     }
     for nation in nations.iter_mut() {
-        nation.sanction_trade = nation.sanctioned_by;
-        nation.sanction_finance = nation.sanctioned_by;
-        nation.sanction_energy = nation.sanctioned_by;
+        let (trade, finance, energy) = intel.sanction_pressure(&nation.iso_num);
+        nation.sanction_trade = trade;
+        nation.sanction_finance = finance;
+        nation.sanction_energy = energy;
     }
     let mut war_news = advance_wars(wars, nations, intel, day);
     let war_count = wars.fronts.len() as f64;
@@ -339,10 +561,12 @@ pub fn advance_world(
     if clock.is_month_end() {
         let month_grid = grid_snapshot(nations);
         let mut cabinet_news = Vec::new();
+        let federated = diplomacy.eu_federated;
         for nation in nations.iter_mut() {
             let mods = treaty_mods(&nation.iso_num, &month_grid, wars, diplomacy);
             let detailed = nation.is_major || nation.iso_num == player_iso();
-            nation.settle_month(market, day, month, mods, detailed, rng);
+            let eu_dividend = federated && nation.has_alliance("UE");
+            nation.settle_month(market, day, month, mods, detailed, eu_dividend, rng);
             cabinet_news.extend(crate::cabinet::settle_month(
                 nation,
                 day,
@@ -788,9 +1012,13 @@ impl NationEconomy {
             0.16,
         );
         let interest = round2((debt_stock * yield_rate * 0.88) / 12.0);
+        self.monthly_revenue_b = revenue;
+        self.monthly_expense_b = expense;
+        self.monthly_interest_b = interest;
         self.monthly_balance_b = round2(revenue - expense - interest);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn settle_month(
         &mut self,
         market: &GlobalMarket,
@@ -798,6 +1026,7 @@ impl NationEconomy {
         month: u8,
         treaty: TreatyMods,
         detailed: bool,
+        eu_dividend: bool,
         rng: &mut impl FnMut() -> f64,
     ) {
         self.recalculate(market, day, month, treaty);
@@ -830,7 +1059,8 @@ impl NationEconomy {
         let geo_mod = (self.trade_partners * 0.045).min(0.42)
             - self.sanction_trade * 0.55
             - self.war_count * 1.65
-            - strike * 1.45;
+            - strike * 1.45
+            + if eu_dividend { 0.85 } else { 0.0 };
         let target_growth = clamp(
             convergence_base
                 + energy_growth_impact
@@ -1070,6 +1300,7 @@ impl NationEconomy {
                         group: group.id,
                         days_left: 18 + (rng() * 16.0).floor() as u32,
                         intensity: round2(clamp(group.strike_risk / 120.0, 0.35, 0.85)),
+                        sector: strike_sector(group.id).to_string(),
                     });
                 }
             }
@@ -1133,6 +1364,44 @@ impl NationEconomy {
         self.unrest_pct = next_unrest;
         self.stability_pct = next_stability;
         self.recalculate(market, day, month, treaty);
+        if detailed {
+            let year = crate::game::GameClock { day }.date_parts().0;
+            let point = HistoryPoint {
+                day: day as i32,
+                label: format!("{} {:02}", MONTHS_IT[month as usize % 12], year % 100),
+                gdp_b: self.gdp_b,
+                gdp_growth_pct: self.gdp_growth_pct,
+                approval_pct: self.approval_pct,
+                energy_ratio_pct: round2(self.energy_reserve_ratio * 100.0),
+                inflation_pct: self.inflation_pct,
+                debt_to_gdp_pct: self.debt_to_gdp_pct,
+                monthly_balance_b: self.monthly_balance_b,
+                unemployment_pct: self.unemployment_pct,
+            };
+            self.history.push(point);
+            if self.history.len() > 48 {
+                let excess = self.history.len() - 48;
+                self.history.drain(0..excess);
+            }
+            self.causal_log = build_causal_log(self, eu_dividend, day);
+        }
+    }
+}
+
+pub(crate) fn strike_sector(group: SocialGroupId) -> &'static str {
+    match group {
+        SocialGroupId::Workers => "Industria & Trasporti",
+        SocialGroupId::Farmers => "Agricoltura & Logistica",
+        SocialGroupId::Business => "Serrata Imprese & Servizi",
+        _ => "Servizi Pubblici",
+    }
+}
+
+pub(crate) fn strike_sector_for(strike: &ActiveStrike) -> &str {
+    if strike.sector.is_empty() {
+        strike_sector(strike.group)
+    } else {
+        &strike.sector
     }
 }
 
@@ -1149,12 +1418,773 @@ fn attach_world_economies(
     }
 }
 
+fn hash_iso_js(iso: &str) -> u32 {
+    // Web `hashIso` (world2026.ts:2893): FNV over UTF-16 code units with
+    // JS int32 bitwise semantics, then Math.abs of the signed result.
+    let mut hash = 2_166_136_261u32 as i32;
+    for unit in iso.encode_utf16() {
+        hash ^= i32::from(unit);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    hash.unsigned_abs()
+}
+
+fn seeded_unit(iso: &str, salt: u32) -> f64 {
+    (hash_iso_js(&format!("{iso}:{salt}")) % 10_000) as f64 / 10_000.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn seed_initial_history(
+    iso: &str,
+    gdp_b: f64,
+    gdp_growth_pct: f64,
+    approval_pct: f64,
+    energy_reserve_ratio: f64,
+    inflation_pct: f64,
+    debt_to_gdp_pct: f64,
+    monthly_balance_b: f64,
+    unemployment_pct: f64,
+) -> Vec<HistoryPoint> {
+    let labels = ["Lug 25", "Ago 25", "Set 25", "Ott 25", "Nov 25", "Dic 25"];
+    let days = [-155, -124, -93, -62, -31, 0];
+    let monthly_growth = gdp_growth_pct / 100.0 / 12.0;
+    let phase = seeded_unit(iso, 77) * std::f64::consts::PI * 2.0;
+    labels
+        .iter()
+        .enumerate()
+        .map(|(idx, label)| {
+            let steps_back = (labels.len() - 1 - idx) as f64;
+            let wave = if steps_back == 0.0 {
+                0.0
+            } else {
+                (phase + idx as f64 * 1.15).sin()
+            };
+            HistoryPoint {
+                day: days[idx],
+                label: (*label).to_string(),
+                gdp_b: round1(gdp_b / (1.0 + monthly_growth).powf(steps_back)),
+                gdp_growth_pct: round2(
+                    gdp_growth_pct + if steps_back == 0.0 { 0.0 } else { wave * 0.18 },
+                ),
+                approval_pct: round1(clamp(
+                    approval_pct
+                        + if steps_back == 0.0 {
+                            0.0
+                        } else {
+                            wave * 1.9 - steps_back * 0.15
+                        },
+                    15.0,
+                    92.0,
+                )),
+                energy_ratio_pct: round1(clamp(
+                    energy_reserve_ratio * 100.0
+                        + if steps_back == 0.0 {
+                            0.0
+                        } else {
+                            steps_back * 0.45 + wave * 1.1
+                        },
+                    65.0,
+                    165.0,
+                )),
+                inflation_pct: round2(
+                    (inflation_pct
+                        + if steps_back == 0.0 {
+                            0.0
+                        } else {
+                            steps_back * 0.08 + wave * 0.15
+                        })
+                    .max(0.2),
+                ),
+                debt_to_gdp_pct: round1(
+                    (debt_to_gdp_pct - steps_back * 0.15
+                        + if steps_back == 0.0 { 0.0 } else { wave * 0.3 })
+                    .max(5.0),
+                ),
+                monthly_balance_b: round2(
+                    monthly_balance_b
+                        * if steps_back == 0.0 {
+                            1.0
+                        } else {
+                            0.96 + wave * 0.06
+                        },
+                ),
+                unemployment_pct: round1(
+                    (unemployment_pct + if steps_back == 0.0 { 0.0 } else { wave * 0.18 }).max(0.4),
+                ),
+            }
+        })
+        .collect()
+}
+
+fn custom_causal_log(iso: &str) -> Option<Vec<CausalInsight>> {
+    let make =
+        |id: &str, category: CausalCategory, headline: &str, detail: &str, impact: CausalImpact| {
+            CausalInsight {
+                id: id.to_string(),
+                category,
+                headline: headline.to_string(),
+                detail: detail.to_string(),
+                impact,
+            }
+        };
+    match iso {
+        "380" => Some(vec![
+            make(
+                "it_init_energy",
+                CausalCategory::Energy,
+                "Margine elettrico stretto (104%): forte esposizione al gas",
+                "Oltre metà della generazione stabile dipende dal gas importato (Algeria, Norvegia, Qatar). Senza nuovi impianti rinnovabili o la legge sul nucleare SMR, i picchi di domanda rischiano di alzare le bollette.",
+                CausalImpact::Negative,
+            ),
+            make(
+                "it_init_debt",
+                CausalCategory::Economy,
+                "Debito al 137% del PIL e Spread BTP-Bund a 128 punti",
+                "Il servizio del debito assorbe circa $9B al mese. Crescita industriale e disciplina fiscale sono decisive per evitare tensioni sui titoli di Stato.",
+                CausalImpact::Neutral,
+            ),
+            make(
+                "it_init_mfg",
+                CausalCategory::Economy,
+                "Export manifatturiero e agroalimentare trainano la bilancia commerciale",
+                "Meccanica, farmaceutica, difesa e Made in Italy mantengono l’Italia seconda potenza manifatturiera europea, sostenendo l’occupazione al Nord e al Centro.",
+                CausalImpact::Positive,
+            ),
+        ]),
+        "643" => Some(vec![
+            make(
+                "ru_init_war",
+                CausalCategory::Diplomacy,
+                "Economia di guerra e sanzioni occidentali al quarto anno",
+                "La spesa militare al 6.8% del PIL sostiene l’industria bellica ma alimenta l’inflazione al 7.8% e l’isolamento dai mercati tecnologici occidentali.",
+                CausalImpact::Negative,
+            ),
+            make(
+                "ru_init_energy",
+                CausalCategory::Energy,
+                "Export energetico riorientato verso Cina, India e Turchia",
+                "Gasdotti e petrolio asiatico garantiscono valuta estera ma a prezzi scontati rispetto ai vecchi contratti europei.",
+                CausalImpact::Neutral,
+            ),
+            make(
+                "ru_init_labor",
+                CausalCategory::Economy,
+                "Carenza di manodopera industriale e tassi elevati",
+                "La disoccupazione ai minimi storici (2.9%) nasconde un deficit di lavoratori qualificati nei settori civili.",
+                CausalImpact::Negative,
+            ),
+        ]),
+        "804" => Some(vec![
+            make(
+                "ua_init_grid",
+                CausalCategory::Energy,
+                "Rete elettrica sotto deficit critico (88%) per i danni bellici",
+                "Gli attacchi alle infrastrutture termoelettriche costringono a importazioni di emergenza dall’UE e rendono prioritaria la generazione distribuita.",
+                CausalImpact::Negative,
+            ),
+            make(
+                "ua_init_war",
+                CausalCategory::Diplomacy,
+                "Conflitto aperto sul fronte orientale e mobilitazione totale",
+                "La spesa per la difesa supera l’11% del PIL; il sostegno finanziario e militare di UE e Stati Uniti resta vitale per la tenuta dello Stato.",
+                CausalImpact::Negative,
+            ),
+            make(
+                "ua_init_agro",
+                CausalCategory::Economy,
+                "Corridoio cerealicolo del Mar Nero operativo",
+                "L’export agricolo e la rapida crescita dell’industria droni/difesa sostengono la ripresa produttiva.",
+                CausalImpact::Positive,
+            ),
+        ]),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn default_causal_log(
+    iso: &str,
+    name: &str,
+    energy_reserve_ratio: f64,
+    debt_to_gdp_pct: f64,
+    spread_bps: f64,
+    inflation_pct: f64,
+    gdp_growth_pct: f64,
+    trade_balance_b: f64,
+    unemployment_pct: f64,
+    alliances: &[String],
+) -> Vec<CausalInsight> {
+    let mut insights = Vec::new();
+    if energy_reserve_ratio < 0.98 {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_en"),
+            category: CausalCategory::Energy,
+            headline: format!(
+                "Deficit energetico ({}%): rete vulnerabile",
+                js_round(energy_reserve_ratio * 100.0)
+            ),
+            detail: format!("La capacità elettrica di {name} è inferiore alla domanda di picco. Investire subito in nuove centrali evita blackout e frenate industriali."),
+            impact: CausalImpact::Negative,
+        });
+    } else if energy_reserve_ratio < 1.07 {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_en"),
+            category: CausalCategory::Energy,
+            headline: format!(
+                "Margine elettrico contenuto ({}%)",
+                js_round(energy_reserve_ratio * 100.0)
+            ),
+            detail: format!("La rete di {name} copre i consumi ma con scarsa riserva. La crescita economica richiederà nuova potenza installata entro l’anno."),
+            impact: CausalImpact::Neutral,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_en"),
+            category: CausalCategory::Energy,
+            headline: format!(
+                "Rete elettrica solida ({}% riserva)",
+                js_round(energy_reserve_ratio * 100.0)
+            ),
+            detail: format!("{name} dispone di margine energetico adeguato per sostenere l’espansione industriale e contenere i costi in bolletta."),
+            impact: CausalImpact::Positive,
+        });
+    }
+    if inflation_pct >= 8.0 {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_macro"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Inflazione elevata al {:.1}% erode il potere d’acquisto",
+                inflation_pct
+            ),
+            detail: "Il carovita pesa su famiglie e lavoratori, aumentando il rischio di tensioni sociali e scioperi se non compensato da misure mirate.".into(),
+            impact: CausalImpact::Negative,
+        });
+    } else if debt_to_gdp_pct >= 100.0 {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_macro"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Debito pubblico al {}% del PIL (Spread {} bps)",
+                js_round(debt_to_gdp_pct),
+                format_number(spread_bps)
+            ),
+            detail: format!("Gli interessi sul debito restringono lo spazio fiscale di {name}: mantenere la fiducia dei mercati resta decisivo."),
+            impact: CausalImpact::Neutral,
+        });
+    } else if gdp_growth_pct >= 3.0 {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_macro"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Espansione economica vivace (+{:.1}%/anno)",
+                gdp_growth_pct
+            ),
+            detail: format!("Domanda interna e investimenti spingono il PIL di {name}, generando entrate fiscali aggiuntive ma maggiore richiesta di energia."),
+            impact: CausalImpact::Positive,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_macro"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Crescita moderata (+{:.1}%) e inflazione al {:.1}%",
+                gdp_growth_pct, inflation_pct
+            ),
+            detail: format!("Il quadro macroeconomico di {name} è stabile, con margini di riforma su fiscalità, produttività e infrastrutture."),
+            impact: CausalImpact::Neutral,
+        });
+    }
+    if trade_balance_b >= 0.0 {
+        let alliance_part = if alliances.is_empty() {
+            String::new()
+        } else {
+            format!(" nell’ambito di {}", alliances.join(", "))
+        };
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_trade"),
+            category: CausalCategory::Diplomacy,
+            headline: "Surplus commerciale e integrazione nelle filiere globali".into(),
+            detail: format!(
+                "Le esportazioni sostengono la valuta e le imprese nazionali{alliance_part}."
+            ),
+            impact: CausalImpact::Positive,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("cl_{iso}_trade"),
+            category: CausalCategory::Social,
+            headline: format!(
+                "Disoccupazione al {:.1}% e dipendenza da importazioni",
+                unemployment_pct
+            ),
+            detail: "Rafforzare filiere locali, istruzione e accordi commerciali può ridurre la vulnerabilità agli shock esteri.".into(),
+            impact: CausalImpact::Neutral,
+        });
+    }
+    insights
+}
+
+fn build_causal_log(
+    nation: &NationEconomy,
+    eu_federated_with_ue: bool,
+    day: u32,
+) -> Vec<CausalInsight> {
+    let mut insights = Vec::new();
+    // 1. Energy
+    if nation.energy_reserve_ratio < 0.98 {
+        insights.push(CausalInsight {
+            id: format!("causal_energy_{day}"),
+            category: CausalCategory::Energy,
+            headline: format!(
+                "Deficit elettrico del {}% (prezzo indice {})",
+                js_round((1.0 - nation.energy_reserve_ratio) * 100.0),
+                js_round(nation.electricity_price_idx)
+            ),
+            detail: format!(
+                "La domanda ({:.1} GW) supera la fornitura ({:.1} GW): l’elettricità cara frena manifattura e tech, spinge l’inflazione e aumenta le proteste.",
+                nation.energy_demand_gw, nation.energy_supply_gw
+            ),
+            impact: CausalImpact::Negative,
+        });
+    } else if nation.energy_reserve_ratio >= 1.08 {
+        insights.push(CausalInsight {
+            id: format!("causal_energy_{day}"),
+            category: CausalCategory::Energy,
+            headline: format!(
+                "Rete elettrica in surplus (+{}%)",
+                js_round((nation.energy_reserve_ratio - 1.0) * 100.0)
+            ),
+            detail: format!(
+                "Energia abbondante ({:.1} GW vs {:.1} GW) mantiene le bollette basse (indice {}) e sostiene l’industria.",
+                nation.energy_supply_gw,
+                nation.energy_demand_gw,
+                js_round(nation.electricity_price_idx)
+            ),
+            impact: CausalImpact::Positive,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("causal_energy_{day}"),
+            category: CausalCategory::Energy,
+            headline: format!(
+                "Equilibrio energetico sottile ({}%)",
+                js_round(nation.energy_reserve_ratio * 100.0)
+            ),
+            detail: format!(
+                "La capacità copre appena i picchi stagionali ({:.1} / {:.1} GW). Nuove centrali eviterebbero rincari improvvisi.",
+                nation.energy_supply_gw, nation.energy_demand_gw
+            ),
+            impact: CausalImpact::Neutral,
+        });
+    }
+    // 2. GDP
+    if nation.gdp_growth_pct >= 2.0 {
+        insights.push(CausalInsight {
+            id: format!("causal_gdp_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!("PIL in espansione (+{:.2}%/anno)", nation.gdp_growth_pct),
+            detail: format!(
+                "Investimenti pubblici, filiere produttive attive e {} partner commerciali sostengono occupazione e gettito fiscale.",
+                nation.partner_isos.len()
+            ),
+            impact: CausalImpact::Positive,
+        });
+    } else if nation.gdp_growth_pct < 0.4 {
+        insights.push(CausalInsight {
+            id: format!("causal_gdp_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!("Economia in frenata ({:.2}%/anno)", nation.gdp_growth_pct),
+            detail: format!(
+                "La combinazione tra costi energetici (indice {}), spread ({} bps) e pressione fiscale rallenta gli investimenti delle imprese.",
+                js_round(nation.electricity_price_idx),
+                js_round(nation.spread_bps)
+            ),
+            impact: CausalImpact::Negative,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("causal_gdp_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Crescita moderata del PIL (+{:.2}%/anno)",
+                nation.gdp_growth_pct
+            ),
+            detail: format!(
+                "Disoccupazione al {:.1}% e bilancia commerciale mensile di {}.",
+                nation.unemployment_pct,
+                format_billions(nation.trade_balance_b)
+            ),
+            impact: CausalImpact::Neutral,
+        });
+    }
+    // 3. Spread / fiscal
+    if nation.spread_bps > 200.0 || nation.monthly_balance_b < -nation.gdp_b * 0.004 {
+        insights.push(CausalInsight {
+            id: format!("causal_spread_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Pressione sui conti: Spread a {} bps",
+                js_round(nation.spread_bps)
+            ),
+            detail: format!(
+                "Debito al {:.1}% del PIL e interessi di {}/mese pesano sul saldo mensile ({}).",
+                nation.debt_to_gdp_pct,
+                format_billions(nation.monthly_interest_b),
+                format_billions(nation.monthly_balance_b)
+            ),
+            impact: CausalImpact::Negative,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("causal_spread_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!(
+                "Mercati fiduciosi: Spread contenuto ({} bps)",
+                js_round(nation.spread_bps)
+            ),
+            detail: format!(
+                "Il costo del debito resta gestibile ({}/mese) con saldo mensile di {}.",
+                format_billions(nation.monthly_interest_b),
+                format_billions(nation.monthly_balance_b)
+            ),
+            impact: CausalImpact::Positive,
+        });
+    }
+    // 4. Inflation
+    if nation.inflation_pct > 4.2 {
+        insights.push(CausalInsight {
+            id: format!("causal_infl_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!("Inflazione elevata al {:.1}%", nation.inflation_pct),
+            detail: format!(
+                "I rincari su energia, IVA ({:.1}%) e filiera alimentare erodono il potere d’acquisto di famiglie e pensionati.",
+                nation.vat_tax
+            ),
+            impact: CausalImpact::Negative,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("causal_infl_{day}"),
+            category: CausalCategory::Economy,
+            headline: format!("Prezzi sotto controllo (inflazione {:.1}%)", nation.inflation_pct),
+            detail: "La stabilità dei prezzi protegge il reddito disponibile del ceto medio e contiene le tensioni salariali.".into(),
+            impact: CausalImpact::Positive,
+        });
+    }
+    // 5. Social
+    let mut weakest = nation.social_groups.first();
+    let mut strongest = nation.social_groups.first();
+    for group in &nation.social_groups {
+        if weakest.is_none_or(|current| group.approval < current.approval) {
+            weakest = Some(group);
+        }
+        if strongest.is_none_or(|current| group.approval > current.approval) {
+            strongest = Some(group);
+        }
+    }
+    let weak_name = weakest
+        .map(|group| social_group_meta(group.id).name)
+        .unwrap_or("lavoratori");
+    let strongest_name = strongest
+        .map(|group| social_group_meta(group.id).name)
+        .unwrap_or("cittadini");
+    let weak_approval = weakest
+        .map(|group| js_round(group.approval))
+        .unwrap_or(40.0);
+    let strongest_approval = strongest
+        .map(|group| js_round(group.approval))
+        .unwrap_or(60.0);
+    if nation.unrest_pct > 40.0 || !nation.strikes.is_empty() {
+        insights.push(CausalInsight {
+            id: format!("causal_social_{day}"),
+            category: CausalCategory::Social,
+            headline: format!(
+                "Tensioni sociali al {}% ({} scioperi attivi)",
+                js_round(nation.unrest_pct),
+                nation.strikes.len()
+            ),
+            detail: format!(
+                "Malcontento concentrato tra {weak_name} ({weak_approval}%). Consenso medio al {:.1}%.",
+                nation.approval_pct
+            ),
+            impact: CausalImpact::Negative,
+        });
+    } else {
+        insights.push(CausalInsight {
+            id: format!("causal_social_{day}"),
+            category: CausalCategory::Social,
+            headline: format!("Clima sociale stabile (consenso {:.1}%)", nation.approval_pct),
+            detail: format!(
+                "Forte sostegno da {strongest_name} ({strongest_approval}%), mentre {weak_name} restano da monitorare ({weak_approval}%)."
+            ),
+            impact: if nation.approval_pct >= 52.0 {
+                CausalImpact::Positive
+            } else {
+                CausalImpact::Neutral
+            },
+        });
+    }
+    // 6. Cabinet
+    if !nation.politicians.is_empty() {
+        let cabinet = crate::cabinet::compute_modifiers(nation);
+        if cabinet.active_scandals > 0 {
+            insights.push(CausalInsight {
+                id: format!("causal_cab_scandal_{day}"),
+                category: CausalCategory::Politics,
+                headline: format!(
+                    "Scandalo nel Consiglio dei Ministri ({} caso attivo)",
+                    cabinet.active_scandals
+                ),
+                detail: "Le polemiche su un membro del Governo erodono consenso e stabilità: intervieni dalla scheda Governo per chiudere la crisi.".into(),
+                impact: CausalImpact::Negative,
+            });
+        } else if cabinet.filled_ministries < cabinet.total_ministries {
+            let vacancies = cabinet.total_ministries - cabinet.filled_ministries;
+            insights.push(CausalInsight {
+                id: format!("causal_cab_vacant_{day}"),
+                category: CausalCategory::Politics,
+                headline: format!(
+                    "{vacancies} {} nel Governo",
+                    if vacancies == 1 {
+                        "ministero vacante"
+                    } else {
+                        "ministeri vacanti"
+                    }
+                ),
+                detail: "I dicasteri scoperti riducono l’efficacia amministrativa e rallentano l’azione dell’Esecutivo.".into(),
+                impact: CausalImpact::Negative,
+            });
+        } else if cabinet.avg_competence >= 78.0 {
+            let gdp_delta = format!("{:.2}", cabinet.gdp_growth_delta);
+            insights.push(CausalInsight {
+                id: format!("causal_cab_strong_{day}"),
+                category: CausalCategory::Politics,
+                headline: format!(
+                    "Esecutivo ad alta competenza ({}/100)",
+                    js_round(cabinet.avg_competence)
+                ),
+                detail: format!(
+                    "La squadra di governo contribuisce con {}{}% crescita PIL e {}{} bps sullo spread.",
+                    if cabinet.gdp_growth_delta >= 0.0 {
+                        "+"
+                    } else {
+                        ""
+                    },
+                    gdp_delta,
+                    if cabinet.spread_delta_bps <= 0.0 {
+                        ""
+                    } else {
+                        "+"
+                    },
+                    js_round(cabinet.spread_delta_bps)
+                ),
+                impact: CausalImpact::Positive,
+            });
+        }
+    }
+    // 7. War / EU dividend
+    if nation.war_count > 0.0 {
+        insights.push(CausalInsight {
+            id: format!("causal_war_{day}"),
+            category: CausalCategory::Diplomacy,
+            headline: format!("Economia di guerra attiva ({} fronti)", nation.war_count),
+            detail: format!(
+                "Spese militari straordinarie, sanzioni e logoramento bellico ({}%) penalizzano crescita e stabilità.",
+                js_round(nation.war_exhaustion)
+            ),
+            impact: CausalImpact::Negative,
+        });
+    } else if eu_federated_with_ue {
+        insights.push(CausalInsight {
+            id: format!("causal_eu_{day}"),
+            category: CausalCategory::Diplomacy,
+            headline: "Dividendo degli Stati Uniti d’Europa".into(),
+            detail: "L’integrazione federale abbatte lo spread e aggiunge slancio strutturale al PIL e agli scambi continentali.".into(),
+            impact: CausalImpact::Positive,
+        });
+    }
+    insights.truncate(6);
+    insights
+}
+
+fn format_number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value}")
+    }
+}
+
+pub(crate) fn format_billions(value: f64) -> String {
+    let abs = value.abs();
+    let sign = if value < 0.0 { "-" } else { "" };
+    if abs >= 1000.0 {
+        format!("{sign}${:.2}T", abs / 1000.0)
+    } else if abs >= 10.0 {
+        format!("{sign}${:.1}B", abs)
+    } else {
+        format!("{sign}${:.2}B", abs)
+    }
+}
+
+pub(crate) fn format_signed_billions(value: f64) -> String {
+    let prefix = if value > 0.0 { "+" } else { "" };
+    format!("{prefix}{}", format_billions(value))
+}
+
+fn laffer_init(rate: f64, peak: f64) -> f64 {
+    laffer(rate, peak)
+}
+
+fn seed_trade_balance(seed: &WorldSeed) -> f64 {
+    let endowment = [
+        seed.endowment_energy,
+        seed.endowment_oil,
+        seed.endowment_minerals,
+        seed.endowment_agriculture,
+        seed.endowment_manufacturing,
+        seed.endowment_tech,
+        seed.endowment_services,
+        seed.endowment_defense,
+    ];
+    let weights = [0.0, 1.25, 0.85, 0.85, 1.25, 1.25, 0.85, 0.85];
+    let mut weighted_net = 0.0;
+    for (idx, weight) in weights.iter().enumerate() {
+        if idx == ENERGY {
+            continue;
+        }
+        weighted_net += ((endowment[idx] - 1.0) * weight) / 7.0;
+    }
+    round2(clamp(weighted_net * 0.095, -0.04, 0.085) * (seed.gdp_b / 12.0))
+}
+
+fn seed_fiscal_flow(seed: &WorldSeed, plant_maint_b: f64) -> (f64, f64, f64) {
+    let tax_share = laffer_init(seed.income_tax, 40.0) * 0.0042
+        + laffer_init(seed.corporate_tax, 32.0) * 0.0028
+        + laffer_init(seed.vat_tax, 24.0) * 0.0052
+        + seed.energy_excise * 0.0012
+        + laffer_init(seed.tariffs, 22.0) * 0.001
+        + laffer_init(seed.wealth_tax, 8.0) * 0.0022
+        + 0.068;
+    let revenue = round2(((seed.gdp_b * tax_share) / 12.0) * 1.02);
+    let expense = round2((seed.gdp_b * ((seed.budget_pct + 8.95) / 100.0)) / 12.0 + plant_maint_b);
+    let debt_b = seed.gdp_b * (seed.debt_to_gdp_pct / 100.0);
+    let effective_rate = clamp((2.5 + seed.spread_bps / 100.0) / 100.0, 0.014, 0.16) * 0.88;
+    let interest = round2((debt_b * effective_rate) / 12.0);
+    (revenue, expense, interest)
+}
+
+fn seed_resources(seed: &WorldSeed) -> [ResourceBalance; 8] {
+    let mut resources = [ResourceBalance::default(); 8];
+    let energy_demand = seed.energy_demand_gw;
+    let energy_supply = seed.energy_supply_gw;
+    let energy_shortage = if energy_demand > energy_supply {
+        round1(clamp(
+            ((energy_demand - energy_supply) / energy_demand.max(0.1)) * 100.0,
+            0.0,
+            100.0,
+        ))
+    } else {
+        0.0
+    };
+    resources[ENERGY] = ResourceBalance {
+        production: round2(energy_supply),
+        demand: round2(energy_demand),
+        net_export: round2(energy_supply - energy_demand),
+        shortage_pct: energy_shortage,
+        local_price_idx: round1(seed.electricity_price_idx),
+    };
+    let gdp_scale = seed.gdp_b.max(4.0).powf(0.76);
+    let sector_weights = [0.0, 0.42, 0.36, 0.32, 0.54, 0.46, 0.68, 0.24];
+    let endowment = [
+        seed.endowment_energy,
+        seed.endowment_oil,
+        seed.endowment_minerals,
+        seed.endowment_agriculture,
+        seed.endowment_manufacturing,
+        seed.endowment_tech,
+        seed.endowment_services,
+        seed.endowment_defense,
+    ];
+    let war_or_sanctioned = matches!(
+        seed.iso_num.as_str(),
+        "643" | "804" | "364" | "112" | "408" | "760"
+    );
+    for (idx, weight) in sector_weights.iter().enumerate() {
+        if idx == ENERGY {
+            continue;
+        }
+        let demand = round2(gdp_scale * weight);
+        let production = round2(demand * endowment[idx]);
+        let net_export = round2(production - demand);
+        let deficit_ratio = if demand > production {
+            (demand - production) / demand.max(0.1)
+        } else {
+            0.0
+        };
+        let shortage = if war_or_sanctioned {
+            round1(clamp(deficit_ratio * 34.0, 0.0, 55.0))
+        } else {
+            round1(clamp(deficit_ratio * 8.0, 0.0, 18.0))
+        };
+        let local_price = round1(clamp(
+            100.0
+                + (1.0 - endowment[idx]) * 14.0
+                + if war_or_sanctioned && deficit_ratio > 0.15 {
+                    16.0
+                } else {
+                    0.0
+                },
+            78.0,
+            155.0,
+        ));
+        resources[idx] = ResourceBalance {
+            production,
+            demand,
+            net_export,
+            shortage_pct: shortage,
+            local_price_idx: local_price,
+        };
+    }
+    resources
+}
+
 fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
     let plants = seed.plants.clone();
-    let plant_maint_b = plants
+    let plant_maint_b: f64 = plants
         .iter()
         .map(|plant| plant_maintenance(plant.kind, plant.capacity_gw))
         .sum();
+    let (monthly_revenue_b, monthly_expense_b, monthly_interest_b) =
+        seed_fiscal_flow(seed, plant_maint_b);
+    let trade_balance_b = seed_trade_balance(seed);
+    let history = seed_initial_history(
+        &seed.iso_num,
+        seed.gdp_b,
+        seed.gdp_growth_pct,
+        seed.approval_pct,
+        seed.energy_reserve_ratio,
+        seed.inflation_pct,
+        seed.debt_to_gdp_pct,
+        seed.monthly_balance_b,
+        seed.unemployment_pct,
+    );
+    let causal_log = custom_causal_log(&seed.iso_num).unwrap_or_else(|| {
+        default_causal_log(
+            &seed.iso_num,
+            &seed.name,
+            seed.energy_reserve_ratio,
+            seed.debt_to_gdp_pct,
+            seed.spread_bps,
+            seed.inflation_pct,
+            seed.gdp_growth_pct,
+            trade_balance_b,
+            seed.unemployment_pct,
+            &seed.alliances,
+        )
+    });
+    let resources = seed_resources(seed);
     let mut economy = NationEconomy {
         iso_num: seed.iso_num.clone(),
         name: seed.name.clone(),
@@ -1177,6 +2207,9 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         unemployment_pct: seed.unemployment_pct,
         treasury_b: seed.treasury_b,
         monthly_balance_b: seed.monthly_balance_b,
+        monthly_revenue_b,
+        monthly_expense_b,
+        monthly_interest_b,
         stability_pct: seed.stability_pct,
         unrest_pct: seed.unrest_pct,
         approval_pct: seed.approval_pct,
@@ -1221,7 +2254,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         base_energy_demand_gw: seed.base_energy_demand_gw,
         energy_demand_gw: seed.energy_demand_gw,
         energy_supply_gw: seed.energy_supply_gw,
-        trade_balance_b: 0.0,
+        trade_balance_b,
         co2_emissions_mt: seed.co2_emissions_mt,
         endowment: [
             seed.endowment_energy,
@@ -1257,11 +2290,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         cab_approval: seed.cab_approval,
         cab_military: seed.cab_military,
         cab_political_capital: seed.cab_political_capital,
-        resources: {
-            let mut resources = [ResourceBalance::default(); 8];
-            resources[OIL].shortage_pct = seed.oil_shortage_pct;
-            resources
-        },
+        resources,
         social_groups: seed.social_groups.clone(),
         plants,
         strikes: Vec::new(),
@@ -1271,6 +2300,8 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         parties: seed.parties.clone(),
         politicians: seed.politicians.clone(),
         last_cabinet_action_day: std::collections::HashMap::new(),
+        history,
+        causal_log,
         bloc: None,
     };
     let identity = crate::politicians::NationIdentity {
@@ -1457,6 +2488,69 @@ impl NationEconomy {
         self.budget_healthcare
     }
 
+    pub(crate) fn corporate_tax(&self) -> f64 {
+        self.corporate_tax
+    }
+
+    pub(crate) fn energy_excise(&self) -> f64 {
+        self.energy_excise
+    }
+
+    pub(crate) fn tariffs(&self) -> f64 {
+        self.tariffs
+    }
+
+    pub(crate) fn wealth_tax(&self) -> f64 {
+        self.wealth_tax
+    }
+
+    pub(crate) fn budget_education(&self) -> f64 {
+        self.budget_education
+    }
+
+    pub(crate) fn budget_infrastructure(&self) -> f64 {
+        self.budget_infrastructure
+    }
+
+    pub(crate) fn budget_defense(&self) -> f64 {
+        self.budget_defense
+    }
+
+    pub(crate) fn budget_welfare(&self) -> f64 {
+        self.budget_welfare
+    }
+
+    pub(crate) fn budget_research(&self) -> f64 {
+        self.budget_research
+    }
+
+    pub(crate) fn budget_security_value(&self) -> f64 {
+        self.budget_security
+    }
+
+    pub(crate) fn resource(&self, index: usize) -> ResourceBalance {
+        self.resources[index]
+    }
+
+    pub(crate) fn active_strikes(&self) -> &[ActiveStrike] {
+        &self.strikes
+    }
+
+    pub(crate) fn set_sanction_pressure(&mut self, trade: f64, finance: f64, energy: f64) {
+        self.sanction_trade = trade;
+        self.sanction_finance = finance;
+        self.sanction_energy = energy;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sanction_pressure_values(&self) -> (f64, f64, f64) {
+        (
+            self.sanction_trade,
+            self.sanction_finance,
+            self.sanction_energy,
+        )
+    }
+
     pub(crate) fn plant_lines(&self) -> Vec<String> {
         self.plants
             .iter()
@@ -1566,16 +2660,10 @@ impl NationEconomy {
 
     pub(crate) fn add_sanctioned_by(&mut self) {
         self.sanctioned_by += 1.0;
-        self.sanction_trade = self.sanctioned_by;
-        self.sanction_finance = self.sanctioned_by;
-        self.sanction_energy = self.sanctioned_by;
     }
 
     pub(crate) fn remove_sanctioned_by(&mut self) {
         self.sanctioned_by = (self.sanctioned_by - 1.0).max(0.0);
-        self.sanction_trade = self.sanctioned_by;
-        self.sanction_finance = self.sanctioned_by;
-        self.sanction_energy = self.sanctioned_by;
     }
 
     pub(crate) fn add_alliance(&mut self, id: &str) {
@@ -1598,6 +2686,7 @@ impl NationEconomy {
 
     pub(crate) fn shift_groups(&mut self, deltas: &[(SocialGroupId, f64)]) {
         if self.social_groups.is_empty() {
+            self.approval_pct = weighted_approval(&self.social_groups);
             return;
         }
         for group in &mut self.social_groups {
@@ -2028,7 +3117,6 @@ struct WorldSeed {
     sanctioned_by: f64,
     war_count: f64,
     war_exhaustion: f64,
-    oil_shortage_pct: f64,
     ally_defense_bonus: f64,
     forces: Forces,
     cab_energy_build_speed: f64,
@@ -2409,21 +3497,33 @@ pub fn set_player_iso(iso: &str) -> bool {
 }
 
 pub fn reseat_player_party(nation: &mut NationEconomy, player: &str) {
+    reseat_player_party_for_role(nation, player, true);
+}
+
+/// Web `finalizeParties`: the player party is chosen from the coalition pool
+/// when governing, from the opposition pool otherwise (largest seats).
+pub fn reseat_player_party_for_role(nation: &mut NationEconomy, player: &str, government: bool) {
     let chosen = if nation.iso_num == player {
-        nation
+        let mut pool: Vec<usize> = nation
             .parties
             .iter()
             .enumerate()
-            .filter(|(_, party)| party.in_coalition)
-            .max_by(|(_, left), (_, right)| left.support_pct.total_cmp(&right.support_pct))
-            .or_else(|| {
-                nation
-                    .parties
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, left), (_, right)| left.support_pct.total_cmp(&right.support_pct))
-            })
+            .filter(|(_, party)| party.in_coalition == government)
             .map(|(index, _)| index)
+            .collect();
+        if pool.is_empty() {
+            pool = (0..nation.parties.len()).collect();
+        }
+        pool.into_iter().max_by(|&left, &right| {
+            nation.parties[left]
+                .seats
+                .cmp(&nation.parties[right].seats)
+                .then_with(|| {
+                    nation.parties[left]
+                        .support_pct
+                        .total_cmp(&nation.parties[right].support_pct)
+                })
+        })
     } else {
         None
     };
@@ -2661,6 +3761,10 @@ fn round1(value: f64) -> f64 {
 
 fn round2(value: f64) -> f64 {
     (value * 100.0 + 0.5).floor() / 100.0
+}
+
+fn js_round(value: f64) -> f64 {
+    (value + 0.5).floor()
 }
 
 #[cfg(test)]
@@ -3690,5 +4794,315 @@ mod tests {
             .iter()
             .any(|party| party.is_player_party && party.id == "us_gop"));
         assert!(italy.parties.iter().all(|party| !party.is_player_party));
+    }
+}
+
+#[cfg(test)]
+mod b3_tests {
+    use super::*;
+    use crate::economy::economy_for;
+
+    #[test]
+    fn seed_history_causal_log_fiscal_and_trade_match_web() {
+        let italy = economy_for("380").expect("Italy");
+        assert_eq!(italy.monthly_revenue_b, 88.01);
+        assert_eq!(italy.monthly_expense_b, 89.12);
+        assert_eq!(italy.monthly_interest_b, 9.0);
+        assert_eq!(italy.trade_balance_b, -1.54);
+        assert_eq!(italy.history.len(), 6);
+        let labels: Vec<&str> = italy.history.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["Lug 25", "Ago 25", "Set 25", "Ott 25", "Nov 25", "Dic 25"]
+        );
+        let days: Vec<i32> = italy.history.iter().map(|p| p.day).collect();
+        assert_eq!(days, vec![-155, -124, -93, -62, -31, 0]);
+        let gdp: Vec<f64> = italy.history.iter().map(|p| p.gdp_b).collect();
+        assert_eq!(gdp, vec![2361.1, 2362.9, 2364.7, 2366.4, 2368.2, 2370.0]);
+        let balance: Vec<f64> = italy.history.iter().map(|p| p.monthly_balance_b).collect();
+        assert_eq!(balance, vec![-9.94, -10.31, -9.97, -9.31, -9.12, -10.11]);
+        assert_eq!(italy.causal_log.len(), 3);
+        assert_eq!(
+            italy
+                .causal_log
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["it_init_energy", "it_init_debt", "it_init_mfg"]
+        );
+        assert_eq!(
+            italy.causal_log[0].headline,
+            "Margine elettrico stretto (104%): forte esposizione al gas"
+        );
+        let russia = economy_for("643").expect("Russia");
+        assert_eq!(russia.causal_log.len(), 3);
+        assert_eq!(russia.causal_log[0].id, "ru_init_war");
+        let ukraine = economy_for("804").expect("Ukraine");
+        assert_eq!(ukraine.causal_log.len(), 3);
+        assert_eq!(ukraine.causal_log[0].id, "ua_init_grid");
+        let france = economy_for("250").expect("France");
+        assert_eq!(france.causal_log.len(), 3);
+        assert_eq!(
+            france
+                .causal_log
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["cl_250_en", "cl_250_macro", "cl_250_trade"]
+        );
+        for iso in world_isos() {
+            let nation = economy_for(iso).expect(iso);
+            assert_eq!(nation.history.len(), 6, "{iso} history");
+            assert_eq!(nation.causal_log.len(), 3, "{iso} causal");
+            assert!(nation.history.iter().all(|point| point.gdp_b.is_finite()));
+        }
+    }
+
+    #[test]
+    fn all_thirteen_fiscal_sliders_update_books_and_respect_opposition() {
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        for (field, is_tax) in [
+            ("income", true),
+            ("corporate", true),
+            ("vat", true),
+            ("excise", true),
+            ("tariffs", true),
+            ("wealth", true),
+            ("healthcare", false),
+            ("welfare", false),
+            ("education", false),
+            ("infrastructure", false),
+            ("defense", false),
+            ("research", false),
+            ("security", false),
+        ] {
+            let mut nations = vec![economy_for("380").expect("Italy")];
+            let before_balance = nations[0].monthly_balance_b;
+            let before_value = if is_tax {
+                match field {
+                    "income" => nations[0].income_tax(),
+                    "corporate" => nations[0].corporate_tax(),
+                    "vat" => nations[0].vat_tax(),
+                    "excise" => nations[0].energy_excise(),
+                    "tariffs" => nations[0].tariffs(),
+                    _ => nations[0].wealth_tax(),
+                }
+            } else {
+                match field {
+                    "healthcare" => nations[0].budget_healthcare(),
+                    "welfare" => nations[0].budget_welfare(),
+                    "education" => nations[0].budget_education(),
+                    "infrastructure" => nations[0].budget_infrastructure(),
+                    "defense" => nations[0].budget_defense(),
+                    "research" => nations[0].budget_research(),
+                    _ => nations[0].budget_security_value(),
+                }
+            };
+            let result = if is_tax {
+                nudge_player_tax(
+                    &mut nations,
+                    &market,
+                    &wars,
+                    &diplomacy,
+                    0,
+                    field,
+                    0.5,
+                    true,
+                )
+            } else {
+                nudge_player_budget(
+                    &mut nations,
+                    &market,
+                    &wars,
+                    &diplomacy,
+                    0,
+                    field,
+                    0.5,
+                    true,
+                )
+            };
+            assert!(result.is_ok(), "{field}: {result:?}");
+            let after_value = if is_tax {
+                match field {
+                    "income" => nations[0].income_tax(),
+                    "corporate" => nations[0].corporate_tax(),
+                    "vat" => nations[0].vat_tax(),
+                    "excise" => nations[0].energy_excise(),
+                    "tariffs" => nations[0].tariffs(),
+                    _ => nations[0].wealth_tax(),
+                }
+            } else {
+                match field {
+                    "healthcare" => nations[0].budget_healthcare(),
+                    "welfare" => nations[0].budget_welfare(),
+                    "education" => nations[0].budget_education(),
+                    "infrastructure" => nations[0].budget_infrastructure(),
+                    "defense" => nations[0].budget_defense(),
+                    "research" => nations[0].budget_research(),
+                    _ => nations[0].budget_security_value(),
+                }
+            };
+            assert_eq!(after_value, round2(before_value + 0.5), "{field}");
+            assert_ne!(
+                nations[0].monthly_balance_b, before_balance,
+                "{field} balance"
+            );
+            let blocked = if is_tax {
+                nudge_player_tax(
+                    &mut nations,
+                    &market,
+                    &wars,
+                    &diplomacy,
+                    0,
+                    field,
+                    0.5,
+                    false,
+                )
+            } else {
+                nudge_player_budget(
+                    &mut nations,
+                    &market,
+                    &wars,
+                    &diplomacy,
+                    0,
+                    field,
+                    0.5,
+                    false,
+                )
+            };
+            assert!(blocked.is_err(), "{field} opposition guard");
+        }
+    }
+
+    #[test]
+    fn resources_metadata_and_balances_match_web() {
+        let italy = economy_for("380").expect("Italy");
+        assert_eq!(RESOURCE_META[0].name, "Energia Elettrica");
+        assert_eq!(RESOURCE_META[0].unit, "GW");
+        assert_eq!(RESOURCE_META[0].color, "#fbbf24");
+        assert_eq!(RESOURCE_META[1].inputs, &[] as &[(usize, f64)]);
+        assert_eq!(RESOURCE_META[5].inputs, &[(0, 0.3), (2, 0.25), (4, 0.2)]);
+        assert_eq!(RESOURCE_META[7].color, "#f43f5e");
+        let energy = italy.resource(0);
+        assert!(energy.production > 0.0 && energy.demand > 0.0);
+        assert!(energy.net_export > 0.0);
+        assert!(italy.active_strikes().is_empty());
+    }
+
+    #[test]
+    fn causal_log_order_cap_and_eu_dividend_match_web() {
+        let mut italy = economy_for("380").expect("Italy");
+        italy.politicians.clear();
+        let base = build_causal_log(&italy, false, 10);
+        assert_eq!(base.len(), 5);
+        assert_eq!(base[0].id, "causal_energy_10");
+        assert_eq!(base[1].id, "causal_gdp_10");
+        assert_eq!(base[2].id, "causal_spread_10");
+        assert_eq!(base[3].id, "causal_infl_10");
+        assert_eq!(base[4].id, "causal_social_10");
+        let eu = build_causal_log(&italy, true, 10);
+        assert_eq!(eu.len(), 6);
+        assert_eq!(eu[5].id, "causal_eu_10");
+        assert_eq!(eu[5].headline, "Dividendo degli Stati Uniti d’Europa");
+        italy.war_count = 1.0;
+        let war = build_causal_log(&italy, true, 10);
+        assert_eq!(war.last().unwrap().id, "causal_war_10");
+        // With a functioning cabinet the seventh (war/EU) insight is cut by slice(0, 6).
+        let mut with_cabinet = economy_for("380").expect("Italy");
+        for person in &mut with_cabinet.politicians {
+            person.competence = 95.0;
+            person.integrity = 95.0;
+            person.loyalty = 95.0;
+        }
+        let capped = build_causal_log(&with_cabinet, true, 10);
+        assert_eq!(capped.len(), 6);
+        assert!(capped.iter().any(|item| item.id == "causal_cab_strong_10"));
+        assert!(!capped.iter().any(|item| item.id == "causal_eu_10"));
+    }
+
+    #[test]
+    fn eu_dividend_changes_monthly_growth_for_ue_member_only() {
+        let market = GlobalMarket::default();
+        let mut clean = economy_for("380").expect("Italy");
+        let mut federated = clean.clone();
+        let mut rng = || 0.99;
+        clean.settle_month(&market, 30, 0, TreatyMods::default(), true, false, &mut rng);
+        let mut rng = || 0.99;
+        let mut federated_copy = federated.clone();
+        federated_copy.settle_month(&market, 30, 0, TreatyMods::default(), true, true, &mut rng);
+        assert!(federated_copy.gdp_growth_pct > clean.gdp_growth_pct);
+        federated.history.push(HistoryPoint::default());
+        assert!(federated.history.len() == 7);
+    }
+
+    #[test]
+    fn empty_social_groups_shift_sets_weighted_approval_to_50() {
+        let mut nation = economy_for("380").expect("Italy");
+        nation.social_groups.clear();
+        nation.approval_pct = 12.0;
+        nation.shift_groups(&[(SocialGroupId::Workers, 5.0)]);
+        assert_eq!(nation.approval_pct, 50.0);
+        nation.approval_pct = 12.0;
+        nation.shift_groups(&[]);
+        assert_eq!(nation.approval_pct, 50.0);
+    }
+
+    #[test]
+    fn finance_sanction_pressure_increases_spread() {
+        let market = GlobalMarket::default();
+        let mut clean = economy_for("380").expect("Italy");
+        clean.set_sanction_pressure(0.0, 0.0, 0.0);
+        clean.recalculate(&market, 0, 0, TreatyMods::default());
+        let mut financed = economy_for("380").expect("Italy");
+        financed.set_sanction_pressure(0.0, 1.0, 0.0);
+        financed.recalculate(&market, 0, 0, TreatyMods::default());
+        assert!(financed.spread_bps > clean.spread_bps);
+    }
+}
+
+#[cfg(test)]
+mod b3_soak_tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+
+    #[test]
+    fn world_after_120_days_keeps_history_and_causal_log_for_player() {
+        let mut clock = GameClock::default();
+        let mut market = GlobalMarket::default();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = crate::campaign::CampaignState::default();
+        let mut events = crate::events::EventState::default();
+        for _ in 0..120 {
+            advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut events,
+                &mut || 0.99,
+            );
+        }
+        let italy = nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert!(italy.history.len() >= 9, "history {}", italy.history.len());
+        assert!(!italy.causal_log.is_empty());
+        assert!(italy.causal_log.len() <= 6);
+        assert!(italy.gdp_b.is_finite());
+        assert!(italy.spread_bps.is_finite());
+        assert!(italy.debt_to_gdp_pct.is_finite());
     }
 }

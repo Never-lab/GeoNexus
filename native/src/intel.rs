@@ -8,6 +8,35 @@ use serde::{Deserialize, Serialize};
 use crate::economy::{player_iso, NationEconomy};
 use crate::war::ActiveWars;
 
+/// Sanction instrument packages (web `SanctionInstrument`, `systems.ts:10`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SanctionInstrument {
+    Trade,
+    Finance,
+    Energy,
+}
+
+impl SanctionInstrument {
+    pub const ALL: [Self; 3] = [Self::Trade, Self::Finance, Self::Energy];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Trade => "Comm.",
+            Self::Finance => "Finanza",
+            Self::Energy => "Energia",
+        }
+    }
+
+    pub fn plural_label(self) -> &'static str {
+        match self {
+            Self::Trade => "commerciali",
+            Self::Finance => "finanziarie",
+            Self::Energy => "energetiche",
+        }
+    }
+}
+
 /// Covert agencies, networks, and monthly AI.
 /// shortcut: dossier text, agent names, and news stay out until the intel panel lists them
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -15,6 +44,10 @@ pub struct IntelState {
     pub agencies: Vec<Agency>,
     relations: HashMap<String, HashMap<String, f64>>,
     sanctions_against: HashMap<String, Vec<String>>,
+    /// Instrument packages per sender -> target (`from -> to -> instruments`).
+    /// Legacy saves lack it: a sanctioned pair without a list falls back to all three.
+    #[serde(default)]
+    sanction_instruments: HashMap<String, HashMap<String, Vec<SanctionInstrument>>>,
     nation_order: Vec<String>,
     incidents: Vec<Incident>,
 }
@@ -275,10 +308,71 @@ impl IntelState {
         }
     }
 
+    /// Store the full cumulative instrument package for a sanctioned pair.
+    pub fn set_sanction_instruments(
+        &mut self,
+        from: &str,
+        to: &str,
+        instruments: &[SanctionInstrument],
+    ) {
+        let row = self
+            .sanction_instruments
+            .entry(from.to_string())
+            .or_default();
+        row.insert(to.to_string(), instruments.to_vec());
+    }
+
     pub fn remove_sanction(&mut self, from: &str, to: &str) {
         if let Some(list) = self.sanctions_against.get_mut(from) {
             list.retain(|iso| iso != to);
         }
+        if let Some(row) = self.sanction_instruments.get_mut(from) {
+            row.remove(to);
+        }
+    }
+
+    pub fn sanctions_by(&self, from: &str) -> Vec<String> {
+        self.sanctions_against
+            .get(from)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Web `instrumentsFrom(sender, target)`: empty if the pair is not
+    /// sanctioned; otherwise the stored list or all three (legacy fallback).
+    pub fn instruments_from(&self, from: &str, to: &str) -> Vec<SanctionInstrument> {
+        if !self.sanctions_against(from, to) {
+            return Vec::new();
+        }
+        match self
+            .sanction_instruments
+            .get(from)
+            .and_then(|row| row.get(to))
+        {
+            Some(list) if !list.is_empty() => list.clone(),
+            _ => SanctionInstrument::ALL.to_vec(),
+        }
+    }
+
+    /// Web `sanctionPressure(target)`: for every sender sanctioning the
+    /// target, count one point per instrument package applied.
+    pub fn sanction_pressure(&self, target: &str) -> (f64, f64, f64) {
+        let mut trade = 0.0;
+        let mut finance = 0.0;
+        let mut energy = 0.0;
+        for (from, list) in &self.sanctions_against {
+            if !list.iter().any(|iso| iso == target) {
+                continue;
+            }
+            for instrument in self.instruments_from(from, target) {
+                match instrument {
+                    SanctionInstrument::Trade => trade += 1.0,
+                    SanctionInstrument::Finance => finance += 1.0,
+                    SanctionInstrument::Energy => energy += 1.0,
+                }
+            }
+        }
+        (trade, finance, energy)
     }
 
     pub fn shift_one_way(&mut self, from: &str, to: &str, delta: f64) {
@@ -1795,6 +1889,7 @@ fn load_opening() -> Result<IntelState, String> {
         agencies,
         relations,
         sanctions_against,
+        sanction_instruments: HashMap::new(),
         nation_order: file.nation_order,
         incidents: Vec::new(),
     })
@@ -1883,4 +1978,46 @@ fn round2(value: f64) -> f64 {
 
 fn js_round(value: f64) -> f64 {
     (value + 0.5).floor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instrument_fallback_and_pressure_match_web() {
+        let mut intel = IntelState {
+            agencies: Vec::new(),
+            relations: HashMap::new(),
+            sanctions_against: HashMap::new(),
+            sanction_instruments: HashMap::new(),
+            nation_order: Vec::new(),
+            incidents: Vec::new(),
+        };
+        assert!(intel.instruments_from("380", "250").is_empty());
+        assert_eq!(intel.sanction_pressure("250"), (0.0, 0.0, 0.0));
+        intel.add_sanction("380", "250");
+        assert_eq!(
+            intel.instruments_from("380", "250"),
+            SanctionInstrument::ALL.to_vec()
+        );
+        intel.set_sanction_instruments("380", "250", &[SanctionInstrument::Trade]);
+        assert_eq!(
+            intel.instruments_from("380", "250"),
+            vec![SanctionInstrument::Trade]
+        );
+        assert_eq!(intel.sanction_pressure("250"), (1.0, 0.0, 0.0));
+        // A legacy pair without a stored list falls back to all three.
+        intel.add_sanction("276", "250");
+        assert_eq!(intel.sanction_pressure("250"), (2.0, 1.0, 1.0));
+        intel.remove_sanction("380", "250");
+        assert!(intel.instruments_from("380", "250").is_empty());
+        assert_eq!(intel.sanction_pressure("250"), (1.0, 1.0, 1.0));
+        intel.set_sanction_instruments(
+            "276",
+            "250",
+            &[SanctionInstrument::Finance, SanctionInstrument::Energy],
+        );
+        assert_eq!(intel.sanction_pressure("250"), (0.0, 1.0, 1.0));
+    }
 }

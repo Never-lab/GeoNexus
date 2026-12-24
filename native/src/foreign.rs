@@ -1,14 +1,15 @@
 use crate::cabinet;
 use crate::diplomacy::DiplomacyState;
 use crate::economy::{player_iso, NationEconomy, SocialGroupId};
-use crate::intel::IntelState;
+use crate::intel::{IntelState, SanctionInstrument};
+use crate::news::NewsDraft;
 use crate::war::{
     allocate_player_fronts, ceasefire_refusal, default_commit, ActiveWars, CampaignDirective,
     ReinforcementPriority, WarFront, WarPhase, PEACE_COST, WAR_DECLARE_COST,
 };
 
-/// Player foreign actions. shortcut: split sanction instruments and the EU federation meter stay out
-#[derive(Clone, Copy)]
+/// Player foreign actions, including EU federation push (web `diplomacy.ts:9-20`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForeignAction {
     Improve,
     Denounce,
@@ -20,6 +21,7 @@ pub enum ForeignAction {
     Aid,
     DeclareWar,
     ProposePeace,
+    PushEuFederation,
 }
 
 impl ForeignAction {
@@ -35,10 +37,11 @@ impl ForeignAction {
             Self::Aid => "Aiuti",
             Self::DeclareWar => "Dichiara guerra",
             Self::ProposePeace => "Pace",
+            Self::PushEuFederation => "Vertice Federazione Europea",
         }
     }
 
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Improve,
         Self::Denounce,
         Self::TradeDeal,
@@ -49,9 +52,20 @@ impl ForeignAction {
         Self::Aid,
         Self::DeclareWar,
         Self::ProposePeace,
+        Self::PushEuFederation,
     ];
 }
 
+/// Action result with structured news drafts (web `commit` prepends news).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActOutcome {
+    pub message: String,
+    pub news: Vec<NewsDraft>,
+}
+
+/// Backwards-compatible test entry point; instruments default to the web
+/// behaviour (all three packages for `sanction`).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn act(
     action: ForeignAction,
@@ -63,12 +77,35 @@ pub fn act(
     government: bool,
     day: u32,
 ) -> Result<String, String> {
+    act_detailed(
+        action, intel, wars, diplomacy, nations, target_iso, government, day, None,
+    )
+    .map(|outcome| outcome.message)
+}
+
+/// Web `performDiplomaticAction` with `options.instruments` and news drafts.
+#[allow(clippy::too_many_arguments)]
+pub fn act_detailed(
+    action: ForeignAction,
+    intel: &mut IntelState,
+    wars: &mut ActiveWars,
+    diplomacy: &mut DiplomacyState,
+    nations: &mut [NationEconomy],
+    target_iso: &str,
+    government: bool,
+    day: u32,
+    instruments: Option<&[SanctionInstrument]>,
+) -> Result<ActOutcome, String> {
     let player = player_iso();
     if target_iso == player {
-        return Err("Non puoi agire sulla tua nazione".into());
+        return Err(
+            "Non puoi intraprendere azioni diplomatiche verso la tua stessa nazione.".into(),
+        );
     }
     if !government {
-        return Err("Solo il governo gestisce la politica estera".into());
+        return Err(
+            "Sei all’opposizione: solo il Governo in carica gestisce la politica estera.".into(),
+        );
     }
     let player_index = index_of(nations, player).ok_or("Nazione giocatore assente")?;
     let target_index = index_of(nations, target_iso).ok_or("Nazione non trovata")?;
@@ -76,6 +113,12 @@ pub fn act(
     let at_war = wars.at_war(player, target_iso);
     let sanctioning = intel.sanctions_against(player, target_iso);
     let sanctioned = intel.sanctions_against(target_iso, player);
+    let completed = |message: String| {
+        Ok(ActOutcome {
+            message,
+            news: Vec::new(),
+        })
+    };
     match action {
         ForeignAction::Improve => {
             if at_war {
@@ -85,7 +128,7 @@ pub fn act(
             let gain = js_round(14.0 * diplomacy_mult(&nations[player_index]));
             let next = clamp(relation + gain, -100.0, 100.0);
             intel.set_relation_pair(player, target_iso, next);
-            Ok(format!("Relazioni {next:.0}"))
+            completed(format!("Relazioni {next:.0}"))
         }
         ForeignAction::Denounce => {
             spend(nations, player_index, 4.0)?;
@@ -93,7 +136,7 @@ pub fn act(
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, next);
-            Ok(format!("Relazioni {next:.0}"))
+            completed(format!("Relazioni {next:.0}"))
         }
         ForeignAction::TradeDeal => {
             if at_war || sanctioning || sanctioned {
@@ -113,7 +156,7 @@ pub fn act(
                 (SocialGroupId::Workers, 1.0),
             ]);
             intel.set_relation_pair(player, target_iso, clamp(relation + 10.0, -100.0, 100.0));
-            Ok("Accordo commerciale firmato".into())
+            completed("Accordo commerciale firmato".into())
         }
         ForeignAction::EnergyDeal => {
             if at_war || sanctioning || sanctioned {
@@ -141,7 +184,7 @@ pub fn act(
                 (SocialGroupId::Workers, 2.0),
             ]);
             intel.set_relation_pair(player, target_iso, clamp(relation + 8.0, -100.0, 100.0));
-            Ok("Accordo energetico firmato".into())
+            completed("Accordo energetico firmato".into())
         }
         ForeignAction::Alliance => {
             if at_war || sanctioning || sanctioned {
@@ -178,31 +221,123 @@ pub fn act(
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 2.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, clamp(relation + 15.0, -100.0, 100.0));
-            Ok("Alleanza firmata".into())
+            completed("Alleanza firmata".into())
         }
         ForeignAction::Sanction => {
-            if sanctioning {
-                return Err("Sanzioni gia attive".into());
+            let requested: Vec<SanctionInstrument> = match instruments {
+                Some(list) if !list.is_empty() => {
+                    let mut filtered = Vec::new();
+                    for item in list {
+                        if !filtered.contains(item) {
+                            filtered.push(*item);
+                        }
+                    }
+                    filtered
+                }
+                _ => SanctionInstrument::ALL.to_vec(),
+            };
+            let current = if sanctioning {
+                intel.instruments_from(player, target_iso)
+            } else {
+                Vec::new()
+            };
+            let added: Vec<SanctionInstrument> = requested
+                .into_iter()
+                .filter(|item| !current.contains(item))
+                .collect();
+            let target_name = nations[target_index].name.clone();
+            let player_name = nations[player_index].name.clone();
+            if added.is_empty() {
+                return Err(format!(
+                    "Queste sanzioni sono già attive contro {target_name}."
+                ));
             }
-            spend(nations, player_index, 8.0)?;
+            let cost = if sanctioning { 4.0 } else { 8.0 };
+            if nations[player_index].political_capital < cost {
+                return Err(format!(
+                    "Capitale Politico insufficiente (servono {cost:.0} punti)."
+                ));
+            }
+            let mut next_instruments = current;
+            next_instruments.extend(added.iter().copied());
+            let cut_trade = added.contains(&SanctionInstrument::Trade);
+            let cut_energy = added.contains(&SanctionInstrument::Energy);
+            let next_rel = clamp(
+                relation - if sanctioning { 8.0 } else { 35.0 },
+                -100.0,
+                100.0,
+            );
+            nations[player_index].political_capital =
+                round2(nations[player_index].political_capital - cost);
             intel.add_sanction(player, target_iso);
-            nations[target_index].add_sanctioned_by();
-            nations[player_index].remove_trade_partner(target_iso);
-            nations[target_index].remove_trade_partner(player);
-            nations[player_index].remove_energy_partner(target_iso);
-            nations[target_index].remove_energy_partner(player);
-            intel.set_relation_pair(player, target_iso, clamp(relation - 35.0, -100.0, 100.0));
-            Ok("Sanzioni imposte".into())
+            intel.set_sanction_instruments(player, target_iso, &next_instruments);
+            if cut_trade {
+                nations[player_index].remove_trade_partner(target_iso);
+                nations[target_index].remove_trade_partner(player);
+            }
+            if cut_energy {
+                nations[player_index].remove_energy_partner(target_iso);
+                nations[target_index].remove_energy_partner(player);
+            }
+            if !sanctioning {
+                nations[target_index].add_sanctioned_by();
+            }
+            intel.set_relation_pair(player, target_iso, next_rel);
+            apply_sanction_pressure(intel, nations);
+            let labels = added
+                .iter()
+                .map(|item| item.plural_label())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let message = format!("Sanzioni {labels} imposte contro {target_name}.");
+            let news = NewsDraft {
+                day,
+                category: "diplomacy",
+                severity: "warning",
+                title: format!("{player_name} impone sanzioni {labels} a {target_name}"),
+                body: format!(
+                    "Il pacchetto colpisce {labels}. Gli strumenti già attivi restano in vigore."
+                ),
+                nation_iso: target_iso.to_string(),
+            };
+            Ok(ActOutcome {
+                message,
+                news: vec![news],
+            })
         }
         ForeignAction::LiftSanction => {
+            let target_name = nations[target_index].name.clone();
+            let player_name = nations[player_index].name.clone();
             if !sanctioning {
-                return Err("Nessuna sanzione da revocare".into());
+                return Err(format!(
+                    "Non ci sono sanzioni attive da revocare contro {target_name}."
+                ));
             }
-            spend(nations, player_index, 5.0)?;
+            let cost = 5.0;
+            if nations[player_index].political_capital < cost {
+                return Err(format!(
+                    "Capitale Politico insufficiente (servono {cost:.0} punti)."
+                ));
+            }
+            let next_rel = clamp(relation + 15.0, -100.0, 100.0);
+            nations[player_index].political_capital =
+                round2(nations[player_index].political_capital - cost);
             intel.remove_sanction(player, target_iso);
             nations[target_index].remove_sanctioned_by();
-            intel.set_relation_pair(player, target_iso, clamp(relation + 15.0, -100.0, 100.0));
-            Ok("Sanzioni revocate".into())
+            intel.set_relation_pair(player, target_iso, next_rel);
+            apply_sanction_pressure(intel, nations);
+            let news = NewsDraft {
+                day,
+                category: "diplomacy",
+                severity: "info",
+                title: format!("{player_name} revoca le sanzioni verso {target_name}"),
+                body: "Segnale di apertura sui mercati internazionali: riprendono i contatti commerciali tra i due Paesi.".into(),
+                nation_iso: target_iso.to_string(),
+            };
+            Ok(ActOutcome {
+                message: format!("Sanzioni contro {target_name} revocate."),
+                news: vec![news],
+            })
         }
         ForeignAction::Aid => {
             if at_war {
@@ -217,7 +352,7 @@ pub fn act(
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, clamp(relation + 24.0, -100.0, 100.0));
-            Ok("Aiuti inviati".into())
+            completed("Aiuti inviati".into())
         }
         ForeignAction::DeclareWar => {
             if nations[player_index].is_annexed() {
@@ -297,7 +432,7 @@ pub fn act(
                 }
             }
             allocate_player_fronts(wars, player);
-            Ok(format!(
+            completed(format!(
                 "Stato di guerra dichiarato contro {}. Costo: {:.0} Capitale Politico. Dirigi la campagna dalla sezione Guerra.",
                 nations[target_index].name, WAR_DECLARE_COST
             ))
@@ -342,11 +477,100 @@ pub fn act(
                 !((war.attacker == player && war.defender == target_iso)
                     || (war.attacker == target_iso && war.defender == player))
             });
-            Ok(format!(
+            completed(format!(
                 "Trattato di pace firmato con {}! Le ostilità sono cessate.",
                 nations[target_index].name
             ))
         }
+        ForeignAction::PushEuFederation => {
+            let target_name = nations[target_index].name.clone();
+            let player_name = nations[player_index].name.clone();
+            let cost = 14.0;
+            if diplomacy.eu_federated {
+                return Err("Gli Stati Uniti d’Europa sono già stati proclamati!".into());
+            }
+            if !nations[player_index].has_alliance("UE")
+                || !nations[target_index].has_alliance("UE")
+            {
+                return Err(
+                    "Entrambe le nazioni devono appartenere all’Unione Europea per spingere la Federazione."
+                        .into(),
+                );
+            }
+            if at_war || sanctioning || sanctioned {
+                return Err(format!(
+                    "Impossibile negoziare l’integrazione europea con {target_name} durante conflitti o sanzioni."
+                ));
+            }
+            if relation < 55.0 {
+                return Err(format!(
+                    "Servono relazioni almeno a +55 con {target_name} per un vertice federale UE (attuali: {relation:.0})."
+                ));
+            }
+            if nations[player_index].political_capital < cost {
+                return Err(format!(
+                    "Capitale Politico insufficiente (servono {cost:.0} punti)."
+                ));
+            }
+            let progress_gain = if relation >= 80.0 { 15.0 } else { 12.0 };
+            let next_progress = round2(clamp(
+                diplomacy.eu_federation_progress + progress_gain,
+                0.0,
+                100.0,
+            ));
+            let next_rel = clamp(relation + 8.0, -100.0, 100.0);
+            nations[player_index].political_capital =
+                round2(nations[player_index].political_capital - cost);
+            nations[player_index].add_trade_partner(target_iso);
+            nations[target_index].add_trade_partner(player);
+            nations[player_index]
+                .shift_groups(&[(SocialGroupId::Youth, 3.0), (SocialGroupId::Business, 2.0)]);
+            intel.set_relation_pair(player, target_iso, next_rel);
+            diplomacy.eu_federation_progress = next_progress;
+            let reached = next_progress >= 100.0;
+            let mut news = Vec::new();
+            if reached {
+                if let Some(milestone) =
+                    crate::politics::apply_eu_federation_milestone(diplomacy, nations, day)
+                {
+                    news.push(milestone);
+                }
+            } else {
+                news.push(NewsDraft {
+                    day,
+                    category: "diplomacy",
+                    severity: "info",
+                    title: format!(
+                        "Vertice per la Federazione Europea: intesa {player_name}–{target_name}"
+                    ),
+                    body: format!(
+                        "Nuovo passo avanti verso gli Stati Uniti d’Europa (avanzamento: {}%).",
+                        js_round(next_progress)
+                    ),
+                    nation_iso: target_iso.to_string(),
+                });
+            }
+            let message = if reached {
+                "Traguardo storico raggiunto (100%)! Proclamati gli Stati Uniti d’Europa!"
+                    .to_string()
+            } else {
+                format!(
+                    "Vertice bilaterale con {target_name} riuscito: Federazione Europea al {}% (+{progress_gain:.0}%).",
+                    js_round(next_progress)
+                )
+            };
+            Ok(ActOutcome { message, news })
+        }
+    }
+}
+
+/// Recompute per-instrument pressure right after sanction/lift actions
+/// (web `withSanctionPressure` normally runs at the next day tick; native
+/// keeps derived fields coherent immediately as well).
+fn apply_sanction_pressure(intel: &IntelState, nations: &mut [NationEconomy]) {
+    for nation in nations.iter_mut() {
+        let (trade, finance, energy) = intel.sanction_pressure(&nation.iso_num);
+        nation.set_sanction_pressure(trade, finance, energy);
     }
 }
 
@@ -654,5 +878,444 @@ mod tests {
         assert_eq!(wars.fronts.len(), 1);
         assert_eq!(intel.relation("380", "040"), -35.0);
         assert_eq!(intel.relation("040", "380"), -35.0);
+    }
+}
+
+#[cfg(test)]
+mod b3_tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+    use crate::war::{ActiveWars, WarFront, WarPhase};
+
+    fn world() -> (IntelState, ActiveWars, DiplomacyState, Vec<NationEconomy>) {
+        (
+            IntelState::default(),
+            ActiveWars::default(),
+            DiplomacyState::default(),
+            world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
+        )
+    }
+
+    fn group(nation: &NationEconomy, id: SocialGroupId) -> f64 {
+        nation
+            .social_groups
+            .iter()
+            .find(|group| group.id == id)
+            .expect("group")
+            .approval
+    }
+
+    fn index(nations: &[NationEconomy], iso: &str) -> usize {
+        nations
+            .iter()
+            .position(|nation| nation.iso_num == iso)
+            .expect(iso)
+    }
+
+    #[test]
+    fn push_eu_federation_gain_and_milestone_match_web() {
+        // Rel >= 80 gives +15 and progress news (no milestone yet).
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let italy_index = index(&nations, "380");
+        nations[italy_index].political_capital = 60.0;
+        intel.set_relation_pair("380", "250", 85.0);
+        let outcome = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .expect("push eu");
+        assert_eq!(diplomacy.eu_federation_progress, 37.0);
+        assert!(!diplomacy.eu_federated);
+        assert!(outcome
+            .message
+            .contains("Federazione Europea al 37% (+15%)"));
+        assert_eq!(outcome.news.len(), 1);
+        assert_eq!(
+            outcome.news[0].title,
+            "Vertice per la Federazione Europea: intesa Italia–Francia"
+        );
+        assert!(outcome.news[0].body.contains("avanzamento: 37%"));
+        assert_eq!(intel.relation("380", "250"), 93.0);
+        assert_eq!(nations[index(&nations, "380")].political_capital, 46.0);
+
+        // Rel 70 gives +12 and reaching 100 triggers the milestone.
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        diplomacy.eu_federation_progress = 92.0;
+        let italy_index = index(&nations, "380");
+        nations[italy_index].political_capital = 60.0;
+        intel.set_relation_pair("380", "250", 70.0);
+        let player_index = index(&nations, "380");
+        let target_index = index(&nations, "250");
+        nations[player_index].remove_trade_partner("250");
+        nations[target_index].remove_trade_partner("380");
+        let us_before = nations[index(&nations, "840")].gdp_b;
+        let outcome = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .expect("push eu milestone");
+        assert_eq!(
+            outcome.message,
+            "Traguardo storico raggiunto (100%)! Proclamati gli Stati Uniti d’Europa!"
+        );
+        assert!(diplomacy.eu_federated);
+        assert_eq!(diplomacy.eu_federation_progress, 100.0);
+        assert_eq!(outcome.news.len(), 1);
+        assert_eq!(
+            outcome.news[0].title,
+            "EVENTO STORICO: Proclamati gli Stati Uniti d’Europa!"
+        );
+        assert_eq!(outcome.news[0].category, "diplomacy");
+        assert_eq!(outcome.news[0].severity, "critical");
+        assert!(outcome.news[0]
+            .body
+            .contains("Grazie alla spinta diplomatica guidata da Italia"));
+        let italy = &nations[player_index];
+        assert_eq!(italy.gdp_b, 2512.2);
+        assert_eq!(italy.gdp_growth_pct, 2.1);
+        assert_eq!(italy.spread_bps, 57.6);
+        assert_eq!(italy.stability_pct, 85.0);
+        assert_eq!(italy.unrest_pct, 14.0);
+        assert_eq!(italy.treasury_b, 43.84);
+        assert_eq!(italy.approval_pct, 56.61);
+        assert_eq!(italy.political_capital, 46.0);
+        assert_eq!(intel.relation("380", "250"), 78.0);
+        assert_eq!(intel.relation("250", "380"), 78.0);
+        assert!(italy.trades_with("250"));
+        assert!(nations[target_index].trades_with("380"));
+        assert_eq!(group(italy, SocialGroupId::Workers), 50.0);
+        assert_eq!(group(italy, SocialGroupId::MiddleClass), 58.0);
+        assert_eq!(group(italy, SocialGroupId::Business), 71.0);
+        assert_eq!(group(italy, SocialGroupId::Retirees), 57.0);
+        assert_eq!(group(italy, SocialGroupId::Youth), 57.0);
+        assert_eq!(group(italy, SocialGroupId::Farmers), 57.0);
+        assert_eq!(group(italy, SocialGroupId::Greens), 44.0);
+        // Non-UE nations stay untouched by the milestone.
+        assert_eq!(nations[index(&nations, "840")].gdp_b, us_before);
+    }
+
+    #[test]
+    fn push_eu_federation_guards_match_web() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "840",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("Entrambe le nazioni devono appartenere all’Unione Europea"));
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        intel.set_relation_pair("380", "250", 40.0);
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("Servono relazioni almeno a +55"));
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let italy_index = index(&nations, "380");
+        nations[italy_index].political_capital = 5.0;
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err, "Capitale Politico insufficiente (servono 14 punti).");
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "380",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("stessa nazione"));
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        diplomacy.eu_federated = true;
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err, "Gli Stati Uniti d’Europa sono già stati proclamati!");
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        intel.add_sanction("380", "250");
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("durante conflitti o sanzioni"));
+
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        wars.fronts.push(WarFront {
+            attacker: "380".into(),
+            defender: "250".into(),
+            start_day: 0,
+            intensity: 65.0,
+            attacker_progress: 0.0,
+            attacker_commit: default_commit(),
+            defender_commit: default_commit(),
+            attacker_directive: CampaignDirective::Limited,
+            defender_directive: CampaignDirective::Limited,
+            attacker_priority: ReinforcementPriority::Auto,
+            defender_priority: ReinforcementPriority::Auto,
+            phase: WarPhase::Fighting,
+            capitulated: false,
+            winner: String::new(),
+            loser: String::new(),
+        });
+        let err = act_detailed(
+            ForeignAction::PushEuFederation,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "250",
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("durante conflitti o sanzioni"));
+    }
+
+    #[test]
+    fn sanction_instruments_pressure_and_lift_match_web() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let player_index = index(&nations, "380");
+        let target = "250";
+        let target_index = index(&nations, target);
+        assert!(nations[player_index].trades_with(target));
+        assert!(nations[player_index]
+            .energy_partner_isos()
+            .iter()
+            .any(|iso| iso == target));
+        assert_eq!(intel.sanction_pressure(target), (1.0, 1.0, 1.0));
+
+        let outcome = act_detailed(
+            ForeignAction::Sanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            0,
+            Some(&[SanctionInstrument::Trade]),
+        )
+        .expect("trade sanction");
+        assert_eq!(
+            outcome.message,
+            "Sanzioni commerciali imposte contro Francia."
+        );
+        assert_eq!(
+            intel.instruments_from("380", target),
+            vec![SanctionInstrument::Trade]
+        );
+        assert_eq!(outcome.news.len(), 1);
+        assert_eq!(
+            outcome.news[0].title,
+            "Italia impone sanzioni commerciali a Francia"
+        );
+        assert!(outcome.news[0].body.contains(
+            "Il pacchetto colpisce commerciali. Gli strumenti già attivi restano in vigore."
+        ));
+        assert_eq!(outcome.news[0].severity, "warning");
+        assert_eq!(nations[player_index].political_capital, 60.0);
+        assert_eq!(intel.relation("380", target), 35.0);
+        assert_eq!(
+            nations[target_index].sanction_pressure_values(),
+            (2.0, 1.0, 1.0)
+        );
+        assert!(!nations[player_index].trades_with(target));
+        assert!(nations[player_index]
+            .energy_partner_isos()
+            .iter()
+            .any(|iso| iso == target));
+        assert_eq!(intel.sanction_pressure(target), (2.0, 1.0, 1.0));
+        assert_eq!(
+            nations[target_index].sanction_pressure_values(),
+            (2.0, 1.0, 1.0)
+        );
+
+        let outcome = act_detailed(
+            ForeignAction::Sanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            0,
+            Some(&[SanctionInstrument::Finance]),
+        )
+        .expect("finance sanction");
+        assert_eq!(
+            outcome.message,
+            "Sanzioni finanziarie imposte contro Francia."
+        );
+        assert_eq!(
+            intel.instruments_from("380", target),
+            vec![SanctionInstrument::Trade, SanctionInstrument::Finance]
+        );
+        assert_eq!(nations[player_index].political_capital, 56.0);
+        assert_eq!(intel.relation("380", target), 27.0);
+        assert_eq!(intel.sanction_pressure(target), (2.0, 2.0, 1.0));
+        assert_eq!(
+            nations[target_index].sanction_pressure_values(),
+            (2.0, 2.0, 1.0)
+        );
+
+        let err = act_detailed(
+            ForeignAction::Sanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            0,
+            Some(&[SanctionInstrument::Trade, SanctionInstrument::Finance]),
+        )
+        .unwrap_err();
+        assert_eq!(err, "Queste sanzioni sono già attive contro Francia.");
+
+        let outcome = act_detailed(
+            ForeignAction::LiftSanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            0,
+            None,
+        )
+        .expect("lift");
+        assert_eq!(outcome.message, "Sanzioni contro Francia revocate.");
+        assert_eq!(
+            outcome.news[0].title,
+            "Italia revoca le sanzioni verso Francia"
+        );
+        assert_eq!(outcome.news[0].severity, "info");
+        assert_eq!(nations[player_index].political_capital, 51.0);
+        assert_eq!(intel.relation("380", target), 42.0);
+        assert!(!intel.sanctions_against("380", target));
+        assert!(intel.instruments_from("380", target).is_empty());
+        assert_eq!(intel.sanction_pressure(target), (1.0, 1.0, 1.0));
+        assert!(!nations[player_index].trades_with(target));
+
+        let err = act_detailed(
+            ForeignAction::LiftSanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            0,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Non ci sono sanzioni attive da revocare contro Francia."
+        );
+    }
+
+    #[test]
+    fn default_sanction_applies_all_three_instruments() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let outcome = act_detailed(
+            ForeignAction::Sanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "040",
+            true,
+            0,
+            None,
+        )
+        .expect("all instruments");
+        assert_eq!(
+            intel.instruments_from("380", "040"),
+            SanctionInstrument::ALL.to_vec()
+        );
+        assert_eq!(
+            outcome.message,
+            "Sanzioni commerciali, finanziarie, energetiche imposte contro Austria."
+        );
+        assert_eq!(
+            outcome.news[0].title,
+            "Italia impone sanzioni commerciali, finanziarie, energetiche a Austria"
+        );
+        assert_eq!(intel.sanction_pressure("040"), (1.0, 1.0, 1.0));
+        assert_eq!(nations[index(&nations, "380")].political_capital, 60.0);
+        assert_eq!(
+            ForeignAction::PushEuFederation.title(),
+            "Vertice Federazione Europea"
+        );
     }
 }

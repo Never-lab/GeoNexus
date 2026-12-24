@@ -225,13 +225,22 @@ pub(crate) fn sync_trade_ships(
 fn move_ships(
     clock: Res<GameClock>,
     time_speed: Res<ClockSpeed>,
+    settings: Option<Res<crate::settings::GameSettings>>,
     mut tempo: Local<IconTempo>,
     camera: Query<&Transform, (With<Camera3d>, Without<TradeShip>)>,
     mut ships: Query<(&TradeShip, &mut Transform)>,
 ) {
     // Simulation-driven icon time (frozen in pause/gates, capped at 8x):
     // paused world = still ships, see `vehicle_days_delta` in game.rs.
-    let now = tempo.advance(sim_days(&clock, &time_speed), time_speed.speed) as f32;
+    let now_sim = sim_days(&clock, &time_speed);
+    let reduced = settings
+        .as_deref()
+        .is_some_and(|settings| settings.graphics.reduced_animations);
+    let now = if reduced {
+        tempo.freeze(now_sim)
+    } else {
+        tempo.advance(now_sim, time_speed.speed)
+    } as f32;
     let scale = camera
         .iter()
         .next()

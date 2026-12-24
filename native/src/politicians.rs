@@ -819,6 +819,29 @@ impl Party {
             &self.short_name
         }
     }
+
+    /// Web `getDistinctPartyColor`: garish Italian parties are overridden
+    /// (`it_avs`/`it_lega`), otherwise use the party color, with a
+    /// deterministic palette fallback when legacy data lacks it.
+    pub fn display_color(&self) -> String {
+        match self.id.as_str() {
+            "it_avs" => return "#84cc16".into(),
+            "it_lega" => return "#14b8a6".into(),
+            _ => {}
+        }
+        if !self.color.is_empty() {
+            return self.color.clone();
+        }
+        const PALETTE: [&str; 8] = [
+            "#38bdf8", "#f97316", "#a78bfa", "#4ade80", "#eab308", "#f43f5e", "#2dd4bf", "#c084fc",
+        ];
+        let mut hash = 2_166_136_261u32;
+        for byte in self.id.bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(16_777_619);
+        }
+        PALETTE[(hash as usize) % PALETTE.len()].to_string()
+    }
 }
 
 impl Politician {
@@ -1890,5 +1913,114 @@ mod tests {
         assert!(transversal
             .traits
             .contains(&TraitId::PragmaticIndustrialist));
+    }
+
+    fn strip_identity(nation: &mut NationEconomy) -> Vec<(String, f64, f64, f64, f64, f64)> {
+        let snapshot: Vec<(String, f64, f64, f64, f64, f64)> = nation
+            .politicians
+            .iter()
+            .map(|person| {
+                (
+                    person.id.clone(),
+                    person.competence,
+                    person.loyalty,
+                    person.charisma,
+                    person.integrity,
+                    person.ambition,
+                )
+            })
+            .collect();
+        for person in &mut nation.politicians {
+            person.first_name.clear();
+            person.last_name.clear();
+            person.age = 0;
+            person.gender = Gender::M;
+            person.birthplace.clear();
+            person.role_title.clear();
+            person.ideology_label.clear();
+            person.bio.clear();
+            person.background.clear();
+            person.portrait = PortraitSpec::default();
+            person.portrait_key = None;
+            person.scandal_headline = None;
+            person.tenure_days = 0;
+        }
+        snapshot
+    }
+
+    #[test]
+    fn legacy_seed_roster_without_identity_hydrates_without_changing_stats() {
+        let mut italy = crate::economy::economy_for("380").expect("italy");
+        let identity = NationIdentity::from(&italy);
+        let snapshot = strip_identity(&mut italy);
+        let seed_source = italy.politicians.clone();
+        let mut first = italy.clone();
+        ensure_nation_politicians(&mut first, Some(&seed_source), Some(identity.clone()));
+        let mut second = italy.clone();
+        ensure_nation_politicians(&mut second, Some(&seed_source), Some(identity));
+        for person in &first.politicians {
+            assert!(!person.first_name.is_empty());
+            assert!(!person.last_name.is_empty());
+            assert!(!person.role_title.is_empty());
+            assert!(!person.ideology_label.is_empty());
+            assert!(!person.bio.is_empty());
+            assert!(!person.background.is_empty());
+            assert!(!person.portrait.is_empty());
+            assert!(person.age > 0);
+            let original = snapshot
+                .iter()
+                .find(|(id, _, _, _, _, _)| id == &person.id)
+                .expect("snapshot");
+            assert_eq!(person.competence, original.1);
+            assert_eq!(person.loyalty, original.2);
+            assert_eq!(person.charisma, original.3);
+            assert_eq!(person.integrity, original.4);
+            assert_eq!(person.ambition, original.5);
+        }
+        assert_eq!(
+            first
+                .politicians
+                .iter()
+                .map(|person| (
+                    person.id.clone(),
+                    person.first_name.clone(),
+                    person.last_name.clone(),
+                    person.portrait.clone()
+                ))
+                .collect::<Vec<_>>(),
+            second
+                .politicians
+                .iter()
+                .map(|person| (
+                    person.id.clone(),
+                    person.first_name.clone(),
+                    person.last_name.clone(),
+                    person.portrait.clone()
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn fallback_nation_generation_staffs_full_cabinet_and_reserve() {
+        let mut italy = crate::economy::economy_for("380").expect("italy");
+        italy.politicians.clear();
+        ensure_nation_politicians(&mut italy, None, None);
+        assert!(italy.politicians.len() >= 15);
+        for ministry in crate::cabinet::MINISTRY_ORDER {
+            assert_eq!(
+                italy
+                    .politicians
+                    .iter()
+                    .filter(|person| person.ministry == Some(ministry))
+                    .count(),
+                1,
+                "ministry {ministry:?}"
+            );
+        }
+        assert!(italy
+            .politicians
+            .iter()
+            .all(|person| !person.first_name.is_empty() && !person.portrait.is_empty()));
     }
 }

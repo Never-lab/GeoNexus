@@ -156,6 +156,9 @@ fn spawn_map(
         anchors: provinces.iter().map(province_anchor).collect(),
     });
     let region_segments = province_border_segments(&provinces);
+    // Spatial hit-test index (web `provinceLoader.ts` parity): own rings
+    // are moved into the index; borders/anchors above only borrow them.
+    commands.insert_resource(ProvinceIndex::new(provinces));
     if !region_segments.is_empty() {
         commands.spawn((
             Name::new("Map RegionBorders"),
@@ -458,7 +461,13 @@ fn flat_borders_mesh_w(segments: &[(Vec2, Vec2)], z: f32, half_width: f32) -> Me
 /// One admin-1 region from `admin1.json` (HOI4 web asset): rings already
 /// unwrapped sequentially in longitude, like the country loader.
 pub(crate) struct ProvinceShape {
+    #[allow(dead_code)] // loaded for 1-1 parity with admin1.json and asserted in tests
+    pub(crate) id: String,
+    #[allow(dead_code)] // loaded for 1-1 parity with admin1.json and asserted in tests
+    pub(crate) iso2: String,
     pub(crate) name: String,
+    /// `[min_lon, min_lat, max_lon, max_lat]` over the unwrapped rings.
+    pub(crate) bbox: [f64; 4],
     pub(crate) rings: Vec<Vec<(f64, f64)>>,
 }
 
@@ -469,6 +478,10 @@ struct Admin1File {
 
 #[derive(Deserialize)]
 struct Admin1Province {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    iso2: String,
     name: String,
     #[serde(default)]
     rings: Vec<Vec<[f64; 2]>>,
@@ -496,12 +509,144 @@ pub(crate) fn load_provinces() -> Result<Vec<ProvinceShape>, String> {
             .collect();
         if !rings.is_empty() {
             provinces.push(ProvinceShape {
+                id: raw.id,
+                iso2: raw.iso2,
                 name: raw.name,
+                bbox: province_bbox(&rings),
                 rings,
             });
         }
     }
     Ok(provinces)
+}
+
+fn province_bbox(rings: &[Vec<(f64, f64)>]) -> [f64; 4] {
+    let mut bbox = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for ring in rings {
+        for &(lon, lat) in ring {
+            bbox[0] = bbox[0].min(lon);
+            bbox[1] = bbox[1].min(lat);
+            bbox[2] = bbox[2].max(lon);
+            bbox[3] = bbox[3].max(lat);
+        }
+    }
+    if !bbox.iter().all(|value| value.is_finite()) {
+        [0.0, 0.0, 0.0, 0.0]
+    } else {
+        bbox
+    }
+}
+
+pub(crate) const PROVINCE_GRID_STEP: f64 = 4.0;
+pub(crate) const PROVINCE_GRID_COLS: usize = 90;
+pub(crate) const PROVINCE_GRID_ROWS: usize = 45;
+
+/// Spatially indexed admin-1 provinces for O(1) cursor hit-testing
+/// (web `provinceLoader.ts` 4°x4° grid), separate from `ProvinceLabels`
+/// so the existing label WIP keeps its exact anchors/order.
+#[derive(Resource, Default)]
+pub(crate) struct ProvinceIndex {
+    pub(crate) provinces: Vec<ProvinceShape>,
+    /// 90x45 grid (`row * PROVINCE_GRID_COLS + col`) of province indices.
+    pub(crate) grid: Vec<Vec<u32>>,
+}
+
+fn ranges_overlap(a_min: f64, a_max: f64, b_min: f64, b_max: f64) -> bool {
+    a_max >= b_min && a_min <= b_max
+}
+
+impl ProvinceIndex {
+    pub(crate) fn new(provinces: Vec<ProvinceShape>) -> Self {
+        let mut grid = vec![Vec::new(); PROVINCE_GRID_COLS * PROVINCE_GRID_ROWS];
+        for (idx, province) in provinces.iter().enumerate() {
+            let [min_lon, min_lat, max_lon, max_lat] = province.bbox;
+            let row_from = (((min_lat + 90.0) / PROVINCE_GRID_STEP).floor() as isize)
+                .clamp(0, PROVINCE_GRID_ROWS as isize - 1) as usize;
+            let row_to = (((max_lat + 90.0) / PROVINCE_GRID_STEP).floor() as isize)
+                .clamp(0, PROVINCE_GRID_ROWS as isize - 1) as usize;
+            for row in row_from..=row_to {
+                for col in 0..PROVINCE_GRID_COLS {
+                    let cell_min = col as f64 * PROVINCE_GRID_STEP - 180.0;
+                    let cell_max = cell_min + PROVINCE_GRID_STEP;
+                    let hit = ranges_overlap(cell_min, cell_max, min_lon, max_lon)
+                        || ranges_overlap(cell_min, cell_max, min_lon + 360.0, max_lon + 360.0)
+                        || ranges_overlap(cell_min, cell_max, min_lon - 360.0, max_lon - 360.0);
+                    if hit {
+                        grid[row * PROVINCE_GRID_COLS + col].push(idx as u32);
+                    }
+                }
+            }
+        }
+        Self { provinces, grid }
+    }
+}
+
+/// Web `findProvinceAt` normalization: in-range longitudes keep their exact
+/// value (no precision drift on boundary points), out-of-range ones wrap.
+pub(crate) fn wrap_lon(lon: f64) -> f64 {
+    if (-180.0..=180.0).contains(&lon) {
+        return lon;
+    }
+    let mut wrapped = lon;
+    while wrapped > 180.0 {
+        wrapped -= 360.0;
+    }
+    while wrapped < -180.0 {
+        wrapped += 360.0;
+    }
+    wrapped
+}
+
+/// Inverse Miller projection (`flat_project`/`miller_y` in this module).
+pub(crate) fn inverse_miller_y(y_deg: f64) -> f64 {
+    let angle = y_deg * std::f64::consts::PI / (1.25 * 180.0);
+    let lat_rad = (angle.exp().atan() - std::f64::consts::FRAC_PI_4) / 0.4;
+    lat_rad.to_degrees()
+}
+
+/// Even-odd point-in-province with bbox early-out and ±360° longitude tests
+/// (antimeridian parity with web `pointInMapProvince`).
+pub(crate) fn province_contains(province: &ProvinceShape, lon: f64, lat: f64) -> bool {
+    let [min_lon, min_lat, max_lon, max_lat] = province.bbox;
+    if lat < min_lat || lat > max_lat {
+        return false;
+    }
+    for shift in [0.0, 360.0, -360.0] {
+        let x = lon + shift;
+        if x < min_lon || x > max_lon {
+            continue;
+        }
+        if province
+            .rings
+            .iter()
+            .any(|ring| point_in_ring(x, lat, ring))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Find the admin-1 province containing `(lon, lat)` (grid + bbox + rings).
+pub(crate) fn find_province(index: &ProvinceIndex, lon: f64, lat: f64) -> Option<&ProvinceShape> {
+    if !lon.is_finite() || !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+        return None;
+    }
+    let norm = wrap_lon(lon);
+    let col = (((norm + 180.0) / PROVINCE_GRID_STEP).floor() as isize)
+        .clamp(0, PROVINCE_GRID_COLS as isize - 1) as usize;
+    let row = (((lat + 90.0) / PROVINCE_GRID_STEP).floor() as isize)
+        .clamp(0, PROVINCE_GRID_ROWS as isize - 1) as usize;
+    let cell = index.grid.get(row * PROVINCE_GRID_COLS + col)?;
+    cell.iter().find_map(|&idx| {
+        let province = index.provinces.get(idx as usize)?;
+        province_contains(province, norm, lat).then_some(province)
+    })
 }
 
 /// Sequential longitude unwrap (same rule as `countries.rs::unwrapped_ring`).
@@ -1309,5 +1454,95 @@ mod tests {
             .iter()
             .all(|seg| seg.iter().all(|point| point[2] == -0.01)));
         assert_eq!(graticule_mesh().count_vertices(), 72);
+    }
+
+    fn province_index() -> &'static ProvinceIndex {
+        static INDEX: std::sync::OnceLock<ProvinceIndex> = std::sync::OnceLock::new();
+        INDEX.get_or_init(|| ProvinceIndex::new(load_provinces().expect("admin1.json")))
+    }
+
+    #[test]
+    fn inverse_miller_y_round_trips_flat_project() {
+        for lat in [-84.0, -60.0, -33.9, 0.0, 12.5, 41.9, 70.0, 84.0] {
+            let projected = flat_project(15.0, lat).y as f64;
+            let back = inverse_miller_y(projected);
+            // flat_project returns f32, so allow f32-level rounding.
+            assert!(
+                (back - lat).abs() < 1e-4,
+                "lat {lat} -> y {projected} -> {back}"
+            );
+        }
+        let (y_min, y_max) = flat_y_range();
+        assert!((inverse_miller_y(y_min as f64) + 84.0).abs() < 1e-4);
+        assert!((inverse_miller_y(y_max as f64) - 84.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn provinces_carry_id_iso2_and_bbox() {
+        let index = province_index();
+        assert_eq!(index.provinces.len(), 3594);
+        assert_eq!(index.grid.len(), PROVINCE_GRID_COLS * PROVINCE_GRID_ROWS);
+        let piemonte = index
+            .provinces
+            .iter()
+            .find(|province| province.name == "Piemonte")
+            .expect("Piemonte");
+        assert_eq!(piemonte.id, "IT-21");
+        assert_eq!(piemonte.iso2, "IT");
+        let [min_lon, min_lat, max_lon, max_lat] = piemonte.bbox;
+        assert!(
+            min_lon <= 8.0 && max_lon >= 8.0,
+            "Piemonte bbox {min_lon}..{max_lon}"
+        );
+        assert!(
+            min_lat <= 45.0 && max_lat >= 45.0,
+            "Piemonte bbox {min_lat}..{max_lat}"
+        );
+        assert!(index.grid.iter().filter(|cell| !cell.is_empty()).count() > 200);
+    }
+
+    #[test]
+    fn find_province_matches_web_reference_points() {
+        let index = province_index();
+        let cases = [
+            ("Milano", 9.19, 45.46, "Lombardia"),
+            ("Roma", 12.49, 41.90, "Lazio"),
+            ("Firenze", 11.25, 43.77, "Toscana"),
+            ("Venezia", 12.32, 45.44, "Veneto"),
+            ("Trieste", 13.77, 45.65, "Friuli-Venezia Giulia"),
+            ("Palermo", 13.36, 38.12, "Sicilia"),
+            ("Cagliari", 9.11, 39.22, "Sardegna"),
+            ("Genova", 8.93, 44.41, "Liguria"),
+            ("Torino", 7.68, 45.07, "Piemonte"),
+            ("Piemonte", 8.0, 45.0, "Piemonte"),
+            ("Parigi", 2.35, 48.86, "Île-de-France"),
+            ("Barcellona", 2.17, 41.39, "Catalogna"),
+            ("Londra", -0.12, 51.51, "Grande Londra"),
+            ("Edimburgo", -3.19, 55.95, "Scozia"),
+        ];
+        for (city, lon, lat, expected) in cases {
+            let found = find_province(index, lon, lat)
+                .unwrap_or_else(|| panic!("{city}: no province at {lon},{lat}"));
+            assert_eq!(found.name, expected, "{city}");
+        }
+    }
+
+    #[test]
+    fn find_province_handles_ocean_bad_input_and_antimeridian() {
+        let index = province_index();
+        assert!(find_province(index, -30.0, 30.0).is_none(), "Atlantic");
+        assert!(find_province(index, 0.0, -5.0).is_none(), "Gulf of Guinea");
+        assert!(find_province(index, f64::NAN, 10.0).is_none());
+        assert!(find_province(index, 10.0, 120.0).is_none());
+        assert!(find_province(index, 10.0, f64::INFINITY).is_none());
+        // Antimeridian regions (unwrapped rings, ±360 fallback).
+        assert_eq!(
+            find_province(index, 178.5, -18.0).map(|p| p.name.as_str()),
+            Some("divisione Centrale")
+        );
+        assert_eq!(
+            find_province(index, -175.0, 66.0).map(|p| p.name.as_str()),
+            Some("della Čukotka")
+        );
     }
 }

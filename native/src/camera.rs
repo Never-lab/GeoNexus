@@ -6,6 +6,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
+    window::PrimaryWindow,
 };
 use bevy_egui::input::EguiWantsInput;
 
@@ -14,7 +15,9 @@ use crate::{
     economy::NationEconomy,
     game::{MapView, PlayPhase},
     globe::GLOBE_RADIUS,
+    overlay::UiOverlayState,
     picking::{shell_blocks_pointer, NationFocus, ShellPointerBlock},
+    settings::GameSettings,
 };
 
 // Orbit distance range vs GLOBE_RADIUS = 2.0: MIN_DISTANCE (2.6) is close
@@ -78,9 +81,9 @@ struct FocusTween {
 }
 
 #[derive(Component)]
-struct MapCamera {
-    center: Vec2,
-    height: f32,
+pub(crate) struct MapCamera {
+    pub(crate) center: Vec2,
+    pub(crate) height: f32,
 }
 
 fn spawn_camera(mut commands: Commands) {
@@ -129,6 +132,14 @@ fn sync_camera_mode(
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct CameraInput<'w> {
+    mouse_buttons: Res<'w, ButtonInput<MouseButton>>,
+    mouse_motion: Res<'w, AccumulatedMouseMotion>,
+    mouse_scroll: Res<'w, AccumulatedMouseScroll>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn orbit_camera(
     time: Res<Time>,
@@ -138,34 +149,94 @@ fn orbit_camera(
     block: Res<ShellPointerBlock>,
     focus: Res<CameraFocus>,
     selected: Option<Res<NationFocus>>,
+    overlay: Option<Res<UiOverlayState>>,
+    settings: Option<Res<GameSettings>>,
     economies: Query<&NationEconomy>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut camera: Single<(
         &mut Transform,
         &mut Projection,
         &mut OrbitCamera,
         &mut MapCamera,
+        &Camera,
+        &GlobalTransform,
     )>,
-    mouse_buttons: Res<ButtonInput<MouseButton>>,
-    mouse_motion: Res<AccumulatedMouseMotion>,
-    mouse_scroll: Res<AccumulatedMouseScroll>,
+    input: CameraInput,
+    mut last_map_click: Local<Option<(f64, Vec2)>>,
 ) {
-    if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
-        return;
-    }
-    let (transform, projection, orbit, map) = &mut *camera;
+    let mouse_buttons = &input.mouse_buttons;
+    let mouse_motion = &input.mouse_motion;
+    let mouse_scroll = &input.mouse_scroll;
+    let key_input = &input.keys;
+    let pointer_blocked = shell_blocks_pointer(&egui, &block, windows.iter().next());
+    let overlay_open = overlay
+        .as_deref()
+        .is_some_and(UiOverlayState::any_modal_open);
+    let reduced = settings
+        .as_deref()
+        .is_some_and(|settings| settings.graphics.reduced_animations);
+    let (transform, projection, orbit, map, map_camera, camera_global) = &mut *camera;
     if showing_map(*phase, *view) {
-        if mouse_buttons.pressed(MouseButton::Left) {
-            map.center.x -= mouse_motion.delta.x * map.height * 0.002;
-            map.center.y += mouse_motion.delta.y * map.height * 0.002;
+        // WASD / arrows pan (web WorldMapHOI4 listens on window; here gated
+        // by egui keyboard focus and open modals so TextEdit/modal keys stay
+        // with egui).
+        if !egui.wants_any_keyboard_input() && !overlay_open {
+            let axes = keyboard_pan_axes(key_input);
+            if axes != Vec2::ZERO {
+                let viewport_height = windows.iter().next().map_or(900.0, Window::height);
+                let speed = keyboard_pan_speed(map.height, viewport_height);
+                let delta = axes * speed * time.delta_secs();
+                map.center.x += delta.x;
+                map.center.y += delta.y;
+            }
         }
-        if mouse_scroll.delta.y != 0.0 {
-            map.height = (map.height * (1.0 - mouse_scroll.delta.y * ZOOM_SPEED))
-                .clamp(40.0, MAP_MAX_HEIGHT);
-            if let Projection::Orthographic(ortho) = &mut **projection {
-                ortho.scaling_mode = ScalingMode::FixedVertical {
-                    viewport_height: map.height,
-                };
+        if !pointer_blocked {
+            let cursor = windows.iter().next().and_then(Window::cursor_position);
+            // Web dblclick: center on the cursor world point and zoom in 1.75x
+            // (capped at zoom 8 -> map height / 1.75 per step).
+            if mouse_buttons.just_pressed(MouseButton::Left) {
+                if let Some(cursor) = cursor {
+                    let now = time.elapsed_secs_f64();
+                    let double = last_map_click.is_some_and(|(last_time, last_pos)| {
+                        now - last_time <= 0.35 && last_pos.distance(cursor) <= 8.0
+                    });
+                    if double {
+                        if let Ok(world) = map_camera.viewport_to_world_2d(camera_global, cursor) {
+                            map.height = zoom_in_height(map.height);
+                            map.center = world;
+                            if let Projection::Orthographic(ortho) = &mut **projection {
+                                ortho.scaling_mode = ScalingMode::FixedVertical {
+                                    viewport_height: map.height,
+                                };
+                            }
+                        }
+                        *last_map_click = None;
+                    } else {
+                        *last_map_click = Some((now, cursor));
+                    }
+                }
+            }
+            if mouse_buttons.pressed(MouseButton::Left) {
+                map.center.x -= mouse_motion.delta.x * map.height * 0.002;
+                map.center.y += mouse_motion.delta.y * map.height * 0.002;
+            }
+            if mouse_scroll.delta.y != 0.0 {
+                let old_height = map.height;
+                let new_height = (old_height * (1.0 - mouse_scroll.delta.y * ZOOM_SPEED))
+                    .clamp(40.0, MAP_MAX_HEIGHT);
+                // Web wheel zooms on the cursor: keep the world point under
+                // the pointer fixed while the visible height changes.
+                if let Some(cursor) = cursor {
+                    if let Ok(world) = map_camera.viewport_to_world_2d(camera_global, cursor) {
+                        map.center = zoom_keep_world(map.center, world, old_height, new_height);
+                    }
+                }
+                map.height = new_height;
+                if let Projection::Orthographic(ortho) = &mut **projection {
+                    ortho.scaling_mode = ScalingMode::FixedVertical {
+                        viewport_height: map.height,
+                    };
+                }
             }
         }
         let aspect = match &**projection {
@@ -176,6 +247,9 @@ fn orbit_camera(
         };
         map.center = clamp_map_center(map.center, map.height, aspect);
         **transform = map_transform(map);
+        return;
+    }
+    if pointer_blocked {
         return;
     }
 
@@ -191,7 +265,7 @@ fn orbit_camera(
         } else {
             focus_distance(orbit.distance)
         };
-        start_focus(orbit, focus.lat, focus.lon, distance);
+        start_focus_with(orbit, focus.lat, focus.lon, distance, reduced);
     }
     let selected_iso = selected
         .as_deref()
@@ -201,7 +275,13 @@ fn orbit_camera(
         if let Some(iso) = selected_iso {
             if let Some(economy) = economies.iter().find(|e| e.iso_num == iso) {
                 let distance = focus_distance(orbit.distance);
-                start_focus(orbit, economy.lat as f32, economy.lon as f32, distance);
+                start_focus_with(
+                    orbit,
+                    economy.lat as f32,
+                    economy.lon as f32,
+                    distance,
+                    reduced,
+                );
             }
         }
     }
@@ -210,7 +290,7 @@ fn orbit_camera(
     if dragging || scrolling {
         orbit.tween = None;
     }
-    step_focus(orbit, time.delta_secs());
+    step_focus_with(orbit, time.delta_secs(), reduced);
 
     if dragging {
         let (yaw, pitch) = apply_orbit(
@@ -308,23 +388,49 @@ pub fn focus_distance(current: f32) -> f32 {
     clamp_distance(distance)
 }
 
+#[cfg(test)]
 fn start_focus(orbit: &mut OrbitCamera, lat: f32, lon: f32, distance: f32) {
+    start_focus_with(orbit, lat, lon, distance, false);
+}
+
+/// Like web reduced animations: skip the glide and jump straight to target.
+fn start_focus_with(orbit: &mut OrbitCamera, lat: f32, lon: f32, distance: f32, reduced: bool) {
     let (end_yaw, end_pitch) = yaw_pitch_for_lat_lon(lat, lon);
+    let end_distance = clamp_distance(distance);
+    if reduced {
+        orbit.yaw = end_yaw;
+        orbit.pitch = end_pitch;
+        orbit.distance = end_distance;
+        orbit.tween = None;
+        return;
+    }
     orbit.tween = Some(FocusTween {
         start_yaw: orbit.yaw,
         start_pitch: orbit.pitch,
         start_distance: orbit.distance,
         end_yaw,
         end_pitch,
-        end_distance: clamp_distance(distance),
+        end_distance,
         elapsed: 0.0,
     });
 }
 
+#[cfg(test)]
 fn step_focus(orbit: &mut OrbitCamera, dt: f32) {
+    step_focus_with(orbit, dt, false);
+}
+
+fn step_focus_with(orbit: &mut OrbitCamera, dt: f32, reduced: bool) {
     let Some(mut tween) = orbit.tween else {
         return;
     };
+    if reduced {
+        orbit.yaw = tween.end_yaw;
+        orbit.pitch = tween.end_pitch;
+        orbit.distance = tween.end_distance;
+        orbit.tween = None;
+        return;
+    }
     tween.elapsed += dt.max(0.0);
     let t = (tween.elapsed / FOCUS_DURATION).clamp(0.0, 1.0);
     let eased = ease_in_out(t);
@@ -352,6 +458,46 @@ fn orbit_transform(orbit: &OrbitCamera) -> Transform {
 fn map_transform(map: &MapCamera) -> Transform {
     Transform::from_xyz(map.center.x, map.center.y, 40.0)
         .looking_at(Vec3::new(map.center.x, map.center.y, 0.0), Vec3::Y)
+}
+
+/// Web flat-map keyboard pan: `920 px/s / effectiveScale`; in world units
+/// `920 * map_height / viewport_height` per second.
+pub fn keyboard_pan_speed(map_height: f32, viewport_height: f32) -> f32 {
+    920.0 * map_height / viewport_height.max(1.0)
+}
+
+/// New visible height for a double-click zoom step: web `min(8, zoom * 1.75)`
+/// translated to ortho height (`229.36 / zoom`, min height 40 = max zoom).
+pub fn zoom_in_height(height: f32) -> f32 {
+    (height / 1.75).clamp(40.0, MAP_MAX_HEIGHT)
+}
+
+/// Center that keeps `world_cursor` under the same screen point after the
+/// visible height changes from `old_height` to `new_height`.
+pub fn zoom_keep_world(center: Vec2, world_cursor: Vec2, old_height: f32, new_height: f32) -> Vec2 {
+    if old_height <= 0.0 {
+        return center;
+    }
+    center + (world_cursor - center) * (1.0 - new_height / old_height)
+}
+
+/// Per-frame movement axes from WASD/arrows: x right (D/Right +), y north
+/// (W/Up +, matching Miller y growing north).
+pub fn keyboard_pan_axes(keys: &ButtonInput<KeyCode>) -> Vec2 {
+    let mut axes = Vec2::ZERO;
+    if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) {
+        axes.x -= 1.0;
+    }
+    if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
+        axes.x += 1.0;
+    }
+    if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
+        axes.y += 1.0;
+    }
+    if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
+        axes.y -= 1.0;
+    }
+    axes
 }
 
 #[cfg(test)]
@@ -475,5 +621,80 @@ mod tests {
         assert!((orbit.yaw - want_yaw).abs() < 1e-4);
         assert!((orbit.pitch - want_pitch).abs() < 1e-4);
         assert!((orbit.distance - FOCUS_DISTANCE).abs() < 1e-4);
+    }
+
+    #[test]
+    fn reduced_animations_snap_focus_without_tween() {
+        let mut orbit = OrbitCamera {
+            yaw: 0.0,
+            pitch: 0.0,
+            distance: START_DISTANCE,
+            tween: None,
+            focus_nonce: 0,
+            selected_iso: None,
+        };
+        let distance = focus_distance(orbit.distance);
+        start_focus_with(&mut orbit, 41.9, 12.5, distance, true);
+        assert!(orbit.tween.is_none());
+        let (want_yaw, want_pitch) = yaw_pitch_for_lat_lon(41.9, 12.5);
+        assert!((orbit.yaw - want_yaw).abs() < 1e-4);
+        assert!((orbit.pitch - want_pitch).abs() < 1e-4);
+        assert!((orbit.distance - FOCUS_DISTANCE).abs() < 1e-4);
+
+        // Toggling reduced mid-tween finishes the glide on the next step.
+        let mut gliding = OrbitCamera {
+            yaw: 0.0,
+            pitch: 0.0,
+            distance: START_DISTANCE,
+            tween: None,
+            focus_nonce: 0,
+            selected_iso: None,
+        };
+        start_focus_with(&mut gliding, 41.9, 12.5, distance, false);
+        assert!(gliding.tween.is_some());
+        step_focus_with(&mut gliding, 0.016, true);
+        assert!(gliding.tween.is_none());
+        assert!((gliding.yaw - want_yaw).abs() < 1e-4);
+    }
+
+    #[test]
+    fn keyboard_pan_speed_and_axes_match_web_math() {
+        // 920 px/s at scale 900px / 240 world units = 245.33 world units/s.
+        let speed = keyboard_pan_speed(240.0, 900.0);
+        assert!((speed - 920.0 * 240.0 / 900.0).abs() < 1e-3);
+        assert_eq!(keyboard_pan_speed(240.0, 0.0), 920.0 * 240.0);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        assert_eq!(keyboard_pan_axes(&keys), Vec2::ZERO);
+        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::ArrowRight);
+        assert_eq!(keyboard_pan_axes(&keys), Vec2::new(1.0, 1.0));
+        keys.release(KeyCode::KeyW);
+        keys.press(KeyCode::KeyS);
+        keys.press(KeyCode::KeyA);
+        keys.release(KeyCode::ArrowRight);
+        assert_eq!(keyboard_pan_axes(&keys), Vec2::new(-1.0, -1.0));
+    }
+
+    #[test]
+    fn wheel_zoom_keeps_cursor_world_point_and_dblclick_zooms_in() {
+        let center = Vec2::new(-20.0, 10.0);
+        let world_cursor = Vec2::new(12.0, 45.0);
+        let old_height = 240.0;
+        let new_height = 120.0;
+        let new_center = zoom_keep_world(center, world_cursor, old_height, new_height);
+        // Same normalized offset from center for the cursor world point.
+        let before = (world_cursor - center) / old_height;
+        let after = (world_cursor - new_center) / new_height;
+        assert!((before - after).length() < 1e-5, "{before} vs {after}");
+        // Degenerate height is a no-op.
+        assert_eq!(
+            zoom_keep_world(center, world_cursor, 0.0, new_height),
+            center
+        );
+        // Double-click: zoom * 1.75, clamped to the 40..340 height range.
+        assert!((zoom_in_height(240.0) - 240.0 / 1.75).abs() < 1e-4);
+        assert_eq!(zoom_in_height(40.0), 40.0);
+        assert_eq!(zoom_in_height(300.0), 300.0 / 1.75);
+        assert_eq!(zoom_in_height(0.0), 40.0);
     }
 }

@@ -1,0 +1,379 @@
+//! Overlay / modal state (Pause, Settings, Save/Load) and pure keyboard
+//! shortcut mappings shared by the UI and game systems.
+
+use bevy::prelude::*;
+
+use crate::audio::{SfxKind, SfxRequests};
+use crate::game::{ClockSpeed, GameSpeed};
+use crate::picking::NationFocus;
+use crate::save::{list_save_slots, save_dir, SaveSlotMeta};
+use crate::settings::DisplayMode;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    Audio,
+    Graphics,
+    Controls,
+}
+
+impl SettingsTab {
+    pub const ALL: [Self; 3] = [Self::Audio, Self::Graphics, Self::Controls];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Audio => "Audio",
+            Self::Graphics => "Grafica & FPS",
+            Self::Controls => "Comandi",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PauseConfirm {
+    #[default]
+    None,
+    MainMenu,
+    Quit,
+}
+
+#[derive(Resource)]
+pub struct UiOverlayState {
+    pub pause_open: bool,
+    pub settings_open: bool,
+    pub settings_tab: SettingsTab,
+    pub save_load_open: bool,
+    pub pause_confirm: PauseConfirm,
+    /// Clock saved when the pause menu was opened; restored on resume.
+    pub saved_clock: Option<ClockSpeed>,
+    /// Last non-paused speed, so Space resumes to X1/X2/X4/X8 instead of Paused.
+    pub pause_last_running_speed: GameSpeed,
+    /// `UiTab` drawer visibility (web `activeTab !== null`).
+    pub drawer_open: bool,
+    pub save_slot_name: String,
+    pub save_slots: Vec<SaveSlotMeta>,
+    pub save_notice: String,
+    pub save_notice_is_error: bool,
+    pub settings_test_notice: Option<String>,
+    pub settings_test_notice_timer: f32,
+    pub menu_confirm_quit: bool,
+}
+
+impl Default for UiOverlayState {
+    fn default() -> Self {
+        Self {
+            pause_open: false,
+            settings_open: false,
+            settings_tab: SettingsTab::Audio,
+            save_load_open: false,
+            pause_confirm: PauseConfirm::None,
+            saved_clock: None,
+            pause_last_running_speed: GameSpeed::X1,
+            drawer_open: false,
+            save_slot_name: "partita_1".into(),
+            save_slots: Vec::new(),
+            save_notice: String::new(),
+            save_notice_is_error: false,
+            settings_test_notice: None,
+            settings_test_notice_timer: 0.0,
+            menu_confirm_quit: false,
+        }
+    }
+}
+
+impl UiOverlayState {
+    pub fn any_modal_open(&self) -> bool {
+        self.pause_open || self.settings_open || self.save_load_open
+    }
+
+    pub fn open_pause(
+        &mut self,
+        clock: &mut ClockSpeed,
+        focus: &mut NationFocus,
+        sfx: &mut SfxRequests,
+    ) {
+        if self.pause_open {
+            return;
+        }
+        focus.hovered = None;
+        focus.hovered_province = None;
+        self.saved_clock = Some(*clock);
+        self.pause_confirm = PauseConfirm::None;
+        self.pause_open = true;
+        clock.set_speed(GameSpeed::Paused);
+        sfx.play(SfxKind::Pause);
+    }
+
+    pub fn close_pause(&mut self, clock: &mut ClockSpeed, sfx: &mut SfxRequests) {
+        self.pause_open = false;
+        self.pause_confirm = PauseConfirm::None;
+        let was_paused = self
+            .saved_clock
+            .map(|saved| saved.speed == GameSpeed::Paused)
+            .unwrap_or(false);
+        if let Some(saved) = self.saved_clock.take() {
+            *clock = saved;
+        }
+        sfx.play(if was_paused {
+            SfxKind::Pause
+        } else {
+            SfxKind::Resume
+        });
+    }
+
+    pub fn open_settings(&mut self, tab: SettingsTab) {
+        self.settings_tab = tab;
+        self.settings_open = true;
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.settings_test_notice = None;
+        self.settings_test_notice_timer = 0.0;
+    }
+
+    pub fn open_save_load(&mut self) {
+        self.save_load_open = true;
+        self.pause_confirm = PauseConfirm::None;
+        self.save_notice.clear();
+        self.save_notice_is_error = false;
+        self.refresh_saves();
+    }
+
+    pub fn close_save_load(&mut self) {
+        self.save_load_open = false;
+    }
+
+    pub fn refresh_saves(&mut self) {
+        self.save_slots = list_save_slots(&save_dir());
+    }
+
+    pub fn close_all_overlays(&mut self) {
+        self.pause_open = false;
+        self.settings_open = false;
+        self.save_load_open = false;
+        self.pause_confirm = PauseConfirm::None;
+        self.saved_clock = None;
+        self.settings_test_notice = None;
+        self.settings_test_notice_timer = 0.0;
+    }
+
+    /// Reset overlay/drawer state when going back to the main menu. The world
+    /// and the save files are left untouched (web `handleReturnToMainMenu`).
+    pub fn reset_for_main_menu(&mut self) {
+        self.close_all_overlays();
+        self.drawer_open = false;
+        self.menu_confirm_quit = false;
+        self.save_notice.clear();
+        self.save_notice_is_error = false;
+        self.pause_last_running_speed = GameSpeed::X1;
+    }
+
+    /// Space / HUD pause button: toggles Paused vs the last running speed.
+    pub fn toggle_pause(&mut self, clock: &mut ClockSpeed, sfx: &mut SfxRequests) {
+        if clock.speed == GameSpeed::Paused {
+            let target = if self.pause_last_running_speed == GameSpeed::Paused {
+                GameSpeed::X1
+            } else {
+                self.pause_last_running_speed
+            };
+            clock.set_speed(target);
+            sfx.play(SfxKind::Resume);
+        } else {
+            self.pause_last_running_speed = clock.speed;
+            clock.set_speed(GameSpeed::Paused);
+            sfx.play(SfxKind::Pause);
+        }
+    }
+
+    /// HUD / keyboard speed selection (never toggles: Paused button uses
+    /// `toggle_pause`).
+    pub fn select_speed(
+        &mut self,
+        clock: &mut ClockSpeed,
+        speed: GameSpeed,
+        sfx: &mut SfxRequests,
+    ) {
+        if speed == GameSpeed::Paused {
+            self.toggle_pause(clock, sfx);
+            return;
+        }
+        self.pause_last_running_speed = speed;
+        clock.set_speed(speed);
+        sfx.play(SfxKind::UiClick);
+    }
+}
+
+/// Web keyboard mapping: 1=1x, 2=2x, 3=4x, 4=8x (`App.tsx:565-577`).
+pub fn speed_for_digit(digit: u8) -> Option<GameSpeed> {
+    match digit {
+        1 => Some(GameSpeed::X1),
+        2 => Some(GameSpeed::X2),
+        3 => Some(GameSpeed::X4),
+        4 => Some(GameSpeed::X8),
+        _ => None,
+    }
+}
+
+/// Native extension (web has no tab hotkeys): Alt+1..9 opens rail tabs.
+pub fn tab_index_for_alt_digit(digit: u8) -> Option<usize> {
+    (1..=9).contains(&digit).then(|| (digit - 1) as usize)
+}
+
+/// F11 / Alt+Enter toggle (web `App.tsx:506-522`): fullscreen <-> windowed;
+/// borderless goes to fullscreen.
+pub fn next_fullscreen_mode(mode: DisplayMode) -> DisplayMode {
+    if mode == DisplayMode::Fullscreen {
+        DisplayMode::Windowed
+    } else {
+        DisplayMode::Fullscreen
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running_x4() -> ClockSpeed {
+        ClockSpeed {
+            speed: GameSpeed::X4,
+            carry_secs: 0.12,
+        }
+    }
+
+    #[test]
+    fn open_pause_saves_clock_and_close_restores_it() {
+        let mut overlay = UiOverlayState::default();
+        let mut clock = running_x4();
+        let mut focus = NationFocus {
+            hovered: Some("840".into()),
+            hovered_province: Some("Lazio".into()),
+            selected: Some("380".into()),
+        };
+        let mut sfx = SfxRequests::default();
+        overlay.open_pause(&mut clock, &mut focus, &mut sfx);
+        assert!(overlay.pause_open);
+        assert_eq!(clock.speed, GameSpeed::Paused);
+        assert_eq!(focus.hovered, None);
+        assert_eq!(focus.hovered_province, None);
+        assert_eq!(overlay.saved_clock, Some(running_x4()));
+        assert!(matches!(
+            sfx.0.as_slice(),
+            [crate::audio::SfxRequest::Play(SfxKind::Pause)]
+        ));
+
+        // Re-opening is a no-op (web guard showPauseMenuRef).
+        let saved = overlay.saved_clock;
+        overlay.open_pause(&mut clock, &mut focus, &mut sfx);
+        assert_eq!(overlay.saved_clock, saved);
+        assert_eq!(sfx.0.len(), 1);
+
+        sfx.0.clear();
+        overlay.close_pause(&mut clock, &mut sfx);
+        assert!(!overlay.pause_open);
+        assert_eq!(clock, running_x4());
+        assert!(matches!(
+            sfx.0.as_slice(),
+            [crate::audio::SfxRequest::Play(SfxKind::Resume)]
+        ));
+    }
+
+    #[test]
+    fn closing_pause_when_previously_paused_stays_paused_and_plays_pause() {
+        let mut overlay = UiOverlayState::default();
+        let mut clock = ClockSpeed {
+            speed: GameSpeed::Paused,
+            carry_secs: 0.3,
+        };
+        let mut focus = NationFocus::default();
+        let mut sfx = SfxRequests::default();
+        overlay.open_pause(&mut clock, &mut focus, &mut sfx);
+        sfx.0.clear();
+        overlay.close_pause(&mut clock, &mut sfx);
+        assert_eq!(clock.speed, GameSpeed::Paused);
+        assert_eq!(clock.carry_secs, 0.3);
+        assert!(matches!(
+            sfx.0.as_slice(),
+            [crate::audio::SfxRequest::Play(SfxKind::Pause)]
+        ));
+    }
+
+    #[test]
+    fn space_toggle_resumes_last_running_speed_and_keeps_it_across_restarts() {
+        let mut overlay = UiOverlayState::default();
+        let mut clock = running_x4();
+        let mut sfx = SfxRequests::default();
+        overlay.toggle_pause(&mut clock, &mut sfx);
+        assert_eq!(clock.speed, GameSpeed::Paused);
+        assert_eq!(overlay.pause_last_running_speed, GameSpeed::X4);
+        overlay.toggle_pause(&mut clock, &mut sfx);
+        assert_eq!(clock.speed, GameSpeed::X4);
+        assert_eq!(clock.carry_secs, 0.0);
+
+        // Fresh default resumes at 1x, never at Paused.
+        let mut fresh = UiOverlayState::default();
+        let mut paused = ClockSpeed::default();
+        fresh.toggle_pause(&mut paused, &mut sfx);
+        assert_eq!(paused.speed, GameSpeed::X1);
+
+        // Selecting a speed updates the remembered running speed.
+        fresh.select_speed(&mut paused, GameSpeed::X8, &mut sfx);
+        assert_eq!(paused.speed, GameSpeed::X8);
+        assert_eq!(fresh.pause_last_running_speed, GameSpeed::X8);
+        fresh.select_speed(&mut paused, GameSpeed::Paused, &mut sfx);
+        assert_eq!(paused.speed, GameSpeed::Paused);
+    }
+
+    #[test]
+    fn digit_mapping_matches_web_speed_table() {
+        assert_eq!(speed_for_digit(1), Some(GameSpeed::X1));
+        assert_eq!(speed_for_digit(2), Some(GameSpeed::X2));
+        assert_eq!(speed_for_digit(3), Some(GameSpeed::X4));
+        assert_eq!(speed_for_digit(4), Some(GameSpeed::X8));
+        assert_eq!(speed_for_digit(5), None);
+        assert_eq!(speed_for_digit(0), None);
+    }
+
+    #[test]
+    fn alt_digit_tab_mapping_covers_nine_tabs() {
+        assert_eq!(tab_index_for_alt_digit(1), Some(0));
+        assert_eq!(tab_index_for_alt_digit(9), Some(8));
+        assert_eq!(tab_index_for_alt_digit(0), None);
+        assert_eq!(tab_index_for_alt_digit(10), None);
+    }
+
+    #[test]
+    fn fullscreen_toggle_matches_web() {
+        assert_eq!(
+            next_fullscreen_mode(DisplayMode::Fullscreen),
+            DisplayMode::Windowed
+        );
+        assert_eq!(
+            next_fullscreen_mode(DisplayMode::Windowed),
+            DisplayMode::Fullscreen
+        );
+        assert_eq!(
+            next_fullscreen_mode(DisplayMode::Borderless),
+            DisplayMode::Fullscreen
+        );
+    }
+
+    #[test]
+    fn settings_and_save_stay_stacked_above_pause() {
+        let mut overlay = UiOverlayState::default();
+        overlay.open_pause(
+            &mut ClockSpeed::default(),
+            &mut NationFocus::default(),
+            &mut SfxRequests::default(),
+        );
+        overlay.open_settings(SettingsTab::Controls);
+        assert!(overlay.pause_open && overlay.settings_open);
+        assert_eq!(overlay.settings_tab, SettingsTab::Controls);
+        overlay.close_settings();
+        assert!(overlay.pause_open && !overlay.settings_open);
+        overlay.save_load_open = true;
+        assert!(overlay.pause_open && overlay.save_load_open);
+        overlay.reset_for_main_menu();
+        assert!(!overlay.pause_open && !overlay.save_load_open && !overlay.settings_open);
+    }
+}

@@ -9,7 +9,7 @@ use crate::{
     diplomacy::DiplomacyState,
     economy::{world_isos, ClimateState, GlobalMarket, NationEconomy},
     events::EventState,
-    game::GameClock,
+    game::{ClockSpeed, GameClock},
     intel::IntelState,
     mandate::MandateState,
     news::NewsLog,
@@ -20,7 +20,14 @@ pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SaveNotice>();
+        app.init_resource::<SaveNotice>()
+            .add_systems(Startup, migrate_legacy_on_startup);
+    }
+}
+
+fn migrate_legacy_on_startup() {
+    if let Err(err) = migrate_legacy_slot(&save_dir()) {
+        warn!("Legacy save migration failed: {err}");
     }
 }
 
@@ -155,7 +162,11 @@ impl NativeSave {
         });
         if missing_party {
             for (_, mut economy) in nations.iter_mut() {
-                crate::economy::reseat_player_party(&mut economy, player);
+                if campaign.player_government {
+                    crate::economy::reseat_player_party(&mut economy, player);
+                } else {
+                    crate::economy::reseat_player_party_for_role(&mut economy, player, false);
+                }
             }
         }
         Ok(())
@@ -227,11 +238,13 @@ impl NativeSave {
     }
 }
 
+#[allow(dead_code)] // legacy single-slot helpers kept for existing tests/format compat
 pub fn save_path() -> PathBuf {
     // shortcut: write beside the crate, move the file next to the shipped binary later
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("saves/slot.json")
 }
 
+#[allow(dead_code)]
 pub fn write_save(path: &Path, save: &NativeSave) -> Result<(), String> {
     save.validate()?;
     if let Some(parent) = path.parent() {
@@ -241,6 +254,7 @@ pub fn write_save(path: &Path, save: &NativeSave) -> Result<(), String> {
     std::fs::write(path, text).map_err(|err| err.to_string())
 }
 
+#[allow(dead_code)]
 pub fn read_save(path: &Path) -> Result<NativeSave, String> {
     let text = std::fs::read_to_string(path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
@@ -252,6 +266,826 @@ pub fn read_save(path: &Path) -> Result<NativeSave, String> {
     let save: NativeSave = serde_json::from_str(&text).map_err(|err| err.to_string())?;
     save.validate()?;
     Ok(save)
+}
+
+// ---------------------------------------------------------------------------
+// Multi-slot saves (web `storage.ts` + `electron/main.cjs` parity)
+// ---------------------------------------------------------------------------
+
+pub const SAVE_VERSION: &str = "1.1.0";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveMeta {
+    #[serde(default)]
+    pub nation_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nation_flag: Option<String>,
+    #[serde(default)]
+    pub date_str: String,
+    #[serde(default)]
+    pub gdp_b: f64,
+    #[serde(default)]
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFile {
+    pub version: String,
+    pub slot: String,
+    pub saved_at: String,
+    #[serde(default)]
+    pub meta: SaveMeta,
+    pub data: NativeSave,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSlotMeta {
+    pub slot: String,
+    pub saved_at: String,
+    pub meta: SaveMeta,
+}
+
+/// Directory for multi-slot saves (`native/saves`, legacy `slot.json` lives here).
+pub fn save_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("saves")
+}
+
+/// Reset the live world to the opening 2026 state (web `createInitialWorldState(iso, role)`):
+/// day 0, paused clock, empty news, default market/climate/wars/intel/diplomacy/campaign/
+/// events/mandate and freshly seeded `NationEconomy`s, player back to default ISO `380`
+/// with the day-zero diplomacy proposal re-seated for that player.
+///
+/// Pure over a nation slice so it can be unit-tested without the UI; called by
+/// `ui::return_to_main_menu` (so the start menu shows fresh 2026 values) and by
+/// `ui::begin_run` (so every new game starts from a clean world regardless of path).
+#[allow(clippy::too_many_arguments)]
+pub fn reset_opening_world(
+    clock: &mut GameClock,
+    time_speed: &mut ClockSpeed,
+    market: &mut GlobalMarket,
+    climate: &mut ClimateState,
+    wars: &mut ActiveWars,
+    intel: &mut IntelState,
+    diplomacy: &mut DiplomacyState,
+    campaign: &mut CampaignState,
+    events: &mut EventState,
+    mandate: &mut MandateState,
+    news: &mut NewsLog,
+    nations: &mut [NationEconomy],
+) {
+    clock.day = 0;
+    *time_speed = ClockSpeed::default();
+    news.items.clear();
+    *market = GlobalMarket::default();
+    *climate = ClimateState::default();
+    *wars = ActiveWars::default();
+    *intel = IntelState::default();
+    *diplomacy = DiplomacyState::default();
+    *campaign = CampaignState::default();
+    *events = EventState::default();
+    *mandate = MandateState::default();
+    let _ = crate::economy::set_player_iso("380");
+    for nation in nations.iter_mut() {
+        if let Some(fresh) = crate::economy::economy_for(&nation.iso_num) {
+            *nation = fresh;
+        }
+    }
+    crate::diplomacy::reseat_opening(diplomacy, intel, wars, nations);
+}
+
+/// Sanitize a slot name like web `sanitizeSlot`: every char outside
+/// `[a-zA-Z0-9_-]` becomes `_`, max 64 chars, empty falls back to `autosave`.
+/// Windows reserved device names are prefixed with `_` as documented hardening.
+pub fn sanitize_slot(raw: &str) -> String {
+    let source = if raw.is_empty() { "autosave" } else { raw };
+    let mut cleaned: String = source
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    if cleaned.is_empty() {
+        cleaned = "autosave".into();
+    }
+    let upper = cleaned.to_ascii_uppercase();
+    let reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && matches!(upper.as_bytes()[3], b'1'..=b'9'));
+    if reserved {
+        cleaned = format!("_{cleaned}");
+        cleaned.truncate(64);
+    }
+    cleaned
+}
+
+pub fn save_path_for(dir: &Path, slot: &str) -> PathBuf {
+    dir.join(format!("{slot}.json"))
+}
+
+pub fn format_sim_date(day: u32) -> String {
+    let (year, month, date) = GameClock { day }.date_parts();
+    format!(
+        "{:02} {} {}",
+        date,
+        crate::economy::MONTHS_IT[(month as usize).saturating_sub(1) % 12],
+        year
+    )
+}
+
+pub fn save_meta_from_native(save: &NativeSave) -> SaveMeta {
+    let nation = save
+        .nations
+        .iter()
+        .find(|nation| nation.iso_num == save.player_iso);
+    let nation_name = nation
+        .map(|nation| nation.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| crate::economy::nation_name(&save.player_iso).map(str::to_string))
+        .unwrap_or_else(|| save.player_iso.clone());
+    let gdp_b = nation.map(|nation| nation.gdp_b.round()).unwrap_or(0.0);
+    SaveMeta {
+        nation_name,
+        nation_flag: None,
+        date_str: format_sim_date(save.day),
+        gdp_b,
+        role: if save.campaign.player_government {
+            "government".into()
+        } else {
+            "opposition".into()
+        },
+    }
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month, day)
+}
+
+/// ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SSZ` from Unix seconds.
+pub fn iso8601_from_unix(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let second = rem % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+pub fn iso8601_now() -> String {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => iso8601_from_unix(duration.as_secs()),
+        Err(_) => iso8601_from_unix(0),
+    }
+}
+
+fn file_modified_iso(path: &Path) -> String {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| iso8601_from_unix(duration.as_secs()))
+        .unwrap_or_default()
+}
+
+fn meta_is_empty(meta: &SaveMeta) -> bool {
+    meta.nation_name.is_empty()
+        && meta.nation_flag.is_none()
+        && meta.date_str.is_empty()
+        && meta.gdp_b == 0.0
+        && meta.role.is_empty()
+}
+
+fn atomic_write(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text.as_bytes()).map_err(|err| err.to_string())?;
+    if std::fs::rename(&tmp, path).is_ok() {
+        return Ok(());
+    }
+    if std::fs::copy(&tmp, path).is_ok() {
+        let _ = std::fs::remove_file(&tmp);
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(format!("impossibile scrivere {}", path.display()))
+}
+
+fn slot_from_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("autosave")
+        .to_string()
+}
+
+/// Write a validated save into `<dir>/<slot>.json` using the web wrapper
+/// `{version, slot, savedAt, meta, data}`. Overwrites existing slots.
+pub fn write_save_slot(
+    dir: &Path,
+    raw_slot: &str,
+    save: &NativeSave,
+) -> Result<SaveSlotMeta, String> {
+    let slot = sanitize_slot(raw_slot);
+    save.validate()
+        .map_err(|err| format!("Salvataggio non valido: {err}"))?;
+    let saved_at = iso8601_now();
+    let meta = save_meta_from_native(save);
+    let file = SaveFile {
+        version: SAVE_VERSION.into(),
+        slot: slot.clone(),
+        saved_at: saved_at.clone(),
+        meta: meta.clone(),
+        data: save.clone(),
+    };
+    let text = serde_json::to_string(&file).map_err(|err| err.to_string())?;
+    atomic_write(&save_path_for(dir, &slot), &text)?;
+    Ok(SaveSlotMeta {
+        slot,
+        saved_at,
+        meta,
+    })
+}
+
+/// Read one save file: wrapper first, bare legacy `NativeSave` fallback.
+pub fn read_save_entry(path: &Path) -> Result<(SaveSlotMeta, NativeSave), String> {
+    let text = std::fs::read_to_string(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            "Salvataggio non trovato".into()
+        } else {
+            format!("Impossibile leggere il salvataggio: {err}")
+        }
+    })?;
+    let stem = slot_from_path(path);
+    if let Ok(file) = serde_json::from_str::<SaveFile>(&text) {
+        file.data
+            .validate()
+            .map_err(|err| format!("Salvataggio danneggiato: {err}"))?;
+        let slot = if file.slot.trim().is_empty() {
+            stem
+        } else {
+            file.slot
+        };
+        let meta = if meta_is_empty(&file.meta) {
+            save_meta_from_native(&file.data)
+        } else {
+            file.meta
+        };
+        return Ok((
+            SaveSlotMeta {
+                slot,
+                saved_at: file.saved_at,
+                meta,
+            },
+            file.data,
+        ));
+    }
+    match serde_json::from_str::<NativeSave>(&text) {
+        Ok(save) => {
+            save.validate()
+                .map_err(|err| format!("Salvataggio danneggiato: {err}"))?;
+            let meta = save_meta_from_native(&save);
+            Ok((
+                SaveSlotMeta {
+                    slot: stem,
+                    saved_at: file_modified_iso(path),
+                    meta,
+                },
+                save,
+            ))
+        }
+        Err(_) => Err("Salvataggio danneggiato: JSON non valido".into()),
+    }
+}
+
+/// List all readable `*.json` slots, newest first (ISO timestamp desc, slot asc).
+/// Corrupted files are skipped with a warning; bare legacy saves are derived.
+pub fn list_save_slots(dir: &Path) -> Vec<SaveSlotMeta> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut saves = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        if !is_json {
+            continue;
+        }
+        match read_save_entry(&path) {
+            Ok((meta, _)) => saves.push(meta),
+            Err(err) => warn!("Skipping save {}: {err}", path.display()),
+        }
+    }
+    saves.sort_by(|left, right| {
+        right
+            .saved_at
+            .cmp(&left.saved_at)
+            .then_with(|| left.slot.cmp(&right.slot))
+    });
+    saves
+}
+
+/// Delete `<dir>/<sanitized slot>.json`. Missing file is not an error (web parity).
+pub fn delete_save_slot(dir: &Path, raw_slot: &str) -> Result<(), String> {
+    let slot = sanitize_slot(raw_slot);
+    let path = save_path_for(dir, &slot);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// One-time legacy migration of a bare `slot.json` into the wrapper format.
+/// Keeps a `.bak` copy; invalid files are left untouched and return `Ok(false)`.
+pub fn migrate_legacy_slot(dir: &Path) -> Result<bool, String> {
+    let path = dir.join("slot.json");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
+    if serde_json::from_str::<SaveFile>(&text).is_ok() {
+        return Ok(false);
+    }
+    let Ok(save) = serde_json::from_str::<NativeSave>(&text) else {
+        warn!(
+            "Legacy save {} is not valid JSON; left untouched",
+            path.display()
+        );
+        return Ok(false);
+    };
+    if let Err(err) = save.validate() {
+        warn!(
+            "Legacy save {} failed validation ({err}); left untouched",
+            path.display()
+        );
+        return Ok(false);
+    }
+    let backup = dir.join("slot.json.bak");
+    std::fs::copy(&path, &backup).map_err(|err| format!("backup fallito: {err}"))?;
+    let saved_at = {
+        let mtime = file_modified_iso(&path);
+        if mtime.is_empty() {
+            iso8601_now()
+        } else {
+            mtime
+        }
+    };
+    let file = SaveFile {
+        version: SAVE_VERSION.into(),
+        slot: "slot".into(),
+        saved_at,
+        meta: save_meta_from_native(&save),
+        data: save,
+    };
+    let wrapped = serde_json::to_string(&file).map_err(|err| err.to_string())?;
+    atomic_write(&path, &wrapped)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+
+    fn sample_save() -> NativeSave {
+        NativeSave {
+            day: 30,
+            market: GlobalMarket::default(),
+            climate: SavedClimate {
+                co2_ppm: 427.2,
+                warming_c: 0.0,
+                reference_emission_mt: 0.0,
+            },
+            wars: ActiveWars::default(),
+            intel: IntelState::default(),
+            diplomacy: DiplomacyState::default(),
+            campaign: CampaignState::default(),
+            events: EventState::default(),
+            mandate: MandateState::default(),
+            player_iso: "380".into(),
+            news: Vec::new(),
+            nations: world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
+        }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("geonexus-saves-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn sanitize_slot_matches_web_cases() {
+        assert_eq!(sanitize_slot("italia_2028"), "italia_2028");
+        assert_eq!(sanitize_slot("a/b c"), "a_b_c");
+        assert_eq!(sanitize_slot("../x"), "___x");
+        assert_eq!(sanitize_slot(""), "autosave");
+        assert_eq!(sanitize_slot(&"x".repeat(100)).len(), 64);
+        assert_eq!(sanitize_slot(&"x".repeat(100)), "x".repeat(64));
+        // Windows reserved device names are hardened with a leading underscore.
+        assert_eq!(sanitize_slot("CON"), "_CON");
+        assert_eq!(sanitize_slot("com1"), "_com1");
+        assert_eq!(sanitize_slot("LPT9"), "_LPT9");
+        assert_eq!(sanitize_slot("CONSOLE"), "CONSOLE");
+    }
+
+    #[test]
+    fn meta_matches_web_build_save_meta() {
+        let mut save = sample_save();
+        save.campaign.player_government = false;
+        let meta = save_meta_from_native(&save);
+        let italy = save
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(meta.nation_name, italy.name);
+        assert_eq!(meta.nation_flag, None);
+        assert_eq!(meta.date_str, "31 Gen 2026");
+        assert_eq!(meta.gdp_b, italy.gdp_b.round());
+        assert_eq!(meta.role, "opposition");
+
+        save.day = 0;
+        save.campaign.player_government = true;
+        let meta = save_meta_from_native(&save);
+        assert_eq!(meta.date_str, "01 Gen 2026");
+        assert_eq!(meta.role, "government");
+
+        let json = serde_json::to_value(&meta).expect("meta json");
+        assert!(json.get("nationFlag").is_none());
+        assert!(json.get("dateStr").is_some());
+        assert!(json.get("gdpB").is_some());
+    }
+
+    #[test]
+    fn iso_timestamps_match_known_dates() {
+        assert_eq!(iso8601_from_unix(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso8601_from_unix(1_767_225_600), "2026-01-01T00:00:00Z");
+        assert_eq!(
+            iso8601_from_unix(1_767_225_600 + 357 * 86_400 + 12 * 3600 + 34 * 60 + 56),
+            "2026-12-24T12:34:56Z"
+        );
+        let now = iso8601_now();
+        assert!(now.ends_with('Z') && now.len() == 20, "{now}");
+    }
+
+    #[test]
+    fn write_list_load_roundtrip_and_order_by_saved_at() {
+        let dir = temp_dir("roundtrip");
+        let mut first = sample_save();
+        first.day = 10;
+        let mut second = sample_save();
+        second.day = 42;
+        let one = write_save_slot(&dir, "partita_1", &first).expect("write 1");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let two = write_save_slot(&dir, "a/b c", &second).expect("write 2");
+        assert_eq!(one.slot, "partita_1");
+        assert_eq!(two.slot, "a_b_c");
+        assert_eq!(two.meta.date_str, "12 Feb 2026");
+        assert!(save_path_for(&dir, "partita_1").exists());
+        assert!(save_path_for(&dir, "a_b_c").exists());
+
+        let list = list_save_slots(&dir);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].slot, "a_b_c", "newest first");
+        assert_eq!(list[1].slot, "partita_1");
+        assert_eq!(list[0].meta.nation_name, "Italia");
+
+        let path = save_path_for(&dir, "partita_1");
+        let (meta, loaded) = read_save_entry(&path).expect("read");
+        assert_eq!(meta.slot, "partita_1");
+        assert_eq!(meta.meta.date_str, "11 Gen 2026");
+        assert_eq!(loaded.day, 10);
+        assert_eq!(loaded.nations.len(), first.nations.len());
+        assert_eq!(loaded.player_iso, first.player_iso);
+        let italy_loaded = loaded
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        let italy_first = first
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(italy_loaded.gdp_b, italy_first.gdp_b);
+        assert_eq!(
+            italy_loaded.politicians.len(),
+            italy_first.politicians.len()
+        );
+        assert_eq!(loaded.market.prices, first.market.prices);
+        assert_eq!(loaded.wars.fronts.len(), first.wars.fronts.len());
+
+        // The on-disk payload is the web wrapper, compact JSON.
+        let raw = std::fs::read_to_string(&path).expect("raw");
+        let value: serde_json::Value = serde_json::from_str(&raw).expect("json");
+        assert_eq!(value["version"], "1.1.0");
+        assert_eq!(value["slot"], "partita_1");
+        assert_eq!(value["meta"]["nationName"], "Italia");
+        assert!(value["data"]["nations"].is_array());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overwrite_same_slot_and_delete() {
+        let dir = temp_dir("overwrite");
+        let mut save = sample_save();
+        write_save_slot(&dir, "slot_a", &save).expect("write");
+        save.day = 99;
+        let updated = write_save_slot(&dir, "slot_a", &save).expect("overwrite");
+        assert_eq!(updated.meta.date_str, "10 Apr 2026");
+        let list = list_save_slots(&dir);
+        assert_eq!(list.len(), 1);
+        let (_, loaded) = read_save_entry(&save_path_for(&dir, "slot_a")).expect("read");
+        assert_eq!(loaded.day, 99);
+
+        delete_save_slot(&dir, "slot_a").expect("delete");
+        assert!(!save_path_for(&dir, "slot_a").exists());
+        assert!(list_save_slots(&dir).is_empty());
+        // Deleting a missing slot is not an error.
+        delete_save_slot(&dir, "slot_a").expect("delete missing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupted_and_invalid_saves_are_skipped_or_rejected() {
+        let dir = temp_dir("corrupt");
+        std::fs::write(dir.join("broken.json"), "{not json").expect("write broken");
+        let mut invalid = sample_save();
+        invalid.day = 200_001;
+        let text = serde_json::to_string(&invalid).expect("encode invalid");
+        std::fs::write(dir.join("invalid.json"), text).expect("write invalid");
+        let good = write_save_slot(&dir, "good", &sample_save()).expect("write good");
+
+        let list = list_save_slots(&dir);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0], good);
+
+        let err = read_save_entry(&dir.join("broken.json")).unwrap_err();
+        assert_eq!(err, "Salvataggio danneggiato: JSON non valido");
+        let err = read_save_entry(&dir.join("invalid.json")).unwrap_err();
+        assert!(err.starts_with("Salvataggio danneggiato:"), "{err}");
+        let err = read_save_entry(&dir.join("missing.json")).unwrap_err();
+        assert_eq!(err, "Salvataggio non trovato");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tampered_wrapper_fails_validation_before_writing() {
+        let dir = temp_dir("tampered");
+        let mut save = sample_save();
+        save.day = 200_001;
+        let err = write_save_slot(&dir, "bad", &save).unwrap_err();
+        assert!(err.starts_with("Salvataggio non valido:"), "{err}");
+        assert!(!save_path_for(&dir, "bad").exists());
+
+        let mut valid = sample_save();
+        let meta = write_save_slot(&dir, "wrapped", &valid).expect("write");
+        let path = save_path_for(&dir, &meta.slot);
+        let raw = std::fs::read_to_string(&path).expect("read");
+        let mut value: serde_json::Value = serde_json::from_str(&raw).expect("json");
+        value["data"]["day"] = serde_json::json!(200_001);
+        std::fs::write(&path, serde_json::to_string(&value).expect("encode")).expect("write");
+        let err = read_save_entry(&path).unwrap_err();
+        assert!(err.starts_with("Salvataggio danneggiato:"), "{err}");
+        assert!(list_save_slots(&dir).is_empty());
+        valid.day = 1;
+        let _ = valid;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_slot_json_is_read_and_migrated_idempotently() {
+        let dir = temp_dir("legacy");
+        let save = sample_save();
+        let bare = serde_json::to_string_pretty(&save).expect("encode");
+        std::fs::write(dir.join("slot.json"), &bare).expect("write legacy");
+
+        // Bare legacy save is listed and loadable even before migration.
+        let list = list_save_slots(&dir);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].slot, "slot");
+        assert_eq!(list[0].meta.nation_name, "Italia");
+        let (_, loaded) = read_save_entry(&dir.join("slot.json")).expect("read legacy");
+        assert_eq!(loaded.day, save.day);
+
+        assert!(migrate_legacy_slot(&dir).expect("migrate"));
+        assert!(dir.join("slot.json.bak").exists());
+        let wrapped_text = std::fs::read_to_string(dir.join("slot.json")).expect("wrapped");
+        let wrapped: SaveFile = serde_json::from_str(&wrapped_text).expect("wrapper json");
+        assert_eq!(wrapped.version, "1.1.0");
+        assert_eq!(wrapped.slot, "slot");
+        assert_eq!(wrapped.data.day, save.day);
+        assert!(!wrapped.saved_at.is_empty());
+        let list = list_save_slots(&dir);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].slot, "slot");
+
+        // Idempotent: already wrapped is left untouched.
+        assert!(!migrate_legacy_slot(&dir).expect("second migrate"));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("slot.json")).expect("unchanged"),
+            wrapped_text
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_legacy_slot_is_left_untouched() {
+        let dir = temp_dir("legacy-invalid");
+        let path = dir.join("slot.json");
+        let broken = "{\"day\": 200001}";
+        std::fs::write(&path, broken).expect("write");
+        assert!(!migrate_legacy_slot(&dir).expect("migrate invalid"));
+        assert_eq!(std::fs::read_to_string(&path).expect("untouched"), broken);
+        assert!(!dir.join("slot.json.bak").exists());
+
+        let mut invalid = sample_save();
+        invalid.player_iso = "999".into();
+        let text = serde_json::to_string(&invalid).expect("encode");
+        std::fs::write(&path, &text).expect("write invalid");
+        assert!(!migrate_legacy_slot(&dir).expect("migrate invalid save"));
+        assert_eq!(std::fs::read_to_string(&path).expect("untouched"), text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_directory_lists_nothing_and_migration_is_noop() {
+        let dir = temp_dir("missing").join("nested");
+        assert!(list_save_slots(&dir).is_empty());
+        assert!(!migrate_legacy_slot(&dir).expect("noop migration"));
+    }
+
+    #[test]
+    fn reset_opening_world_restores_fresh_2026_state() {
+        use crate::game::{ClockSpeed, GameClock, GameSpeed};
+        use crate::news::NewsLog;
+
+        let mut clock = GameClock { day: 137 };
+        let mut time_speed = ClockSpeed {
+            speed: GameSpeed::X8,
+            carry_secs: 0.06,
+        };
+        let mut market = GlobalMarket {
+            prices: [250.0, 108.0, 104.0, 103.0, 100.0, 105.0, 100.0, 112.0],
+            oil_shock: 1.15,
+        };
+        let mut climate = ClimateState {
+            co2_ppm: 512.0,
+            warming_c: 1.8,
+            reference_emission_mt: 44.0,
+        };
+        let mut wars = ActiveWars { fronts: Vec::new() };
+        let mut intel = IntelState::default();
+        intel.add_sanction("380", "840");
+        intel.shift_relation("380", "840", -70.0);
+        let mut diplomacy = DiplomacyState {
+            treaties: Vec::new(),
+            proposals: Vec::new(),
+            exchanges: 0,
+            summit_cooldowns: Default::default(),
+            eu_federation_progress: 88.0,
+            eu_federated: true,
+        };
+        let mut campaign = CampaignState {
+            player_government: false,
+            active: true,
+            funds_m: 0.5,
+            momentum: 9.0,
+            ..Default::default()
+        };
+        let mut events = EventState {
+            last_event_day: 95,
+            solar_storm_days: 3,
+            recent_ids: vec!["old".into()],
+            pending: None,
+        };
+        let mut mandate = MandateState {
+            baseline_plants: 9,
+            streak: 4,
+            outcome: Some("vecchio esito".into()),
+            ..Default::default()
+        };
+        let mut news = NewsLog::default();
+        news.push(120, "notizia vecchia".into());
+
+        let mut nations: Vec<NationEconomy> = world_isos().filter_map(economy_for).collect();
+        for nation in nations.iter_mut() {
+            if nation.iso_num == "380" {
+                nation.gdp_b = 9999.0;
+                nation.treasury_b = 1234.5;
+                nation.occupied = true;
+                nation.occupation = Some(crate::war::OccupationKind::Occupied);
+                nation.controller_iso = "840".into();
+                nation.alliances.clear();
+                nation.law_ids.push("old_law".into());
+                nation.politicians.clear();
+            }
+            if nation.iso_num == "804" {
+                nation.occupied = false;
+                nation.occupation = None;
+                nation.controller_iso.clear();
+            }
+        }
+        let _ = crate::economy::set_player_iso("076");
+
+        reset_opening_world(
+            &mut clock,
+            &mut time_speed,
+            &mut market,
+            &mut climate,
+            &mut wars,
+            &mut intel,
+            &mut diplomacy,
+            &mut campaign,
+            &mut events,
+            &mut mandate,
+            &mut news,
+            &mut nations,
+        );
+
+        assert_eq!(clock.day, 0);
+        assert_eq!(time_speed, ClockSpeed::default());
+        assert!(news.items.is_empty());
+        assert_eq!(market, GlobalMarket::default());
+        assert_eq!(climate, ClimateState::default());
+        assert_eq!(wars, ActiveWars::default());
+        assert_eq!(intel, IntelState::default());
+        assert_eq!(campaign, CampaignState::default());
+        assert_eq!(events, EventState::default());
+        assert_eq!(mandate, MandateState::default());
+        assert_eq!(crate::economy::player_iso(), "380");
+
+        // Diplomacy opening restored: EU 22% / not federated, 12 treaties,
+        // proposal rebuilt for the default player.
+        assert_eq!(diplomacy.eu_federation_progress, 22.0);
+        assert!(!diplomacy.eu_federated);
+        assert_eq!(diplomacy.treaties.len(), 12);
+        assert_eq!(diplomacy.proposals.len(), 1);
+        assert_eq!(diplomacy.proposals[0].to_iso, "380");
+        assert_eq!(diplomacy.proposals[0].expires_day, 90);
+
+        // RU-UA opening front is back with the web start day.
+        let front = wars
+            .fronts
+            .iter()
+            .find(|front| front.attacker == "643" && front.defender == "804")
+            .expect("opening RU-UA front");
+        assert_eq!(front.start_day, -1407);
+
+        // Economies are re-seeded from the 2026 asset (no carried-over values).
+        assert_eq!(nations.len(), world_isos().count());
+        let italy_seed = economy_for("380").expect("Italy seed");
+        let italy = nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(italy.gdp_b, italy_seed.gdp_b);
+        assert_ne!(italy.gdp_b, 9999.0);
+        assert_eq!(italy.treasury_b, italy_seed.treasury_b);
+        assert_eq!(italy.controller_iso, italy_seed.controller_iso);
+        assert_eq!(italy.alliances, italy_seed.alliances);
+        assert_eq!(italy.law_ids, italy_seed.law_ids);
+        assert_eq!(italy.politicians.len(), italy_seed.politicians.len());
+        assert!(!italy.occupied);
+        let ukraine = nations
+            .iter()
+            .find(|nation| nation.iso_num == "804")
+            .expect("Ukraine");
+        let ukraine_seed = economy_for("804").expect("Ukraine seed");
+        assert_eq!(ukraine.controller_iso, ukraine_seed.controller_iso);
+        assert_eq!(ukraine.occupied, ukraine_seed.occupied);
+    }
 }
 
 #[cfg(test)]
@@ -602,5 +1436,132 @@ mod tests {
     fn opening_world_is_a_valid_save() {
         let _ = (ClimateState::default(), economy_for("380"));
         sample_save().validate().expect("opening save");
+    }
+}
+
+#[cfg(test)]
+mod b3_save_tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+
+    fn sample_save() -> NativeSave {
+        NativeSave {
+            day: 31,
+            market: GlobalMarket::default(),
+            climate: SavedClimate {
+                co2_ppm: 427.2,
+                warming_c: 0.0,
+                reference_emission_mt: 0.0,
+            },
+            wars: crate::war::ActiveWars::default(),
+            intel: IntelState::default(),
+            diplomacy: crate::diplomacy::DiplomacyState::default(),
+            campaign: crate::campaign::CampaignState::default(),
+            events: EventState::default(),
+            mandate: MandateState::default(),
+            player_iso: "380".into(),
+            news: Vec::new(),
+            nations: world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn old_save_without_eu_history_and_instrument_fields_gets_web_defaults() {
+        let save = sample_save();
+        let mut value = serde_json::to_value(&save).expect("encode");
+        let object = value.as_object_mut().expect("object");
+        let diplomacy = object
+            .get_mut("diplomacy")
+            .and_then(|value| value.as_object_mut())
+            .expect("diplomacy");
+        diplomacy.remove("eu_federation_progress");
+        diplomacy.remove("eu_federated");
+        let campaign = object
+            .get_mut("campaign")
+            .and_then(|value| value.as_object_mut())
+            .expect("campaign");
+        campaign.remove("player_government");
+        let nations = object
+            .get_mut("nations")
+            .and_then(|value| value.as_array_mut())
+            .expect("nations");
+        for nation in nations {
+            let nation = nation.as_object_mut().expect("nation");
+            for key in [
+                "monthly_revenue_b",
+                "monthly_expense_b",
+                "monthly_interest_b",
+                "history",
+                "causal_log",
+            ] {
+                nation.remove(key);
+            }
+            let parties = nation
+                .get_mut("parties")
+                .and_then(|value| value.as_array_mut())
+                .expect("parties");
+            for party in parties {
+                party.as_object_mut().expect("party").remove("color");
+            }
+        }
+        let loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
+        loaded.validate().expect("valid old save");
+        assert_eq!(
+            loaded.diplomacy.eu_federation_progress,
+            crate::diplomacy::opening_eu_progress()
+        );
+        assert_eq!(loaded.diplomacy.eu_federation_progress, 22.0);
+        assert!(!loaded.diplomacy.eu_federated);
+        assert!(loaded.campaign.player_government);
+        let italy = loaded
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert!(italy.history.is_empty());
+        assert!(italy.causal_log.is_empty());
+        assert_eq!(italy.monthly_revenue_b, 0.0);
+        assert_eq!(italy.parties[0].display_color(), "#84cc16");
+        assert!(loaded.intel.instruments_from("380", "250").is_empty());
+    }
+
+    #[test]
+    fn save_roundtrip_keeps_eu_progress_sanction_instruments_history_and_causal_log() {
+        let mut save = sample_save();
+        save.diplomacy.eu_federation_progress = 61.5;
+        save.diplomacy.eu_federated = true;
+        save.campaign.player_government = false;
+        save.intel.add_sanction("380", "250");
+        save.intel.set_sanction_instruments(
+            "380",
+            "250",
+            &[
+                crate::intel::SanctionInstrument::Trade,
+                crate::intel::SanctionInstrument::Finance,
+            ],
+        );
+        let text = serde_json::to_string(&save).expect("encode");
+        let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
+        loaded.validate().expect("valid save");
+        assert_eq!(loaded.diplomacy.eu_federation_progress, 61.5);
+        assert!(loaded.diplomacy.eu_federated);
+        assert!(!loaded.campaign.player_government);
+        assert_eq!(
+            loaded.intel.instruments_from("380", "250"),
+            vec![
+                crate::intel::SanctionInstrument::Trade,
+                crate::intel::SanctionInstrument::Finance
+            ]
+        );
+        let italy = loaded
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(italy.history.len(), 6);
+        assert_eq!(italy.causal_log.len(), 3);
+        assert_eq!(italy.monthly_revenue_b, 88.01);
     }
 }

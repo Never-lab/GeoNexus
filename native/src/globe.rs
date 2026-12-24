@@ -39,6 +39,14 @@ pub const STAR_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
 pub struct GlobePlugin;
 
+/// Decorative globe surfaces toggled by the graphics quality profile
+/// (hidden in `Prestazioni Max`, composed with view visibility in `view.rs`).
+#[derive(Component)]
+pub(crate) struct AtmosphereSurface;
+
+#[derive(Component)]
+pub(crate) struct StarsSurface;
+
 impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
         // Embed the WGSL source in the binary: no assets folder needed at runtime.
@@ -121,6 +129,7 @@ fn spawn_globe(
     // alpha 0.65 is the peak scale the shader multiplies the rim by.
     commands.spawn((
         Name::new("Atmosphere"),
+        AtmosphereSurface,
         GlobeSurface,
         Pickable::IGNORE,
         Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_RADIUS).mesh().uv(128, 64))),
@@ -149,6 +158,7 @@ fn spawn_globe(
 
     commands.spawn((
         Name::new("Stars"),
+        StarsSurface,
         Pickable::IGNORE,
         Mesh3d(meshes.add(points_mesh(&star_points()))),
         MeshMaterial3d(materials.add(StandardMaterial {

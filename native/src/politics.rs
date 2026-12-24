@@ -1,5 +1,58 @@
 use crate::cabinet::{self, Party};
+use crate::diplomacy::DiplomacyState;
 use crate::economy::{NationEconomy, SocialGroupId};
+use crate::news::NewsDraft;
+
+/// Web `applyEuFederationMilestone` (`politics.ts:59-112`): at 100% UE
+/// members receive the federation bonus and the historical news fires once.
+pub fn apply_eu_federation_milestone(
+    diplomacy: &mut DiplomacyState,
+    nations: &mut [NationEconomy],
+    day: u32,
+) -> Option<NewsDraft> {
+    if diplomacy.eu_federated || diplomacy.eu_federation_progress < 100.0 {
+        return None;
+    }
+    let player = crate::economy::player_iso();
+    for nation in nations.iter_mut() {
+        if !nation.has_alliance("UE") {
+            continue;
+        }
+        nation.shift_groups(&[
+            (SocialGroupId::Workers, 4.0),
+            (SocialGroupId::MiddleClass, 8.0),
+            (SocialGroupId::Business, 12.0),
+            (SocialGroupId::Retirees, 4.0),
+            (SocialGroupId::Youth, 12.0),
+            (SocialGroupId::Farmers, -2.0),
+            (SocialGroupId::Greens, 7.0),
+        ]);
+        nation.gdp_b = round2(nation.gdp_b * 1.06);
+        nation.gdp_growth_pct = round2(clamp(nation.gdp_growth_pct + 1.2, -9.0, 11.0));
+        nation.spread_bps = round2(nation.spread_bps * 0.45).max(15.0);
+        nation.stability_pct = round2(clamp(nation.stability_pct + 14.0, 0.0, 100.0));
+        nation.unrest_pct = round2(clamp(nation.unrest_pct - 10.0, 0.0, 100.0));
+        let bonus = if nation.iso_num == player { 25.0 } else { 10.0 };
+        nation.treasury_b = round2(nation.treasury_b + bonus);
+    }
+    diplomacy.eu_federation_progress = 100.0;
+    diplomacy.eu_federated = true;
+    let player_nation = nations.iter().find(|nation| nation.iso_num == player);
+    let player_name = player_nation
+        .map(|nation| nation.name.as_str())
+        .unwrap_or("Roma");
+    let body = format!(
+        "Grazie alla spinta diplomatica guidata da {player_name}, l’Unione Europea completa l’integrazione politica, fiscale e di difesa: PIL in forte rialzo, crollo dello spread sovrano e nuova stabilità continentale."
+    );
+    Some(NewsDraft {
+        day,
+        category: "diplomacy",
+        severity: "critical",
+        title: "EVENTO STORICO: Proclamati gli Stati Uniti d’Europa!".into(),
+        body,
+        nation_iso: player.to_string(),
+    })
+}
 
 /// Parliamentary elections and coalition math.
 pub fn run_due_elections(

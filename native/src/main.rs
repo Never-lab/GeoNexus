@@ -1,3 +1,4 @@
+mod audio;
 mod blocs;
 mod cabinet;
 mod camera;
@@ -14,7 +15,9 @@ mod intel;
 mod laws;
 mod mandate;
 mod map;
+mod modals;
 mod news;
+mod overlay;
 mod picking;
 mod planes;
 mod politician_pools;
@@ -23,12 +26,14 @@ mod politics;
 mod routes;
 mod save;
 mod sea;
+mod settings;
 mod ships;
 mod theme;
 mod ui;
 mod view;
 mod war;
 
+use audio::WarRoomAudioPlugin;
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use camera::OrbitCameraPlugin;
@@ -40,6 +45,7 @@ use picking::PickingPlugin;
 use planes::PlanesPlugin;
 use routes::RoutesPlugin;
 use save::SavePlugin;
+use settings::SettingsPlugin;
 use ships::ShipsPlugin;
 use theme::apply_theme;
 use ui::NationUiPlugin;
@@ -52,6 +58,8 @@ fn apply_egui_theme(mut contexts: EguiContexts) {
 }
 
 fn main() {
+    let settings = settings::load_settings();
+    let window_mode = settings::window_mode_for(settings.graphics.display_mode);
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
@@ -59,12 +67,14 @@ fn main() {
                     title: "GeoNexus".into(),
                     resolution: (1600, 900).into(),
                     position: WindowPosition::Centered(MonitorSelection::Primary),
+                    mode: window_mode,
                     ..default()
                 }),
                 ..default()
             }),
             MeshPickingPlugin,
         ))
+        .insert_resource(settings)
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
         .add_plugins((
             GlobePlugin,
@@ -78,6 +88,8 @@ fn main() {
             PlanesPlugin,
             RoutesPlugin,
             ViewPlugin,
+            SettingsPlugin,
+            WarRoomAudioPlugin,
             NationUiPlugin,
         ))
         .add_systems(Startup, apply_egui_theme)

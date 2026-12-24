@@ -186,6 +186,18 @@ impl IconTempo {
         self.last_sim = now_sim_days;
         self.days
     }
+
+    /// Reduced animations: hold icon time but keep tracking the simulation
+    /// clock, so re-enabling animations never produces a time jump.
+    pub fn freeze(&mut self, now_sim_days: f64) -> f64 {
+        self.last_sim = now_sim_days;
+        self.days
+    }
+
+    #[cfg(test)]
+    pub fn days(&self) -> f64 {
+        self.days
+    }
 }
 
 pub fn days_due(delta_secs: f32, speed: GameSpeed, carry_secs: f32) -> (u32, f32) {
@@ -340,5 +352,18 @@ mod tests {
         state.set_speed(GameSpeed::X8);
         assert_eq!(state.speed, GameSpeed::X8);
         assert_eq!(state.carry_secs, 0.0);
+    }
+
+    #[test]
+    fn icon_tempo_freeze_holds_days_without_jump_on_resume() {
+        let mut tempo = IconTempo::default();
+        let after_one = tempo.advance(1.0, GameSpeed::X1);
+        assert!((after_one - 1.0).abs() < 1e-9);
+        let frozen = tempo.freeze(5.0);
+        assert_eq!(frozen, after_one);
+        assert_eq!(tempo.days(), after_one);
+        // Resuming after the freeze only counts the delta since freeze.
+        let resumed = tempo.advance(6.0, GameSpeed::X1);
+        assert!((resumed - 2.0).abs() < 1e-9);
     }
 }

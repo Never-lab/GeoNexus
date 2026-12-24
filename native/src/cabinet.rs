@@ -96,6 +96,8 @@ pub struct Party {
     pub name: String,
     #[serde(default)]
     pub short_name: String,
+    #[serde(default)]
+    pub color: String,
     pub seats: u32,
     pub econ_axis: f64,
     pub social_axis: f64,
@@ -1261,6 +1263,50 @@ pub fn resolve_minister_scandal(
     }
 }
 
+/// Web-compatible entry point: resolves both nations by ISO (target must exist)
+/// and dispatches to the mutation core with symmetric relation updates.
+#[allow(clippy::too_many_arguments)]
+pub fn send_ministerial_mission_iso(
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    target_iso: &str,
+    mission: MissionMinistry,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    let Some(player_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == crate::economy::player_iso())
+    else {
+        return Err("Nazione di destinazione non trovata.".into());
+    };
+    let Some(target_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == target_iso)
+    else {
+        return Err("Nazione di destinazione non trovata.".into());
+    };
+    let mut player = nations[player_index].clone();
+    let mut target = nations[target_index].clone();
+    let result = send_ministerial_mission(
+        &mut player,
+        &mut target,
+        intel,
+        wars,
+        mission,
+        government,
+        day,
+    );
+    if result.is_ok() {
+        nations[player_index] = player;
+        if target_index != player_index {
+            nations[target_index] = target;
+        }
+    }
+    result
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn send_ministerial_mission(
     player: &mut NationEconomy,
@@ -2322,6 +2368,43 @@ mod tests {
         let mut intel = IntelState::default();
         let wars = ActiveWars::default();
         let rel_before = intel.relation("380", "250");
+        let cp_before_foreign = player.political_capital;
+        let foreign_minister = player
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Foreign))
+            .unwrap()
+            .clone();
+        let foreign_counterpart = target
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Foreign))
+            .or_else(|| {
+                target
+                    .politicians
+                    .iter()
+                    .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+            })
+            .or_else(|| target.politicians.first())
+            .unwrap()
+            .clone();
+        let my_score =
+            (foreign_minister.competence * 0.6 + foreign_minister.charisma * 0.4) / 100.0;
+        let cp_score =
+            (foreign_counterpart.competence * 0.6 + foreign_counterpart.charisma * 0.4) / 100.0;
+        let foreign_synergy = clamp(
+            0.65 * my_score
+                + 0.35 * cp_score
+                + if foreign_minister.traits.contains(&TraitId::DiplomaticEnvoy) {
+                    0.14
+                } else {
+                    0.0
+                },
+            0.35,
+            1.0,
+        );
+        let foreign_rel_gain = js_round(clamp(8.0 + foreign_synergy * 7.0, 8.0, 15.0));
+        let foreign_loyalty_before = foreign_minister.loyalty;
         let (msg, news) = send_ministerial_mission(
             &mut player,
             &mut target,
@@ -2334,7 +2417,23 @@ mod tests {
         .unwrap();
         assert!(msg.contains("Vertice") || msg.contains("Missione Esteri"));
         let rel_after = intel.relation("380", "250");
-        assert!(rel_after >= rel_before);
+        assert_eq!(
+            rel_after,
+            js_round(clamp(rel_before + foreign_rel_gain, -100.0, 100.0))
+        );
+        assert_eq!(
+            player.political_capital,
+            round2(clamp(cp_before_foreign - 6.0, 0.0, 100.0))
+        );
+        assert_eq!(
+            player
+                .politicians
+                .iter()
+                .find(|person| person.id == foreign_minister.id)
+                .unwrap()
+                .loyalty,
+            js_round(clamp(foreign_loyalty_before + 3.0, 5.0, 100.0))
+        );
         assert_eq!(intel.relation("250", "380"), rel_after);
         assert_eq!(news[0].category, "diplomacy");
         assert_eq!(news[0].severity, "info");
@@ -2352,6 +2451,50 @@ mod tests {
         )
         .is_err());
         let mut target_de = economy_for("276").expect("germany");
+        let treasury_before_econ = player.treasury_b;
+        let cp_before_econ = player.political_capital;
+        let econ_minister = player
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Economy))
+            .unwrap()
+            .clone();
+        let econ_counterpart = target_de
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Economy))
+            .or_else(|| {
+                target_de
+                    .politicians
+                    .iter()
+                    .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+            })
+            .or_else(|| target_de.politicians.first())
+            .unwrap()
+            .clone();
+        let econ_my_score = (econ_minister.competence * 0.6 + econ_minister.charisma * 0.4) / 100.0;
+        let econ_cp_score =
+            (econ_counterpart.competence * 0.6 + econ_counterpart.charisma * 0.4) / 100.0;
+        let econ_bonus = if econ_minister
+            .traits
+            .contains(&TraitId::PragmaticIndustrialist)
+            || econ_minister.traits.contains(&TraitId::FiscalHawk)
+        {
+            0.12
+        } else {
+            0.0
+        };
+        let econ_synergy = clamp(
+            0.65 * econ_my_score + 0.35 * econ_cp_score + econ_bonus,
+            0.35,
+            1.0,
+        );
+        let dividend = round2(clamp(
+            1.5 + (player.gdp_b / 2200.0) * 1.6 * econ_synergy
+                + if target_de.gdp_b > 1500.0 { 0.45 } else { 0.0 },
+            1.5,
+            4.0,
+        ));
         let (_, econ_news) = send_ministerial_mission(
             &mut player,
             &mut target_de,
@@ -2363,6 +2506,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(econ_news[0].category, "economy");
+        assert_eq!(player.treasury_b, round2(treasury_before_econ + dividend));
+        assert_eq!(
+            player.political_capital,
+            round2(clamp(cp_before_econ - 6.0, 0.0, 100.0))
+        );
         assert!(player
             .last_cabinet_action_day
             .contains_key("mission_economy"));
@@ -2372,6 +2520,42 @@ mod tests {
         target_energy.energy_reserve_ratio = 1.2;
         let price_before = player_energy.electricity_price_idx;
         let infra_before = player_energy.infrastructure_quality;
+        let energy_minister = player_energy
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Energy))
+            .unwrap()
+            .clone();
+        let energy_counterpart = target_energy
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Energy))
+            .or_else(|| {
+                target_energy
+                    .politicians
+                    .iter()
+                    .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+            })
+            .or_else(|| target_energy.politicians.first())
+            .unwrap()
+            .clone();
+        let energy_my_score =
+            (energy_minister.competence * 0.6 + energy_minister.charisma * 0.4) / 100.0;
+        let energy_cp_score =
+            (energy_counterpart.competence * 0.6 + energy_counterpart.charisma * 0.4) / 100.0;
+        let energy_bonus = if energy_minister.traits.contains(&TraitId::EnergyTechnocrat)
+            || energy_minister.traits.contains(&TraitId::GreenVisionary)
+        {
+            0.14
+        } else {
+            0.0
+        };
+        let energy_synergy = clamp(
+            0.65 * energy_my_score + 0.35 * energy_cp_score + energy_bonus,
+            0.35,
+            1.0,
+        );
+        let price_relief = round1(clamp(3.0 + energy_synergy * 3.0, 3.0, 6.0));
         let (_, energy_news) = send_ministerial_mission(
             &mut player_energy,
             &mut target_energy,
@@ -2383,12 +2567,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(energy_news[0].category, "energy");
-        assert!(player_energy.electricity_price_idx < price_before);
-        assert!(player_energy.infrastructure_quality > infra_before);
+        assert_eq!(
+            player_energy.electricity_price_idx,
+            round1(clamp(price_before - price_relief, 65.0, 420.0))
+        );
+        assert_eq!(
+            player_energy.infrastructure_quality,
+            round2(clamp(infra_before + 0.8, 0.0, 100.0))
+        );
 
         let mut player_defense = sample_italy();
         let mut target_defense = economy_for("276").expect("germany");
         let mil_before = player_defense.military_strength;
+        let friendly =
+            player_defense.shares_alliance(&target_defense) || intel.relation("380", "276") >= 10.0;
+        let sanctioned =
+            intel.sanctions_against("380", "276") || intel.sanctions_against("276", "380");
+        let expected_mil_gain = if friendly && !sanctioned { 1.5 } else { 0.6 };
         let (_, defense_news) = send_ministerial_mission(
             &mut player_defense,
             &mut target_defense,
@@ -2400,7 +2595,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(defense_news[0].category, "diplomacy");
-        assert!(player_defense.military_strength > mil_before);
+        assert_eq!(
+            player_defense.military_strength,
+            round2(clamp(mil_before + expected_mil_gain, 0.0, 100.0))
+        );
 
         let mut self_target = player.clone();
         assert!(send_ministerial_mission(
@@ -2409,6 +2607,32 @@ mod tests {
             &mut intel,
             &wars,
             MissionMinistry::Foreign,
+            true,
+            100
+        )
+        .is_err());
+        let mut nations = vec![player.clone(), target.clone()];
+        assert_eq!(
+            send_ministerial_mission_iso(
+                &mut nations,
+                &mut intel,
+                &wars,
+                "999",
+                MissionMinistry::Foreign,
+                true,
+                200
+            )
+            .unwrap_err(),
+            "Nazione di destinazione non trovata."
+        );
+        let mut vacant = sample_italy();
+        dismiss(&mut vacant, Ministry::Energy, true, 0).unwrap();
+        assert!(send_ministerial_mission(
+            &mut vacant,
+            &mut target_energy,
+            &mut intel,
+            &wars,
+            MissionMinistry::Energy,
             true,
             100
         )

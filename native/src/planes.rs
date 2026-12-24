@@ -215,11 +215,20 @@ pub(crate) fn sync_trade_planes(
 fn move_planes(
     clock: Res<GameClock>,
     time_speed: Res<ClockSpeed>,
+    settings: Option<Res<crate::settings::GameSettings>>,
     mut tempo: Local<IconTempo>,
     camera: Query<&Transform, (With<Camera3d>, Without<TradePlane>)>,
     mut planes: Query<(&TradePlane, &mut Transform)>,
 ) {
-    let now = tempo.advance(sim_days(&clock, &time_speed), time_speed.speed) as f32;
+    let now_sim = sim_days(&clock, &time_speed);
+    let reduced = settings
+        .as_deref()
+        .is_some_and(|settings| settings.graphics.reduced_animations);
+    let now = if reduced {
+        tempo.freeze(now_sim)
+    } else {
+        tempo.advance(now_sim, time_speed.speed)
+    } as f32;
     let scale = camera
         .iter()
         .next()

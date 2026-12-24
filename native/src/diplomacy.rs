@@ -21,6 +21,16 @@ pub struct DiplomacyState {
     pub exchanges: u32,
     #[serde(default)]
     pub summit_cooldowns: HashMap<String, u32>,
+    /// Web `WorldState.euFederationProgress` (0..=100, seed 22).
+    #[serde(default = "opening_eu_progress")]
+    pub eu_federation_progress: f64,
+    /// Web `WorldState.euFederated` (seed false).
+    #[serde(default)]
+    pub eu_federated: bool,
+}
+
+pub fn opening_eu_progress() -> f64 {
+    22.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,8 +181,17 @@ pub fn settle_month(
     diplomacy.summit_cooldowns.retain(|_, ready| *ready > day);
 }
 
+/// Result of a bilateral official summit, exposed for the UI and tests.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SummitOutcome {
+    pub message: String,
+    pub headline: String,
+    pub effects_summary: String,
+    pub news: Vec<crate::news::NewsDraft>,
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn respond(
+pub fn respond_with_news(
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -181,7 +200,7 @@ pub fn respond(
     player_government: bool,
     proposal_id: &str,
     accept: bool,
-) -> Result<(), String> {
+) -> Result<Vec<crate::news::NewsDraft>, String> {
     if !player_government {
         return Err("solo il governo risponde alle proposte".into());
     }
@@ -196,7 +215,7 @@ pub fn respond(
     let player = player_iso();
     if !accept {
         intel.shift_relation(player, &proposal.from_iso, -3.0);
-        return Ok(());
+        return Ok(Vec::new());
     }
     if wars.at_war(player, &proposal.from_iso) {
         return Err("proposta rifiutata per stato di guerra".into());
@@ -206,12 +225,23 @@ pub fn respond(
             let Some(kind) = proposal.treaty else {
                 return Err("proposta senza trattato".into());
             };
+            let has_sanctions = intel.sanctions_against(player, &proposal.from_iso)
+                || intel.sanctions_against(&proposal.from_iso, player);
+            let partner_name = nations
+                .iter()
+                .find(|nation| nation.iso_num == proposal.from_iso)
+                .map(|nation| nation.name.as_str())
+                .unwrap_or(proposal.from_iso.as_str());
+            if let Some(blocker) = treaty_proposal_sanction_block(kind, has_sanctions, partner_name)
+            {
+                return Err(blocker);
+            }
             let exists = diplomacy.treaties.iter().any(|treaty| {
                 treaty.active && treaty.kind == kind && pair(treaty, player, &proposal.from_iso)
             });
             if exists {
                 intel.shift_relation(player, &proposal.from_iso, 4.0);
-                return Ok(());
+                return Ok(Vec::new());
             }
             if let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) {
                 let cost = nation.political_capital.min(4.0);
@@ -247,7 +277,7 @@ pub fn respond(
                     active: true,
                 },
             );
-            Ok(())
+            Ok(Vec::new())
         }
         ProposalKind::AidExchange => {
             let aid = proposal.aid_b.unwrap_or(2.5);
@@ -256,11 +286,11 @@ pub fn respond(
                 nation.stability_pct = round2(clamp(nation.stability_pct + 1.5, 0.0, 100.0));
             }
             intel.shift_relation(player, &proposal.from_iso, 10.0);
-            Ok(())
+            Ok(Vec::new())
         }
         ProposalKind::Summit => {
             let track = proposal.track.unwrap_or(SummitTrack::Foreign);
-            if hold_summit(
+            match hold_summit(
                 diplomacy,
                 intel,
                 wars,
@@ -269,18 +299,19 @@ pub fn respond(
                 &proposal.from_iso,
                 track,
                 true,
-            )
-            .is_err()
-            {
-                intel.shift_relation(player, &proposal.from_iso, 8.0);
+            ) {
+                Ok(outcome) => Ok(outcome.news),
+                Err(_) => {
+                    intel.shift_relation(player, &proposal.from_iso, 8.0);
+                    Ok(Vec::new())
+                }
             }
-            Ok(())
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn hold_summit(
+pub fn hold_summit(
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -289,7 +320,50 @@ fn hold_summit(
     target_iso: &str,
     track: SummitTrack,
     free: bool,
-) -> Result<(), String> {
+) -> Result<SummitOutcome, String> {
+    hold_summit_roll(
+        diplomacy, intel, wars, nations, day, target_iso, track, free, None,
+    )
+}
+
+/// Test seam mirroring the web `rollOverride` option of the deterministic roll.
+#[allow(clippy::too_many_arguments)]
+pub fn hold_summit_roll(
+    diplomacy: &mut DiplomacyState,
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    nations: &mut [NationEconomy],
+    day: u32,
+    target_iso: &str,
+    track: SummitTrack,
+    free: bool,
+    roll_override: Option<f64>,
+) -> Result<SummitOutcome, String> {
+    hold_summit_inner(
+        diplomacy,
+        intel,
+        wars,
+        nations,
+        day,
+        target_iso,
+        track,
+        free,
+        roll_override,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hold_summit_inner(
+    diplomacy: &mut DiplomacyState,
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    nations: &mut [NationEconomy],
+    day: u32,
+    target_iso: &str,
+    track: SummitTrack,
+    free: bool,
+    roll_override: Option<f64>,
+) -> Result<SummitOutcome, String> {
     let player = player_iso();
     if wars.at_war(player, target_iso) {
         return Err("guerra".into());
@@ -333,6 +407,10 @@ fn hold_summit(
     );
     let rel = intel.relation(player, target_iso);
     let shared = host.shares_alliance(guest);
+    let host_has_ue = host.has_alliance("UE");
+    let guest_has_ue = guest.has_alliance("UE");
+    let host_capital = host.capital.clone();
+    let guest_capital = guest.capital.clone();
     let sanctioned =
         intel.sanctions_against(player, target_iso) || intel.sanctions_against(target_iso, player);
     let breakthrough = clamp(
@@ -362,17 +440,32 @@ fn hold_summit(
     );
     let host_id = host_official.id.clone();
     let guest_id = guest_official.id.clone();
-    let roll = deterministic_roll(&format!(
-        "summit:{day}:{player}:{target_iso}:{}:{}:{host_id}:{guest_id}",
-        track_key(track),
-        diplomacy.exchanges
-    ));
+    let host_name = host_official.full_name();
+    let guest_name = guest_official.full_name();
+    let roll = roll_override
+        .map(|value| clamp(value, 0.0, 99.99))
+        .unwrap_or_else(|| {
+            deterministic_roll(&format!(
+                "summit:{day}:{player}:{target_iso}:{}:{}:{host_id}:{guest_id}",
+                track_key(track),
+                diplomacy.exchanges
+            ))
+        });
     let outcome = if roll < breakthrough {
         1.45
     } else if roll >= 100.0 - stalled && !free {
         0.4
     } else {
         1.0
+    };
+    let is_breakthrough = outcome > 1.4;
+    let is_stalled = outcome < 0.9;
+    let outcome_tag = if is_breakthrough {
+        "Svolta Strategica"
+    } else if !is_stalled {
+        "Intesa Positiva"
+    } else {
+        "Colloqui Cauti"
     };
     let player_index = nations
         .iter()
@@ -388,6 +481,8 @@ fn hold_summit(
         100.0,
     ));
     nations[player_index].treasury_b = round2(nations[player_index].treasury_b - treasury_cost);
+    let mut effect_parts: Vec<String> = Vec::new();
+    let mut news_category = "diplomacy";
     let rel_gain = match track {
         SummitTrack::HeadsOfGovernment => {
             let gain = js_round(clamp((10.0 + synergy * 8.0) * outcome, 4.0, 24.0));
@@ -401,12 +496,30 @@ fn hold_summit(
                 (SocialGroupId::MiddleClass, round2(1.2 * outcome)),
                 (SocialGroupId::Business, round2(1.2 * outcome)),
             ]);
-            if outcome > 1.4 {
+            effect_parts.push(format!("+{gain:.0} Relazioni"));
+            effect_parts.push(format!("+{stab:.1} Stabilità"));
+            if host_has_ue && guest_has_ue && !diplomacy.eu_federated {
+                let eu_boost = if is_breakthrough {
+                    6.0
+                } else if !is_stalled {
+                    4.0
+                } else {
+                    1.0
+                };
+                diplomacy.eu_federation_progress = round2(clamp(
+                    diplomacy.eu_federation_progress + eu_boost,
+                    0.0,
+                    100.0,
+                ));
+                effect_parts.push(format!("+{eu_boost:.0}% Unità UE"));
+            }
+            if is_breakthrough {
                 nations[player_index].political_capital = round2(clamp(
                     nations[player_index].political_capital + 4.0,
                     0.0,
                     100.0,
                 ));
+                effect_parts.push("+4 CP".into());
             }
             gain
         }
@@ -418,16 +531,25 @@ fn hold_summit(
                 0.0,
                 100.0,
             ));
-            if outcome > 1.4 {
+            effect_parts.push(format!("+{gain:.0} Relazioni"));
+            effect_parts.push(format!("+{stab:.1} Stabilità"));
+            if is_breakthrough {
                 nations[player_index].political_capital = round2(clamp(
                     nations[player_index].political_capital + 5.0,
                     0.0,
                     100.0,
                 ));
+                effect_parts.push("+5 CP".into());
+            }
+            if !is_stalled && host_has_ue && guest_has_ue && !diplomacy.eu_federated {
+                diplomacy.eu_federation_progress =
+                    round2(clamp(diplomacy.eu_federation_progress + 2.0, 0.0, 100.0));
+                effect_parts.push("+2% Unità UE".into());
             }
             gain
         }
         SummitTrack::Economy => {
+            news_category = "economy";
             let gain = js_round(clamp((6.0 + synergy * 6.0) * outcome, 2.0, 16.0));
             let dividend = round2(clamp(
                 (1.4 + (nations[player_index].gdp_b / 2400.0) * 1.8 * synergy) * outcome,
@@ -446,13 +568,25 @@ fn hold_summit(
                 (SocialGroupId::Business, round2(2.0 * outcome)),
                 (SocialGroupId::Workers, round2(outcome)),
             ]);
-            if outcome > 1.4 && !sanctioned {
-                nations[player_index].add_trade_partner(target_iso);
-                nations[target_index].add_trade_partner(player);
+            effect_parts.push(format!(
+                "+{} Export",
+                crate::economy::format_billions(dividend)
+            ));
+            effect_parts.push(format!("+{gdp_bump:.2}% PIL"));
+            effect_parts.push(format!("+{:.1} pt Ricerca Chip", round1(2.5 * outcome)));
+            effect_parts.push(format!("+{gain:.0} Relazioni"));
+            if is_breakthrough && !sanctioned {
+                let needs_trade = !nations[player_index].trades_with(target_iso);
+                if needs_trade {
+                    nations[player_index].add_trade_partner(target_iso);
+                    nations[target_index].add_trade_partner(player);
+                    effect_parts.push("Nuovo Partner Commerciale".into());
+                }
             }
             gain
         }
         SummitTrack::Energy => {
+            news_category = "energy";
             let gain = js_round(clamp((6.0 + synergy * 6.0) * outcome, 2.0, 16.0));
             let relief = round1(clamp((3.0 + synergy * 3.5) * outcome, 1.5, 8.5));
             let infra = round2(clamp(1.4 * outcome, 0.5, 2.5));
@@ -467,9 +601,20 @@ fn hold_summit(
                 0.0,
                 100.0,
             ));
-            if outcome >= 1.0 && !sanctioned {
-                nations[player_index].add_energy_partner(target_iso);
-                nations[target_index].add_energy_partner(player);
+            effect_parts.push(format!("Prezzi elettrici -{relief:.1}"));
+            effect_parts.push(format!("+{infra:.1} Infrastrutture"));
+            effect_parts.push(format!("+{:.1} pt Accumulo Rete", round1(4.5 * outcome)));
+            effect_parts.push(format!("+{gain:.0} Relazioni"));
+            if !is_stalled && !sanctioned {
+                let needs_energy = !nations[player_index]
+                    .energy_partner_isos()
+                    .iter()
+                    .any(|iso| iso == target_iso);
+                if needs_energy {
+                    nations[player_index].add_energy_partner(target_iso);
+                    nations[target_index].add_energy_partner(player);
+                    effect_parts.push("Partner Energetico attivato".into());
+                }
             }
             gain
         }
@@ -503,9 +648,14 @@ fn hold_summit(
                 0.0,
                 100.0,
             ));
+            effect_parts.push(format!("+{mil:.1} Forza Militare"));
+            effect_parts.push(format!("+{stab:.1} Stabilità"));
+            effect_parts.push(format!("+{:.1} pt Medicina", round1(3.0 * outcome)));
+            effect_parts.push(format!("+{gain:.0} Relazioni"));
             gain
         }
         SummitTrack::Intelligence => {
+            news_category = "intelligence";
             let gain = js_round(clamp((5.0 + synergy * 5.0) * outcome, 2.0, 14.0));
             let stab = round2(1.2 * outcome);
             nations[player_index].stability_pct = round2(clamp(
@@ -520,7 +670,12 @@ fn hold_summit(
                     .saturating_sub(trim);
             }
             let ip = js_round(clamp((6.0 + synergy * 6.0) * outcome, 3.0, 15.0));
+            let intel_delta = js_round(8.0 * outcome);
             intel.add_points(player, ip);
+            effect_parts.push(format!("+{ip:.0} Punti Intelligence"));
+            effect_parts.push(format!("Dossier +{intel_delta:.0}%"));
+            effect_parts.push(format!("+{stab:.1} Stabilità"));
+            effect_parts.push(format!("+{gain:.0} Relazioni"));
             gain
         }
     };
@@ -529,7 +684,57 @@ fn hold_summit(
     diplomacy
         .summit_cooldowns
         .insert(key, day + summit_cooldown(track));
-    Ok(())
+    let effects_summary = effect_parts.join(" • ");
+    let headline = format!(
+        "{} {host_capital}–{guest_capital}: {outcome_tag} tra {host_name} e {guest_name}",
+        track_short_label(track)
+    );
+    let mut news = vec![crate::news::NewsDraft {
+        day,
+        category: news_category,
+        severity: "info",
+        title: headline.clone(),
+        body: format!(
+            "Vertice ufficiale ({}) concluso con esito \"{outcome_tag}\". Effetti: {effects_summary}.",
+            track_label(track)
+        ),
+        nation_iso: target_iso.to_string(),
+    }];
+    if diplomacy.eu_federation_progress >= 100.0 && !diplomacy.eu_federated {
+        if let Some(milestone) =
+            crate::politics::apply_eu_federation_milestone(diplomacy, nations, day)
+        {
+            news.push(milestone);
+        }
+    }
+    Ok(SummitOutcome {
+        message: format!("{outcome_tag}! {host_name} e {guest_name}: {effects_summary}."),
+        headline,
+        effects_summary,
+        news,
+    })
+}
+
+fn track_short_label(track: SummitTrack) -> &'static str {
+    match track {
+        SummitTrack::HeadsOfGovernment => "Capi di Governo",
+        SummitTrack::Foreign => "Esteri",
+        SummitTrack::Economy => "Economia",
+        SummitTrack::Energy => "Energia",
+        SummitTrack::Defense => "Difesa",
+        SummitTrack::Intelligence => "Intelligence",
+    }
+}
+
+fn track_label(track: SummitTrack) -> &'static str {
+    match track {
+        SummitTrack::HeadsOfGovernment => "Vertice Capi di Governo",
+        SummitTrack::Foreign => "Vertice Esteri",
+        SummitTrack::Economy => "Vertice Economia",
+        SummitTrack::Energy => "Vertice Energia",
+        SummitTrack::Defense => "Vertice Difesa",
+        SummitTrack::Intelligence => "Vertice Intelligence",
+    }
 }
 
 fn opening_proposal(
@@ -774,6 +979,52 @@ fn treaty_label(kind: TreatyKind) -> &'static str {
     }
 }
 
+/// Web `TREATY_CATALOG[kind].allowsSanctions`: only non-aggression may be
+/// negotiated/renewed while bilateral sanctions are active.
+pub fn treaty_allows_sanctions(kind: TreatyKind) -> bool {
+    kind == TreatyKind::NonAggression
+}
+
+/// Web `evaluateTreatyAcceptance` blocker for sanction regimes.
+pub fn treaty_proposal_sanction_block(
+    kind: TreatyKind,
+    has_sanctions: bool,
+    partner_name: &str,
+) -> Option<String> {
+    (has_sanctions && !treaty_allows_sanctions(kind)).then(|| {
+        format!(
+            "Sanzioni attive con {partner_name}: revoca le sanzioni prima di proporre questo trattato."
+        )
+    })
+}
+
+/// Web `renewTreaty` sanction guard (web B3-SAN-23).
+#[allow(dead_code)]
+pub fn treaty_renew_sanction_block(
+    kind: TreatyKind,
+    has_sanctions: bool,
+    partner_name: &str,
+) -> Option<String> {
+    (has_sanctions && !treaty_allows_sanctions(kind))
+        .then(|| format!("Sanzioni attive con {partner_name}: impossibile rinnovare il trattato."))
+}
+
+/// Web `evaluateTreatyAcceptance` sanction reason/penalty.
+#[allow(dead_code)]
+pub fn treaty_acceptance_sanction_penalty(
+    kind: TreatyKind,
+    has_sanctions: bool,
+) -> Option<(&'static str, f64)> {
+    if !has_sanctions {
+        return None;
+    }
+    if treaty_allows_sanctions(kind) {
+        Some(("Tensioni dovute a sanzioni attive", -14.0))
+    } else {
+        Some(("Regime di sanzioni bilaterali attivo", -100.0))
+    }
+}
+
 fn treaty_days(kind: TreatyKind) -> u32 {
     match kind {
         TreatyKind::NonAggression => 540,
@@ -877,6 +1128,8 @@ fn load_opening() -> Result<DiplomacyState, String> {
         proposals,
         exchanges: 0,
         summit_cooldowns: HashMap::new(),
+        eu_federation_progress: opening_eu_progress(),
+        eu_federated: false,
     })
 }
 
@@ -981,5 +1234,295 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod b3_tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+
+    fn world() -> (DiplomacyState, IntelState, ActiveWars, Vec<NationEconomy>) {
+        (
+            DiplomacyState::default(),
+            IntelState::default(),
+            ActiveWars::default(),
+            world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn summit_eu_boost_matches_web_even_with_sanctions() {
+        // Heads of government breakthrough: +6% UE progress and effects summary.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        intel.set_relation_pair("380", "250", 70.0);
+        let outcome = hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::HeadsOfGovernment,
+            false,
+            Some(1.0),
+        )
+        .expect("breakthrough");
+        assert_eq!(diplomacy.eu_federation_progress, 56.0);
+        assert!(outcome.effects_summary.contains("+6% Unità UE"));
+        assert!(outcome.message.starts_with("Svolta Strategica!"));
+        assert!(!outcome.news.is_empty());
+
+        // Positive outcome: +4%.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        intel.set_relation_pair("380", "250", 70.0);
+        hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::HeadsOfGovernment,
+            false,
+            Some(80.0),
+        )
+        .expect("positive");
+        assert_eq!(diplomacy.eu_federation_progress, 54.0);
+
+        // Stalled outcome: +1%.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        let outcome = hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::HeadsOfGovernment,
+            false,
+            Some(99.0),
+        )
+        .expect("stalled");
+        assert_eq!(diplomacy.eu_federation_progress, 51.0);
+        assert!(outcome.effects_summary.contains("+1% Unità UE"));
+
+        // Sanctioned pairs still receive the EU boost (web B3-EU-23).
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        intel.set_relation_pair("380", "250", 70.0);
+        intel.add_sanction("380", "250");
+        let outcome = hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::HeadsOfGovernment,
+            false,
+            Some(1.0),
+        )
+        .expect("sanctioned breakthrough");
+        assert_eq!(diplomacy.eu_federation_progress, 56.0);
+        assert!(outcome.effects_summary.contains("+6% Unità UE"));
+    }
+
+    #[test]
+    fn foreign_summit_eu_boost_and_milestone_match_web() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        intel.set_relation_pair("380", "250", 70.0);
+        let outcome = hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::Foreign,
+            false,
+            Some(50.0),
+        )
+        .expect("foreign positive");
+        assert_eq!(diplomacy.eu_federation_progress, 52.0);
+        assert!(outcome.effects_summary.contains("+2% Unità UE"));
+
+        // Stalled foreign summit grants no EU progress.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        let outcome = hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::Foreign,
+            false,
+            Some(99.0),
+        )
+        .expect("foreign stalled");
+        assert_eq!(diplomacy.eu_federation_progress, 50.0);
+        assert!(!outcome.effects_summary.contains("Unità UE"));
+
+        // Sanctioned foreign positive still grants +2.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 50.0;
+        intel.add_sanction("380", "250");
+        hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::Foreign,
+            false,
+            Some(50.0),
+        )
+        .expect("sanctioned foreign positive");
+        assert_eq!(diplomacy.eu_federation_progress, 52.0);
+
+        // Reaching 100 via a summit fires the federation milestone news.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.eu_federation_progress = 98.0;
+        intel.set_relation_pair("380", "250", 70.0);
+        let outcome = hold_summit_roll(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            "250",
+            SummitTrack::HeadsOfGovernment,
+            false,
+            Some(1.0),
+        )
+        .expect("milestone summit");
+        assert_eq!(diplomacy.eu_federation_progress, 100.0);
+        assert!(diplomacy.eu_federated);
+        assert!(outcome
+            .news
+            .iter()
+            .any(|draft| draft.title == "EVENTO STORICO: Proclamati gli Stati Uniti d’Europa!"));
+        let italy = nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(italy.gdp_b, 2512.2);
+    }
+}
+
+#[cfg(test)]
+mod b3_treaty_tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+
+    fn world() -> (DiplomacyState, IntelState, ActiveWars, Vec<NationEconomy>) {
+        (
+            DiplomacyState::default(),
+            IntelState::default(),
+            ActiveWars::default(),
+            world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
+        )
+    }
+
+    fn treaty_proposal(kind: TreatyKind) -> Proposal {
+        Proposal {
+            id: "prop_sanction_test".into(),
+            from_iso: "250".into(),
+            to_iso: "380".into(),
+            expires_day: 90,
+            kind: ProposalKind::Treaty,
+            treaty: Some(kind),
+            track: None,
+            aid_b: None,
+            title: "Proposta".into(),
+        }
+    }
+
+    #[test]
+    fn treaties_block_sanctioned_pairs_except_non_aggression() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let before_preferential = diplomacy
+            .treaties
+            .iter()
+            .filter(|treaty| treaty.active && treaty.kind == TreatyKind::PreferentialTrade)
+            .count();
+        intel.add_sanction("380", "250");
+        diplomacy
+            .proposals
+            .push(treaty_proposal(TreatyKind::PreferentialTrade));
+        let err = respond_with_news(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            true,
+            "prop_sanction_test",
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "Sanzioni attive con Francia: revoca le sanzioni prima di proporre questo trattato."
+        );
+        assert_eq!(
+            diplomacy
+                .treaties
+                .iter()
+                .filter(|treaty| treaty.active && treaty.kind == TreatyKind::PreferentialTrade)
+                .count(),
+            before_preferential
+        );
+
+        // Non-aggression is allowed even with active sanctions.
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        intel.add_sanction("380", "250");
+        diplomacy
+            .proposals
+            .push(treaty_proposal(TreatyKind::NonAggression));
+        let drafts = respond_with_news(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            0,
+            true,
+            "prop_sanction_test",
+            true,
+        )
+        .expect("non aggression accepted");
+        assert!(drafts.is_empty());
+        assert!(diplomacy
+            .treaties
+            .iter()
+            .any(|treaty| treaty.active && treaty.kind == TreatyKind::NonAggression));
+
+        assert_eq!(
+            treaty_renew_sanction_block(TreatyKind::DefensePact, true, "Francia").as_deref(),
+            Some("Sanzioni attive con Francia: impossibile rinnovare il trattato.")
+        );
+        assert!(treaty_renew_sanction_block(TreatyKind::NonAggression, true, "Francia").is_none());
+        assert_eq!(
+            treaty_acceptance_sanction_penalty(TreatyKind::PreferentialTrade, true),
+            Some(("Regime di sanzioni bilaterali attivo", -100.0))
+        );
+        assert_eq!(
+            treaty_acceptance_sanction_penalty(TreatyKind::NonAggression, true),
+            Some(("Tensioni dovute a sanzioni attive", -14.0))
+        );
+        assert!(
+            treaty_proposal_sanction_block(TreatyKind::DefensePact, false, "Francia").is_none()
+        );
     }
 }

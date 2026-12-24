@@ -1,7 +1,18 @@
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::input::EguiWantsInput;
 
+use crate::audio::{SfxKind, SfxRequests};
+use crate::camera::MapCamera;
 use crate::countries::{Nation, NationPaint};
+use crate::game::{MapView, PlayPhase};
+use crate::map::{find_province, inverse_miller_y, wrap_lon, ProvinceIndex};
+
+/// Web `cam.zoom >= 1.35` mapped to the native orthographic height
+/// (`229.36 / 1.35 ≈ 170`, see `map::flat_y_range`).
+pub const PROVINCE_HOVER_MAX_HEIGHT: f32 = 170.0;
+/// Web hover highlight gate: `cam.zoom >= 2.2` -> `229.36 / 2.2 ≈ 104.2`.
+pub const PROVINCE_HIGHLIGHT_MAX_HEIGHT: f32 = 104.0;
+const MAX_PROVINCE_LAT: f64 = 84.0;
 
 const CLICK_DRAG_LIMIT: f32 = 6.0;
 pub const HOVER_FACTOR: f32 = 1.18;
@@ -21,6 +32,7 @@ impl Plugin for PickingPlugin {
                     track_drag_distance,
                     attach_nation_picking,
                     clear_hover_over_ui,
+                    update_hovered_province,
                     refresh_nation_look,
                     update_window_title,
                 )
@@ -33,6 +45,7 @@ impl Plugin for PickingPlugin {
 #[derive(Resource, Default)]
 pub struct NationFocus {
     pub hovered: Option<String>,
+    pub hovered_province: Option<String>,
     pub selected: Option<String>,
 }
 
@@ -46,6 +59,9 @@ pub struct ShellPointerBlock {
     pub rail: Option<UiRect>,
     pub inspector: Option<UiRect>,
     pub ticker: Option<UiRect>,
+    /// A modal (Pause/Settings/SaveLoad/crisis/outcome) is open: block the
+    /// whole viewport so clicks/scrolls/hover never reach the map.
+    pub modal_open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +84,7 @@ pub fn shell_blocks_pointer(
     block: &ShellPointerBlock,
     window: Option<&Window>,
 ) -> bool {
-    if egui.wants_any_pointer_input() {
+    if block.modal_open || egui.wants_any_pointer_input() {
         return true;
     }
     let Some(cursor) = window.and_then(Window::cursor_position) else {
@@ -130,6 +146,9 @@ fn on_nation_over(
         return;
     }
     if let Ok(nation) = nations.get(over.entity) {
+        if focus.hovered.as_deref() != Some(nation.iso_num.as_str()) {
+            focus.hovered_province = None;
+        }
         focus.hovered = Some(nation.iso_num.clone());
     }
 }
@@ -142,6 +161,90 @@ fn clear_hover_over_ui(
 ) {
     if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
         focus.hovered = None;
+        focus.hovered_province = None;
+    }
+}
+
+/// Pure zoom/gate check for the admin-1 hover name (web `cam.zoom >= 1.35`
+/// and only on the flat map, never under modals).
+pub fn province_hover_allowed(
+    ortho_height: f32,
+    map_view: bool,
+    running: bool,
+    modal_open: bool,
+) -> bool {
+    running && map_view && !modal_open && ortho_height <= PROVINCE_HOVER_MAX_HEIGHT
+}
+
+/// Pure zoom/gate check for the admin-1 hover outline (web `cam.zoom >= 2.2`).
+pub fn province_highlight_allowed(
+    ortho_height: f32,
+    map_view: bool,
+    running: bool,
+    modal_open: bool,
+) -> bool {
+    running && map_view && !modal_open && ortho_height <= PROVINCE_HIGHLIGHT_MAX_HEIGHT
+}
+
+/// Flat-map world position -> (lon normalized, lat) through the inverse
+/// Miller projection; rejects positions outside the projected world or ±84°.
+pub fn cursor_world_to_lon_lat(world: Vec2) -> Option<(f64, f64)> {
+    if !world.x.is_finite() || !world.y.is_finite() {
+        return None;
+    }
+    let (y_min, y_max) = crate::map::flat_y_range();
+    if world.y < y_min || world.y > y_max {
+        return None;
+    }
+    let lat = inverse_miller_y(world.y as f64);
+    if !lat.is_finite() || lat.abs() > MAX_PROVINCE_LAT {
+        return None;
+    }
+    Some((wrap_lon(world.x as f64), lat))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_hovered_province(
+    phase: Res<PlayPhase>,
+    view: Res<MapView>,
+    egui: Res<EguiWantsInput>,
+    block: Res<ShellPointerBlock>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform, &MapCamera)>,
+    index: Option<Res<ProvinceIndex>>,
+    mut focus: ResMut<NationFocus>,
+) {
+    let window = windows.iter().next();
+    let height = cameras
+        .iter()
+        .next()
+        .map_or(f32::MAX, |(_, _, map)| map.height);
+    let allowed = province_hover_allowed(
+        height,
+        *view == MapView::Map,
+        *phase == PlayPhase::Running,
+        block.modal_open,
+    );
+    let hit = if allowed && focus.hovered.is_some() && !shell_blocks_pointer(&egui, &block, window)
+    {
+        match (
+            index.as_deref(),
+            window.and_then(Window::cursor_position),
+            cameras.iter().next(),
+        ) {
+            (Some(index), Some(cursor), Some((camera, cam_transform, _))) => camera
+                .viewport_to_world_2d(cam_transform, cursor)
+                .ok()
+                .and_then(cursor_world_to_lon_lat)
+                .and_then(|(lon, lat)| find_province(index, lon, lat))
+                .map(|province| province.name.clone()),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if focus.hovered_province != hit {
+        focus.hovered_province = hit;
     }
 }
 
@@ -149,10 +252,12 @@ fn on_nation_out(out: On<PointerOut>, nations: Query<&Nation>, mut focus: ResMut
     if let Ok(nation) = nations.get(out.entity) {
         if focus.hovered.as_deref() == Some(nation.iso_num.as_str()) {
             focus.hovered = None;
+            focus.hovered_province = None;
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_nation_click(
     click: On<PointerClick>,
     drag: Res<DragDistance>,
@@ -161,6 +266,7 @@ fn on_nation_click(
     block: Res<ShellPointerBlock>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<NationFocus>,
+    mut sfx: ResMut<SfxRequests>,
 ) {
     if shell_blocks_pointer(&egui, &block, windows.iter().next())
         || click.button != PointerButton::Primary
@@ -171,6 +277,9 @@ fn on_nation_click(
     let Ok(nation) = nations.get(click.entity) else {
         return;
     };
+    if focus.selected.as_deref() != Some(nation.iso_num.as_str()) {
+        sfx.play(SfxKind::NationSelect);
+    }
     focus.selected = Some(nation.iso_num.clone());
     info!("Selected {} ({})", nation.name, nation.iso_num);
 }
@@ -192,6 +301,7 @@ fn clear_selection_on_ocean_click(
     }
     if oceans.get(click.entity).is_ok() {
         focus.selected = None;
+        focus.hovered_province = None;
     }
 }
 
@@ -362,5 +472,43 @@ mod tests {
         };
         assert!(dist(selected) < dist(base_arr));
         assert_eq!(selected[3], base_arr[3]);
+    }
+
+    #[test]
+    fn province_hover_gate_matches_zoom_170_threshold() {
+        assert!(province_hover_allowed(170.0, true, true, false));
+        assert!(!province_hover_allowed(170.1, true, true, false));
+        assert!(!province_hover_allowed(100.0, false, true, false));
+        assert!(!province_hover_allowed(100.0, true, false, false));
+        assert!(!province_hover_allowed(100.0, true, true, true));
+        assert!(province_highlight_allowed(104.0, true, true, false));
+        assert!(!province_highlight_allowed(104.1, true, true, false));
+        assert!(!province_highlight_allowed(80.0, true, true, true));
+    }
+
+    #[test]
+    fn cursor_world_to_lon_lat_inverts_flat_projection() {
+        let (x, y) = {
+            let projected = crate::map::flat_project(9.19, 45.46);
+            (projected.x, projected.y)
+        };
+        let (lon, lat) = cursor_world_to_lon_lat(Vec2::new(x, y)).expect("inside world");
+        assert!((lon - 9.19).abs() < 1e-4, "lon {lon}");
+        assert!((lat - 45.46).abs() < 1e-4, "lat {lat}");
+        let (_, y_max) = crate::map::flat_y_range();
+        assert!(cursor_world_to_lon_lat(Vec2::new(0.0, y_max + 5.0)).is_none());
+        assert!(cursor_world_to_lon_lat(Vec2::new(f32::NAN, 0.0)).is_none());
+    }
+
+    #[test]
+    fn modal_pointer_block_covers_the_whole_viewport() {
+        let egui = EguiWantsInput::default();
+        let mut block = ShellPointerBlock {
+            modal_open: true,
+            ..default()
+        };
+        assert!(shell_blocks_pointer(&egui, &block, None));
+        block.modal_open = false;
+        assert!(!shell_blocks_pointer(&egui, &block, None));
     }
 }
