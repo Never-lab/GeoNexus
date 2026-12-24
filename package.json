@@ -12,7 +12,8 @@
     "dev": "vite build && electron .",
     "dist:win": "npm run build:web && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "export:native-world": "node scripts/export-world-2026.mjs"
   },
   "build": {
     "appId": "lab.never.geonexus",

@@ -1,0 +1,747 @@
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::cabinet::{Ministry, Party};
+use crate::economy::{NationEconomy, SocialGroupId};
+
+/// Campaign drift, monthly donations, and player propaganda actions.
+/// shortcut: manifesto plank changes and election promises stay out until those controls exist
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CampaignState {
+    pub active: bool,
+    pub momentum: f64,
+    pub credibility: f64,
+    pub player_government: bool,
+    #[serde(default = "opening_funds")]
+    pub funds_m: f64,
+    #[serde(default = "opening_xp")]
+    pub career_xp: u32,
+    #[serde(default = "opening_rank")]
+    pub rank: CareerRank,
+    #[serde(default = "opening_wins")]
+    pub elections_won: u32,
+    #[serde(default)]
+    pub turnout_boost: f64,
+    #[serde(default)]
+    pub cooldowns: HashMap<String, u32>,
+    #[serde(default)]
+    pub log_len: u32,
+    #[serde(default)]
+    pub announced_election_day: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CareerRank {
+    Activist,
+    Deputy,
+    PartyLeader,
+    OppositionChief,
+    HeadOfGovernment,
+    Statesman,
+}
+
+#[derive(Clone, Copy)]
+pub enum CampaignAction {
+    PiazzaRally,
+    TvDebate,
+    SocialBlitz,
+    RegionalTour,
+    OpponentDossier,
+    FundraiserConvention,
+}
+
+impl CampaignAction {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::PiazzaRally => "piazza_rally",
+            Self::TvDebate => "tv_debate",
+            Self::SocialBlitz => "social_blitz",
+            Self::RegionalTour => "regional_tour",
+            Self::OpponentDossier => "opponent_dossier",
+            Self::FundraiserConvention => "fundraiser_convention",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::PiazzaRally => "Comizio",
+            Self::TvDebate => "Dibattito TV",
+            Self::SocialBlitz => "Campagna social",
+            Self::RegionalTour => "Tour province",
+            Self::OpponentDossier => "Dossier rivali",
+            Self::FundraiserConvention => "Convention fondi",
+        }
+    }
+
+    fn cost(self) -> (f64, f64, u32, u32) {
+        match self {
+            Self::PiazzaRally => (8.0, 1.2, 20, 35),
+            Self::TvDebate => (10.0, 0.8, 30, 50),
+            Self::SocialBlitz => (5.0, 0.9, 14, 25),
+            Self::RegionalTour => (7.0, 1.0, 22, 32),
+            Self::OpponentDossier => (9.0, 1.1, 28, 30),
+            Self::FundraiserConvention => (0.0, 0.0, 35, 40),
+        }
+    }
+
+    pub const ALL: [Self; 6] = [
+        Self::PiazzaRally,
+        Self::TvDebate,
+        Self::SocialBlitz,
+        Self::RegionalTour,
+        Self::OpponentDossier,
+        Self::FundraiserConvention,
+    ];
+}
+
+fn opening_funds() -> f64 {
+    6.0
+}
+
+fn opening_xp() -> u32 {
+    520
+}
+
+fn opening_rank() -> CareerRank {
+    CareerRank::HeadOfGovernment
+}
+
+fn opening_wins() -> u32 {
+    1
+}
+
+impl Default for CampaignState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            momentum: 0.0,
+            credibility: 78.0,
+            player_government: true,
+            funds_m: 6.0,
+            career_xp: 520,
+            rank: CareerRank::HeadOfGovernment,
+            elections_won: 1,
+            turnout_boost: 0.0,
+            cooldowns: HashMap::new(),
+            log_len: 0,
+            announced_election_day: None,
+        }
+    }
+}
+
+struct Plank {
+    econ: f64,
+    social: f64,
+    green: f64,
+    appeal: &'static [(SocialGroupId, f64)],
+}
+
+const OPENING_PLANKS: [Plank; 3] = [
+    Plank {
+        econ: 0.35,
+        social: 0.85,
+        green: -0.3,
+        appeal: &[
+            (SocialGroupId::Retirees, 3.2),
+            (SocialGroupId::Farmers, 2.5),
+            (SocialGroupId::Business, 1.5),
+            (SocialGroupId::MiddleClass, 1.2),
+            (SocialGroupId::Youth, -0.8),
+        ],
+    },
+    Plank {
+        econ: 0.35,
+        social: 0.15,
+        green: -0.05,
+        appeal: &[
+            (SocialGroupId::Business, 3.5),
+            (SocialGroupId::Workers, 2.4),
+            (SocialGroupId::MiddleClass, 1.8),
+            (SocialGroupId::Greens, -1.4),
+        ],
+    },
+    Plank {
+        econ: -0.1,
+        social: 0.55,
+        green: -0.25,
+        appeal: &[
+            (SocialGroupId::Farmers, 4.5),
+            (SocialGroupId::Workers, 2.2),
+            (SocialGroupId::Retirees, 1.8),
+            (SocialGroupId::Business, 0.6),
+        ],
+    },
+];
+
+pub fn settle_month(campaign: &mut CampaignState, nation: &mut NationEconomy, day: u32) {
+    let days_to_election = nation.next_election_day.saturating_sub(day);
+    let should_be_active = campaign.active || days_to_election <= 180;
+    campaign.momentum = round1(campaign.momentum * 0.82);
+    let rank_index = rank_index(campaign.rank);
+    let donation = round1(0.7 + f64::from(rank_index) * 0.35);
+    campaign.funds_m = round1(clamp(campaign.funds_m + donation, 0.0, 40.0));
+    if days_to_election <= 180
+        && days_to_election > 0
+        && campaign.announced_election_day != Some(nation.next_election_day)
+    {
+        campaign.announced_election_day = Some(nation.next_election_day);
+        campaign.log_len = (campaign.log_len + 1).min(20);
+    }
+    let Some(player) = nation
+        .parties
+        .iter()
+        .find(|party| party.is_player_party)
+        .cloned()
+    else {
+        campaign.active = should_be_active;
+        return;
+    };
+    if should_be_active {
+        let (appeal, coherence, _, _) = synergy(nation, &player);
+        let total = clamp(
+            campaign.momentum * 0.045
+                + (appeal * 0.12) * (coherence / 100.0)
+                + (campaign.credibility - 65.0) * 0.008,
+            -1.2,
+            1.6,
+        );
+        if total.abs() >= 0.05 {
+            adjust_parties(
+                &mut nation.parties,
+                &player.id,
+                round2(total),
+                0.0,
+                player.in_coalition,
+            );
+        }
+    }
+    campaign.active = should_be_active;
+}
+
+pub fn election_boost(campaign: &CampaignState, nation: &NationEconomy) -> f64 {
+    let Some(player) = nation.parties.iter().find(|party| party.is_player_party) else {
+        return 0.0;
+    };
+    let (appeal, coherence, _, _) = synergy(nation, player);
+    clamp(
+        campaign.momentum * 0.24
+            + appeal * 0.55 * (coherence / 100.0)
+            + (campaign.credibility - 65.0) * 0.06,
+        -5.0,
+        11.0,
+    )
+}
+
+pub fn finish_election(campaign: &mut CampaignState, nation: &NationEconomy) {
+    let won = nation
+        .parties
+        .iter()
+        .any(|party| party.is_player_party && party.in_coalition);
+    let xp = if won {
+        if campaign.player_government {
+            120
+        } else {
+            180
+        }
+    } else {
+        65
+    };
+    campaign.career_xp = campaign.career_xp.saturating_add(xp);
+    if won {
+        campaign.elections_won = campaign.elections_won.saturating_add(1);
+    }
+    campaign.player_government = won;
+    campaign.rank = resolve_rank(campaign.career_xp, won, campaign.elections_won);
+    campaign.funds_m = round1(campaign.funds_m.max(3.5));
+    campaign.active = !won;
+    campaign.momentum = if won { 4.0 } else { -2.0 };
+    campaign.turnout_boost = 0.0;
+    campaign.announced_election_day = None;
+    campaign.log_len = (campaign.log_len + 1).min(20);
+}
+
+pub fn execute(
+    campaign: &mut CampaignState,
+    nation: &mut NationEconomy,
+    day: u32,
+    action: CampaignAction,
+) -> Result<String, String> {
+    let (political_cost, funds_cost, cooldown, xp) = action.cost();
+    let ready = campaign.cooldowns.get(action.id()).copied().unwrap_or(0);
+    if day < ready {
+        return Err(format!("{} tra {} giorni", action.title(), ready - day));
+    }
+    if nation.political_capital < political_cost {
+        return Err(format!("Servono {political_cost:.0} CP"));
+    }
+    if campaign.funds_m < funds_cost {
+        return Err(format!("Servono ${funds_cost:.1}M"));
+    }
+    let Some(player) = nation
+        .parties
+        .iter()
+        .find(|party| party.is_player_party)
+        .cloned()
+    else {
+        return Err("Nessun partito".into());
+    };
+    let (charisma, competence, integrity) = leader_skills(nation);
+    let (appeal, coherence, scores, top) = synergy(nation, &player);
+    let skill = (0.75
+        + (charisma / 100.0) * 0.35
+        + (coherence / 100.0) * 0.22
+        + rally_bonus(campaign.rank))
+        * (0.85 + (campaign.credibility / 100.0) * 0.25);
+    let roll = deterministic_unit(&format!(
+        "{}:{day}:{}:{}:{}",
+        nation.iso_num,
+        action.id(),
+        campaign.career_xp,
+        campaign.log_len
+    ));
+    let government = campaign.player_government;
+    let poll;
+    let mut rival = 0.0;
+    let momentum;
+    let mut turnout = 0.0;
+    let mut credibility = 0.0;
+    let mut funds_delta = -funds_cost;
+    let mut cp_delta = -political_cost;
+    let mut approval = 0.0;
+    let mut group_deltas = [(SocialGroupId::Workers, 0.0); 0].to_vec();
+    match action {
+        CampaignAction::PiazzaRally => {
+            poll = round2(clamp((2.2 + appeal.max(0.0) * 0.65) * skill, 1.8, 5.2));
+            momentum = 6.0;
+            turnout = 1.5;
+            approval = if government { 2.0 } else { -1.8 };
+            for group in top {
+                group_deltas.push((group, if government { 2.5 } else { -2.2 }));
+            }
+        }
+        CampaignAction::TvDebate => {
+            let debate = (charisma * 0.45 + competence * 0.4 + coherence * 0.15) / 100.0;
+            let outcome = debate + (roll - 0.38) * 0.35;
+            if outcome >= 0.72 {
+                poll = round2(clamp(3.6 + (outcome - 0.72) * 8.5, 3.6, 6.2));
+                rival = -2.2;
+                momentum = 9.0;
+                credibility = 3.0;
+                approval = if government { 2.6 } else { -2.6 };
+            } else if outcome >= 0.46 {
+                poll = round2(clamp(1.6 + (outcome - 0.46) * 5.0, 1.6, 3.2));
+                rival = -0.8;
+                momentum = 4.0;
+                credibility = 1.0;
+            } else {
+                poll = -0.8;
+                momentum = -2.0;
+                credibility = -2.0;
+            }
+        }
+        CampaignAction::SocialBlitz => {
+            poll = round2(clamp(
+                (1.5 + (scores[group_index(SocialGroupId::Youth)]
+                    + scores[group_index(SocialGroupId::MiddleClass)])
+                    * 0.14)
+                    * skill,
+                1.3,
+                3.4,
+            ));
+            momentum = 4.0;
+            turnout = 1.0;
+            group_deltas.push((SocialGroupId::Youth, if government { 2.5 } else { -2.2 }));
+            group_deltas.push((
+                SocialGroupId::MiddleClass,
+                if government { 1.5 } else { -1.5 },
+            ));
+        }
+        CampaignAction::RegionalTour => {
+            poll = round2(clamp(
+                (1.9 + (scores[group_index(SocialGroupId::Workers)]
+                    + scores[group_index(SocialGroupId::Farmers)])
+                    * 0.14)
+                    * skill,
+                1.6,
+                4.0,
+            ));
+            momentum = 4.5;
+            turnout = 2.5;
+            credibility = 2.0;
+            group_deltas.extend([
+                (SocialGroupId::Workers, if government { 2.0 } else { -1.8 }),
+                (SocialGroupId::Farmers, if government { 2.4 } else { -2.0 }),
+                (SocialGroupId::Retirees, if government { 1.8 } else { -1.5 }),
+            ]);
+        }
+        CampaignAction::OpponentDossier => {
+            let weakness = (nation.inflation_pct - 2.6).max(0.0) * 0.65
+                + (1.0 - nation.energy_reserve_ratio).max(0.0) * 14.0
+                + (nation.unemployment_pct - 6.8).max(0.0) * 0.45;
+            if roll < 0.2 && integrity < 75.0 {
+                poll = -0.6;
+                credibility = -5.0;
+                momentum = -2.0;
+            } else {
+                poll = round2(clamp(
+                    (1.8 + weakness * 0.55) * (0.85 + charisma / 220.0),
+                    1.7,
+                    4.4,
+                ));
+                rival = round2(-clamp(2.4 + weakness * 0.45, 2.2, 4.8));
+                momentum = 5.0;
+                credibility = -1.0;
+                approval = if government { 1.5 } else { -3.5 };
+            }
+        }
+        CampaignAction::FundraiserConvention => {
+            let raised =
+                round1(2.6 + (player.support_pct / 100.0) * 3.5 + (charisma / 100.0) * 1.1);
+            funds_delta = raised;
+            cp_delta = 12.0;
+            credibility = 3.0;
+            momentum = 2.0;
+            poll = 0.6;
+        }
+    }
+    adjust_parties(
+        &mut nation.parties,
+        &player.id,
+        poll,
+        rival,
+        player.in_coalition,
+    );
+    let applied: Vec<(SocialGroupId, f64)> = nation
+        .social_groups
+        .iter()
+        .map(|group| {
+            let extra = group_deltas
+                .iter()
+                .find(|(id, _)| *id == group.id)
+                .map(|(_, value)| *value)
+                .unwrap_or(0.0);
+            (group.id, approval + extra)
+        })
+        .collect();
+    nation.shift_groups(&applied);
+    nation.political_capital = round2(clamp(nation.political_capital + cp_delta, 0.0, 100.0));
+    campaign.career_xp = campaign.career_xp.saturating_add(xp);
+    let next_rank = resolve_rank(
+        campaign.career_xp,
+        campaign.player_government,
+        campaign.elections_won,
+    );
+    let promoted = next_rank != campaign.rank;
+    campaign.rank = next_rank;
+    campaign.funds_m = round1((campaign.funds_m + funds_delta).max(0.0));
+    campaign.credibility = js_round(clamp(campaign.credibility + credibility, 10.0, 100.0));
+    campaign.active = true;
+    campaign.momentum = round1(clamp(campaign.momentum + momentum, -20.0, 30.0));
+    campaign.turnout_boost = round1(clamp(campaign.turnout_boost + turnout, -5.0, 12.0));
+    campaign
+        .cooldowns
+        .insert(action.id().to_string(), day + cooldown);
+    campaign.log_len = (campaign.log_len + if promoted { 2 } else { 1 }).min(20);
+    Ok(format!("{} {poll:+.1}%", action.title()))
+}
+
+pub fn call_snap_election(
+    campaign: &mut CampaignState,
+    nation: &mut NationEconomy,
+    day: u32,
+) -> Result<(), String> {
+    if !campaign.player_government {
+        return Err("Solo il governo puo sciogliere le Camere".into());
+    }
+    if nation.next_election_day.saturating_sub(day) <= 95 {
+        return Err("Elezioni gia imminenti".into());
+    }
+    if nation.political_capital < 15.0 {
+        return Err("Servono 15 CP".into());
+    }
+    nation.political_capital = round2(nation.political_capital - 15.0);
+    nation.next_election_day = day + 90;
+    campaign.active = true;
+    campaign.log_len = (campaign.log_len + 1).min(20);
+    Ok(())
+}
+
+fn synergy(nation: &NationEconomy, party: &Party) -> (f64, f64, [f64; 7], Vec<SocialGroupId>) {
+    let mut scores = [0.0; 7];
+    let mut coherence_sum: f64 = 0.0;
+    for plank in &OPENING_PLANKS {
+        let dist = (plank.econ - party.econ_axis).abs() * 0.45
+            + (plank.social - party.social_axis).abs() * 0.35
+            + (plank.green - party.green_axis).abs() * 0.2;
+        coherence_sum += clamp(100.0 - dist * 58.0, 25.0, 100.0);
+        for (group, value) in plank.appeal {
+            let index = group_index(*group);
+            scores[index] = round1(scores[index] + value);
+        }
+    }
+    let coherence = js_round(coherence_sum / OPENING_PLANKS.len() as f64);
+    let mut share_sum = 0.0;
+    let mut weighted = 0.0;
+    for group in &nation.social_groups {
+        let share = group.share_pct.max(0.1);
+        share_sum += share;
+        weighted += scores[group_index(group.id)] * share;
+    }
+    let appeal = round2(if share_sum > 0.0 {
+        weighted / share_sum
+    } else {
+        0.0
+    });
+    let mut ranked: Vec<(SocialGroupId, f64)> = [
+        SocialGroupId::Workers,
+        SocialGroupId::MiddleClass,
+        SocialGroupId::Business,
+        SocialGroupId::Retirees,
+        SocialGroupId::Youth,
+        SocialGroupId::Farmers,
+        SocialGroupId::Greens,
+    ]
+    .into_iter()
+    .map(|id| (id, scores[group_index(id)]))
+    .filter(|(_, score)| *score >= 2.0)
+    .collect();
+    ranked.sort_by(|left, right| {
+        right
+            .1
+            .partial_cmp(&left.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let top = ranked.into_iter().take(3).map(|(id, _)| id).collect();
+    (appeal, coherence, scores, top)
+}
+
+fn adjust_parties(
+    parties: &mut [Party],
+    player_id: &str,
+    delta: f64,
+    rival_delta: f64,
+    player_coalition: bool,
+) {
+    let main_rival = parties
+        .iter()
+        .filter(|party| party.in_coalition != player_coalition)
+        .max_by(|left, right| {
+            left.support_pct
+                .partial_cmp(&right.support_pct)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|party| party.id.clone());
+    for party in parties.iter_mut() {
+        if party.id == player_id {
+            party.support_pct = clamp(party.support_pct + delta, 3.0, 62.0);
+        } else if rival_delta != 0.0 && main_rival.as_deref() == Some(party.id.as_str()) {
+            party.support_pct = clamp(party.support_pct + rival_delta, 3.0, 58.0);
+        } else if party.in_coalition != player_coalition {
+            party.support_pct = clamp(party.support_pct - delta * 0.38, 3.0, 58.0);
+        } else {
+            party.support_pct = clamp(party.support_pct + delta * 0.14, 3.0, 58.0);
+        }
+    }
+    let sum: f64 = parties.iter().map(|party| party.support_pct).sum();
+    if sum <= 0.0 {
+        return;
+    }
+    for party in parties.iter_mut() {
+        party.support_pct = round2(party.support_pct / sum * 100.0);
+    }
+    let drift = round2(100.0 - parties.iter().map(|party| party.support_pct).sum::<f64>());
+    if let Some(first) = parties.first_mut() {
+        first.support_pct = round2(first.support_pct + drift);
+    }
+}
+
+fn leader_skills(nation: &NationEconomy) -> (f64, f64, f64) {
+    let leader = nation
+        .politicians
+        .iter()
+        .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+        .or_else(|| nation.politicians.first());
+    match leader {
+        Some(person) => (person.charisma, person.competence, person.integrity),
+        None => (72.0, 72.0, 75.0),
+    }
+}
+
+fn resolve_rank(xp: u32, government: bool, elections_won: u32) -> CareerRank {
+    if government {
+        if elections_won >= 2 || xp >= 850 {
+            CareerRank::Statesman
+        } else {
+            CareerRank::HeadOfGovernment
+        }
+    } else if xp >= 360 {
+        CareerRank::OppositionChief
+    } else if xp >= 210 {
+        CareerRank::PartyLeader
+    } else if xp >= 90 {
+        CareerRank::Deputy
+    } else {
+        CareerRank::Activist
+    }
+}
+
+fn rally_bonus(rank: CareerRank) -> f64 {
+    match rank {
+        CareerRank::Activist => 0.0,
+        CareerRank::Deputy => 0.08,
+        CareerRank::PartyLeader => 0.16,
+        CareerRank::OppositionChief => 0.24,
+        CareerRank::HeadOfGovernment => 0.28,
+        CareerRank::Statesman => 0.35,
+    }
+}
+
+fn rank_index(rank: CareerRank) -> u32 {
+    match rank {
+        CareerRank::Activist => 0,
+        CareerRank::Deputy => 1,
+        CareerRank::PartyLeader => 2,
+        CareerRank::OppositionChief => 3,
+        CareerRank::HeadOfGovernment => 4,
+        CareerRank::Statesman => 5,
+    }
+}
+
+fn hash_deterministic(input: &str) -> u32 {
+    let mut hash = 2_166_136_261u32;
+    for byte in input.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    hash
+}
+
+fn deterministic_unit(seed: &str) -> f64 {
+    f64::from(hash_deterministic(seed) % 100_000) / 100_000.0
+}
+
+fn group_index(id: SocialGroupId) -> usize {
+    match id {
+        SocialGroupId::Workers => 0,
+        SocialGroupId::MiddleClass => 1,
+        SocialGroupId::Business => 2,
+        SocialGroupId::Retirees => 3,
+        SocialGroupId::Youth => 4,
+        SocialGroupId::Farmers => 5,
+        SocialGroupId::Greens => 6,
+    }
+}
+
+fn clamp(value: f64, min: f64, max: f64) -> f64 {
+    value.max(min).min(max)
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0 + 0.5).floor() / 10.0
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0 + 0.5).floor() / 100.0
+}
+
+fn js_round(value: f64) -> f64 {
+    (value + 0.5).floor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::economy::economy_for;
+
+    fn party_support(nation: &NationEconomy, id: &str) -> f64 {
+        nation
+            .parties
+            .iter()
+            .find(|party| party.id == id)
+            .map(|party| party.support_pct)
+            .expect(id)
+    }
+
+    #[test]
+    fn italy_campaign_actions_match_typescript() {
+        let cases = [
+            (
+                CampaignAction::PiazzaRally,
+                36.62,
+                6.0,
+                4.8,
+                60.0,
+                78.0,
+                52.64,
+                1.5,
+            ),
+            (
+                CampaignAction::TvDebate,
+                36.34,
+                9.0,
+                5.2,
+                58.0,
+                81.0,
+                52.29,
+                0.0,
+            ),
+            (
+                CampaignAction::SocialBlitz,
+                33.99,
+                4.0,
+                5.1,
+                63.0,
+                78.0,
+                50.31,
+                1.0,
+            ),
+            (
+                CampaignAction::RegionalTour,
+                35.25,
+                4.5,
+                5.0,
+                61.0,
+                80.0,
+                50.65,
+                2.5,
+            ),
+            (
+                CampaignAction::OpponentDossier,
+                33.81,
+                5.0,
+                4.9,
+                59.0,
+                77.0,
+                51.19,
+                0.0,
+            ),
+            (
+                CampaignAction::FundraiserConvention,
+                31.4,
+                2.0,
+                10.6,
+                80.0,
+                81.0,
+                49.69,
+                0.0,
+            ),
+        ];
+        for (action, support, momentum, funds, cp, credibility, approval, turnout) in cases {
+            let mut nation = economy_for("380").expect("italy");
+            let mut campaign = CampaignState::default();
+            execute(&mut campaign, &mut nation, 0, action)
+                .unwrap_or_else(|err| panic!("{}: {err}", action.id()));
+            assert_eq!(party_support(&nation, "it_fdi"), support, "{}", action.id());
+            assert_eq!(campaign.momentum, momentum, "{}", action.id());
+            assert_eq!(campaign.funds_m, funds, "{}", action.id());
+            assert_eq!(nation.political_capital, cp, "{}", action.id());
+            assert_eq!(campaign.credibility, credibility, "{}", action.id());
+            assert_eq!(nation.approval_pct, approval, "{}", action.id());
+            assert_eq!(campaign.turnout_boost, turnout, "{}", action.id());
+            assert!(execute(&mut campaign, &mut nation, 0, action).is_err());
+        }
+    }
+}
