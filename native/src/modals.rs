@@ -1,22 +1,31 @@
-//! egui modals for Blocco 4: Pause Menu, Settings & Controls, Save / Load,
-//! plus the optional FPS badge. Function bodies return an outcome enum so
-//! `ui.rs` keeps the ownership of world/save/audio side effects.
+//! egui modals: Pause Menu, Settings & Controls, Save / Load, plus the
+//! optional FPS badge. Function bodies return an outcome enum so `ui.rs`
+//! keeps the ownership of world/save/audio side effects.
+//!
+//! Layout follows `src/styles/theme.css` and `layout.css`: `.pause-menu-dialog`,
+//! `.modal-panel`, `.save-slot-card`, `.settings-modal .panel-card`, `.tabs`,
+//! `.crisis-choice-btn` and the shared `.btn` variants from `theme`.
 
 use bevy_egui::egui::{self, Color32, CornerRadius, FontId, Stroke, StrokeKind};
 
 use crate::audio::{queue_test_sound, test_sound_allowed, SfxKind, SfxRequests};
 use crate::economy::format_billions;
+use crate::icons::{self, Icon};
 use crate::overlay::{PauseConfirm, SettingsTab, UiOverlayState};
 use crate::settings::{DisplayMode, FpsMeter, GameSettings, GraphicsQuality, GraphicsSettings};
-use crate::theme;
+use crate::theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton};
 
-const PANEL_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 250);
-const PANEL_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 122);
-const BTN_PRIMARY_FILL: Color32 = theme::BUTTON_PRIMARY_TOP;
-const BTN_PRIMARY_BORDER: Color32 = theme::BUTTON_PRIMARY_BORDER;
-const BTN_DANGER_FILL: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 64);
-const BTN_GREEN_FILL: Color32 = Color32::from_rgba_unmultiplied_const(110, 168, 125, 52);
-const BTN_AMBER_FILL: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 54);
+const PAUSE_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 250);
+const SETTINGS_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 250);
+const MODAL_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 247);
+const MODAL_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 122);
+const PANEL_CARD_BG: Color32 = Color32::from_rgba_unmultiplied_const(24, 30, 38, 240);
+const PANEL_CARD_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 48);
+const SAVE_SLOT_BG: Color32 = Color32::from_rgba_unmultiplied_const(24, 30, 38, 230);
+const SLIDER_GROUP_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 209);
+const MUTED_TEXT: Color32 = Color32::from_rgb(158, 168, 179);
+const FAINT_TEXT: Color32 = Color32::from_rgb(112, 123, 135);
+const BRASS_LIGHT: Color32 = Color32::from_rgb(223, 208, 166);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseOutcome {
@@ -47,15 +56,25 @@ pub enum SaveOutcome {
     ReturnToMenu,
 }
 
-fn modal_frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(PANEL_BG)
-        .stroke(Stroke::new(1.0, PANEL_BORDER))
-        .corner_radius(CornerRadius::same(9))
-        .inner_margin(egui::Margin::same(0))
+fn modal_shadow() -> egui::Shadow {
+    egui::Shadow {
+        offset: [0, 22],
+        blur: 58,
+        spread: 0,
+        color: Color32::from_rgba_unmultiplied(0, 0, 0, 199),
+    }
 }
 
-fn backdrop(ctx: &egui::Context, id: &str, alpha: u8) -> egui::Response {
+pub(crate) fn modal_frame(fill: Color32, border: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::same(theme::RADIUS_LG))
+        .inner_margin(egui::Margin::same(0))
+        .shadow(modal_shadow())
+}
+
+pub(crate) fn backdrop(ctx: &egui::Context, id: &str, alpha: u8) -> egui::Response {
     let screen = ctx.viewport_rect();
     egui::Area::new(egui::Id::new(id))
         .order(egui::Order::Foreground)
@@ -69,172 +88,140 @@ fn backdrop(ctx: &egui::Context, id: &str, alpha: u8) -> egui::Response {
         .inner
 }
 
-fn text_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    size: egui::Vec2,
-    fill: Color32,
-    stroke: Color32,
-    text_color: Color32,
-) -> bool {
-    let text = egui::RichText::new(label).size(13.0).color(text_color);
-    ui.add_sized(
-        size,
-        egui::Button::new(text)
-            .fill(fill)
-            .stroke(Stroke::new(1.0, stroke)),
-    )
-    .clicked()
-}
-
-fn secondary_button(ui: &mut egui::Ui, label: &str, size: egui::Vec2) -> bool {
-    text_button(
-        ui,
-        label,
-        size,
-        theme::BUTTON_BG,
-        theme::BORDER_SUBTLE,
-        theme::TEXT_PRIMARY,
-    )
-}
-
-fn primary_button(ui: &mut egui::Ui, label: &str, size: egui::Vec2) -> bool {
-    text_button(
-        ui,
-        label,
-        size,
-        BTN_PRIMARY_FILL,
-        BTN_PRIMARY_BORDER,
-        theme::BUTTON_PRIMARY_TEXT,
-    )
-}
-
-fn danger_button(ui: &mut egui::Ui, label: &str, size: egui::Vec2) -> bool {
-    text_button(
-        ui,
-        label,
-        size,
-        BTN_DANGER_FILL,
-        Color32::from_rgba_unmultiplied(194, 93, 93, 140),
-        Color32::from_rgb(250, 210, 210),
-    )
-}
-
-fn amber_button(ui: &mut egui::Ui, label: &str, size: egui::Vec2) -> bool {
-    text_button(
-        ui,
-        label,
-        size,
-        BTN_AMBER_FILL,
-        Color32::from_rgba_unmultiplied(201, 157, 80, 150),
-        theme::TEXT_PRIMARY,
-    )
-}
-
-#[derive(Clone, Copy)]
-enum ActionStyle {
-    Primary,
-    Secondary,
-    Danger,
-}
-
-/// Full-width command row with the label on the left and the hint chip text
-/// on the right (web PauseMenuModal `.btn-block` + right span parity).
-fn action_row(ui: &mut egui::Ui, label: &str, hint: &str, style: ActionStyle) -> bool {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::click());
-    let hovered = response.hovered();
-    let (fill, stroke, text_color, hint_color) = match style {
-        ActionStyle::Primary => (
-            if hovered {
-                theme::BUTTON_PRIMARY_HOVER_TOP
-            } else {
-                BTN_PRIMARY_FILL
-            },
-            BTN_PRIMARY_BORDER,
-            theme::BUTTON_PRIMARY_TEXT,
-            Color32::from_rgb(243, 238, 224),
-        ),
-        ActionStyle::Secondary => (
-            if hovered {
-                theme::BUTTON_BG_HOVER
-            } else {
-                theme::BUTTON_BG
-            },
-            theme::BORDER_SUBTLE,
-            theme::TEXT_PRIMARY,
-            theme::TEXT_SECONDARY,
-        ),
-        ActionStyle::Danger => (
-            if hovered {
-                Color32::from_rgba_unmultiplied(194, 93, 93, 100)
-            } else {
-                BTN_DANGER_FILL
-            },
-            Color32::from_rgba_unmultiplied(194, 93, 93, 150),
-            Color32::from_rgb(250, 210, 210),
-            Color32::from_rgb(250, 210, 210),
-        ),
-    };
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(5),
-        fill,
-        Stroke::new(1.0, stroke),
-        StrokeKind::Inside,
+fn letter_spaced(text: &str, size: f32, color: Color32, spacing: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: FontId::proportional(size),
+            color,
+            extra_letter_spacing: spacing,
+            ..Default::default()
+        },
     );
-    painter.text(
-        rect.left_center() + egui::vec2(14.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(13.0),
-        text_color,
-    );
-    if !hint.is_empty() {
-        painter.text(
-            rect.right_center() - egui::vec2(14.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            hint,
-            FontId::proportional(11.0),
-            hint_color,
-        );
-    }
-    response.clicked()
+    job
 }
 
-fn ghost_button(ui: &mut egui::Ui, label: &str, size: egui::Vec2) -> bool {
-    text_button(
-        ui,
-        label,
-        size,
-        Color32::TRANSPARENT,
-        Color32::TRANSPARENT,
-        theme::TEXT_SECONDARY,
-    )
-}
-
-fn badge(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32, border: Color32) {
+pub(crate) fn badge(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32, border: Color32) {
     egui::Frame::new()
         .fill(bg)
         .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(7, 2))
+        .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
+        .inner_margin(egui::Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(10.0).strong().color(fg));
+            ui.label(egui::RichText::new(text).size(10.5).strong().color(fg));
         });
 }
 
-fn card_frame() -> egui::Frame {
+fn panel_card_frame(stroke: Color32) -> egui::Frame {
     egui::Frame::new()
-        .fill(theme::BG_CARD)
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(7))
+        .fill(PANEL_CARD_BG)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(theme::RADIUS_MD))
+        .inner_margin(egui::Margin::symmetric(14, 12))
+}
+
+/// Left text column of a settings card constrained to `width`, so wrapped
+/// descriptions never starve the right-hand control.
+fn card_text_column(ui: &mut egui::Ui, width: f32, title: &str, desc: &str) {
+    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(
+            egui::RichText::new(title)
+                .size(13.0)
+                .strong()
+                .color(theme::TEXT_PRIMARY),
+        );
+        ui.add(egui::Label::new(egui::RichText::new(desc).size(11.5).color(MUTED_TEXT)).wrap());
+    });
+}
+
+fn divider(ui: &mut egui::Ui, vertical_pad: f32) {
+    ui.add_space(vertical_pad);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::BORDER_SUBTLE);
+    ui.add_space(vertical_pad);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn confirm_box(
+    ui: &mut egui::Ui,
+    accent: Color32,
+    fill: Color32,
+    border: Color32,
+    message: &str,
+    confirm_label: &str,
+    confirm_variant: ButtonVariant,
+    sfx: &mut SfxRequests,
+    cancel: &mut bool,
+) -> bool {
+    let mut confirmed = false;
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (icon_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                icons::paint(ui.painter(), Icon::AlertTriangle, icon_rect, accent);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(message)
+                            .size(12.0)
+                            .strong()
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .wrap(),
+                );
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let total = ui.available_width();
+                let confirm_w = ((total - 8.0) * 0.66).max(90.0);
+                let cancel_w = (total - confirm_w - 8.0).max(60.0);
+                if theme::button_sized_surface(
+                    ui,
+                    confirm_label,
+                    confirm_variant,
+                    ButtonSize::Medium,
+                    egui::vec2(confirm_w, 32.0),
+                    ButtonSurface::Standard,
+                    true,
+                )
+                .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    confirmed = true;
+                }
+                if theme::button_sized_surface(
+                    ui,
+                    "Annulla",
+                    ButtonVariant::Ghost,
+                    ButtonSize::Medium,
+                    egui::vec2(cancel_w, 32.0),
+                    ButtonSurface::Standard,
+                    true,
+                )
+                .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    *cancel = true;
+                }
+            });
+        });
+    confirmed
 }
 
 // ---------------------------------------------------------------------------
-// Pause Menu
+// Pause Menu (`.pause-menu-dialog`, layout.css:1138-1155)
 // ---------------------------------------------------------------------------
 
 pub fn draw_pause_modal(
@@ -258,14 +245,17 @@ pub fn draw_pause_modal(
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .frame(modal_frame())
+        .frame(modal_frame(
+            PAUSE_BG,
+            Color32::from_rgba_unmultiplied(200, 174, 116, 122),
+        ))
         .min_width(width)
         .max_width(width)
         .show(ctx, |ui| {
             ui.set_width(width);
-            // Header
-            egui::Frame::new()
-                .fill(Color32::from_rgb(38, 40, 38))
+            // Header: brass gradient band + brass .22 bottom border.
+            let bg_idx = ui.painter().add(egui::Shape::Noop);
+            let header = egui::Frame::new()
                 .inner_margin(egui::Margin {
                     left: 20,
                     right: 20,
@@ -274,30 +264,40 @@ pub fn draw_pause_modal(
                 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new("● SIMULAZIONE IN PAUSA")
-                                .size(10.0)
-                                .strong()
-                                .color(theme::ACCENT_BRASS),
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+                        ui.painter().circle_filled(
+                            dot_rect.center(),
+                            5.5,
+                            Color32::from_rgba_unmultiplied(201, 157, 80, 46),
                         );
+                        ui.painter()
+                            .circle_filled(dot_rect.center(), 3.5, theme::ACCENT_AMBER);
+                        ui.label(letter_spaced(
+                            "SIMULAZIONE IN PAUSA",
+                            10.0,
+                            theme::ACCENT_BRASS,
+                            1.3,
+                        ));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             badge(
                                 ui,
                                 &info.date_str,
-                                theme::ACCENT_BRASS,
+                                Color32::from_rgb(223, 208, 166),
                                 theme::BRASS_SOFT,
-                                theme::BORDER_STRONG,
+                                Color32::from_rgba_unmultiplied(200, 174, 116, 107),
                             );
                         });
                     });
-                    ui.add_space(4.0);
+                    ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new("Menu di Pausa")
                             .size(22.0)
                             .strong()
                             .color(theme::TEXT_PRIMARY),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     egui::Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(13, 17, 22, 214))
                         .stroke(Stroke::new(
@@ -307,6 +307,7 @@ pub fn draw_pause_modal(
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(&info.nation_name)
@@ -328,7 +329,7 @@ pub fn draw_pause_modal(
                                                 "GOVERNO",
                                                 theme::ACCENT_EMERALD,
                                                 theme::EMERALD_SOFT,
-                                                Color32::from_rgba_unmultiplied(110, 168, 125, 90),
+                                                Color32::from_rgba_unmultiplied(110, 168, 125, 107),
                                             );
                                         } else {
                                             badge(
@@ -336,7 +337,7 @@ pub fn draw_pause_modal(
                                                 "OPPOSIZIONE",
                                                 theme::ACCENT_AMBER,
                                                 theme::AMBER_SOFT,
-                                                Color32::from_rgba_unmultiplied(201, 157, 80, 90),
+                                                Color32::from_rgba_unmultiplied(201, 157, 80, 107),
                                             );
                                         }
                                     },
@@ -344,7 +345,28 @@ pub fn draw_pause_modal(
                             });
                         });
                 });
-            // Actions
+            let header_rect = header.response.rect;
+            ui.painter().set(
+                bg_idx,
+                theme::vertical_gradient_shape(
+                    header_rect,
+                    CornerRadius {
+                        nw: 8,
+                        ne: 8,
+                        sw: 0,
+                        se: 0,
+                    },
+                    Color32::from_rgba_unmultiplied(200, 174, 116, 31),
+                    Color32::from_rgba_unmultiplied(18, 23, 29, 13),
+                ),
+            );
+            ui.painter().hline(
+                header_rect.x_range(),
+                header_rect.bottom() - 0.5,
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 56)),
+            );
+
+            // Command actions
             egui::Frame::new()
                 .inner_margin(egui::Margin {
                     left: 20,
@@ -354,123 +376,106 @@ pub fn draw_pause_modal(
                 })
                 .show(ui, |ui| {
                     ui.set_width(width - 40.0);
-                    if action_row(ui, "▶  Riprendi Partita", "ESC", ActionStyle::Primary) {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    if CommandButton::new("Riprendi Partita", ButtonVariant::Primary)
+                        .icon(Icon::Play)
+                        .hint("ESC")
+                        .show(ui)
+                        .clicked()
+                    {
                         outcome = PauseOutcome::Resume;
                     }
-                    ui.add_space(4.0);
                     let saves_label = if info.saves_count > 0 {
                         format!("{} slot", info.saves_count)
                     } else {
                         "Nuovo slot".into()
                     };
-                    if action_row(
-                        ui,
-                        "💾  Salva / Carica Partita",
-                        &saves_label,
-                        ActionStyle::Secondary,
-                    ) {
+                    if CommandButton::new("Salva / Carica Partita", ButtonVariant::Secondary)
+                        .surface(ButtonSurface::PauseMenu)
+                        .icon(Icon::Save)
+                        .hint(&saves_label)
+                        .show(ui)
+                        .clicked()
+                    {
                         sfx.play(SfxKind::UiClick);
                         confirm = PauseConfirm::None;
                         outcome = PauseOutcome::OpenSaveLoad;
                     }
-                    if action_row(
-                        ui,
-                        "⚙  Impostazioni",
-                        "Audio & Grafica",
-                        ActionStyle::Secondary,
-                    ) {
+                    if CommandButton::new("Impostazioni", ButtonVariant::Secondary)
+                        .surface(ButtonSurface::PauseMenu)
+                        .icon(Icon::Sliders)
+                        .hint("Audio & Grafica")
+                        .show(ui)
+                        .clicked()
+                    {
                         sfx.play(SfxKind::UiClick);
                         confirm = PauseConfirm::None;
                         outcome = PauseOutcome::OpenSettings;
                     }
-                    if action_row(ui, "⌨  Comandi", "Tasti & Mappa", ActionStyle::Secondary) {
+                    if CommandButton::new("Comandi", ButtonVariant::Secondary)
+                        .surface(ButtonSurface::PauseMenu)
+                        .icon(Icon::Keyboard)
+                        .hint("Tasti & Mappa")
+                        .show(ui)
+                        .clicked()
+                    {
                         sfx.play(SfxKind::UiClick);
                         confirm = PauseConfirm::None;
                         outcome = PauseOutcome::OpenControls;
                     }
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(4.0);
+                    divider(ui, 2.0);
                     if confirm == PauseConfirm::MainMenu {
-                        egui::Frame::new()
-                            .fill(theme::AMBER_SOFT)
-                            .stroke(Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(201, 157, 80, 115),
-                            ))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(egui::Margin::symmetric(12, 10))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "⚠  Tornare al Menu Iniziale? I progressi non salvati andranno persi.",
-                                    )
-                                    .size(12.0)
-                                    .strong()
-                                    .color(theme::TEXT_PRIMARY),
-                                );
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    let btn = egui::vec2((ui.available_width() - 8.0) * 0.66, 32.0);
-                                    if amber_button(ui, "Conferma Ritorno", btn) {
-                                        sfx.play(SfxKind::UiClick);
-                                        outcome = PauseOutcome::ReturnToMenu;
-                                    }
-                                    if ghost_button(
-                                        ui,
-                                        "Annulla",
-                                        egui::vec2(ui.available_width(), 32.0),
-                                    ) {
-                                        sfx.play(SfxKind::UiClick);
-                                        confirm = PauseConfirm::None;
-                                    }
-                                });
-                            });
-                    } else if action_row(
-                        ui,
-                        "⌂  Torna al Menu Iniziale",
-                        "",
-                        ActionStyle::Secondary,
-                    ) {
+                        let mut cancel = false;
+                        if confirm_box(
+                            ui,
+                            theme::ACCENT_AMBER,
+                            Color32::from_rgba_unmultiplied(201, 157, 80, 31),
+                            Color32::from_rgba_unmultiplied(201, 157, 80, 115),
+                            "Tornare al Menu Iniziale? I progressi non salvati andranno persi.",
+                            "Conferma Ritorno",
+                            ButtonVariant::Amber,
+                            sfx,
+                            &mut cancel,
+                        ) {
+                            outcome = PauseOutcome::ReturnToMenu;
+                        }
+                        if cancel {
+                            confirm = PauseConfirm::None;
+                        }
+                    } else if CommandButton::new("Torna al Menu Iniziale", ButtonVariant::Secondary)
+                        .surface(ButtonSurface::PauseMenu)
+                        .icon(Icon::Home)
+                        .icon_color(theme::ACCENT_AMBER)
+                        .show(ui)
+                        .clicked()
+                    {
                         sfx.play(SfxKind::UiClick);
                         confirm = PauseConfirm::MainMenu;
                     }
                     if confirm == PauseConfirm::Quit {
-                        egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(194, 93, 93, 36))
-                            .stroke(Stroke::new(
-                                1.0,
-                                Color32::from_rgba_unmultiplied(194, 93, 93, 128),
-                            ))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(egui::Margin::symmetric(12, 10))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "⚠  Uscire da GeoNexus 2026? I progressi non salvati andranno persi.",
-                                    )
-                                    .size(12.0)
-                                    .strong()
-                                    .color(theme::TEXT_PRIMARY),
-                                );
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    let btn = egui::vec2((ui.available_width() - 8.0) * 0.66, 32.0);
-                                    if danger_button(ui, "Conferma Uscita", btn) {
-                                        sfx.play(SfxKind::UiClick);
-                                        outcome = PauseOutcome::Quit;
-                                    }
-                                    if ghost_button(
-                                        ui,
-                                        "Annulla",
-                                        egui::vec2(ui.available_width(), 32.0),
-                                    ) {
-                                        sfx.play(SfxKind::UiClick);
-                                        confirm = PauseConfirm::None;
-                                    }
-                                });
-                            });
-                    } else if action_row(ui, "⏻  Esci dal Gioco", "", ActionStyle::Danger) {
+                        let mut cancel = false;
+                        if confirm_box(
+                            ui,
+                            theme::ACCENT_CRIMSON,
+                            Color32::from_rgba_unmultiplied(194, 93, 93, 36),
+                            Color32::from_rgba_unmultiplied(194, 93, 93, 128),
+                            "Uscire da GeoNexus 2026? I progressi non salvati andranno persi.",
+                            "Conferma Uscita",
+                            ButtonVariant::Danger,
+                            sfx,
+                            &mut cancel,
+                        ) {
+                            outcome = PauseOutcome::Quit;
+                        }
+                        if cancel {
+                            confirm = PauseConfirm::None;
+                        }
+                    } else if CommandButton::new("Esci dal Gioco", ButtonVariant::Danger)
+                        .surface(ButtonSurface::PauseMenu)
+                        .icon(Icon::Power)
+                        .show(ui)
+                        .clicked()
+                    {
                         sfx.play(SfxKind::UiClick);
                         confirm = PauseConfirm::Quit;
                     }
@@ -593,6 +598,69 @@ pub const TEST_NOTICE_GUARD: &str =
     "Audio silenziato: disattiva il Muto o alza il volume per ascoltare.";
 pub const TEST_NOTICE_SUCCESS: &str = "Segnale acustico sala operativa riprodotto.";
 
+struct SettingsTabSpec {
+    label: &'static str,
+    icon: Icon,
+}
+
+fn settings_tab_spec(tab: SettingsTab) -> SettingsTabSpec {
+    let icon = match tab {
+        SettingsTab::Audio => Icon::Volume,
+        SettingsTab::Graphics => Icon::Monitor,
+        SettingsTab::Controls => Icon::Keyboard,
+    };
+    SettingsTabSpec {
+        label: tab.label(),
+        icon,
+    }
+}
+
+fn tab_button(
+    ui: &mut egui::Ui,
+    width: f32,
+    label: &str,
+    glyph: Icon,
+    active: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    if active {
+        painter.rect_filled(rect, CornerRadius::same(4), theme::SELECTED_BG);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 115)),
+            StrokeKind::Inside,
+        );
+    } else if hovered {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(154, 165, 177, 20),
+        );
+    }
+    let color = if active {
+        theme::SELECTED_TEXT
+    } else if hovered {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_SECONDARY
+    };
+    let galley = painter.layout_no_wrap(label.to_string(), FontId::proportional(12.0), color);
+    let group_w = 14.0 + 7.0 + galley.size().x;
+    let x = rect.center().x - group_w * 0.5;
+    let icon_rect =
+        egui::Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), egui::vec2(14.0, 14.0));
+    icons::paint(painter, glyph, icon_rect, color);
+    painter.galley(
+        egui::pos2(x + 21.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        color,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn draw_settings_modal(
     ctx: &egui::Context,
     overlay: &mut UiOverlayState,
@@ -619,14 +687,14 @@ pub fn draw_settings_modal(
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .frame(modal_frame())
+        .frame(modal_frame(SETTINGS_BG, MODAL_BORDER))
         .min_width(width)
         .max_width(width)
         .show(ctx, |ui| {
             ui.set_width(width);
-            // Header
-            egui::Frame::new()
-                .fill(Color32::from_rgb(37, 40, 39))
+            // Header: brass gradient band, icon box, kicker + title, ghost X.
+            let bg_idx = ui.painter().add(egui::Shape::Noop);
+            let header = egui::Frame::new()
                 .inner_margin(egui::Margin {
                     left: 20,
                     right: 20,
@@ -635,18 +703,32 @@ pub fn draw_settings_modal(
                 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new("⚙")
-                                .size(22.0)
-                                .color(theme::ACCENT_BRASS),
+                        ui.spacing_mut().item_spacing.x = 11.0;
+                        let (icon_box, _) =
+                            ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+                        ui.painter().rect(
+                            icon_box,
+                            CornerRadius::same(6),
+                            Color32::from_rgba_unmultiplied(200, 174, 116, 36),
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 107)),
+                            StrokeKind::Inside,
+                        );
+                        let glyph_rect =
+                            egui::Rect::from_center_size(icon_box.center(), egui::vec2(17.0, 17.0));
+                        icons::paint(
+                            ui.painter(),
+                            Icon::Sliders,
+                            glyph_rect,
+                            Color32::from_rgb(212, 189, 133),
                         );
                         ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new("CONFIGURAZIONE COMANDO")
-                                    .size(10.0)
-                                    .strong()
-                                    .color(theme::ACCENT_BRASS),
-                            );
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.label(letter_spaced(
+                                "CONFIGURAZIONE COMANDO",
+                                10.0,
+                                theme::ACCENT_BRASS,
+                                1.2,
+                            ));
                             ui.label(
                                 egui::RichText::new("Impostazioni & Comandi")
                                     .size(18.0)
@@ -655,14 +737,14 @@ pub fn draw_settings_modal(
                             );
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("✕").size(15.0))
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::NONE),
-                                )
-                                .on_hover_text("Chiudi Impostazioni (Esc)")
-                                .clicked()
+                            if theme::icon_button(
+                                ui,
+                                Icon::Close,
+                                ButtonVariant::Ghost,
+                                ButtonSize::Medium,
+                                Some("Chiudi Impostazioni (Esc)"),
+                            )
+                            .clicked()
                             {
                                 sfx.play(SfxKind::UiClick);
                                 close = true;
@@ -670,9 +752,30 @@ pub fn draw_settings_modal(
                         });
                     });
                 });
-            // Tabs
+            let header_rect = header.response.rect;
+            ui.painter().set(
+                bg_idx,
+                theme::vertical_gradient_shape(
+                    header_rect,
+                    CornerRadius {
+                        nw: 8,
+                        ne: 8,
+                        sw: 0,
+                        se: 0,
+                    },
+                    Color32::from_rgba_unmultiplied(200, 174, 116, 28),
+                    Color32::from_rgba_unmultiplied(18, 23, 29, 26),
+                ),
+            );
+            ui.painter().hline(
+                header_rect.x_range(),
+                header_rect.bottom() - 0.5,
+                Stroke::new(1.0, theme::BORDER_SUBTLE),
+            );
+
+            // Tabs (`.tabs` + `.tab-btn`).
             egui::Frame::new()
-                .fill(Color32::from_rgb(17, 21, 26))
+                .fill(Color32::from_rgba_unmultiplied(15, 19, 24, 140))
                 .inner_margin(egui::Margin {
                     left: 20,
                     right: 20,
@@ -680,49 +783,41 @@ pub fn draw_settings_modal(
                     bottom: 0,
                 })
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for candidate in SettingsTab::ALL {
-                            let active = tab == candidate;
-                            let icon = match candidate {
-                                SettingsTab::Audio => {
-                                    if settings.audio.muted {
-                                        "🔇"
-                                    } else {
-                                        "🔊"
+                    let tabs_w = ui.available_width();
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(14, 18, 23, 230))
+                        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+                        .corner_radius(CornerRadius::same(theme::RADIUS_SM))
+                        .inner_margin(egui::Margin::same(4))
+                        .show(ui, |ui| {
+                            ui.set_width(tabs_w - 10.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                let total = ui.available_width();
+                                let tab_w = ((total - 8.0) / 3.0).max(70.0);
+                                for candidate in SettingsTab::ALL {
+                                    let spec = settings_tab_spec(candidate);
+                                    let glyph = match candidate {
+                                        SettingsTab::Audio => {
+                                            if settings.audio.muted {
+                                                Icon::Mute
+                                            } else {
+                                                Icon::Volume
+                                            }
+                                        }
+                                        _ => spec.icon,
+                                    };
+                                    if tab_button(ui, tab_w, spec.label, glyph, tab == candidate)
+                                        .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        tab = candidate;
                                     }
                                 }
-                                SettingsTab::Graphics => "🖥",
-                                SettingsTab::Controls => "⌨",
-                            };
-                            let label = format!("{icon} {}", candidate.label());
-                            let text = egui::RichText::new(label).size(12.0).color(if active {
-                                theme::SELECTED_TEXT
-                            } else {
-                                theme::TEXT_SECONDARY
                             });
-                            let fill = if active {
-                                theme::SELECTED_BG
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let stroke = Stroke::new(
-                                1.0,
-                                if active {
-                                    theme::BORDER_STRONG
-                                } else {
-                                    Color32::TRANSPARENT
-                                },
-                            );
-                            if ui
-                                .add(egui::Button::new(text).fill(fill).stroke(stroke))
-                                .clicked()
-                            {
-                                sfx.play(SfxKind::UiClick);
-                                tab = candidate;
-                            }
-                        }
-                    });
+                        });
                 });
+
             // Body
             egui::Frame::new()
                 .inner_margin(egui::Margin {
@@ -744,26 +839,65 @@ pub fn draw_settings_modal(
                             SettingsTab::Controls => draw_controls_tab(ui),
                         });
                 });
-            // Footer
-            ui.separator();
-            egui::Frame::new()
-                .fill(Color32::from_rgb(16, 20, 25))
+
+            // Footer (`.modal-footer`, inline layout.css override bg rgba(13,17,22,0.94))
+            let footer_idx = ui.painter().add(egui::Shape::Noop);
+            let footer = egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(20, 12))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ghost_button(ui, "↺  Ripristina Predefiniti", egui::vec2(200.0, 32.0))
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if theme::button_sized_surface(
+                            ui,
+                            "Ripristina Predefiniti",
+                            ButtonVariant::Ghost,
+                            ButtonSize::Medium,
+                            egui::vec2(190.0, 32.0),
+                            ButtonSurface::Standard,
+                            true,
+                        )
+                        .clicked()
                         {
                             sfx.play(SfxKind::UiClick);
                             *settings = GameSettings::default();
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if primary_button(ui, "Chiudi", egui::vec2(96.0, 32.0)) {
+                            if theme::button_sized_surface(
+                                ui,
+                                "Chiudi",
+                                ButtonVariant::Primary,
+                                ButtonSize::Medium,
+                                egui::vec2(96.0, 32.0),
+                                ButtonSurface::Standard,
+                                true,
+                            )
+                            .clicked()
+                            {
                                 sfx.play(SfxKind::UiClick);
                                 close = true;
                             }
                         });
                     });
                 });
+            let footer_rect = footer.response.rect;
+            ui.painter().set(
+                footer_idx,
+                egui::Shape::rect_filled(
+                    footer_rect,
+                    CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: 8,
+                        se: 8,
+                    },
+                    Color32::from_rgba_unmultiplied(13, 17, 22, 240),
+                ),
+            );
+            ui.painter().hline(
+                footer_rect.x_range(),
+                footer_rect.top() + 0.5,
+                Stroke::new(1.0, theme::BORDER_SUBTLE),
+            );
         });
     overlay.settings_tab = tab;
     overlay.settings_test_notice = notice;
@@ -778,67 +912,57 @@ fn draw_audio_tab(
     notice: &mut Option<String>,
     notice_timer: &mut f32,
 ) {
-    // Master mute card
     let muted = settings.audio.muted;
-    egui::Frame::new()
-        .fill(theme::BG_CARD)
-        .stroke(Stroke::new(
-            1.0,
-            if muted {
-                Color32::from_rgba_unmultiplied(194, 93, 93, 115)
-            } else {
-                Color32::from_rgba_unmultiplied(110, 168, 125, 89)
-            },
-        ))
-        .corner_radius(CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new("Muto Totale")
-                            .size(13.0)
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
-                    );
-                    ui.label(
-                        egui::RichText::new(
-                            "Silenzia immediatamente musica ambientale ed effetti tattici dell’interfaccia.",
-                        )
-                        .size(11.5)
-                        .color(theme::TEXT_SECONDARY),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (fill, border, color, label) = if muted {
-                        (
-                            BTN_DANGER_FILL,
-                            Color32::from_rgba_unmultiplied(194, 93, 93, 140),
-                            Color32::from_rgb(250, 210, 210),
-                            "🔇 Muto Attivo",
-                        )
-                    } else {
-                        (
-                            BTN_GREEN_FILL,
-                            Color32::from_rgba_unmultiplied(110, 168, 125, 120),
-                            Color32::from_rgb(206, 238, 214),
-                            "🔊 Audio Attivo",
-                        )
-                    };
-                    if text_button(ui, label, egui::vec2(132.0, 32.0), fill, border, color) {
-                        let next_muted = !muted;
-                        settings.audio.muted = next_muted;
-                        if !next_muted {
-                            sfx.play_delayed(SfxKind::UiClick, 0.02);
-                        }
+    panel_card_frame(if muted {
+        Color32::from_rgba_unmultiplied(194, 93, 93, 115)
+    } else {
+        Color32::from_rgba_unmultiplied(110, 168, 125, 89)
+    })
+    .show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let total = ui.available_width();
+            let btn_w = 136.0;
+            let text_w = (total - btn_w - 12.0).max(120.0);
+            card_text_column(
+                ui,
+                text_w,
+                "Muto Totale",
+                "Silenzia immediatamente musica ambientale ed effetti tattici dell’interfaccia.",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (label, glyph, variant) = if muted {
+                    ("Muto Attivo", Icon::Mute, ButtonVariant::Danger)
+                } else {
+                    ("Audio Attivo", Icon::Volume, ButtonVariant::Emerald)
+                };
+                if theme::button_with_icon_sized(
+                    ui,
+                    label,
+                    glyph,
+                    variant,
+                    ButtonSize::Medium,
+                    egui::vec2(btn_w, 32.0),
+                    ButtonSurface::Standard,
+                    true,
+                )
+                .clicked()
+                {
+                    let next_muted = !muted;
+                    settings.audio.muted = next_muted;
+                    if !next_muted {
+                        sfx.play_delayed(SfxKind::UiClick, 0.02);
                     }
-                });
+                }
             });
         });
-    ui.add_space(8.0);
+    });
+    ui.add_space(10.0);
     // Volume sliders (still enabled while muted, faded to 0.52 like web).
     ui.scope(|ui| {
         ui.set_opacity(if settings.audio.muted { 0.52 } else { 1.0 });
+        ui.spacing_mut().item_spacing.y = 10.0;
         volume_slider(
             ui,
             "Volume Generale",
@@ -858,18 +982,36 @@ fn draw_audio_tab(
             &mut settings.audio.sfx_volume,
         );
     });
-    ui.add_space(6.0);
-    // Sound test row
+    ui.add_space(10.0);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let total = ui.available_width();
+        let btn_w = 132.0;
+        let text_w = (total - btn_w - 10.0).max(120.0);
+        let active_notice = notice.is_some();
         let text = notice.clone().unwrap_or_else(|| TEST_NOTICE_DEFAULT.into());
-        let color = if notice.is_some() {
-            Color32::from_rgb(223, 208, 166)
+        let color = if active_notice {
+            BRASS_LIGHT
         } else {
-            Color32::from_rgb(112, 123, 135)
+            FAINT_TEXT
         };
-        ui.label(egui::RichText::new(text).size(11.5).color(color));
+        ui.allocate_ui(egui::vec2(text_w, 0.0), |ui| {
+            ui.set_width(text_w);
+            ui.add(egui::Label::new(egui::RichText::new(text).size(11.5).color(color)).wrap());
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if secondary_button(ui, "🔊 Test Suono", egui::vec2(132.0, 32.0)) {
+            if theme::button_with_icon_sized(
+                ui,
+                "Test Suono",
+                Icon::Volume,
+                ButtonVariant::Secondary,
+                ButtonSize::Medium,
+                egui::vec2(btn_w, 32.0),
+                ButtonSurface::Standard,
+                true,
+            )
+            .clicked()
+            {
                 if !test_sound_allowed(&settings.audio) {
                     *notice = Some(TEST_NOTICE_GUARD.into());
                     *notice_timer = 0.0;
@@ -885,42 +1027,48 @@ fn draw_audio_tab(
 
 fn volume_slider(ui: &mut egui::Ui, label: &str, hint: &str, volume: &mut f32) {
     let mut pct = (volume.clamp(0.0, 1.0) * 100.0).round() as i32;
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(
-                egui::RichText::new(label)
-                    .size(12.5)
-                    .strong()
-                    .color(theme::TEXT_PRIMARY),
-            );
+    egui::Frame::new()
+        .fill(SLIDER_GROUP_BG)
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+        .corner_radius(CornerRadius::same(theme::RADIUS_SM))
+        .inner_margin(egui::Margin::symmetric(11, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(12.0)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{pct}%"))
+                            .size(12.5)
+                            .strong()
+                            .color(theme::ACCENT_BRASS),
+                    );
+                });
+            });
             ui.label(
                 egui::RichText::new(hint)
-                    .size(10.5)
+                    .size(11.5)
                     .color(theme::TEXT_MUTED),
             );
+            ui.add_space(4.0);
+            let width = ui.available_width();
+            if ui
+                .add_sized(
+                    [width, 20.0],
+                    egui::Slider::new(&mut pct, 0..=100)
+                        .show_value(false)
+                        .suffix("%"),
+                )
+                .changed()
+            {
+                *volume = (pct as f32 / 100.0).clamp(0.0, 1.0);
+            }
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(format!("{pct}%"))
-                    .size(11.5)
-                    .strong()
-                    .color(theme::TEXT_SECONDARY),
-            );
-        });
-    });
-    let width = ui.available_width();
-    if ui
-        .add_sized(
-            [width, 20.0],
-            egui::Slider::new(&mut pct, 0..=100)
-                .show_value(false)
-                .suffix("%"),
-        )
-        .changed()
-    {
-        *volume = (pct as f32 / 100.0).clamp(0.0, 1.0);
-    }
-    ui.add_space(6.0);
 }
 
 /// Clickable option card with wrapped description (display modes / quality).
@@ -946,10 +1094,10 @@ fn option_card(
     let desc_galley = painter.layout(
         desc.to_string(),
         FontId::proportional(11.0),
-        theme::TEXT_SECONDARY,
+        Color32::from_rgb(158, 168, 179),
         (width - 22.0).max(40.0),
     );
-    let height = 16.0 + 18.0 + 4.0 + tag_galley.size().y + 5.0 + desc_galley.size().y + 10.0;
+    let height = 10.0 + 17.0 + 4.0 + tag_galley.size().y + 4.0 + desc_galley.size().y + 10.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let hovered = response.hovered();
     let fill = if active {
@@ -961,6 +1109,8 @@ fn option_card(
     };
     let border = if active {
         Color32::from_rgba_unmultiplied(200, 174, 116, 166)
+    } else if hovered {
+        theme::BORDER_MEDIUM
     } else {
         Color32::from_rgba_unmultiplied(154, 165, 177, 46)
     };
@@ -981,7 +1131,6 @@ fn option_card(
         theme::TEXT_PRIMARY,
     );
     if is_quality {
-        // Quality card shows tag right-aligned on the title row.
         painter.galley(
             egui::pos2(
                 rect.right() - 11.0 - tag_galley.size().x,
@@ -990,55 +1139,61 @@ fn option_card(
             tag_galley,
             Color32::PLACEHOLDER,
         );
+        painter.galley(
+            egui::pos2(origin.x + 11.0, origin.y + 31.0),
+            desc_galley,
+            Color32::PLACEHOLDER,
+        );
     } else {
         painter.galley(
-            origin + egui::vec2(11.0, 10.0 + 18.0 + 4.0),
+            origin + egui::vec2(11.0, 31.0),
             tag_galley,
             Color32::PLACEHOLDER,
         );
+        painter.galley(
+            egui::pos2(origin.x + 11.0, origin.y + 31.0 + 14.0),
+            desc_galley,
+            Color32::PLACEHOLDER,
+        );
     }
-    let desc_y = if is_quality {
-        origin.y + 10.0 + 18.0 + 4.0
-    } else {
-        origin.y + 10.0 + 18.0 + 4.0 + 14.0
-    };
-    painter.galley(
-        egui::pos2(origin.x + 11.0, desc_y),
-        desc_galley,
-        theme::TEXT_SECONDARY,
-    );
-    response.clicked()
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut SfxRequests) {
     let graphics: &mut GraphicsSettings = &mut settings.graphics;
+    ui.spacing_mut().item_spacing.y = 10.0;
     // Display mode
-    card_frame().show(ui, |ui| {
+    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Modalità Schermo")
-                    .size(13.0)
-                    .strong()
-                    .color(theme::TEXT_PRIMARY),
-            );
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Modalità Schermo")
+                        .size(13.0)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Scegli come visualizzare il gioco all’avvio e durante la partita.",
+                    )
+                    .size(11.5)
+                    .color(MUTED_TEXT),
+                );
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 badge(
                     ui,
                     "F11 / Alt+Invio",
-                    theme::ACCENT_BRASS,
+                    BRASS_LIGHT,
                     theme::BRASS_SOFT,
-                    theme::BORDER_STRONG,
+                    Color32::from_rgba_unmultiplied(200, 174, 116, 107),
                 );
             });
         });
-        ui.label(
-            egui::RichText::new(
-                "Scegli come visualizzare il gioco all’avvio e durante la partita.",
-            )
-            .size(11.5)
-            .color(theme::TEXT_SECONDARY),
-        );
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         three_cards(ui, |ui, index, width| {
             let (mode, label, tag, desc) = DISPLAY_MODES[index];
             if option_card(
@@ -1055,32 +1210,36 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
             }
         });
     });
-    ui.add_space(8.0);
     // Quality
-    card_frame().show(ui, |ui| {
+    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Qualità Mappa")
-                    .size(13.0)
-                    .strong()
-                    .color(theme::TEXT_PRIMARY),
-            );
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Qualità Mappa")
+                        .size(13.0)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Bilancia fedeltà visiva e fluidità durante scorrimento e zoom.",
+                    )
+                    .size(11.5)
+                    .color(MUTED_TEXT),
+                );
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 badge(
                     ui,
                     "Applicazione istantanea",
-                    theme::ACCENT_BRASS,
+                    BRASS_LIGHT,
                     theme::BRASS_SOFT,
-                    theme::BORDER_STRONG,
+                    Color32::from_rgba_unmultiplied(200, 174, 116, 107),
                 );
             });
         });
-        ui.label(
-            egui::RichText::new("Bilancia fedeltà visiva e fluidità durante scorrimento e zoom.")
-                .size(11.5)
-                .color(theme::TEXT_SECONDARY),
-        );
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         three_cards(ui, |ui, index, width| {
             let (quality, label, tag, desc) = QUALITIES[index];
             if option_card(
@@ -1097,105 +1256,113 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
             }
         });
     });
-    ui.add_space(8.0);
     // DPR segmented card
-    card_frame().show(ui, |ui| {
+    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("Risoluzione DPR")
-                        .size(13.0)
-                        .strong()
-                        .color(theme::TEXT_PRIMARY),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Limita la densità pixel a 1x per massimizzare gli FPS su monitor Retina/HiDPI.",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-                );
-            });
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let total = ui.available_width();
+            let control_w = 228.0;
+            let text_w = (total - control_w - 12.0).max(120.0);
+            card_text_column(
+                ui,
+                text_w,
+                "Risoluzione DPR",
+                "Limita la densità pixel a 1x per massimizzare gli FPS su monitor Retina/HiDPI.",
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let seg_w = 108.0;
-                if segment_button(ui, "Auto Retina", seg_w, !graphics.cap_dpr) {
-                    sfx.play(SfxKind::UiClick);
-                    graphics.cap_dpr = false;
-                }
-                if segment_button(ui, "1x Max FPS", seg_w, graphics.cap_dpr) {
-                    sfx.play(SfxKind::UiClick);
-                    graphics.cap_dpr = true;
-                }
+                // Segmented control: 1x Max FPS | Auto Retina.
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(14, 18, 23, 230))
+                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+                    .corner_radius(CornerRadius::same(theme::RADIUS_SM))
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if segment_button(ui, "1x Max FPS", 104.0, graphics.cap_dpr) {
+                                sfx.play(SfxKind::UiClick);
+                                graphics.cap_dpr = true;
+                            }
+                            if segment_button(ui, "Auto Retina", 104.0, !graphics.cap_dpr) {
+                                sfx.play(SfxKind::UiClick);
+                                graphics.cap_dpr = false;
+                            }
+                        });
+                    });
             });
         });
     });
-    ui.add_space(8.0);
     // Reduced animations
-    card_frame().show(ui, |ui| {
+    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("Animazioni Mappa Ridotte")
-                        .size(13.0)
-                        .strong()
-                        .color(theme::TEXT_PRIMARY),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Rende statiche le rotte diplomatiche e gli indicatori pulsanti per una visuale più stabile.",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-                );
-            });
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let total = ui.available_width();
+            let control_w = 112.0;
+            let text_w = (total - control_w - 12.0).max(120.0);
+            card_text_column(
+                ui,
+                text_w,
+                "Animazioni Mappa Ridotte",
+                "Rende statiche le rotte diplomatiche e gli indicatori pulsanti per una visuale più stabile.",
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let active = graphics.reduced_animations;
-                let clicked = if active {
-                    primary_button(ui, "Attive", egui::vec2(112.0, 32.0))
+                let variant = if active {
+                    ButtonVariant::Primary
                 } else {
-                    secondary_button(ui, "Disattive", egui::vec2(112.0, 32.0))
+                    ButtonVariant::Secondary
                 };
-                if clicked {
+                if theme::button_sized_surface(
+                    ui,
+                    if active { "Attive" } else { "Disattive" },
+                    variant,
+                    ButtonSize::Medium,
+                    egui::vec2(112.0, 32.0),
+                    ButtonSurface::Standard,
+                    true,
+                )
+                .clicked()
+                {
                     sfx.play(SfxKind::UiClick);
                     graphics.reduced_animations = !active;
                 }
             });
         });
     });
-    ui.add_space(8.0);
     // Show FPS
-    card_frame().show(ui, |ui| {
+    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("Mostra Contatore FPS")
-                        .size(13.0)
-                        .strong()
-                        .color(theme::TEXT_PRIMARY),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Visualizza un indicatore live dei fotogrammi al secondo nell’angolo in alto.",
-                    )
-                    .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
-                );
-            });
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let total = ui.available_width();
+            let control_w = 112.0;
+            let text_w = (total - control_w - 12.0).max(120.0);
+            card_text_column(
+                ui,
+                text_w,
+                "Mostra Contatore FPS",
+                "Visualizza un indicatore live dei fotogrammi al secondo nell’angolo in alto.",
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let active = graphics.show_fps;
-                let clicked = if active {
-                    text_button(
-                        ui,
-                        "Visibile",
-                        egui::vec2(112.0, 32.0),
-                        BTN_GREEN_FILL,
-                        Color32::from_rgba_unmultiplied(110, 168, 125, 120),
-                        Color32::from_rgb(206, 238, 214),
-                    )
+                let variant = if active {
+                    ButtonVariant::Emerald
                 } else {
-                    secondary_button(ui, "Nascosto", egui::vec2(112.0, 32.0))
+                    ButtonVariant::Secondary
                 };
-                if clicked {
+                if theme::button_sized_surface(
+                    ui,
+                    if active { "Visibile" } else { "Nascosto" },
+                    variant,
+                    ButtonSize::Medium,
+                    egui::vec2(112.0, 32.0),
+                    ButtonSurface::Standard,
+                    true,
+                )
+                .clicked()
+                {
                     sfx.play(SfxKind::UiClick);
                     graphics.show_fps = !active;
                 }
@@ -1219,47 +1386,54 @@ fn three_cards(ui: &mut egui::Ui, mut draw: impl FnMut(&mut egui::Ui, usize, f32
 }
 
 fn segment_button(ui: &mut egui::Ui, label: &str, width: f32, active: bool) -> bool {
-    let text = egui::RichText::new(label).size(11.5).color(if active {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    if active {
+        painter.rect_filled(rect, CornerRadius::same(4), theme::SELECTED_BG);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 115)),
+            StrokeKind::Inside,
+        );
+    } else if hovered {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(154, 165, 177, 20),
+        );
+    }
+    let color = if active {
         theme::SELECTED_TEXT
+    } else if hovered {
+        theme::TEXT_PRIMARY
     } else {
         theme::TEXT_SECONDARY
-    });
-    let fill = if active {
-        theme::SELECTED_BG
-    } else {
-        Color32::from_rgb(15, 19, 24)
     };
-    let stroke = Stroke::new(
-        1.0,
-        if active {
-            theme::BORDER_STRONG
-        } else {
-            theme::BORDER_SUBTLE
-        },
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(11.5),
+        color,
     );
-    ui.add_sized(
-        [width, 30.0],
-        egui::Button::new(text).fill(fill).stroke(stroke),
-    )
-    .clicked()
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 fn draw_controls_tab(ui: &mut egui::Ui) {
-    section_title(ui, "Navigazione Mappa & Globo");
+    section_title(ui, "NAVIGAZIONE MAPPA & GLOBO");
     controls_grid(ui, &MAP_CONTROLS);
-    ui.add_space(12.0);
-    section_title(ui, "Simulazione & Comandi Rapidi");
+    ui.add_space(14.0);
+    section_title(ui, "SIMULAZIONE & COMANDI RAPIDI");
     controls_grid(ui, &SIM_CONTROLS);
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str) {
-    ui.label(
-        egui::RichText::new(title.to_uppercase())
-            .size(10.5)
-            .strong()
-            .color(theme::ACCENT_BRASS),
-    );
-    ui.add_space(6.0);
+    ui.label(letter_spaced(title, 10.5, theme::ACCENT_BRASS, 0.9));
+    ui.add_space(8.0);
 }
 
 fn controls_grid(ui: &mut egui::Ui, entries: &[(&[&str], &str, &str)]) {
@@ -1284,10 +1458,10 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
     let detail_galley = painter.layout(
         detail.to_string(),
         FontId::proportional(11.0),
-        theme::TEXT_SECONDARY,
+        Color32::from_rgb(158, 168, 179),
         (width - 24.0).max(60.0),
     );
-    let kbd_font = FontId::monospace(10.5);
+    let kbd_font = FontId::monospace(11.0);
     let kbd_color = Color32::from_rgb(229, 212, 166);
     let kbd_galleys: Vec<_> = keys
         .iter()
@@ -1295,7 +1469,7 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
         .collect();
     let kbd_total: f32 = kbd_galleys
         .iter()
-        .map(|galley| galley.size().x + 14.0)
+        .map(|galley| (galley.size().x + 14.0).max(26.0))
         .sum::<f32>()
         + (keys.len().saturating_sub(1) as f32) * 4.0;
     let action_galley = painter.layout_no_wrap(
@@ -1306,51 +1480,52 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
     let row_height = action_galley.size().y.max(
         kbd_galleys
             .iter()
-            .map(|g| g.size().y + 6.0)
+            .map(|g| g.size().y + 7.0)
             .fold(0.0, f32::max),
     );
-    let height = 10.0 + row_height + 5.0 + detail_galley.size().y + 10.0;
+    let height = 9.0 + row_height + 5.0 + detail_galley.size().y + 9.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect(
         rect,
-        CornerRadius::same(6),
-        theme::BG_CARD,
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
+        CornerRadius::same(theme::RADIUS_MD),
+        Color32::from_rgba_unmultiplied(21, 27, 34, 240),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(154, 165, 177, 46)),
         StrokeKind::Inside,
     );
     let origin = rect.left_top();
     painter.galley(
-        origin + egui::vec2(12.0, 10.0 + 2.0),
+        origin + egui::vec2(12.0, 9.0 + 1.0),
         action_galley,
         theme::TEXT_PRIMARY,
     );
-    // Keys right-aligned on the title row (wrap not needed: short combos).
     let mut x = rect.right() - 12.0 - kbd_total;
     for galley in kbd_galleys {
-        let chip_w = galley.size().x + 14.0;
-        let chip_h = galley.size().y + 6.0;
-        let chip =
-            egui::Rect::from_min_size(egui::pos2(x, origin.y + 10.0), egui::vec2(chip_w, chip_h));
+        let chip_w = (galley.size().x + 14.0).max(26.0);
+        let chip_h = galley.size().y + 7.0;
+        let chip = egui::Rect::from_min_size(
+            egui::pos2(x, origin.y + 9.0 - 1.0),
+            egui::vec2(chip_w, chip_h),
+        );
         painter.rect(
             chip,
             CornerRadius::same(4),
             Color32::from_rgba_unmultiplied(14, 18, 24, 245),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 107)),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 112)),
             StrokeKind::Inside,
         );
-        painter.galley(chip.left_top() + egui::vec2(7.0, 3.0), galley, kbd_color);
+        painter.galley(chip.center() - galley.size() * 0.5, galley, kbd_color);
         x += chip_w + 4.0;
     }
     painter.galley(
-        origin + egui::vec2(12.0, 10.0 + row_height + 5.0),
+        origin + egui::vec2(12.0, 9.0 + row_height + 5.0),
         detail_galley,
-        theme::TEXT_SECONDARY,
+        Color32::PLACEHOLDER,
     );
 }
 
 // ---------------------------------------------------------------------------
-// Save / Load
+// Save / Load (`.modal-panel`, `.save-slot-card`)
 // ---------------------------------------------------------------------------
 
 pub fn draw_save_load_modal(
@@ -1378,83 +1553,100 @@ pub fn draw_save_load_modal(
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .frame(modal_frame())
+        .frame(modal_frame(
+            MODAL_BG,
+            Color32::from_rgba_unmultiplied(200, 174, 116, 115),
+        ))
         .min_width(width)
         .max_width(width)
         .show(ctx, |ui| {
             ui.set_width(width);
             egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: 16,
-                    bottom: 18,
-                })
+                .inner_margin(egui::Margin::symmetric(22, 20))
                 .show(ui, |ui| {
-                    ui.set_width(width - 40.0);
+                    ui.set_width(width - 44.0);
                     ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Salvataggi Locali ({saves_dir_label})"))
-                                .size(17.0)
-                                .strong()
-                                .color(theme::TEXT_PRIMARY),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("✕").size(15.0))
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::NONE),
-                                )
-                                .clicked()
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if theme::icon_button(
+                                ui,
+                                Icon::Close,
+                                ButtonVariant::Ghost,
+                                ButtonSize::Medium,
+                                Some("Chiudi"),
+                            )
+                            .clicked()
                             {
                                 outcome = SaveOutcome::Close;
                             }
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!(
+                                            "Salvataggi Locali ({saves_dir_label})"
+                                        ))
+                                        .size(17.0)
+                                        .strong()
+                                        .color(theme::TEXT_PRIMARY),
+                                    )
+                                    .wrap(),
+                                );
+                            });
                         });
                     });
-                    ui.add_space(12.0);
+                    ui.add_space(14.0);
                     if in_game {
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             let save_btn_w = 116.0;
                             let input_w = (ui.available_width() - save_btn_w - 8.0).max(80.0);
-                            ui.add_sized(
-                                [input_w, 30.0],
-                                egui::TextEdit::singleline(save_slot_name)
-                                    .hint_text("Nome salvataggio (es. italia_2028)")
-                                    .desired_width(input_w),
+                            theme::text_input(
+                                ui,
+                                "save-slot-name",
+                                save_slot_name,
+                                "Nome salvataggio (es. italia_2028)",
+                                input_w,
+                                34.0,
+                                None,
                             );
                             let can_save = !save_slot_name.trim().is_empty();
-                            if ui
-                                .add_enabled_ui(can_save, |ui| {
-                                    primary_button(ui, "💾 Salva Ora", egui::vec2(save_btn_w, 30.0))
-                                })
-                                .inner
+                            if theme::button_with_icon_sized(
+                                ui,
+                                "Salva Ora",
+                                Icon::Save,
+                                ButtonVariant::Primary,
+                                ButtonSize::Medium,
+                                egui::vec2(save_btn_w, 34.0),
+                                ButtonSurface::Standard,
+                                can_save,
+                            )
+                            .clicked()
+                                && can_save
                             {
                                 outcome = SaveOutcome::Save(save_slot_name.trim().to_string());
                             }
                         });
-                        ui.add_space(12.0);
+                        ui.add_space(14.0);
                     }
-                    ui.label(
-                        egui::RichText::new(format!("PARTITE SALVATE ({})", save_slots.len()))
-                            .size(11.5)
-                            .strong()
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                    ui.add_space(6.0);
+                    ui.label(letter_spaced(
+                        &format!("PARTITE SALVATE ({})", save_slots.len()),
+                        11.5,
+                        Color32::from_rgb(148, 163, 184),
+                        0.2,
+                    ));
+                    ui.add_space(7.0);
                     egui::ScrollArea::vertical()
                         .id_salt("saveload-list")
                         .max_height(280.0)
                         .show(ui, |ui| {
                             if save_slots.is_empty() {
                                 ui.vertical_centered(|ui| {
-                                    ui.add_space(14.0);
+                                    ui.add_space(16.0);
                                     ui.label(
                                         egui::RichText::new("Nessun salvataggio locale presente.")
                                             .size(12.5)
                                             .color(Color32::from_rgb(100, 116, 139)),
                                     );
-                                    ui.add_space(14.0);
+                                    ui.add_space(16.0);
                                 });
                             }
                             for slot in save_slots.iter() {
@@ -1481,15 +1673,14 @@ pub fn draw_save_load_modal(
                                 );
                                 let meta_line = meta_parts.join(" · ");
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgba_unmultiplied(15, 24, 44, 204))
-                                    .stroke(Stroke::new(
-                                        1.0,
-                                        Color32::from_rgba_unmultiplied(148, 163, 184, 41),
-                                    ))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .inner_margin(egui::Margin::symmetric(11, 9))
+                                    .fill(SAVE_SLOT_BG)
+                                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
+                                    .corner_radius(CornerRadius::same(theme::RADIUS_MD))
+                                    .inner_margin(egui::Margin::symmetric(13, 11))
                                     .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
                                         ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 8.0;
                                             ui.vertical(|ui| {
                                                 ui.label(
                                                     egui::RichText::new(format!(
@@ -1503,34 +1694,40 @@ pub fn draw_save_load_modal(
                                                 ui.label(
                                                     egui::RichText::new(meta_line)
                                                         .size(11.0)
-                                                        .color(theme::TEXT_MUTED),
+                                                        .color(Color32::from_rgb(148, 163, 184)),
                                                 );
                                             });
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    if ui
-                                                        .add(
-                                                            egui::Button::new(
-                                                                egui::RichText::new("🗑").size(12.0),
-                                                            )
-                                                            .fill(Color32::TRANSPARENT)
-                                                            .stroke(Stroke::new(
-                                                                1.0,
-                                                                Color32::TRANSPARENT,
-                                                            )),
-                                                        )
-                                                        .on_hover_text("Elimina")
-                                                        .clicked()
+                                                    if theme::button_with_icon_colored(
+                                                        ui,
+                                                        "",
+                                                        Icon::Trash,
+                                                        ButtonVariant::Ghost,
+                                                        ButtonSize::Small,
+                                                        ButtonSurface::Standard,
+                                                        theme::BUTTON_DANGER_TEXT,
+                                                        theme::BUTTON_DANGER_TEXT,
+                                                    )
+                                                    .on_hover_text("Elimina")
+                                                    .clicked()
                                                     {
                                                         outcome =
                                                             SaveOutcome::Delete(slot.slot.clone());
                                                     }
-                                                    if primary_button(
+                                                    if theme::button_with_icon_sized(
                                                         ui,
                                                         "Carica",
-                                                        egui::vec2(74.0, 28.0),
-                                                    ) {
+                                                        Icon::FolderOpen,
+                                                        ButtonVariant::Primary,
+                                                        ButtonSize::Small,
+                                                        egui::vec2(78.0, 28.0),
+                                                        ButtonSurface::Standard,
+                                                        true,
+                                                    )
+                                                    .clicked()
+                                                    {
                                                         outcome =
                                                             SaveOutcome::Load(slot.slot.clone());
                                                     }
@@ -1538,11 +1735,11 @@ pub fn draw_save_load_modal(
                                             );
                                         });
                                     });
-                                ui.add_space(5.0);
+                                ui.add_space(7.0);
                             }
                         });
                     if !save_notice.is_empty() {
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.label(
                             egui::RichText::new(save_notice.as_str())
                                 .size(11.5)
@@ -1555,18 +1752,36 @@ pub fn draw_save_load_modal(
                         );
                     }
                     if in_game {
-                        ui.add_space(12.0);
-                        ui.separator();
-                        ui.add_space(10.0);
+                        ui.add_space(14.0);
+                        divider(ui, 2.0);
                         ui.horizontal(|ui| {
-                            if danger_button(ui, "Torna al Menu Iniziale", egui::vec2(190.0, 32.0))
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if theme::button_sized_surface(
+                                ui,
+                                "Torna al Menu Iniziale",
+                                ButtonVariant::Danger,
+                                ButtonSize::Medium,
+                                egui::vec2(190.0, 32.0),
+                                ButtonSurface::Standard,
+                                true,
+                            )
+                            .clicked()
                             {
                                 outcome = SaveOutcome::ReturnToMenu;
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ghost_button(ui, "Continua Partita", egui::vec2(130.0, 32.0))
+                                    if theme::button_sized_surface(
+                                        ui,
+                                        "Continua Partita",
+                                        ButtonVariant::Ghost,
+                                        ButtonSize::Medium,
+                                        egui::vec2(130.0, 32.0),
+                                        ButtonSurface::Standard,
+                                        true,
+                                    )
+                                    .clicked()
                                     {
                                         outcome = SaveOutcome::Close;
                                     }
@@ -1606,22 +1821,25 @@ pub fn draw_fps_badge(
         .anchor(egui::Align2::RIGHT_TOP, [-right, top])
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(16, 21, 27, 235))
-                .stroke(Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied(200, 174, 116, 92),
-                ))
-                .corner_radius(CornerRadius::same(5))
+                .fill(Color32::from_rgba_unmultiplied(16, 21, 27, 245))
+                .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
+                .corner_radius(CornerRadius::same(theme::RADIUS_SM))
                 .inner_margin(egui::Margin::symmetric(9, 4))
+                .shadow(egui::Shadow {
+                    offset: [0, 4],
+                    blur: 14,
+                    spread: 0,
+                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 122),
+                })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let value = meter.value;
                         let color = match value {
-                            Some(fps) if fps >= 50 => Color32::from_rgb(110, 168, 125),
-                            Some(fps) if fps >= 30 => Color32::from_rgb(201, 157, 80),
-                            Some(_) => Color32::from_rgb(194, 93, 93),
-                            None => Color32::from_rgb(110, 168, 125),
+                            Some(fps) if fps >= 50 => theme::ACCENT_EMERALD,
+                            Some(fps) if fps >= 30 => theme::ACCENT_AMBER,
+                            Some(_) => theme::ACCENT_CRIMSON,
+                            None => theme::ACCENT_EMERALD,
                         };
                         let (dot_rect, _) =
                             ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
@@ -1667,5 +1885,15 @@ mod tests {
         assert_eq!(QUALITIES[0].1, "Alta");
         assert_eq!(QUALITIES[1].1, "Bilanciata");
         assert_eq!(QUALITIES[2].1, "Prestazioni Max");
+    }
+
+    #[test]
+    fn settings_tabs_keep_web_labels() {
+        assert_eq!(settings_tab_spec(SettingsTab::Audio).label, "Audio");
+        assert_eq!(
+            settings_tab_spec(SettingsTab::Graphics).label,
+            "Grafica & FPS"
+        );
+        assert_eq!(settings_tab_spec(SettingsTab::Controls).label, "Comandi");
     }
 }

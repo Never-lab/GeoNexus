@@ -1,5 +1,20 @@
 # Audit qualità track migrazione nativa — Blocchi 1 e 2
 
+**Stato: RISOLTO nel riancoraggio post `a1cf1a9`** (commit documentale successivo, solo docs; nessun sorgente modificato).
+
+Correzioni applicate in `docs/TRACK-MIGRAZIONE-NATIVA.md`:
+- **Blocco 1**: aggiunte le righe mancanti `SIM01`–`SIM04` (ensure/load, advanceWars+oil shock, fine mese exhaustion/recoverForces, guerra iniziale Russia-Ucraina); riancorati tutti i ref nativi della tabella a `a1cf1a9` (`war.rs`, `foreign.rs`, `economy.rs`, `save.rs`, `ui.rs`, `countries.rs`, `picking.rs`, `map.rs`, `campaign.rs`); corretto il test A31 in `advance_wars_auto_occupies_when_player_loses`; `WarNews` → `NewsDraft` (`news.rs:5-13`).
+- **Blocco 2**: riancorati i ref nativi driftati (`cabinet.rs`, `politicians.rs`, `ui.rs`, `economy.rs`, `news.rs`, `save.rs`, `laws.rs`, `politics.rs`); aggiornato B2-P13 a `scripts/export-world-2026.mjs:170-208` (export soli 13 campi era pre-estensione); corretta la nota conteggio test Review B2 (158 working tree vs 156 su `016113d`; gate finale 234).
+- **Blocchi 3–4**: verifica a campione estesa e riancoraggio dei ref nativi driftati (soprattutto `ui.rs`, `diplomacy.rs`, `save.rs`); corretti gli EOF (`view.rs:22-87`); nomi test verificati contro `native/src`.
+- **Validazione**: script su tutti i ref nativi `file:riga` delle tabelle (riga esistente, non oltre EOF) e su tutti i nomi di test citati; nessun commit/push, nessun file `native/`/`src/` toccato dal riancoraggio.
+
+**Secondo riancoraggio post-restyle UI (docs-only, 2026-12-24, working tree non committato):**
+dopo un restyle UI che ha modificato pesantemente `native/src/ui.rs` (10508 righe), `native/src/modals.rs` (1899), `native/src/theme.rs` (1717), `native/src/main.rs` (99) e creato `native/src/portraits.rs` (1037) e `native/src/icons.rs` (410), i ref nativi `file:riga` di tutti i blocchi (B1-B4) e delle tabelle sono stati riancorati semanticamente a HEAD `2265808` + working tree:
+- aggiornati i ref `ui.rs`/`modals.rs`/`settings.rs`/`main.rs` in B1-B4 (menu StartScreen 2 viste, HUD, war tab, governance, economia, politica, modali Pausa/SaveLoad/Impostazioni, helper e test);
+- B2-P09 aggiornata a ritratti reali: 23 JPG in `native/assets/portraits`, 23 RGBA 160x160 in `native/assets/portraits_rgba` via `scripts/generate-portraits-rgba.ps1`, `include_bytes!` in `portraits.rs`, risoluzione web priority e UI `ui.rs:2769-2796`; `filterCss` non applicato (deviazione); note "JPG non copiati" corrette;
+- aggiunto il paragrafo "Restyle UI e ritratti reali (post-review)" in Review Blocco 4 e aggiornati i gate (250 test post-restyle; 234 alla chiusura blocchi);
+- validazione: tutti i ref nativi `file:riga` nelle tabelle del track entro EOF e tutti i test citati esistenti (250 `#[test]` nel crate); modifiche UI e docs NON committate, commit al lead su richiesta.
+
 Data audit: 2026-12-24, snapshot tra 16:10 e 16:25. Sola lettura: nessun file sorgente o
 `docs/TRACK-MIGRAZIONE-NATIVA.md` modificato. Durante l'audit il subagent del Blocco 3 ha
 modificato in continuazione `ui.rs`, `economy.rs`, `laws.rs`, `cabinet.rs`, `politicians.rs`,
