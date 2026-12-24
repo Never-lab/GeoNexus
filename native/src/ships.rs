@@ -47,6 +47,8 @@ pub(crate) struct TradeShip {
     speed: f32,
 }
 
+// Bevy system: the 8 parameters are ECS-injected, not a callable API.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_trade_ships(
     mut commands: Commands,
     phase: Res<PlayPhase>,
@@ -98,12 +100,12 @@ pub(crate) fn sync_trade_ships(
     let container_mesh = meshes.add(Cuboid::new(0.052, 0.026, 0.026));
     let hull_mat = materials.add(unlit(Color::srgb(0.267, 0.345, 0.416))); // #44586a steel
     let tower_mat = materials.add(unlit(Color::srgb(0.9, 0.91, 0.92)));
-    let container_mats: [Handle<StandardMaterial>; 3] =
-        [Color::srgb(0.478, 0.627, 0.722), // trade #7aa0b8
-         Color::srgb(0.58, 0.32, 0.22), // rust
-         Color::srgb(0.62, 0.49, 0.28) // brass
-        ]
-        .map(|color| materials.add(unlit(color)));
+    let container_mats: [Handle<StandardMaterial>; 3] = [
+        Color::srgb(0.478, 0.627, 0.722), // trade #7aa0b8
+        Color::srgb(0.58, 0.32, 0.22),    // rust
+        Color::srgb(0.62, 0.49, 0.28),    // brass
+    ]
+    .map(|color| materials.add(unlit(color)));
 
     for (index, partner_iso) in player.partner_isos().iter().enumerate() {
         let Some((_, partner)) = nations
@@ -209,11 +211,7 @@ pub(crate) fn ship_pose(from: Vec3, to: Vec3, t: f32) -> (Vec3, Vec3, Vec3) {
     let start = from.normalize_or_zero();
     let end = to.normalize_or_zero();
     if start.length_squared() < 1e-8 || end.length_squared() < 1e-8 {
-        return (
-            Vec3::Y * (GLOBE_RADIUS + SHIP_ALTITUDE),
-            Vec3::X,
-            Vec3::Y,
-        );
+        return (Vec3::Y * (GLOBE_RADIUS + SHIP_ALTITUDE), Vec3::X, Vec3::Y);
     }
     let dot = start.dot(end).clamp(-1.0, 1.0);
     let tangent = end - start * dot;
@@ -249,8 +247,16 @@ mod tests {
 
     #[test]
     fn zoom_scale_hits_min_mid_max_and_clamps() {
-        assert!((zoom_scale(2.6) - 0.2132).abs() < 1e-4, "min: {}", zoom_scale(2.6));
-        assert!((zoom_scale(3.65) - 0.2993).abs() < 1e-4, "mid: {}", zoom_scale(3.65));
+        assert!(
+            (zoom_scale(2.6) - 0.2132).abs() < 1e-4,
+            "min: {}",
+            zoom_scale(2.6)
+        );
+        assert!(
+            (zoom_scale(3.65) - 0.2993).abs() < 1e-4,
+            "mid: {}",
+            zoom_scale(3.65)
+        );
         assert_eq!(zoom_scale(7.0), 0.5);
         assert_eq!(zoom_scale(0.0), 0.18);
         assert_eq!(zoom_scale(100.0), 0.5);

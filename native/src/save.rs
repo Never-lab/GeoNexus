@@ -303,10 +303,9 @@ mod tests {
     #[test]
     fn save_roundtrip_keeps_news_items() {
         let mut save = sample_save();
-        save.news = NewsLog::from_save_items(
-            (0..105).map(|day| (day, format!("news {day}"))).collect(),
-        )
-        .to_save_items();
+        save.news =
+            NewsLog::from_save_items((0..105).map(|day| (day, format!("news {day}"))).collect())
+                .to_save_items();
         let text = serde_json::to_string(&save).expect("encode");
         let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
         loaded.validate().expect("valid save");
@@ -329,7 +328,9 @@ mod tests {
         let loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
         loaded.validate().expect("valid save");
         assert!(loaded.news.is_empty());
-        assert!(NewsLog::from_save_items(loaded.news.clone()).items.is_empty());
+        assert!(NewsLog::from_save_items(loaded.news.clone())
+            .items
+            .is_empty());
     }
 
     #[test]

@@ -43,7 +43,7 @@ use view::ViewPlugin;
 
 fn apply_egui_theme(mut contexts: EguiContexts) {
     if let Ok(ctx) = contexts.ctx_mut() {
-        apply_theme(&ctx);
+        apply_theme(ctx);
     }
 }
 

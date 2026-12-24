@@ -82,9 +82,9 @@ pub fn shell_blocks_pointer(
         block.inspector,
         block.ticker,
     ]
-        .into_iter()
-        .flatten()
-        .any(|rect| rect.contains(cursor))
+    .into_iter()
+    .flatten()
+    .any(|rect| rect.contains(cursor))
 }
 
 #[derive(Resource, Default)]

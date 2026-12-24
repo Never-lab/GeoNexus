@@ -391,7 +391,14 @@ mod tests {
 
     #[test]
     fn zoom_clamp_respects_min_max_on_samples() {
-        for distance in [-10.0, 0.0, MIN_DISTANCE, START_DISTANCE, MAX_DISTANCE, 999.0] {
+        for distance in [
+            -10.0,
+            0.0,
+            MIN_DISTANCE,
+            START_DISTANCE,
+            MAX_DISTANCE,
+            999.0,
+        ] {
             let clamped = clamp_distance(distance);
             assert!((MIN_DISTANCE..=MAX_DISTANCE).contains(&clamped));
         }

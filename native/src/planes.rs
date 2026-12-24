@@ -47,6 +47,8 @@ pub(crate) struct TradePlane {
     speed: f32,
 }
 
+// Bevy system: the 8 parameters are ECS-injected, not a callable API.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_trade_planes(
     mut commands: Commands,
     phase: Res<PlayPhase>,
@@ -278,8 +280,16 @@ mod tests {
 
     #[test]
     fn zoom_scale_hits_min_mid_max_and_clamps() {
-        assert!((zoom_scale(2.6) - 0.2132).abs() < 1e-4, "min: {}", zoom_scale(2.6));
-        assert!((zoom_scale(3.65) - 0.2993).abs() < 1e-4, "mid: {}", zoom_scale(3.65));
+        assert!(
+            (zoom_scale(2.6) - 0.2132).abs() < 1e-4,
+            "min: {}",
+            zoom_scale(2.6)
+        );
+        assert!(
+            (zoom_scale(3.65) - 0.2993).abs() < 1e-4,
+            "mid: {}",
+            zoom_scale(3.65)
+        );
         assert_eq!(zoom_scale(7.0), 0.5);
         assert_eq!(zoom_scale(0.0), 0.18);
         assert_eq!(zoom_scale(100.0), 0.5);

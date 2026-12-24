@@ -233,7 +233,11 @@ fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
     fn key(a: Vec2, b: Vec2) -> ((i64, i64), (i64, i64)) {
         let quantize = |p: Vec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
         let (a, b) = (quantize(a), quantize(b));
-        if a <= b { (a, b) } else { (b, a) }
+        if a <= b {
+            (a, b)
+        } else {
+            (b, a)
+        }
     }
     let mut seen: BTreeSet<((i64, i64), (i64, i64))> = BTreeSet::new();
     let mut segments = Vec::new();
@@ -354,8 +358,14 @@ mod tests {
             Polygon::new(
                 LineString::new(vec![
                     Coord { x: lon0, y: 0.0 },
-                    Coord { x: lon0 + 10.0, y: 0.0 },
-                    Coord { x: lon0 + 10.0, y: 10.0 },
+                    Coord {
+                        x: lon0 + 10.0,
+                        y: 0.0,
+                    },
+                    Coord {
+                        x: lon0 + 10.0,
+                        y: 10.0,
+                    },
                     Coord { x: lon0, y: 10.0 },
                     Coord { x: lon0, y: 0.0 },
                 ]),
@@ -404,17 +414,11 @@ mod tests {
         // 25 verticals (lon -180..=180 step 15) + 11 horizontals (lat -75..=75 step 15).
         assert_eq!(segments.len(), 36);
         assert_eq!(
-            segments
-                .iter()
-                .filter(|seg| seg[0][0] == seg[1][0])
-                .count(),
+            segments.iter().filter(|seg| seg[0][0] == seg[1][0]).count(),
             25
         );
         assert_eq!(
-            segments
-                .iter()
-                .filter(|seg| seg[0][1] == seg[1][1])
-                .count(),
+            segments.iter().filter(|seg| seg[0][1] == seg[1][1]).count(),
             11
         );
         assert!(segments

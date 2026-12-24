@@ -27,12 +27,16 @@ use bevy_egui::egui::{self, Color32, CornerRadius, Shadow, Stroke, Visuals};
 // --- Backgrounds (theme.css:7-15) -------------------------------------------
 
 /// `--bg-void` #12171d (theme.css:7).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BG_VOID: Color32 = Color32::from_rgb(18, 23, 29);
 /// `--bg-deep` #151b22 (theme.css:8).
 pub const BG_DEEP: Color32 = Color32::from_rgb(21, 27, 34);
 /// `--bg-panel` rgba(18,23,29,0.96) (theme.css:9).
 pub const BG_PANEL: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 245);
 /// `--bg-panel-solid` #161b22 (theme.css:10).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BG_PANEL_SOLID: Color32 = Color32::from_rgb(22, 27, 34);
 /// `--bg-card` rgba(25,31,39,0.94) (theme.css:12).
 pub const BG_CARD: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 240);
@@ -41,6 +45,8 @@ pub const BG_CARD_HOVER: Color32 = Color32::from_rgba_unmultiplied_const(34, 41,
 /// `--bg-input` rgba(15,19,24,0.96) (theme.css:14).
 pub const BG_INPUT: Color32 = Color32::from_rgba_unmultiplied_const(15, 19, 24, 245);
 /// `--bg-glass-subtle` rgba(20,25,32,0.94) (theme.css:15).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BG_GLASS_SUBTLE: Color32 = Color32::from_rgba_unmultiplied_const(20, 25, 32, 240);
 
 // --- Borders (theme.css:18-20) ----------------------------------------------
@@ -68,25 +74,39 @@ pub const ACCENT_BRASS: Color32 = Color32::from_rgb(200, 174, 116);
 /// `--accent-steel` #7d9cb5 (theme.css:29).
 pub const ACCENT_STEEL: Color32 = Color32::from_rgb(125, 156, 181);
 /// `--accent-emerald` #6ea87d (theme.css:30).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const ACCENT_EMERALD: Color32 = Color32::from_rgb(110, 168, 125);
 /// `--accent-amber` #c99d50 (theme.css:31).
 pub const ACCENT_AMBER: Color32 = Color32::from_rgb(201, 157, 80);
 /// `--accent-crimson` #c25d5d (theme.css:32).
 pub const ACCENT_CRIMSON: Color32 = Color32::from_rgb(194, 93, 93);
 /// `--accent-violet` #9588a8 (theme.css:33).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const ACCENT_VIOLET: Color32 = Color32::from_rgb(149, 136, 168);
 
 // --- Soft alpha tints (theme.css:36-40) -------------------------------------
 
 /// `--cyan-soft` rgba(200,174,116,0.14) (theme.css:36).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BRASS_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 36);
 /// `--emerald-soft` rgba(110,168,125,0.15) (theme.css:37).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const EMERALD_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(110, 168, 125, 38);
 /// `--amber-soft` rgba(201,157,80,0.15) (theme.css:38).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const AMBER_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 38);
 /// `--crimson-soft` rgba(194,93,93,0.16) (theme.css:39).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const CRIMSON_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 41);
 /// `--violet-soft` rgba(149,136,168,0.15) (theme.css:40).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const VIOLET_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(149, 136, 168, 38);
 
 // --- Buttons (theme.css:245-283) --------------------------------------------
@@ -96,20 +116,34 @@ pub const BUTTON_BG: Color32 = Color32::from_rgba_unmultiplied_const(31, 38, 47,
 /// `.btn:hover` background rgba(42,51,62,0.96), lighter (theme.css:264).
 pub const BUTTON_BG_HOVER: Color32 = Color32::from_rgba_unmultiplied_const(42, 51, 62, 245);
 /// `.btn-primary` gradient top #5d6e54 (theme.css:273).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_TOP: Color32 = Color32::from_rgb(93, 110, 84);
 /// `.btn-primary` gradient bottom #485842 (theme.css:273).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_BOTTOM: Color32 = Color32::from_rgb(72, 88, 66);
 /// `.btn-primary:hover` gradient top #697d5f (theme.css:280).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_HOVER_TOP: Color32 = Color32::from_rgb(105, 125, 95);
 /// `.btn-primary:hover` gradient bottom #52644b (theme.css:280).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_HOVER_BOTTOM: Color32 = Color32::from_rgb(82, 100, 75);
 /// `.btn-primary` border rgba(182,166,122,0.58), brass (theme.css:274).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_BORDER: Color32 =
     Color32::from_rgba_unmultiplied_const(182, 166, 122, 148);
 /// `.btn-primary:hover` border rgba(214,194,140,0.78) (theme.css:281).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_HOVER_BORDER: Color32 =
     Color32::from_rgba_unmultiplied_const(214, 194, 140, 199);
 /// `.btn-primary` text #f3eee0 (theme.css:275).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const BUTTON_PRIMARY_TEXT: Color32 = Color32::from_rgb(243, 238, 224);
 
 // --- Selection, slider, scrollbar (theme.css:543-567, 699-702; 159-181) -----
@@ -123,14 +157,20 @@ pub const SLIDER_TRACK: Color32 = Color32::from_rgba_unmultiplied_const(200, 174
 /// Slider thumb hover #dfd0a6 (theme.css:566).
 pub const SLIDER_HANDLE_HOVER: Color32 = Color32::from_rgb(223, 208, 166);
 /// Scrollbar thumb rgba(148,163,184,0.24) (theme.css:175), for custom scroll areas.
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const SCROLLBAR_THUMB: Color32 = Color32::from_rgba_unmultiplied_const(148, 163, 184, 61);
 /// Scrollbar thumb hover rgba(200,174,116,0.48) (theme.css:180).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const SCROLLBAR_THUMB_HOVER: Color32 =
     Color32::from_rgba_unmultiplied_const(200, 174, 116, 122);
 
 // --- Corner radii (theme.css:52-57) -----------------------------------------
 
 /// `--radius-xs` 3px (theme.css:52).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const RADIUS_XS: u8 = 3;
 /// `--radius-sm` 5px (theme.css:53).
 pub const RADIUS_SM: u8 = 5;
@@ -139,6 +179,8 @@ pub const RADIUS_MD: u8 = 7;
 /// `--radius-lg` 9px (theme.css:55).
 pub const RADIUS_LG: u8 = 9;
 /// `--radius-xl` 11px (theme.css:56).
+// Theme token API, consumed progressively by the UI.
+#[allow(dead_code)]
 pub const RADIUS_XL: u8 = 11;
 /// `--radius-pill` 6px (theme.css:57).
 pub const RADIUS_PILL: u8 = 6;

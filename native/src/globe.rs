@@ -4,10 +4,8 @@ use bevy::{
     pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
-    render::{
-        render_resource::{
-            AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
-        },
+    render::render_resource::{
+        AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -244,7 +242,9 @@ fn ocean_mesh() -> Mesh {
     let colors: Vec<[f32; 4]> = positions
         .iter()
         .map(|[_, y, _]| {
-            let lat = ((y / GLOBE_RADIUS).clamp(-1.0, 1.0).asin()).to_degrees().abs();
+            let lat = ((y / GLOBE_RADIUS).clamp(-1.0, 1.0).asin())
+                .to_degrees()
+                .abs();
             ocean_color_at_abs_latitude(lat)
         })
         .collect();
@@ -338,11 +338,7 @@ mod tests {
     #[test]
     fn graticule_ribbon_counts_and_radius() {
         let segments = graticule_segments();
-        let mesh = ribbon_mesh_from_segments(
-            &segments,
-            GRATICULE_RADIUS,
-            GRATICULE_HALF_WIDTH,
-        );
+        let mesh = ribbon_mesh_from_segments(&segments, GRATICULE_RADIUS, GRATICULE_HALF_WIDTH);
         assert_eq!(mesh.count_vertices(), segments.len() * 4);
         let indices = match mesh.indices().expect("indices") {
             Indices::U32(indices) => indices,

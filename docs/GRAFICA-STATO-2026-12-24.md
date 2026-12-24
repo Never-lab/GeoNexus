@@ -99,3 +99,9 @@ Gap ordinati: (1) rail+tab+drawer gated, (2) tempo continuo 1/2/4/8x in HUD (man
 
 ## Modi colore mappa (scope subagent I, implementazione subagent J in corso)
 - Recolor a costo quasi zero: materiali per-nazione esistenti (globo `countries.rs:61-77`, mappa `map.rs:79-94`), si muta `base_color` come `picking.rs:190-213`; `NationEconomy` solo sulle entita' globo → mappa iso→metriche costruita dalla query. `MapMode` nuovo in `game.rs` (oggi solo `MapView` Globo/Map). Modi minimi: Politica, PIL pro capite, Energia, Debito/PIL, 3 fasce ciascuno, snapshot al cambio modo (mai per-frame).
+
+## Sessione continua batch 1-3 (verificata e pushata)
+- Batch 1 (`ffc4e8e`): declutter label greedy + font scalato allo zoom (globo `clamp(66/dist,8,15)`, piatta `clamp(2640/height,8,15)`), NewsLog persistito nel save (`#[serde(default)]`, retrocompatibile), graticule ribbon, gradiente oceano a vertici (ancore #1d2f3f/#182430/#121c26). Screenshot `docs/rust-batch1-*.png`.
+- Batch 2 (`3a1e14b`): scala aerei/navi `clamp(dist*0.082,0.18,0.5)` (fix B0001 `Without<TradeShip/TradePlane>` sulle query camera nei move system), clamp pan mappa piatta, tooltip nascosto se il box copre shell rect, sotto-tab inspector allineati alla rail. Screenshot `docs/rust-batch2-*.png`.
+- Batch 3 CI: `cargo fmt` su tutto il crate (12 file), clippy fix meccanici (~53 needless_borrow), 21 `#[allow(dead_code)]` motivati sui token theme, 3 allow `too_many_arguments` sui system Bevy. Gate verificati di persona: `fmt --check`, `clippy --all-targets -- -D warnings`, `cargo test` 98/98, `cargo build --release` — tutti exit 0, zero warning.
+- Restano aperti solo ritocchi: decluttering label piatte a zoom ravvicinato (font fisso relativo), persistenza gia' fatta, tooltip-vs-inspector risolto; prossimo naturale: label anche in zoom-out globale con soglia di area paese, atmosfera/liquido con texture NASA se si cambia tema da HOI4 piatto.

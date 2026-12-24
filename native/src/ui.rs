@@ -9,8 +9,8 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, ClockSpeed, GameClock, GameSpeed, MapMode, MapView, PlayPhase,
-        FEATURED_NATIONS, MAX_FRAME_SECS,
+        days_due, ClockSpeed, GameClock, GameSpeed, MapMode, MapView, PlayPhase, FEATURED_NATIONS,
+        MAX_FRAME_SECS,
     },
     globe::GLOBE_RADIUS,
     intel::IntelState,
@@ -161,21 +161,35 @@ fn draw_nation_panel(
         // visuals.widgets inativa/hovered/active = base .btn
         // fill/border/text + corner_radius = 5
         style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(31, 38, 47);
-        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgba_premultiplied(42, 51, 62, 245);
+        style.visuals.widgets.hovered.bg_fill =
+            egui::Color32::from_rgba_premultiplied(42, 51, 62, 245);
         style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(22, 27, 34);
-        style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
-        style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
-        style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
-        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(154, 165, 177, 43));
-        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(170, 180, 192, 71));
-        style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgba_premultiplied(200, 174, 116, 115));
+        style.visuals.widgets.inactive.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
+        style.visuals.widgets.hovered.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
+        style.visuals.widgets.active.fg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(236, 231, 218));
+        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_premultiplied(154, 165, 177, 43),
+        );
+        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_premultiplied(170, 180, 192, 71),
+        );
+        style.visuals.widgets.active.bg_stroke = egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_premultiplied(200, 174, 116, 115),
+        );
         style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(5);
         style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(5);
         style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(5);
         style.visuals.panel_fill = egui::Color32::from_rgb(25, 31, 39);
         style.visuals.window_fill = egui::Color32::from_rgb(18, 23, 29);
         style.visuals.selection.bg_fill = egui::Color32::from_rgba_premultiplied(200, 174, 116, 46);
-        style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(200, 174, 116));
+        style.visuals.selection.stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(200, 174, 116));
     });
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = &mut shell.phase;
@@ -252,99 +266,93 @@ fn draw_nation_panel(
         .min_size(58.0)
         .max_size(58.0)
         .show(&mut root, |ui| {
-        ui.horizontal(|ui| {
-            hud_chip(
-                ui,
-                "DATA",
-                format!("{year:04}-{month:02}-{day:02}"),
-                None,
-            );
-            if let Some(economy) = &player {
-                hud_chip(ui, "NAZIONE", economy.name.clone(), None);
-                hud_chip(ui, "PIL", format!("{:.0}", economy.gdp_b), None);
-                // Soglie gia' usate altrove: cassa < 0 = scoperto (mandate.rs/fiscali),
-                // energia < 1.0 carente e < 0.97 critica (events.rs),
-                // spread > 140 warning e >= 165 danger (events.rs).
-                let treasury_color = (economy.treasury_b < 0.0)
-                    .then_some(crate::theme::ACCENT_CRIMSON);
-                let energy_color = if economy.energy_reserve_ratio < 0.97 {
-                    Some(crate::theme::ACCENT_CRIMSON)
-                } else if economy.energy_reserve_ratio < 1.0 {
-                    Some(crate::theme::ACCENT_AMBER)
-                } else {
-                    None
-                };
-                let spread_color = if economy.spread_bps >= 165.0 {
-                    Some(crate::theme::ACCENT_CRIMSON)
-                } else if economy.spread_bps > 140.0 {
-                    Some(crate::theme::ACCENT_AMBER)
-                } else {
-                    None
-                };
-                hud_chip(
-                    ui,
-                    "CASSA",
-                    format!("{:.1}", economy.treasury_b),
-                    treasury_color,
-                );
-                hud_chip(
-                    ui,
-                    "ENERGIA",
-                    format!("{:.0}%", economy.energy_reserve_ratio * 100.0),
-                    energy_color,
-                );
-                hud_chip(
-                    ui,
-                    "SPREAD",
-                    format!("{:.0}", economy.spread_bps),
-                    spread_color,
-                );
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                draw_speed_controls(ui, &mut time_speed);
+            ui.horizontal(|ui| {
+                hud_chip(ui, "DATA", format!("{year:04}-{month:02}-{day:02}"), None);
+                if let Some(economy) = &player {
+                    hud_chip(ui, "NAZIONE", economy.name.clone(), None);
+                    hud_chip(ui, "PIL", format!("{:.0}", economy.gdp_b), None);
+                    // Soglie gia' usate altrove: cassa < 0 = scoperto (mandate.rs/fiscali),
+                    // energia < 1.0 carente e < 0.97 critica (events.rs),
+                    // spread > 140 warning e >= 165 danger (events.rs).
+                    let treasury_color =
+                        (economy.treasury_b < 0.0).then_some(crate::theme::ACCENT_CRIMSON);
+                    let energy_color = if economy.energy_reserve_ratio < 0.97 {
+                        Some(crate::theme::ACCENT_CRIMSON)
+                    } else if economy.energy_reserve_ratio < 1.0 {
+                        Some(crate::theme::ACCENT_AMBER)
+                    } else {
+                        None
+                    };
+                    let spread_color = if economy.spread_bps >= 165.0 {
+                        Some(crate::theme::ACCENT_CRIMSON)
+                    } else if economy.spread_bps > 140.0 {
+                        Some(crate::theme::ACCENT_AMBER)
+                    } else {
+                        None
+                    };
+                    hud_chip(
+                        ui,
+                        "CASSA",
+                        format!("{:.1}", economy.treasury_b),
+                        treasury_color,
+                    );
+                    hud_chip(
+                        ui,
+                        "ENERGIA",
+                        format!("{:.0}%", economy.energy_reserve_ratio * 100.0),
+                        energy_color,
+                    );
+                    hud_chip(
+                        ui,
+                        "SPREAD",
+                        format!("{:.0}", economy.spread_bps),
+                        spread_color,
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    draw_speed_controls(ui, &mut time_speed);
+                });
             });
         });
-    });
     // Dock a 96px (era 72): seconda riga per la legenda del MapMode attivo.
     // I rect di picking si aggiornano da soli via `ui_rect` sotto.
     let dock = egui::Panel::bottom("dock")
         .min_size(96.0)
         .max_size(96.0)
         .show(&mut root, |ui| {
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(**view == MapView::Map, "Mappa")
-                    .clicked()
-                {
-                    **view = MapView::Map;
-                }
-                if ui
-                    .selectable_label(**view == MapView::Globe, "Globo")
-                    .clicked()
-                {
-                    **view = MapView::Globe;
-                }
-                ui.separator();
-                for candidate in MapMode::ALL {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
                     if ui
-                        .selectable_label(*map_mode == candidate, candidate.label())
+                        .selectable_label(**view == MapView::Map, "Mappa")
                         .clicked()
                     {
-                        *map_mode = candidate;
+                        **view = MapView::Map;
                     }
-                }
-                if let Some(nation) = hovered {
+                    if ui
+                        .selectable_label(**view == MapView::Globe, "Globo")
+                        .clicked()
+                    {
+                        **view = MapView::Globe;
+                    }
                     ui.separator();
-                    ui.label(&nation.name);
-                }
+                    for candidate in MapMode::ALL {
+                        if ui
+                            .selectable_label(*map_mode == candidate, candidate.label())
+                            .clicked()
+                        {
+                            *map_mode = candidate;
+                        }
+                    }
+                    if let Some(nation) = hovered {
+                        ui.separator();
+                        ui.label(&nation.name);
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(map_mode.legend()).color(crate::theme::TEXT_SECONDARY),
+                );
             });
-            ui.label(
-                egui::RichText::new(map_mode.legend())
-                    .color(crate::theme::TEXT_SECONDARY),
-            );
         });
-    });
     let rail = egui::Panel::left("nav-rail")
         .min_size(72.0)
         .max_size(72.0)
@@ -367,61 +375,69 @@ fn draw_nation_panel(
             let footer_reserve = 120.0;
             egui::ScrollArea::vertical()
                 .max_height((ui.available_height() - footer_reserve).max(80.0))
-                .show(ui, |ui| {
-                    match active {
-                        UiTab::State => draw_tab_state(
-                            ui, focus, selected, &selected_economy, hovered, &mut world,
-                        ),
-                        UiTab::Government => draw_tab_government(
-                            ui, selected, &mut world, &mut economies, &mut notice,
-                        ),
-                        UiTab::Economy => draw_tab_economy(
-                            ui,
-                            selected,
-                            &selected_economy,
-                            &clock,
-                            &mut world,
-                            &mut economies,
-                            &mut notice,
-                        ),
-                        UiTab::Energy => draw_tab_energy(
-                            ui,
-                            selected,
-                            &selected_economy,
-                            &clock,
-                            &mut world,
-                            &mut economies,
-                            &mut notice,
-                        ),
-                        UiTab::Politics => draw_tab_politics(
-                            ui, selected, &mut clock, &mut world, &mut economies,
-                            &mut notice, &mut news,
-                        ),
-                        UiTab::World => draw_tab_world(
-                            ui,
-                            selected,
-                            &selected_economy,
-                            &clock,
-                            &mut world,
-                            &mut economies,
-                            &mut notice,
-                        ),
-                        UiTab::War => {
-                            draw_tab_war(ui, selected, &selected_economy, &world)
-                        }
-                        UiTab::Intelligence => draw_tab_intelligence(
-                            ui,
-                            selected,
-                            &clock,
-                            &mut world,
-                            &mut economies,
-                            &mut notice,
-                        ),
-                        UiTab::News => draw_tab_news(ui, &news),
+                .show(ui, |ui| match active {
+                    UiTab::State => {
+                        draw_tab_state(ui, focus, selected, &selected_economy, hovered, &mut world)
                     }
+                    UiTab::Government => {
+                        draw_tab_government(ui, selected, &mut world, &mut economies, &mut notice)
+                    }
+                    UiTab::Economy => draw_tab_economy(
+                        ui,
+                        selected,
+                        &selected_economy,
+                        &clock,
+                        &mut world,
+                        &mut economies,
+                        &mut notice,
+                    ),
+                    UiTab::Energy => draw_tab_energy(
+                        ui,
+                        selected,
+                        &selected_economy,
+                        &clock,
+                        &mut world,
+                        &mut economies,
+                        &mut notice,
+                    ),
+                    UiTab::Politics => draw_tab_politics(
+                        ui,
+                        selected,
+                        &mut clock,
+                        &mut world,
+                        &mut economies,
+                        &mut notice,
+                        &mut news,
+                    ),
+                    UiTab::World => draw_tab_world(
+                        ui,
+                        selected,
+                        &selected_economy,
+                        &clock,
+                        &mut world,
+                        &mut economies,
+                        &mut notice,
+                    ),
+                    UiTab::War => draw_tab_war(ui, selected, &selected_economy, &world),
+                    UiTab::Intelligence => draw_tab_intelligence(
+                        ui,
+                        selected,
+                        &clock,
+                        &mut world,
+                        &mut economies,
+                        &mut notice,
+                    ),
+                    UiTab::News => draw_tab_news(ui, &news),
                 });
             ui.separator();
-            draw_drawer_footer(ui, &mut clock, &mut world, &mut economies, &mut notice, &mut news);
+            draw_drawer_footer(
+                ui,
+                &mut clock,
+                &mut world,
+                &mut economies,
+                &mut notice,
+                &mut news,
+            );
         });
     // Inspector destro (356px, come la web): solo per nazioni estere selezionate.
     let inspector = selected
@@ -476,8 +492,7 @@ fn draw_nation_panel(
                     }
                     None => {
                         ui.label(
-                            egui::RichText::new("Nessuna notizia")
-                                .color(crate::theme::TEXT_MUTED),
+                            egui::RichText::new("Nessuna notizia").color(crate::theme::TEXT_MUTED),
                         );
                     }
                 }
@@ -515,7 +530,7 @@ fn draw_nation_panel(
 
 /// Label mondo sul globo: painter puro (niente Area/widget), proiettate dal
 /// centroide di ogni nazione candidata. Candidati: top 40 per PIL + giocatore
-/// + selezionata/hoverata, deduplicati per iso. Culling emisfero
+/// più selezionata/hoverata, deduplicati per iso. Culling emisfero
 /// dot(normalize(punto), normalize(cam_pos)) > 0.12 e margine viewport 40px;
 /// scartate anche le label sopra i rect della shell. Coordinate:
 /// `Camera::world_to_viewport` (Bevy 0.20, verificato via docs.rs/Context7)
@@ -574,11 +589,7 @@ fn labels_by_iso(centroids: &Query<(&Nation, &NationCentroid)>) -> LabelsByIso {
 
 /// Shared viewport/shell gating: 40px margin inside the viewport rect and
 /// not over any shell rect (hud/dock/panel/rail/inspector/ticker).
-fn label_pos_visible(
-    rect: &egui::Rect,
-    block: &ShellPointerBlock,
-    pos: egui::Pos2,
-) -> bool {
+fn label_pos_visible(rect: &egui::Rect, block: &ShellPointerBlock, pos: egui::Pos2) -> bool {
     if pos.x < rect.min.x + 40.0
         || pos.y < rect.min.y + 40.0
         || pos.x > rect.max.x - 40.0
@@ -633,11 +644,7 @@ fn label_box_accepted(
 /// MAP_HEIGHT 240 (camera.rs), so the default framing keeps font 11; cap 15
 /// is reached below height 176 (regional zoom), floor 8 above 330 (max 340).
 /// Any failed/degenerate projection falls back to the old fixed 11.
-fn map_label_font_size(
-    camera: &Camera,
-    cam_transform: &GlobalTransform,
-    rect: &egui::Rect,
-) -> f32 {
+fn map_label_font_size(camera: &Camera, cam_transform: &GlobalTransform, rect: &egui::Rect) -> f32 {
     let (Ok(p0), Ok(p1)) = (
         camera.world_to_viewport(cam_transform, Vec3::new(0.0, 0.0, 0.01)),
         camera.world_to_viewport(cam_transform, Vec3::new(0.0, 1.0, 0.01)),
@@ -872,11 +879,8 @@ fn draw_hover_tooltip(
                     match economy {
                         Some(economy) => {
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "PIL {:.2} mld $",
-                                    economy.gdp_b
-                                ))
-                                .color(secondary),
+                                egui::RichText::new(format!("PIL {:.2} mld $", economy.gdp_b))
+                                    .color(secondary),
                             );
                             ui.label(
                                 egui::RichText::new(format!(
@@ -893,26 +897,19 @@ fn draw_hover_tooltip(
                                 .color(secondary),
                             );
                             ui.label(
-                                egui::RichText::new(format!(
-                                    "Spread {:.2} pb",
-                                    economy.spread_bps
-                                ))
-                                .color(secondary),
+                                egui::RichText::new(format!("Spread {:.2} pb", economy.spread_bps))
+                                    .color(secondary),
                             );
                             if let Some(bloc) = economy.bloc {
                                 ui.label(
-                                    egui::RichText::new(format!(
-                                        "Blocco {}",
-                                        bloc.label()
-                                    ))
-                                    .color(secondary),
+                                    egui::RichText::new(format!("Blocco {}", bloc.label()))
+                                        .color(secondary),
                                 );
                             }
                         }
                         None => {
                             ui.label(
-                                egui::RichText::new("Economia non ancora portata")
-                                    .color(secondary),
+                                egui::RichText::new("Economia non ancora portata").color(secondary),
                             );
                         }
                     }
@@ -939,7 +936,7 @@ fn draw_inspector(
     tab: &mut InspectorTab,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     ui.label(
@@ -988,17 +985,11 @@ fn draw_inspector(
                 ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
                 ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
                 ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
-                ui.label(format!(
-                    "Disoccupazione {:.2}%",
-                    economy.unemployment_pct
-                ));
+                ui.label(format!("Disoccupazione {:.2}%", economy.unemployment_pct));
                 ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
                 ui.label(format!("Spread {:.2} pb", economy.spread_bps));
                 ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
-                ui.label(format!(
-                    "Saldo mese {:.2} mld $",
-                    economy.monthly_balance_b
-                ));
+                ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
                 ui.label(format!(
                     "Energia {:.2}%",
                     economy.energy_reserve_ratio * 100.0
@@ -1014,11 +1005,17 @@ fn draw_inspector(
         },
         InspectorTab::Diplomacy => {
             draw_inspector_diplomacy(
-                ui, nation, selected_economy, clock, world, &mut economies, notice,
+                ui,
+                nation,
+                selected_economy,
+                clock,
+                world,
+                economies,
+                notice,
             );
         }
         InspectorTab::Intel => {
-            draw_inspector_intel(ui, nation, clock, world, &mut economies, notice);
+            draw_inspector_intel(ui, nation, clock, world, economies, notice);
         }
     });
 }
@@ -1030,7 +1027,7 @@ fn draw_inspector_diplomacy(
     selected_economy: &Option<NationEconomy>,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     if let Some(economy) = selected_economy {
@@ -1046,9 +1043,7 @@ fn draw_inspector_diplomacy(
         .4
         .proposals
         .iter()
-        .filter(|proposal| {
-            proposal.to_iso == player_iso() && proposal.from_iso == nation.iso_num
-        })
+        .filter(|proposal| proposal.to_iso == player_iso() && proposal.from_iso == nation.iso_num)
         .cloned()
         .collect();
     if !incoming.is_empty() {
@@ -1066,7 +1061,7 @@ fn draw_inspector_diplomacy(
                         &world.2,
                         &world.5,
                         clock,
-                        &mut economies,
+                        economies,
                         &proposal.id,
                         true,
                     );
@@ -1081,7 +1076,7 @@ fn draw_inspector_diplomacy(
                         &world.2,
                         &world.5,
                         clock,
-                        &mut economies,
+                        economies,
                         &proposal.id,
                         false,
                     );
@@ -1099,7 +1094,7 @@ fn draw_inspector_diplomacy(
                     &mut world.2,
                     &mut world.4,
                     &world.5,
-                    &mut economies,
+                    economies,
                     &target,
                     action,
                 );
@@ -1114,7 +1109,7 @@ fn draw_inspector_intel(
     nation: &Nation,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     if world.5.player_government {
@@ -1127,7 +1122,7 @@ fn draw_inspector_intel(
                         &world.2,
                         &world.5,
                         clock,
-                        &mut economies,
+                        economies,
                         &target,
                         kind,
                     );
@@ -1142,18 +1137,12 @@ fn draw_inspector_intel(
         ui.horizontal(|ui| {
             for id in ready {
                 if ui.button(format!("Assegna {id}")).clicked() {
-                    notice.message = run_intel_assign(
-                        &mut world.3,
-                        &world.5,
-                        &economies,
-                        &target,
-                        &id,
-                    );
+                    notice.message =
+                        run_intel_assign(&mut world.3, &world.5, economies, &target, &id);
                 }
             }
             if ui.button("Ripiega rete").clicked() {
-                notice.message =
-                    run_intel_exfil(&mut world.3, &world.5, &economies, &target);
+                notice.message = run_intel_exfil(&mut world.3, &world.5, economies, &target);
             }
         });
     }
@@ -1209,10 +1198,7 @@ fn draw_tab_state(
             };
             ui.label(format!(
                 "{mark} {} {:.0}/{:.0} {}%",
-                objective.title,
-                objective.current,
-                objective.target,
-                objective.progress
+                objective.title, objective.current, objective.target, objective.progress
             ));
         }
     }
@@ -1223,11 +1209,11 @@ fn draw_tab_government(
     ui: &mut egui::Ui,
     selected: Option<&Nation>,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     if world.5.player_government && selected.is_some_and(|nation| nation.iso_num == player_iso()) {
-        if let Some(economy) = player_nation(&economies) {
+        if let Some(economy) = player_nation(economies) {
             for ministry in [
                 crate::cabinet::Ministry::Economy,
                 crate::cabinet::Ministry::Foreign,
@@ -1247,12 +1233,7 @@ fn draw_tab_government(
                 ui.horizontal(|ui| {
                     ui.label(format!("{}: {holder}", ministry.label()));
                     if ui.button(format!("Revoca {}", ministry.label())).clicked() {
-                        notice.message = run_cabinet(
-                            &world.5,
-                            &mut economies,
-                            Some(ministry),
-                            None,
-                        );
+                        notice.message = run_cabinet(&world.5, economies, Some(ministry), None);
                     }
                 });
             }
@@ -1276,12 +1257,8 @@ fn draw_tab_government(
                         crate::cabinet::Ministry::Intelligence,
                     ] {
                         if ui.button(ministry.label()).clicked() {
-                            notice.message = run_cabinet(
-                                &world.5,
-                                &mut economies,
-                                Some(ministry),
-                                Some(id.clone()),
-                            );
+                            notice.message =
+                                run_cabinet(&world.5, economies, Some(ministry), Some(id.clone()));
                         }
                     }
                 });
@@ -1297,26 +1274,20 @@ fn draw_tab_economy(
     selected_economy: &Option<NationEconomy>,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     match selected {
         Some(_) => match selected_economy {
             Some(economy) => {
-                                ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
-                                ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
-                                ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
-                                ui.label(format!(
-                                    "Disoccupazione {:.2}%",
-                                    economy.unemployment_pct
-                                ));
-                                ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
-                                ui.label(format!("Spread {:.2} pb", economy.spread_bps));
-                                ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
-                                ui.label(format!(
-                                    "Saldo mese {:.2} mld $",
-                                    economy.monthly_balance_b
-                                ));
+                ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
+                ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
+                ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
+                ui.label(format!("Disoccupazione {:.2}%", economy.unemployment_pct));
+                ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
+                ui.label(format!("Spread {:.2} pb", economy.spread_bps));
+                ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
+                ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
             }
             None => {
                 ui.label("Economia non ancora portata");
@@ -1348,14 +1319,7 @@ fn draw_tab_economy(
                     let delta = value - current;
                     if delta.abs() > 1e-9 {
                         notice.message = run_fiscal(
-                            &world.0,
-                            &world.2,
-                            &world.4,
-                            &world.5,
-                            &clock,
-                            &mut economies,
-                            field,
-                            delta,
+                            &world.0, &world.2, &world.4, &world.5, clock, economies, field, delta,
                             tax,
                         );
                     }
@@ -1365,15 +1329,7 @@ fn draw_tab_economy(
         ui.horizontal(|ui| {
             if ui.button("IRPEF +1").clicked() {
                 notice.message = run_fiscal(
-                    &world.0,
-                    &world.2,
-                    &world.4,
-                    &world.5,
-                    &clock,
-                    &mut economies,
-                    "income",
-                    1.0,
-                    true,
+                    &world.0, &world.2, &world.4, &world.5, clock, economies, "income", 1.0, true,
                 );
             }
             if ui.button("Sanita +0.2").clicked() {
@@ -1382,8 +1338,8 @@ fn draw_tab_economy(
                     &world.2,
                     &world.4,
                     &world.5,
-                    &clock,
-                    &mut economies,
+                    clock,
+                    economies,
                     "healthcare",
                     0.2,
                     false,
@@ -1400,7 +1356,7 @@ fn draw_tab_energy(
     selected_economy: &Option<NationEconomy>,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     match selected {
@@ -1438,31 +1394,19 @@ fn draw_tab_energy(
             ] {
                 if ui.button(label).clicked() {
                     notice.message = run_plant(
-                        &world.0,
-                        &world.2,
-                        &world.4,
-                        &world.5,
-                        &clock,
-                        &mut economies,
-                        kind,
+                        &world.0, &world.2, &world.4, &world.5, clock, economies, kind,
                     );
                 }
             }
         });
-        if let Some(economy) = player_nation(&economies) {
+        if let Some(economy) = player_nation(economies) {
             let lines = economy.plant_lines();
             for (index, line) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(line);
                     if ui.button(format!("Dismetti {index}")).clicked() {
                         notice.message = run_decommission(
-                            &world.0,
-                            &world.2,
-                            &world.4,
-                            &world.5,
-                            &clock,
-                            &mut economies,
-                            index,
+                            &world.0, &world.2, &world.4, &world.5, clock, economies, index,
                         );
                     }
                 });
@@ -1477,7 +1421,7 @@ fn draw_tab_politics(
     selected: Option<&Nation>,
     clock: &mut GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
     news: &mut NewsLog,
 ) {
@@ -1489,29 +1433,23 @@ fn draw_tab_politics(
         ));
         for action in crate::campaign::CampaignAction::ALL {
             if ui.button(action.title()).clicked() {
-                notice.message =
-                    run_campaign_action(&mut world.5, &clock, &mut economies, action);
+                notice.message = run_campaign_action(&mut world.5, clock, economies, action);
             }
         }
         if world.5.player_government && ui.button("Elezioni anticipate").clicked() {
-            notice.message = run_snap_election(&mut world.5, &clock, &mut economies);
+            notice.message = run_snap_election(&mut world.5, clock, economies);
         }
         if !world.5.player_government {
             for action in crate::politics::OppositionAction::ALL {
                 if ui.button(action.title()).clicked() {
-                    notice.message = run_opposition_action(
-                        &mut world.5,
-                        &clock,
-                        &mut economies,
-                        action,
-                    );
+                    notice.message = run_opposition_action(&mut world.5, clock, economies, action);
                 }
             }
         }
     }
     if world.5.player_government && selected.is_some_and(|nation| nation.iso_num == player_iso()) {
         ui.separator();
-        let active = player_nation(&economies)
+        let active = player_nation(economies)
             .map(|nation| nation.law_ids.clone())
             .unwrap_or_default();
         for law in crate::laws::catalog() {
@@ -1520,8 +1458,8 @@ fn draw_tab_politics(
                 continue;
             }
             if ui.button(format!("Proponi {}", law.title)).clicked() {
-                propose_player_law(&world.5, &mut economies, law.id);
-                if let Some(nation) = player_nation(&economies) {
+                propose_player_law(&world.5, economies, law.id);
+                if let Some(nation) = player_nation(economies) {
                     let had_outcome = world.7.outcome.is_some();
                     mandate::evaluate(
                         &mut world.7,
@@ -1530,7 +1468,7 @@ fn draw_tab_politics(
                         clock.day,
                         clock.is_month_end(),
                     );
-                    push_outcome_if_new(news, &world, had_outcome, clock.day);
+                    push_outcome_if_new(news, world, had_outcome, clock.day);
                 }
             }
         }
@@ -1544,7 +1482,7 @@ fn draw_tab_world(
     selected_economy: &Option<NationEconomy>,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     _notice: &mut SaveNotice,
 ) {
     // Blocco/relazioni della selezione estera: sub-tab Diplomacy dell'inspector.
@@ -1582,8 +1520,8 @@ fn draw_tab_world(
                         &mut world.3,
                         &world.2,
                         &world.5,
-                        &clock,
-                        &mut economies,
+                        clock,
+                        economies,
                         &proposal.id,
                         true,
                     );
@@ -1597,8 +1535,8 @@ fn draw_tab_world(
                         &mut world.3,
                         &world.2,
                         &world.5,
-                        &clock,
-                        &mut economies,
+                        clock,
+                        economies,
                         &proposal.id,
                         false,
                     );
@@ -1656,7 +1594,7 @@ fn draw_tab_intelligence(
     selected: Option<&Nation>,
     clock: &GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
     // Operazioni intel sulla selezione estera: sub-tab Intel dell'inspector.
@@ -1674,41 +1612,22 @@ fn draw_tab_intelligence(
             ui.horizontal(|ui| {
                 for level in crate::intel::BudgetLevel::ALL {
                     if ui.button(level.label()).clicked() {
-                        notice.message = run_intel_budget(
-                            &mut world.3,
-                            &world.5,
-                            &economies,
-                            level,
-                        );
+                        notice.message = run_intel_budget(&mut world.3, &world.5, economies, level);
                     }
                 }
             });
             ui.horizontal(|ui| {
                 for posture in crate::intel::Posture::ALL {
                     if ui.button(posture.label()).clicked() {
-                        notice.message = run_intel_posture(
-                            &mut world.3,
-                            &world.5,
-                            &economies,
-                            posture,
-                        );
+                        notice.message =
+                            run_intel_posture(&mut world.3, &world.5, economies, posture);
                     }
                 }
                 if ui.button("Rastrella").clicked() {
-                    notice.message = run_intel_sweep(
-                        &mut world.3,
-                        &world.5,
-                        &clock,
-                        &mut economies,
-                    );
+                    notice.message = run_intel_sweep(&mut world.3, &world.5, clock, economies);
                 }
                 if ui.button("Recluta").clicked() {
-                    notice.message = run_intel_recruit(
-                        &mut world.3,
-                        &world.5,
-                        &clock,
-                        &mut economies,
-                    );
+                    notice.message = run_intel_recruit(&mut world.3, &world.5, clock, economies);
                 }
             });
         }
@@ -1717,10 +1636,7 @@ fn draw_tab_intelligence(
 
 fn draw_tab_news(ui: &mut egui::Ui, news: &NewsLog) {
     if news.items.is_empty() {
-        ui.label(
-            egui::RichText::new("Nessuna notizia registrata")
-                .color(crate::theme::TEXT_MUTED),
-        );
+        ui.label(egui::RichText::new("Nessuna notizia registrata").color(crate::theme::TEXT_MUTED));
         return;
     }
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1738,7 +1654,7 @@ fn draw_crisis_modal(
     ctx: &egui::Context,
     clock: &mut GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
 ) {
     let Some(pending) = world.6.pending.clone() else {
@@ -1754,7 +1670,7 @@ fn draw_crisis_modal(
             ui.label(&pending.description);
             for choice in &pending.choices {
                 if ui.button(&choice.label).clicked() {
-                    run_pending_choice(world, clock, &mut economies, &choice.id, news);
+                    run_pending_choice(world, clock, economies, &choice.id, news);
                 }
                 ui.label(&choice.preview);
             }
@@ -1766,7 +1682,7 @@ fn draw_crisis_modal(
 fn draw_outcome_modal(
     ctx: &egui::Context,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
 ) {
     let Some(outcome) = world.7.outcome.clone() else {
         return;
@@ -1780,7 +1696,7 @@ fn draw_outcome_modal(
         .show(ctx, |ui| {
             ui.label(&outcome);
             if ui.button("Continua").clicked() {
-                acknowledge_player(&mut world.7, &mut economies);
+                acknowledge_player(&mut world.7, economies);
             }
         });
 }
@@ -1857,20 +1773,20 @@ fn run_pending_choice(
 #[allow(clippy::too_many_arguments)]
 fn draw_drawer_footer(
     ui: &mut egui::Ui,
-    mut clock: &mut GameClock,
+    clock: &mut GameClock,
     world: &mut WorldResources,
-    mut economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
     news: &mut NewsLog,
 ) {
     ui.horizontal(|ui| {
         let blocked = time_blocked(world);
         if ui.button("Avanza giorno").clicked() && !blocked {
-            advance_one_day(&mut clock, world, &mut economies, news);
+            advance_one_day(clock, world, economies, news);
         }
         if ui.button("Avanza mese").clicked() && !blocked {
             loop {
-                advance_one_day(&mut clock, world, &mut economies, news);
+                advance_one_day(clock, world, economies, news);
                 if clock.is_month_end() || time_blocked(world) {
                     break;
                 }
@@ -1880,8 +1796,8 @@ fn draw_drawer_footer(
     ui.horizontal(|ui| {
         if ui.button("Salva").clicked() {
             let snapshot = NativeSave::capture(
-                &clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5,
-                &world.6, &world.7, news, &economies,
+                clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5, &world.6,
+                &world.7, news, economies,
             );
             notice.message = match write_save(&save_path(), &snapshot) {
                 Ok(()) => "Salvato".into(),
@@ -1892,7 +1808,7 @@ fn draw_drawer_footer(
             notice.message = match read_save(&save_path()) {
                 Ok(save) => {
                     match save.apply(
-                        &mut clock,
+                        clock,
                         &mut world.0,
                         &mut world.1,
                         &mut world.2,
@@ -1902,7 +1818,7 @@ fn draw_drawer_footer(
                         &mut world.6,
                         &mut world.7,
                         news,
-                        &mut economies,
+                        economies,
                     ) {
                         Ok(()) => "Caricato".into(),
                         Err(err) => format!("Caricamento fallito: {err}"),
@@ -1957,12 +1873,7 @@ fn draw_tab_rail(ui: &mut egui::Ui, tab: &mut UiTab) {
 
 /// Chip HUD non interattiva: etichetta piccola sopra il valore, token `theme`.
 /// `accent = Some(..)` tinta valore e bordo sottile (warning/danger), else neutro.
-fn hud_chip(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: String,
-    accent: Option<egui::Color32>,
-) {
+fn hud_chip(ui: &mut egui::Ui, label: &str, value: String, accent: Option<egui::Color32>) {
     let stroke = accent.unwrap_or(crate::theme::BORDER_SUBTLE);
     let value_color = accent.unwrap_or(crate::theme::TEXT_PRIMARY);
     egui::Frame::new()
@@ -2629,7 +2540,13 @@ fn advance_one_day(
     );
     let had_outcome = world.7.outcome.is_some();
     if let Some(nation) = player_nation(economies) {
-        mandate::evaluate(&mut world.7, &nation, &world.5, clock.day, clock.is_month_end());
+        mandate::evaluate(
+            &mut world.7,
+            &nation,
+            &world.5,
+            clock.day,
+            clock.is_month_end(),
+        );
     }
     push_outcome_if_new(news, world, had_outcome, clock.day);
 }

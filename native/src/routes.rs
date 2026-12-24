@@ -256,6 +256,8 @@ fn arc_line_mesh(from: Vec3, to: Vec3, surface_radius: f32, altitude_bonus: f32)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
+// Bevy system: the 8 parameters are ECS-injected, not a callable API.
+#[allow(clippy::too_many_arguments)]
 fn sync_routes(
     mut commands: Commands,
     phase: Res<PlayPhase>,
