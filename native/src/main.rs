@@ -13,6 +13,7 @@ mod intel;
 mod laws;
 mod mandate;
 mod map;
+mod news;
 mod picking;
 mod planes;
 mod politics;
@@ -32,6 +33,8 @@ use economy::EconomyPlugin;
 use globe::GlobePlugin;
 use map::MapPlugin;
 use picking::PickingPlugin;
+use planes::PlanesPlugin;
+use routes::RoutesPlugin;
 use save::SavePlugin;
 use ships::ShipsPlugin;
 use theme::apply_theme;
@@ -68,6 +71,8 @@ fn main() {
             PickingPlugin,
             SavePlugin,
             ShipsPlugin,
+            PlanesPlugin,
+            RoutesPlugin,
             ViewPlugin,
             NationUiPlugin,
         ))

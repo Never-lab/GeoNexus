@@ -41,7 +41,13 @@ pub struct NativeSave {
     pub events: EventState,
     #[serde(default)]
     pub mandate: MandateState,
+    #[serde(default = "default_player_iso")]
+    pub player_iso: String,
     pub nations: Vec<NationEconomy>,
+}
+
+fn default_player_iso() -> String {
+    "380".into()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +88,7 @@ impl NativeSave {
             campaign: campaign.clone(),
             events: events.clone(),
             mandate: mandate.clone(),
+            player_iso: crate::economy::player_iso().to_string(),
             nations: saved,
         }
     }
@@ -106,6 +113,9 @@ impl NativeSave {
                 return Err(format!("missing economy for {iso}"));
             }
         }
+        if !crate::economy::set_player_iso(&self.player_iso) {
+            return Err(format!("unknown player {}", self.player_iso));
+        }
         clock.day = self.day;
         *market = self.market.clone();
         climate.co2_ppm = self.climate.co2_ppm;
@@ -117,7 +127,7 @@ impl NativeSave {
         *campaign = self.campaign.clone();
         *events = self.events.clone();
         *mandate = self.mandate.clone();
-        for (nation, mut economy) in nations {
+        for (nation, mut economy) in nations.iter_mut() {
             let Some(saved) = self
                 .nations
                 .iter()
@@ -127,12 +137,24 @@ impl NativeSave {
             };
             *economy = saved.clone();
         }
+        let player = crate::economy::player_iso();
+        let missing_party = nations.iter().any(|(nation, economy)| {
+            nation.iso_num == player && !economy.parties.iter().any(|party| party.is_player_party)
+        });
+        if missing_party {
+            for (_, mut economy) in nations.iter_mut() {
+                crate::economy::reseat_player_party(&mut economy, player);
+            }
+        }
         Ok(())
     }
 
     fn validate(&self) -> Result<(), String> {
         if self.day > 200_000 {
             return Err(format!("day {} is outside the supported clock", self.day));
+        }
+        if crate::economy::nation_name(&self.player_iso).is_none() {
+            return Err(format!("unknown player {}", self.player_iso));
         }
         if !self.market.oil_shock.is_finite()
             || !(0.0..=8.0).contains(&self.market.oil_shock)
@@ -240,6 +262,7 @@ mod tests {
             campaign: CampaignState::default(),
             events: EventState::default(),
             mandate: MandateState::default(),
+            player_iso: "380".into(),
             nations: world_isos()
                 .map(|iso| economy_for(iso).expect(iso))
                 .collect(),

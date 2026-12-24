@@ -94,6 +94,19 @@ impl DiplomacyState {
     }
 }
 
+/// Rebuild the day-zero proposal after the player nation changes.
+pub fn reseat_opening(
+    diplomacy: &mut DiplomacyState,
+    intel: &IntelState,
+    wars: &ActiveWars,
+    nations: &[NationEconomy],
+) {
+    diplomacy.proposals.clear();
+    if let Some(proposal) = opening_proposal(&diplomacy.treaties, intel, wars, nations) {
+        diplomacy.proposals.push(proposal);
+    }
+}
+
 pub fn settle_month(
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,

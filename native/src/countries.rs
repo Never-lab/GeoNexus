@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use bevy::{
@@ -9,15 +9,25 @@ use bevy::{
 use geo::{Coord, LineString, Polygon, TriangulateEarcut};
 use geojson::{GeoJson, Geometry, GeometryValue};
 
+use crate::economy::NationEconomy;
+use crate::game::MapMode;
 use crate::globe::GLOBE_RADIUS;
 
 const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
+pub(crate) const BORDER_RADIUS: f32 = GLOBE_RADIUS + 0.013;
+
+#[derive(Component)]
+pub struct GlobeSurface;
+
+#[derive(Component)]
+pub struct MapSurface;
 
 pub struct CountriesPlugin;
 
 impl Plugin for CountriesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_countries);
+        app.add_systems(Startup, spawn_countries)
+            .add_systems(Update, recolor_nations_by_mode);
     }
 }
 
@@ -32,6 +42,122 @@ pub struct NationPaint {
     pub base: Color,
 }
 
+/// Metriche economiche per-nazione usate dai modi non-Politica. Solo campi
+/// gia' letti in `ui.rs`; PIL pro capite in $k = `gdp_b / population_m`
+/// (miliardi/milioni = migliaia di dollari, come `economy.rs`).
+#[derive(Clone, Copy)]
+struct NationMetrics {
+    gdp_per_capita_k: f64,
+    energy_reserve_ratio: f64,
+    debt_to_gdp_pct: f64,
+}
+
+/// Fallback per nazioni senza economia (o con valori non finiti) nei modi
+/// non-Politica: grigio neutro #6a7078.
+const NO_DATA_COLOR: [u8; 3] = [0x6a, 0x70, 0x78];
+
+fn srgb(rgb: [u8; 3]) -> Color {
+    Color::srgb(
+        rgb[0] as f32 / 255.0,
+        rgb[1] as f32 / 255.0,
+        rgb[2] as f32 / 255.0,
+    )
+}
+
+/// Bande PIL pro capite ($k): <10, 10-30, >=30.
+fn gdp_per_capita_color(k: f64) -> Color {
+    if k < 10.0 {
+        srgb([0x8a, 0x4a, 0x3a]) // #8a4a3a
+    } else if k < 30.0 {
+        srgb([0xb0, 0x8d, 0x4f]) // #b08d4f
+    } else {
+        srgb([0x4f, 0x7d, 0x8a]) // #4f7d8a
+    }
+}
+
+/// Bande riserva energia (ratio): <0.97, 0.97-1.0, >=1.0.
+fn energy_color(ratio: f64) -> Color {
+    if ratio < 0.97 {
+        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
+    } else if ratio < 1.0 {
+        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
+    } else {
+        srgb([0x4f, 0x7d, 0x5a]) // #4f7d5a
+    }
+}
+
+/// Bande debito/PIL (%): <60, 60-100, >100.
+fn debt_color(pct: f64) -> Color {
+    if pct < 60.0 {
+        srgb([0x4f, 0x7d, 0x8a]) // #4f7d8a
+    } else if pct <= 100.0 {
+        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
+    } else {
+        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
+    }
+}
+
+/// Colore di una nazione nel modo dato. In `Politica` ignora le metriche e
+/// usa il colore HOI4 esistente; negli altri modi, metriche assenti o non
+/// finite => `NO_DATA_COLOR`.
+fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> Color {
+    let finite = metrics.filter(|m| {
+        m.gdp_per_capita_k.is_finite()
+            && m.energy_reserve_ratio.is_finite()
+            && m.debt_to_gdp_pct.is_finite()
+    });
+    match mode {
+        MapMode::Politica => nation_color(iso_num),
+        MapMode::PilProCapite => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| gdp_per_capita_color(m.gdp_per_capita_k),
+        ),
+        MapMode::Energia => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| energy_color(m.energy_reserve_ratio),
+        ),
+        MapMode::Debito => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| debt_color(m.debt_to_gdp_pct),
+        ),
+    }
+}
+
+/// Recolora solo quando il modo cambia: mappa iso->metriche dalle entita'
+/// con `NationEconomy` (solo superficie Globo), applicata a ogni entita'
+/// con `NationPaint` (entrambe le superfici, materiale dedicato esistente:
+/// niente rebuild mesh ne' materiali condivisi per fascia).
+fn recolor_nations_by_mode(
+    mode: Res<MapMode>,
+    economies: Query<(&Nation, &NationEconomy)>,
+    mut paints: Query<(&Nation, &mut NationPaint, &MeshMaterial3d<StandardMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if !mode.is_changed() {
+        return;
+    }
+    let metrics: BTreeMap<String, NationMetrics> = economies
+        .iter()
+        .filter_map(|(nation, economy)| {
+            (economy.population_m > 0.0).then_some((
+                nation.iso_num.clone(),
+                NationMetrics {
+                    gdp_per_capita_k: economy.gdp_b / economy.population_m,
+                    energy_reserve_ratio: economy.energy_reserve_ratio,
+                    debt_to_gdp_pct: economy.debt_to_gdp_pct,
+                },
+            ))
+        })
+        .collect();
+    for (nation, mut paint, material) in &mut paints {
+        let color = paint_color(*mode, &nation.iso_num, metrics.get(&nation.iso_num).copied());
+        paint.base = color;
+        if let Some(mut asset) = materials.get_mut(&material.0) {
+            asset.base_color = color;
+        }
+    }
+}
+
 fn spawn_countries(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -41,6 +167,7 @@ fn spawn_countries(
         error!("Failed to load world countries: {err}");
         Vec::new()
     });
+    let border_segments = border_segments(&countries);
 
     for country in countries {
         let Some(mesh) = country_mesh(&country.polygons) else {
@@ -58,24 +185,43 @@ fn spawn_countries(
                 name: country.name,
             },
             NationPaint { base },
+            GlobeSurface,
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: base,
                 perceptual_roughness: 0.7,
                 metallic: 0.0,
+                unlit: true,
+                ..default()
+            })),
+        ));
+    }
+
+    if !border_segments.is_empty() {
+        commands.spawn((
+            Name::new("CountryBorders"),
+            GlobeSurface,
+            Pickable::IGNORE,
+            Mesh3d(meshes.add(borders_mesh(&border_segments))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                // #13171d at 0.78 alpha, same unlit/Blend pattern as the graticule.
+                base_color: Color::srgba(19.0 / 255.0, 23.0 / 255.0, 29.0 / 255.0, 0.78),
+                metallic: 0.0,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
                 ..default()
             })),
         ));
     }
 }
 
-struct CountryShape {
-    iso_num: String,
-    name: String,
-    polygons: Vec<Polygon<f64>>,
+pub(crate) struct CountryShape {
+    pub(crate) iso_num: String,
+    pub(crate) name: String,
+    pub(crate) polygons: Vec<Polygon<f64>>,
 }
 
-fn load_countries() -> Result<Vec<CountryShape>, String> {
+pub(crate) fn load_countries() -> Result<Vec<CountryShape>, String> {
     // shortcut: load from the crate assets folder, package a copied asset path when shipping a binary
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/world_countries.geojson");
     let text =
@@ -245,6 +391,62 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
     )
 }
 
+fn border_key(a: Coord<f64>, b: Coord<f64>) -> ((i64, i64), (i64, i64)) {
+    // Normalize lon to [-180, 180) so antimeridian-unwrapped duplicates still match.
+    let quantize = |c: Coord<f64>| {
+        let lon = (c.x + 180.0).rem_euclid(360.0) - 180.0;
+        ((lon * 1e6).round() as i64, (c.y * 1e6).round() as i64)
+    };
+    let (a, b) = (quantize(a), quantize(b));
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+/// Pure: exterior-ring segments of every polygon, at `BORDER_RADIUS`.
+/// Undirected duplicate segments (shared borders) are emitted once.
+pub(crate) fn border_segments(countries: &[CountryShape]) -> Vec<(Vec3, Vec3)> {
+    let mut seen: BTreeSet<((i64, i64), (i64, i64))> = BTreeSet::new();
+    let mut segments = Vec::new();
+    for country in countries {
+        for polygon in &country.polygons {
+            let ring: &[Coord<f64>] = &polygon.exterior().0;
+            let mut pairs: Vec<(Coord<f64>, Coord<f64>)> = ring.windows(2).map(|w| (w[0], w[1])).collect();
+            if let (Some(first), Some(last)) = (ring.first(), ring.last()) {
+                if first != last {
+                    pairs.push((*last, *first));
+                }
+            }
+            for (a, b) in pairs {
+                if a == b || !seen.insert(border_key(a, b)) {
+                    continue;
+                }
+                segments.push((
+                    lat_lon_to_vec3(a.y as f32, a.x as f32, BORDER_RADIUS),
+                    lat_lon_to_vec3(b.y as f32, b.x as f32, BORDER_RADIUS),
+                ));
+            }
+        }
+    }
+    segments
+}
+
+fn borders_mesh(segments: &[(Vec3, Vec3)]) -> Mesh {
+    // Same construction as globe.rs `segments_mesh` (graticule LineList).
+    let mut positions = Vec::with_capacity(segments.len() * 2);
+    let mut normals = Vec::with_capacity(segments.len() * 2);
+    for (a, b) in segments {
+        positions.push(a.to_array());
+        positions.push(b.to_array());
+        normals.push(a.normalize_or_zero().to_array());
+        normals.push(b.normalize_or_zero().to_array());
+    }
+    Mesh::new(
+        PrimitiveTopology::LineList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
 pub fn lat_lon_to_vec3(lat: f32, lon: f32, radius: f32) -> Vec3 {
     let phi = (90.0 - lat).to_radians();
     let theta = (lon + 180.0).to_radians();
@@ -264,19 +466,221 @@ fn faces_outward(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
     normal.dot(a) >= 0.0
 }
 
-fn nation_color(iso_num: &str) -> Color {
-    let mut hash = 2166136261u32;
-    for byte in iso_num.as_bytes() {
-        hash ^= u32::from(*byte);
-        hash = hash.wrapping_mul(16777619);
+pub(crate) fn nation_color(iso_num: &str) -> Color {
+    // Faithful port of src/data/hoi4Palette.ts HOI4_COUNTRY_COLORS / HOI4_MINOR_PALETTE.
+    const EXPLICIT: &[(&str, (u8, u8, u8))] = &[
+        ("380", (85, 112, 78)), // #55704e
+        ("276", (88, 95, 102)), // #585f66
+        ("250", (73, 99, 128)), // #496380
+        ("826", (140, 83, 88)), // #8c5358
+        ("724", (150, 124, 75)), // #967c4b
+        ("620", (75, 104, 82)), // #4b6852
+        ("528", (149, 109, 73)), // #956d49
+        ("056", (142, 130, 90)), // #8e825a
+        ("442", (106, 124, 130)), // #6a7c82
+        ("756", (133, 78, 75)), // #854e4b
+        ("040", (142, 133, 122)), // #8e857a
+        ("203", (82, 112, 120)), // #527078
+        ("703", (105, 124, 132)), // #697c84
+        ("616", (138, 93, 103)), // #8a5d67
+        ("348", (126, 99, 72)), // #7e6348
+        ("642", (142, 129, 74)), // #8e814a
+        ("100", (93, 112, 82)), // #5d7052
+        ("300", (90, 118, 140)), // #5a768c
+        ("372", (85, 117, 85)), // #557555
+        ("191", (103, 116, 130)), // #677482
+        ("705", (93, 118, 116)), // #5d7674
+        ("688", (109, 98, 114)), // #6d6272
+        ("070", (119, 113, 95)), // #77715f
+        ("008", (125, 79, 80)), // #7d4f50
+        ("807", (133, 119, 92)), // #85775c
+        ("499", (100, 110, 94)), // #646e5e
+        ("498", (124, 120, 88)), // #7c7858
+        ("196", (138, 122, 92)), // #8a7a5c
+        ("752", (74, 100, 125)), // #4a647d
+        ("578", (122, 82, 89)), // #7a5259
+        ("246", (130, 140, 146)), // #828c92
+        ("208", (128, 87, 81)), // #805751
+        ("352", (107, 126, 138)), // #6b7e8a
+        ("233", (92, 114, 128)), // #5c7280
+        ("428", (122, 84, 88)), // #7a5458
+        ("440", (125, 115, 79)), // #7d734f
+        ("643", (124, 67, 63)), // #7c433f
+        ("804", (142, 128, 76)), // #8e804c
+        ("112", (100, 114, 86)), // #647256
+        ("268", (126, 90, 86)), // #7e5a56
+        ("051", (130, 106, 82)), // #826a52
+        ("031", (82, 111, 115)), // #526f73
+        ("398", (115, 125, 107)), // #737d6b
+        ("860", (98, 118, 112)), // #627670
+        ("795", (127, 120, 92)), // #7f785c
+        ("417", (132, 107, 87)), // #846b57
+        ("762", (118, 103, 90)), // #76675a
+        ("792", (144, 125, 103)), // #907d67
+        ("364", (93, 110, 90)), // #5d6e5a
+        ("368", (130, 115, 89)), // #827359
+        ("760", (123, 101, 87)), // #7b6557
+        ("682", (82, 108, 83)), // #526c53
+        ("784", (100, 117, 108)), // #64756c
+        ("634", (122, 88, 94)), // #7a585e
+        ("414", (110, 123, 122)), // #6e7b7a
+        ("512", (132, 104, 88)), // #846858
+        ("887", (123, 99, 80)), // #7b6350
+        ("400", (134, 120, 99)), // #867863
+        ("376", (86, 112, 135)), // #567087
+        ("422", (125, 98, 90)), // #7d625a
+        ("818", (143, 127, 92)), // #8f7f5c
+        ("434", (107, 117, 92)), // #6b755c
+        ("788", (130, 93, 83)), // #825d53
+        ("012", (98, 115, 92)), // #62735c
+        ("504", (133, 90, 78)), // #855a4e
+        ("729", (127, 110, 89)), // #7f6e59
+        ("710", (85, 110, 87)), // #556e57
+        ("566", (79, 108, 83)), // #4f6c53
+        ("231", (110, 114, 80)), // #6e7250
+        ("404", (124, 95, 83)), // #7c5f53
+        ("834", (90, 115, 104)), // #5a7368
+        ("180", (107, 117, 86)), // #6b7556
+        ("024", (126, 90, 80)), // #7e5a50
+        ("508", (105, 114, 90)), // #69725a
+        ("288", (135, 120, 80)), // #877850
+        ("384", (135, 109, 79)), // #876d4f
+        ("686", (101, 117, 89)), // #657559
+        ("450", (125, 101, 88)), // #7d6558
+        ("516", (133, 119, 97)), // #857761
+        ("072", (98, 117, 126)), // #62757e
+        ("716", (119, 108, 82)), // #776c52
+        ("894", (95, 115, 89)), // #5f7359
+        ("706", (91, 114, 125)), // #5b727d
+        ("466", (132, 120, 90)), // #84785a
+        ("562", (137, 115, 88)), // #897358
+        ("148", (121, 111, 91)), // #796f5b
+        ("120", (92, 112, 86)), // #5c7056
+        ("840", (71, 99, 127)), // #47637f
+        ("124", (133, 88, 83)), // #855853
+        ("484", (83, 110, 83)), // #536e53
+        ("076", (74, 107, 75)), // #4a6b4b
+        ("032", (90, 118, 138)), // #5a768a
+        ("152", (125, 86, 82)), // #7d5652
+        ("170", (140, 126, 78)), // #8c7e4e
+        ("604", (134, 106, 85)), // #866a55
+        ("862", (108, 106, 80)), // #6c6a50
+        ("218", (127, 120, 84)), // #7f7854
+        ("068", (108, 115, 86)), // #6c7356
+        ("600", (98, 113, 122)), // #62717a
+        ("858", (104, 126, 138)), // #687e8a
+        ("192", (91, 115, 124)), // #5b737c
+        ("304", (124, 135, 141)), // #7c878d
+        ("156", (148, 124, 75)), // #947c4b
+        ("356", (140, 107, 82)), // #8c6b52
+        ("392", (149, 123, 119)), // #957b77
+        ("410", (84, 111, 133)), // #546f85
+        ("408", (120, 75, 75)), // #784b4b
+        ("158", (92, 116, 133)), // #5c7485
+        ("586", (81, 109, 86)), // #516d56
+        ("050", (88, 116, 98)), // #587462
+        ("004", (123, 108, 90)), // #7b6c5a
+        ("360", (127, 91, 82)), // #7f5b52
+        ("704", (124, 92, 78)), // #7c5c4e
+        ("764", (100, 110, 124)), // #646e7c
+        ("458", (120, 113, 84)), // #787154
+        ("608", (119, 109, 91)), // #776d5b
+        ("104", (110, 115, 85)), // #6e7355
+        ("496", (108, 116, 97)), // #6c7461
+        ("036", (130, 101, 86)), // #826556
+        ("554", (93, 115, 105)), // #5d7369
+        ("598", (114, 106, 87)), // #726a57
+    ];
+    const MINOR: &[(u8, u8, u8)] = &[
+        (90, 111, 94), // #5a6f5e
+        (93, 113, 128), // #5d7180
+        (135, 120, 88), // #877858
+        (125, 93, 91), // #7d5d5b
+        (108, 116, 92), // #6c745c
+        (117, 105, 117), // #756975
+        (133, 108, 84), // #856c54
+        (89, 114, 114), // #597272
+        (124, 118, 90), // #7c765a
+        (104, 111, 120), // #686f78
+        (132, 98, 88), // #846258
+        (97, 116, 100), // #617464
+        (120, 110, 96), // #786e60
+        (99, 109, 125), // #636d7d
+        (127, 114, 84), // #7f7254
+        (112, 97, 99), // #706163
+    ];
+    if let Some(&(_, (r, g, b))) = EXPLICIT.iter().find(|(iso, _)| *iso == iso_num) {
+        return Color::srgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
     }
-    let hue = (hash % 360) as f32;
-    Color::hsl(hue, 0.35, 0.48)
+    // FNV-1a identical to web hashIso (JS Math.abs on signed 32-bit).
+    let mut h: i32 = 2166136261u32 as i32;
+    for byte in iso_num.as_bytes() {
+        h ^= i32::from(*byte);
+        h = h.wrapping_mul(16777619);
+    }
+    let idx = (h.unsigned_abs() as usize) % MINOR.len();
+    let (r, g, b) = MINOR[idx];
+    Color::srgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn srgb_channels(iso_num: &str) -> [f32; 3] {
+        let c = nation_color(iso_num).to_srgba().to_f32_array();
+        [c[0], c[1], c[2]]
+    }
+
+    fn assert_hex(iso_num: &str, expected: [u8; 3]) {
+        let got = srgb_channels(iso_num);
+        for i in 0..3 {
+            assert!(
+                (got[i] - expected[i] as f32 / 255.0).abs() <= 1.0 / 255.0,
+                "{iso_num} channel {i}: got {}, want {}",
+                got[i],
+                expected[i] as f32 / 255.0
+            );
+        }
+    }
+
+    #[test]
+    fn nation_color_featured_hoi4() {
+        assert_hex("380", [0x55, 0x70, 0x4e]); // Italia #55704e
+        assert_hex("840", [0x47, 0x63, 0x7f]); // USA #47637f
+        assert_hex("643", [0x7c, 0x43, 0x3f]); // Russia #7c433f
+        assert_hex("156", [0x94, 0x7c, 0x4b]); // Cina #947c4b
+    }
+
+    #[test]
+    fn nation_color_minor_falls_back_to_hoi4_minor_palette() {
+        // 214 (Dominican Rep.) has no explicit HOI4 entry; web hashIso -> index 8.
+        assert_hex("214", [0x7c, 0x76, 0x5a]); // #7c765a
+        const MINOR: [[u8; 3]; 16] = [
+            [90, 111, 94], [93, 113, 128], [135, 120, 88], [125, 93, 91],
+            [108, 116, 92], [117, 105, 117], [133, 108, 84], [89, 114, 114],
+            [124, 118, 90], [104, 111, 120], [132, 98, 88], [97, 116, 100],
+            [120, 110, 96], [99, 109, 125], [127, 114, 84], [112, 97, 99],
+        ];
+        let got = srgb_channels("214");
+        assert!(MINOR.iter().any(|expected| {
+            (0..3).all(|i| (got[i] - expected[i] as f32 / 255.0).abs() <= 1.0 / 255.0)
+        }));
+        let smax = got.iter().copied().fold(f32::MIN, f32::max);
+        let smin = got.iter().copied().fold(f32::MAX, f32::min);
+        assert!(smax - smin < 0.20, "minor not desaturated: spread {}", smax - smin);
+    }
+
+    #[test]
+    fn nation_color_is_deterministic() {
+        for iso in ["380", "840", "643", "156", "214"] {
+            assert_eq!(
+                nation_color(iso).to_srgba().to_f32_array(),
+                nation_color(iso).to_srgba().to_f32_array(),
+                "{iso} not deterministic"
+            );
+        }
+    }
 
     #[test]
     fn north_pole_is_positive_y() {
@@ -284,6 +688,99 @@ mod tests {
         assert!((point.y - 2.0).abs() < 1e-5);
         assert!(point.x.abs() < 1e-5);
         assert!(point.z.abs() < 1e-5);
+    }
+
+    #[test]
+    fn border_segments_dedup_shared_edge_on_radius() {
+        let square = |lon0: f64| {
+            Polygon::new(
+                LineString::new(vec![
+                    Coord { x: lon0, y: 0.0 },
+                    Coord { x: lon0 + 10.0, y: 0.0 },
+                    Coord { x: lon0 + 10.0, y: 10.0 },
+                    Coord { x: lon0, y: 10.0 },
+                    Coord { x: lon0, y: 0.0 },
+                ]),
+                vec![],
+            )
+        };
+        let countries = vec![
+            CountryShape {
+                iso_num: "001".into(),
+                name: "A".into(),
+                polygons: vec![square(0.0)],
+            },
+            CountryShape {
+                iso_num: "002".into(),
+                name: "B".into(),
+                polygons: vec![square(10.0)],
+            },
+        ];
+        let segments = border_segments(&countries);
+        // 4 + 4 edges minus the shared lon=10 edge.
+        assert_eq!(segments.len(), 7);
+        for (a, b) in &segments {
+            for point in [a, b] {
+                assert!(
+                    (point.length() - BORDER_RADIUS).abs() < 1e-4,
+                    "point {point} off radius {BORDER_RADIUS}"
+                );
+            }
+        }
+    }
+
+    fn assert_color(color: Color, expected: [u8; 3]) {
+        let got = color.to_srgba().to_f32_array();
+        for i in 0..3 {
+            assert!(
+                (got[i] - expected[i] as f32 / 255.0).abs() <= 1.0 / 255.0,
+                "channel {i}: got {}, want {}",
+                got[i],
+                expected[i] as f32 / 255.0
+            );
+        }
+    }
+
+    #[test]
+    fn gdp_per_capita_bands_at_boundaries() {
+        assert_color(gdp_per_capita_color(9.99), [0x8a, 0x4a, 0x3a]); // <10 #8a4a3a
+        assert_color(gdp_per_capita_color(10.0), [0xb0, 0x8d, 0x4f]); // 10-30 #b08d4f
+        assert_color(gdp_per_capita_color(29.99), [0xb0, 0x8d, 0x4f]);
+        assert_color(gdp_per_capita_color(30.0), [0x4f, 0x7d, 0x8a]); // >=30 #4f7d8a
+    }
+
+    #[test]
+    fn energy_bands_at_boundaries() {
+        assert_color(energy_color(0.96), [0x9c, 0x3d, 0x34]); // <0.97 #9c3d34
+        assert_color(energy_color(0.97), [0xc1, 0x9a, 0x3f]); // 0.97-1.0 #c19a3f
+        assert_color(energy_color(0.999), [0xc1, 0x9a, 0x3f]);
+        assert_color(energy_color(1.0), [0x4f, 0x7d, 0x5a]); // >=1.0 #4f7d5a
+    }
+
+    #[test]
+    fn debt_bands_at_boundaries() {
+        assert_color(debt_color(59.99), [0x4f, 0x7d, 0x8a]); // <60 #4f7d8a
+        assert_color(debt_color(60.0), [0xc1, 0x9a, 0x3f]); // 60-100 #c19a3f
+        assert_color(debt_color(100.0), [0xc1, 0x9a, 0x3f]);
+        assert_color(debt_color(100.01), [0x9c, 0x3d, 0x34]); // >100 #9c3d34
+    }
+
+    #[test]
+    fn non_politica_without_metrics_is_neutral_grey() {
+        for mode in [MapMode::PilProCapite, MapMode::Energia, MapMode::Debito] {
+            assert_color(paint_color(mode, "380", None), NO_DATA_COLOR);
+        }
+        let bad = NationMetrics {
+            gdp_per_capita_k: f64::NAN,
+            energy_reserve_ratio: 1.0,
+            debt_to_gdp_pct: 10.0,
+        };
+        assert_color(paint_color(MapMode::Energia, "380", Some(bad)), NO_DATA_COLOR);
+        // Politica ignora le metriche (anche assenti) e usa il colore HOI4.
+        assert_eq!(
+            paint_color(MapMode::Politica, "380", None).to_srgba().to_f32_array(),
+            nation_color("380").to_srgba().to_f32_array()
+        );
     }
 
     #[test]

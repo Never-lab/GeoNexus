@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -279,7 +279,7 @@ pub fn advance_world(
         let (crop_yield, drought) = crop_conditions(nation, climate, month);
         nation.crop_yield = crop_yield;
         nation.drought_severity = drought;
-        let detailed = nation.is_major || nation.iso_num == world().player;
+        let detailed = nation.is_major || nation.iso_num == player_iso();
         nation.advance_plants(day, detailed);
         if nation.intel_grid_sabotage_days > 0 {
             nation.intel_grid_sabotage_days -= 1;
@@ -320,12 +320,12 @@ pub fn advance_world(
         let month_grid = grid_snapshot(nations);
         for nation in nations.iter_mut() {
             let mods = treaty_mods(&nation.iso_num, &month_grid, wars, diplomacy);
-            let detailed = nation.is_major || nation.iso_num == world().player;
+            let detailed = nation.is_major || nation.iso_num == player_iso();
             nation.settle_month(market, day, month, mods, detailed, rng);
             crate::cabinet::settle_month(
                 nation,
                 day,
-                nation.iso_num == world().player && campaign.player_government,
+                nation.iso_num == player_iso() && campaign.player_government,
             );
             nation.advance_research(mods.research, nation.intel_cyber_sabotage_days > 0);
         }
@@ -344,7 +344,7 @@ pub fn advance_world(
         intel::run_ai(intel, nations, wars, day);
         if let Some(player) = nations
             .iter_mut()
-            .find(|nation| nation.iso_num == world().player)
+            .find(|nation| nation.iso_num == player_iso())
         {
             crate::campaign::settle_month(campaign, player, day);
         }
@@ -1112,9 +1112,11 @@ impl NationEconomy {
     }
 }
 
+type FreshGlobeNation = (Added<Nation>, With<crate::countries::GlobeSurface>);
+
 fn attach_world_economies(
     mut commands: Commands,
-    nations: Query<(Entity, &Nation), Added<Nation>>,
+    nations: Query<(Entity, &Nation), FreshGlobeNation>,
 ) {
     for (entity, nation) in &nations {
         if let Some(economy) = economy_for(&nation.iso_num) {
@@ -1307,6 +1309,18 @@ impl NationEconomy {
 
     pub(crate) fn plant_count(&self) -> u32 {
         self.plants.len() as u32
+    }
+
+    pub(crate) fn income_tax(&self) -> f64 {
+        self.income_tax
+    }
+
+    pub(crate) fn vat_tax(&self) -> f64 {
+        self.vat_tax
+    }
+
+    pub(crate) fn budget_healthcare(&self) -> f64 {
+        self.budget_healthcare
     }
 
     pub(crate) fn plant_lines(&self) -> Vec<String> {
@@ -1976,7 +1990,7 @@ fn run_major_ai(
     month: u8,
     rng: &mut impl FnMut() -> f64,
 ) {
-    let player = world().player.clone();
+    let player = player_iso().to_string();
     for iso in world().major_order.clone() {
         if iso == player {
             continue;
@@ -2192,8 +2206,59 @@ fn corridor_gw(nation: &GridPoint, partner: Option<&GridPoint>, level: u8) -> f6
     round2(demand_share.min(partner_cap) * level_scale)
 }
 
+static PLAYER: Mutex<Option<String>> = Mutex::new(None);
+
 pub fn player_iso() -> &'static str {
-    &world().player
+    let chosen = PLAYER
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    if let Some(iso) = chosen {
+        if let Some(nation) = world().nations.iter().find(|nation| nation.iso_num == iso) {
+            return nation.iso_num.as_str();
+        }
+    }
+    world().player.as_str()
+}
+
+pub fn set_player_iso(iso: &str) -> bool {
+    let Some(nation) = world().nations.iter().find(|nation| nation.iso_num == iso) else {
+        return false;
+    };
+    *PLAYER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(nation.iso_num.clone());
+    true
+}
+
+pub fn reseat_player_party(nation: &mut NationEconomy, player: &str) {
+    let chosen = if nation.iso_num == player {
+        nation
+            .parties
+            .iter()
+            .enumerate()
+            .filter(|(_, party)| party.in_coalition)
+            .max_by(|(_, left), (_, right)| left.support_pct.total_cmp(&right.support_pct))
+            .or_else(|| {
+                nation
+                    .parties
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, left), (_, right)| left.support_pct.total_cmp(&right.support_pct))
+            })
+            .map(|(index, _)| index)
+    } else {
+        None
+    };
+    for (index, party) in nation.parties.iter_mut().enumerate() {
+        party.is_player_party = chosen == Some(index);
+    }
+}
+
+pub fn nation_name(iso: &str) -> Option<&'static str> {
+    world()
+        .nations
+        .iter()
+        .find(|nation| nation.iso_num == iso)
+        .map(|nation| nation.name.as_str())
 }
 
 pub(crate) fn refresh_nation(
@@ -3403,5 +3468,18 @@ mod tests {
             );
         }
         (nations, intel)
+    }
+
+    #[test]
+    fn reseat_marks_the_coalition_party_of_the_chosen_nation() {
+        let mut usa = economy_for("840").expect("usa");
+        let mut italy = economy_for("380").expect("italy");
+        reseat_player_party(&mut usa, "840");
+        reseat_player_party(&mut italy, "840");
+        assert!(usa
+            .parties
+            .iter()
+            .any(|party| party.is_player_party && party.id == "us_gop"));
+        assert!(italy.parties.iter().all(|party| !party.is_player_party));
     }
 }
