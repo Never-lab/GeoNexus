@@ -142,7 +142,10 @@ fn draw_nation_panel(
             .layer_id(egui::LayerId::background())
             .max_rect(ctx.viewport_rect()),
     );
-    let hud = egui::Panel::top("hud").show(&mut root, |ui| {
+    let hud = egui::Panel::top("hud")
+        .min_size(58.0)
+        .max_size(58.0)
+        .show(&mut root, |ui| {
         ui.horizontal(|ui| {
             ui.label(format!("{year:04}-{month:02}-{day:02}"));
             if let Some(economy) = &player {
@@ -158,7 +161,10 @@ fn draw_nation_panel(
             }
         });
     });
-    let dock = egui::Panel::bottom("dock").show(&mut root, |ui| {
+    let dock = egui::Panel::bottom("dock")
+        .min_size(72.0)
+        .max_size(72.0)
+        .show(&mut root, |ui| {
         ui.horizontal(|ui| {
             if ui
                 .selectable_label(**view == MapView::Map, "Mappa")
@@ -179,7 +185,8 @@ fn draw_nation_panel(
         });
     });
     let panel = egui::Panel::left("command")
-        .default_size(390.0)
+        .min_size(500.0)
+        .max_size(500.0)
         .show(&mut root, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if ui.button("La tua nazione").clicked() {
