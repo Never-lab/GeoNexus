@@ -3,7 +3,11 @@ import { computeCabinetModifiers } from './cabinet';
 import { applyEuFederationMilestone, computeWeightedApproval, prependNews } from './politics';
 import { AllianceId, Nation, SanctionInstrument, WarRecord, WorldState } from './types';
 import { SANCTION_INSTRUMENTS } from './systems';
-import { terminateTreatiesForWar } from './diplomacyAdvanced';
+import {
+  TREATY_CATALOG,
+  ensureWorldDiplomacy,
+  terminateTreatiesForWar,
+} from './diplomacyAdvanced';
 import { allocatePlayerFronts, ceasefireRefusal, defaultCommit, PEACE_COST, WAR_DECLARE_COST } from './war';
 
 export type DiplomaticActionId =
@@ -272,7 +276,7 @@ export function performDiplomaticAction(
         nextRel
       );
 
-      return commit(
+      const res = commit(
         nextPlayer,
         nextTarget,
         `Firmato accordo commerciale strategico con ${target.name}! Export e catene di fornitura rafforzati.`,
@@ -282,6 +286,41 @@ export function performDiplomaticAction(
           newsCategory: 'economy',
         }
       );
+      const hydrated = ensureWorldDiplomacy(res.state);
+      const dip = hydrated.diplomacy!;
+      const alreadyHasTreaty = dip.treaties.some(
+        (t) =>
+          t.active &&
+          t.type === 'preferential_trade' &&
+          ((t.signatoryA === playerIso && t.signatoryB === targetIso) ||
+            (t.signatoryA === targetIso && t.signatoryB === playerIso))
+      );
+      if (alreadyHasTreaty) return { ...res, state: hydrated };
+      const meta = TREATY_CATALOG.preferential_trade;
+      return {
+        ...res,
+        state: {
+          ...hydrated,
+          diplomacy: {
+            ...dip,
+            treaties: [
+              {
+                id: `treaty_preferential_trade_${playerIso}_${targetIso}_${state.day}`,
+                type: 'preferential_trade',
+                title: `${meta.label} ${player.name}–${target.name}`,
+                signatoryA: playerIso,
+                signatoryB: targetIso,
+                signedDay: state.day,
+                expiresDay: state.day + meta.durationDays,
+                active: true,
+                level: 1,
+                monthlyBonusSummary: meta.monthlyBonusSummary,
+              },
+              ...dip.treaties,
+            ],
+          },
+        },
+      };
     }
 
     case 'energy_deal': {
@@ -345,7 +384,7 @@ export function performDiplomaticAction(
         nextRel
       );
 
-      return commit(
+      const res = commit(
         nextPlayer,
         nextTarget,
         `Accordo energetico firmato con ${target.name}! Sicurezza di gas ed energia rafforzata.`,
@@ -355,6 +394,41 @@ export function performDiplomaticAction(
           newsCategory: 'energy',
         }
       );
+      const hydrated = ensureWorldDiplomacy(res.state);
+      const dip = hydrated.diplomacy!;
+      const alreadyHasTreaty = dip.treaties.some(
+        (t) =>
+          t.active &&
+          t.type === 'energy_corridor' &&
+          ((t.signatoryA === playerIso && t.signatoryB === targetIso) ||
+            (t.signatoryA === targetIso && t.signatoryB === playerIso))
+      );
+      if (alreadyHasTreaty) return { ...res, state: hydrated };
+      const meta = TREATY_CATALOG.energy_corridor;
+      return {
+        ...res,
+        state: {
+          ...hydrated,
+          diplomacy: {
+            ...dip,
+            treaties: [
+              {
+                id: `treaty_energy_corridor_${playerIso}_${targetIso}_${state.day}`,
+                type: 'energy_corridor',
+                title: `${meta.label} ${player.name}–${target.name}`,
+                signatoryA: playerIso,
+                signatoryB: targetIso,
+                signedDay: state.day,
+                expiresDay: state.day + meta.durationDays,
+                active: true,
+                level: 1,
+                monthlyBonusSummary: meta.monthlyBonusSummary,
+              },
+              ...dip.treaties,
+            ],
+          },
+        },
+      };
     }
 
     case 'alliance_request': {

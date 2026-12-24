@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Lock, TrendingUp, Package, Landmark, Percent } from 'lucide-react';
+import { AlertTriangle, Lock, TrendingUp, Package, Landmark, Percent } from 'lucide-react';
 import { BudgetPolicy, GlobalMarket, Nation, PlayerRole, TaxPolicy } from '../engine/types';
+import { LAFFER_PEAKS, lafferRate } from '../engine/simulation';
 import {
   formatBillions,
   formatSignedBillions,
@@ -201,14 +202,72 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0' }}>
               <Percent size={14} color="#c8ae74" /> Aliquote Fiscali
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {TAX_SLIDERS.map((s) => {
                 const val = nation.taxes[s.key];
+                const lafferPeak = LAFFER_PEAKS[s.key];
+                const overLaffer = lafferPeak !== undefined && val > lafferPeak;
+                const effective = lafferPeak !== undefined ? lafferRate(val, lafferPeak) : val;
+                const efficiencyPct =
+                  lafferPeak !== undefined && val > 0
+                    ? Math.round((effective / val) * 100)
+                    : 100;
+                const peakPct =
+                  lafferPeak !== undefined
+                    ? Math.max(0, Math.min(100, ((lafferPeak - s.min) / (s.max - s.min)) * 100))
+                    : null;
+
                 return (
-                  <div key={s.key}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-                      <span style={{ color: '#ece7da', fontWeight: 600 }}>{s.label}</span>
-                      <span className="num" style={{ color: '#e5d4a6', fontWeight: 700 }}>
+                  <div
+                    key={s.key}
+                    style={
+                      overLaffer
+                        ? {
+                            background: 'rgba(194, 93, 93, 0.08)',
+                            border: '1px solid rgba(194, 93, 93, 0.34)',
+                            borderRadius: 7,
+                            padding: '7px 9px',
+                          }
+                        : undefined
+                    }
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ color: '#ece7da', fontWeight: 600 }}>{s.label}</span>
+                        {lafferPeak !== undefined && (
+                          <span
+                            className="num"
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: overLaffer
+                                ? 'rgba(194, 93, 93, 0.22)'
+                                : 'rgba(154, 165, 177, 0.14)',
+                              border: overLaffer
+                                ? '1px solid rgba(194, 93, 93, 0.5)'
+                                : '1px solid rgba(154, 165, 177, 0.22)',
+                              color: overLaffer ? '#f0a6a6' : '#9ea8b3',
+                            }}
+                            title={
+                              overLaffer
+                                ? `Aliquota oltre la soglia Laffer (${lafferPeak}%): resa fiscale effettiva ${effective.toFixed(1)}% (${efficiencyPct}%)`
+                                : `Soglia curva di Laffer: oltre il ${lafferPeak}% crescono evasione ed erosione della base imponibile`
+                            }
+                          >
+                            {overLaffer ? `Oltre Laffer (${lafferPeak}%)` : `Picco Laffer ${lafferPeak}%`}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="num"
+                        style={{
+                          color: overLaffer ? '#e69494' : '#e5d4a6',
+                          fontWeight: 700,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {val.toFixed(1)}%
                       </span>
                     </div>
@@ -222,7 +281,51 @@ const EconomyPanelInner: React.FC<EconomyPanelProps> = ({
                       value={val}
                       onChange={(e) => onUpdateTaxes({ [s.key]: parseFloat(e.target.value) })}
                     />
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{s.hint}</div>
+                    {peakPct !== null && (
+                      <div
+                        style={{
+                          position: 'relative',
+                          height: 4,
+                          borderRadius: 2,
+                          marginTop: 2,
+                          background: `linear-gradient(90deg, rgba(110,168,125,0.34) 0%, rgba(110,168,125,0.34) ${peakPct}%, rgba(194,93,93,0.45) ${peakPct}%, rgba(194,93,93,0.58) 100%)`,
+                        }}
+                        title={`Zona ottimale fino al ${lafferPeak}% · Rendimenti decrescenti oltre ${lafferPeak}%`}
+                      >
+                        <span
+                          style={{
+                            position: 'absolute',
+                            left: `${peakPct}%`,
+                            top: -2,
+                            width: 2,
+                            height: 8,
+                            background: '#e5d4a6',
+                            transform: 'translateX(-50%)',
+                          }}
+                        />
+                      </div>
+                    )}
+                    {overLaffer ? (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 11,
+                          color: '#eb9b9b',
+                          marginTop: 4,
+                          lineHeight: 1.35,
+                        }}
+                      >
+                        <AlertTriangle size={12} style={{ flexShrink: 0 }} />
+                        <span>
+                          Rendimento decrescente: gettito effettivo{' '}
+                          <strong className="num">{effective.toFixed(1)}%</strong> ({efficiencyPct}% resa) — evasione in aumento.
+                        </span>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 3 }}>{s.hint}</div>
+                    )}
                   </div>
                 );
               })}

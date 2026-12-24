@@ -19,12 +19,15 @@ import {
   runElection,
 } from './politics';
 import {
+  LAFFER_PEAKS,
   advanceSimulationDay,
   buildPowerPlant,
+  computeNationBreakdowns,
   cropConditions,
   decommissionPowerPlant,
   ensureWorldClimate,
   ensureWorldSystems,
+  lafferRate,
   recalculateNationEconomy,
   resolveCrisisChoice,
   updateBudget,
@@ -1196,5 +1199,113 @@ describe('GeoNexus 2026 — Simulation Engine', () => {
     const transitioned = acknowledgeInstitutionalOutcome(month2, 'transition');
     expect(transitioned.playerRole).toBe('opposition');
     expect(transitioned.mandateObjectives?.length).toBe(3);
+  });
+
+  it('Issue #26 — Day-0 preview matches Day-1 live KPIs, Effetto Farfalla and initial news', () => {
+    const day0 = createInitialWorldState('380', 'government');
+    const it0 = day0.nations['380'];
+    const day1 = advanceSimulationDay(day0);
+    const it1 = day1.nations['380'];
+
+    // StartScreen (Day 0) and HUD/Economia/Energia (Day 1) must expose identical rounded KPIs
+    expect(Math.round(it0.energyReserveRatio * 100)).toBe(
+      Math.round(it1.energyReserveRatio * 100)
+    );
+    expect(Math.round(it0.spreadBps)).toBe(Math.round(it1.spreadBps));
+    expect(it0.monthlyBalanceB).toBeCloseTo(it1.monthlyBalanceB, 1);
+
+    // Last Day-0 history snapshot must match live Day-0 telemetry
+    const lastHist = it0.history[it0.history.length - 1];
+    expect(Math.round(lastHist.energyRatioPct)).toBe(
+      Math.round(it0.energyReserveRatio * 100)
+    );
+
+    // Effetto Farfalla (causalLog) and initial news must reflect live values, not stale hardcoded 104% / 128
+    const liveEnergyPctStr = `${Math.round(it0.energyReserveRatio * 100)}%`;
+    const liveSpreadStr = `${Math.round(it0.spreadBps)}`;
+    const itEnergyNews = day0.news.find((n) => n.id === 'news_init_1');
+    const itEconomyNews = day0.news.find((n) => n.id === 'news_init_2');
+    expect(itEnergyNews?.title).toContain(liveEnergyPctStr);
+    expect(itEconomyNews?.title).toContain(liveSpreadStr);
+
+    const spreadCausal = it0.causalLog.find((c) => c.id.startsWith('causal_spread_'));
+    expect(spreadCausal?.headline).toContain(liveSpreadStr);
+
+    // Works across other featured nations too (e.g., Germany '276')
+    const de0 = day0.nations['276'];
+    const de1 = day1.nations['276'];
+    expect(Math.round(de0.energyReserveRatio * 100)).toBe(
+      Math.round(de1.energyReserveRatio * 100)
+    );
+    expect(Math.round(de0.spreadBps)).toBe(Math.round(de1.spreadBps));
+  });
+
+  it('Issue #34 — Computes transparent KPI breakdowns, Laffer curve diminishing returns, and party vote factors', () => {
+    const world = createInitialWorldState('380', 'government');
+    const breakdowns = computeNationBreakdowns(world, '380');
+
+    expect(breakdowns.gdp.factors.length).toBeGreaterThan(0);
+    expect(breakdowns.debtSpread.factors.length).toBeGreaterThan(0);
+    expect(breakdowns.energy.factors.length).toBeGreaterThan(0);
+    expect(breakdowns.approval.factors.length).toBeGreaterThan(0);
+    expect(breakdowns.treasury.factors.length).toBeGreaterThanOrEqual(3);
+
+    // Laffer peaks match engine formula and show diminishing efficiency above peak
+    expect(LAFFER_PEAKS.incomeTax).toBe(40);
+    expect(LAFFER_PEAKS.corporateTax).toBe(32);
+    expect(LAFFER_PEAKS.vatTax).toBe(24);
+    expect(LAFFER_PEAKS.tariffs).toBe(22);
+    expect(LAFFER_PEAKS.wealthTax).toBe(8);
+    expect(lafferRate(40, 40)).toBe(40);
+    expect(lafferRate(50, 40)).toBeLessThan(50);
+
+    // Vote forecast exposes per-party factors and primary reason, reflecting concessions when enabled
+    const law = LAWS[0];
+    const baseForecast = forecastLawVote(world.nations['380'], law, 0);
+    const concForecast = forecastLawVote(world.nations['380'], law, 0.28);
+    expect(baseForecast.partyVotes.length).toBe(world.nations['380'].parties.length);
+    for (const pv of baseForecast.partyVotes) {
+      expect(pv.factors.length).toBeGreaterThanOrEqual(2);
+      expect(pv.primaryReason.length).toBeGreaterThan(3);
+    }
+    expect(
+      concForecast.partyVotes[0].factors.some((f) => f.label === 'Concessioni')
+    ).toBe(true);
+  });
+
+  it('Issue #35 — Supports distinct parliamentary opposition actions and unified diplomatic treaties', () => {
+    // 1. Parliamentary opposition action: obstruction (Ostruzionismo Parlamentare)
+    let oppWorld = createInitialWorldState('380', 'opposition');
+    const stabBefore = oppWorld.nations['380'].stabilityPct;
+    const appBefore = oppWorld.nations['380'].approvalPct;
+    const obsRes = performOppositionAction(oppWorld, 'obstruction');
+    expect(obsRes.ok).toBe(true);
+    expect(obsRes.state.nations['380'].stabilityPct).toBeLessThan(stabBefore);
+    expect(obsRes.state.nations['380'].approvalPct).toBeLessThan(appBefore);
+
+    // 2. Legacy trade_deal/energy_deal sync into unified world.diplomacy.treaties
+    const govWorld = createInitialWorldState('380', 'government');
+    const boostedGov: WorldState = {
+      ...govWorld,
+      nations: {
+        ...govWorld.nations,
+        '380': {
+          ...govWorld.nations['380'],
+          politicalCapital: 90,
+          relations: { ...govWorld.nations['380'].relations, '076': 40 },
+          tradePartners: govWorld.nations['380'].tradePartners.filter((x) => x !== '076'),
+        },
+      },
+    };
+    const tradeRes = performDiplomaticAction(boostedGov, '076', 'trade_deal');
+    expect(tradeRes.ok).toBe(true);
+    expect(
+      tradeRes.state.diplomacy?.treaties.some(
+        (t) =>
+          t.active &&
+          t.type === 'preferential_trade' &&
+          (t.signatoryA === '076' || t.signatoryB === '076')
+      )
+    ).toBe(true);
   });
 });

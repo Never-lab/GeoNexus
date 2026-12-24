@@ -30,6 +30,7 @@ import {
   IntelBudgetLevel,
   MapMode,
   MinistryId,
+  NationKpiBreakdowns,
   PlantType,
   PlayerRole,
   ReinforcementPriority,
@@ -62,6 +63,7 @@ import { createInitialWorldState, FEATURED_NATIONS } from './data/world2026';
 import {
   advanceSimulationDay,
   buildPowerPlant,
+  computeNationBreakdowns,
   decommissionPowerPlant,
   resolveCrisisChoice,
   updateBudget,
@@ -101,7 +103,6 @@ import {
   executeCabinetDirective,
   recruitTechnocrat,
   resolveMinisterScandal,
-  sendMinisterialMission,
 } from './engine/cabinet';
 import {
   assignAgentToNetwork,
@@ -206,6 +207,7 @@ export default function App() {
   const [diplomacySubTab, setDiplomacySubTab] = useState<DiplomacySubTab | undefined>(undefined);
   const [diplomacyTargetIso, setDiplomacyTargetIso] = useState<string | null>(null);
   const [diplomacyNavNonce, setDiplomacyNavNonce] = useState(0);
+  const [hoveredHudKpi, setHoveredHudKpi] = useState<keyof NationKpiBreakdowns | null>(null);
   const [focusTarget, setFocusTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(
     { lat: 41.9, lon: 12.5, nonce: 1 }
   );
@@ -446,13 +448,14 @@ export default function App() {
     }
   }, []);
 
-  // Reset FPS readout when switching renderers or toggling FPS counter
+  // Reset FPS readout & clear any stale map tooltip when switching renderers (Issue #29)
   useEffect(() => {
+    clearHover();
     lastFpsSampleRef.current = { value: null, ts: 0 };
     if (fpsValueRef.current) {
       fpsValueRef.current.textContent = '-- FPS';
     }
-  }, [mapView, settings.graphics.showFps]);
+  }, [mapView, settings.graphics.showFps, clearHover]);
 
   const hasActiveOutcomeModal = Boolean(world.gameOutcome && !world.gameOutcome.acknowledged);
 
@@ -564,16 +567,16 @@ export default function App() {
         });
       } else if (e.key === '1') {
         playUiClick();
-        setWorld((prev) => ({ ...prev, speed: 1, paused: false }));
+        setWorld((prev) => ({ ...prev, speed: 1 }));
       } else if (e.key === '2') {
         playUiClick();
-        setWorld((prev) => ({ ...prev, speed: 2, paused: false }));
+        setWorld((prev) => ({ ...prev, speed: 2 }));
       } else if (e.key === '3') {
         playUiClick();
-        setWorld((prev) => ({ ...prev, speed: 4, paused: false }));
+        setWorld((prev) => ({ ...prev, speed: 4 }));
       } else if (e.key === '4') {
         playUiClick();
-        setWorld((prev) => ({ ...prev, speed: 8, paused: false }));
+        setWorld((prev) => ({ ...prev, speed: 8 }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -744,7 +747,7 @@ export default function App() {
   );
 
   const handleOppositionAction = useCallback(
-    (action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget') => {
+    (action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget' | 'obstruction') => {
       let msg = '';
       let ok = false;
       setWorld((prev) => {
@@ -1115,20 +1118,13 @@ export default function App() {
     [showToast]
   );
 
-  const handleMinisterialMission = useCallback(
-    (targetIso: string, ministryId: 'foreign' | 'economy' | 'energy' | 'defense') => {
-      let msg = '';
-      let ok = false;
-      setWorld((prev) => {
-        const res = sendMinisterialMission(prev, targetIso, ministryId);
-        msg = res.message;
-        ok = res.ok;
-        return res.state;
-      });
-      setTimeout(() => showToast(msg, ok ? 'success' : 'warning'), 0);
-    },
-    [showToast]
-  );
+  // Compute HUD KPI breakdown lazily ONLY while hovering a HUD chip (zero overhead during 8x ticks!)
+  const activeHudBreakdown = useMemo(() => {
+    if (inMenu || !hoveredHudKpi) return null;
+    return computeNationBreakdowns(world, playerNation.isoNum)[hoveredHudKpi];
+  }, [inMenu, hoveredHudKpi, world, playerNation.isoNum]);
+
+  const tickerNews = useMemo(() => world.news.slice(0, 5), [world.news]);
 
   // Intelligence handlers
   const handleSetIntelBudget = useCallback(
@@ -1664,93 +1660,127 @@ export default function App() {
               </button>
             </div>
 
-            <div className="hud-kpis">
-              <div
-                className="hud-kpi-chip"
-                onClick={() => {
-                  playUiClick();
-                  setSelectedForeignIso(null);
-                  setActiveTab('economy');
-                }}
-                style={{ cursor: 'pointer' }}
-              >
-                <span className="kpi-label">PIL</span>
-                <span className="kpi-value num">
-                  {formatBillions(playerNation.gdpB)}{' '}
-                  <small style={{ color: playerNation.gdpGrowthPct >= 0 ? '#74a882' : '#c76868' }}>
-                    {playerNation.gdpGrowthPct >= 0 ? '+' : ''}
-                    {playerNation.gdpGrowthPct.toFixed(1)}%
-                  </small>
-                </span>
-              </div>
+            <div className="hud-kpis" onMouseLeave={() => setHoveredHudKpi(null)}>
+              {(
+                [
+                  {
+                    id: 'gdp' as const,
+                    label: 'PIL',
+                    stateClass: '',
+                    tab: 'economy' as const,
+                    content: (
+                      <>
+                        {formatBillions(playerNation.gdpB)}{' '}
+                        <small style={{ color: playerNation.gdpGrowthPct >= 0 ? '#74a882' : '#c76868' }}>
+                          {playerNation.gdpGrowthPct >= 0 ? '+' : ''}
+                          {playerNation.gdpGrowthPct.toFixed(1)}%
+                        </small>
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'treasury' as const,
+                    label: 'Cassa',
+                    stateClass: playerNation.monthlyBalanceB < -4 ? 'state-warn' : '',
+                    tab: 'economy' as const,
+                    content: <>{formatBillions(playerNation.treasuryB)}</>,
+                  },
+                  {
+                    id: 'debtSpread' as const,
+                    label: 'Debito / Spread',
+                    stateClass: playerNation.spreadBps > 220 ? 'state-danger' : '',
+                    tab: 'economy' as const,
+                    content: (
+                      <>
+                        {playerNation.debtToGdpPct.toFixed(0)}%{' '}
+                        <small style={{ color: playerNation.spreadBps > 200 ? '#e07b7b' : '#9bc0db' }}>
+                          {Math.round(playerNation.spreadBps)}
+                        </small>
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'energy' as const,
+                    label: 'Energia',
+                    stateClass: energyWarning ? 'state-danger' : 'state-ok',
+                    tab: 'energy' as const,
+                    content: <>{Math.round(playerNation.energyReserveRatio * 100)}%</>,
+                  },
+                  {
+                    id: 'approval' as const,
+                    label: 'Consenso',
+                    stateClass:
+                      playerNation.approvalPct < 38
+                        ? 'state-danger'
+                        : playerNation.approvalPct < 48
+                          ? 'state-warn'
+                          : 'state-ok',
+                    tab: 'politics' as const,
+                    content: <>{Math.round(playerNation.approvalPct)}%</>,
+                  },
+                ] as const
+              ).map((chip) => {
+                const isOpen = hoveredHudKpi === chip.id && activeHudBreakdown !== null;
+                return (
+                  <div
+                    key={chip.id}
+                    className={`hud-kpi-chip clickable ${chip.stateClass} ${isOpen ? 'is-inspected' : ''}`}
+                    onMouseEnter={() => setHoveredHudKpi(chip.id)}
+                    onFocus={() => setHoveredHudKpi(chip.id)}
+                    onBlur={() => setHoveredHudKpi((prev) => (prev === chip.id ? null : prev))}
+                    onClick={() => {
+                      playUiClick();
+                      setHoveredHudKpi(null);
+                      setSelectedForeignIso(null);
+                      setActiveTab(chip.tab);
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    style={{ cursor: 'pointer', position: 'relative' }}
+                  >
+                    <span className="kpi-label">{chip.label}</span>
+                    <span className="kpi-value num">{chip.content}</span>
 
-              <div
-                className={`hud-kpi-chip ${playerNation.monthlyBalanceB < -4 ? 'state-warn' : ''}`}
-                onClick={() => {
-                  playUiClick();
-                  setSelectedForeignIso(null);
-                  setActiveTab('economy');
-                }}
-                style={{ cursor: 'pointer' }}
-              >
-                <span className="kpi-label">Cassa</span>
-                <span className="kpi-value num">
-                  {formatBillions(playerNation.treasuryB)}
-                </span>
-              </div>
-
-              <div
-                className={`hud-kpi-chip ${playerNation.spreadBps > 220 ? 'state-danger' : ''}`}
-                onClick={() => {
-                  playUiClick();
-                  setSelectedForeignIso(null);
-                  setActiveTab('economy');
-                }}
-                style={{ cursor: 'pointer' }}
-              >
-                <span className="kpi-label">Debito</span>
-                <span className="kpi-value num">
-                  {playerNation.debtToGdpPct.toFixed(0)}%
-                </span>
-              </div>
-
-              <div
-                className={`hud-kpi-chip ${energyWarning ? 'state-danger' : 'state-ok'}`}
-                onClick={() => {
-                  playUiClick();
-                  setSelectedForeignIso(null);
-                  setActiveTab('energy');
-                }}
-                style={{ cursor: 'pointer' }}
-              >
-                <span className="kpi-label">Energia</span>
-                <span className="kpi-value num">
-                  {Math.round(playerNation.energyReserveRatio * 100)}%
-                </span>
-              </div>
-
-              <div
-                className={`hud-kpi-chip ${playerNation.approvalPct < 38 ? 'state-danger' : playerNation.approvalPct < 48 ? 'state-warn' : 'state-ok'}`}
-                onClick={() => {
-                  playUiClick();
-                  setSelectedForeignIso(null);
-                  setActiveTab('politics');
-                }}
-                style={{ cursor: 'pointer' }}
-              >
-                <span className="kpi-label">Consenso</span>
-                <span className="kpi-value num">
-                  {Math.round(playerNation.approvalPct)}%
-                </span>
-              </div>
+                    {isOpen && activeHudBreakdown && (
+                      <div className="hud-kpi-popover" onClick={(e) => e.stopPropagation()}>
+                        <div className="hud-kpi-popover-head">
+                          <span className="hud-kpi-popover-title">{activeHudBreakdown.title}</span>
+                          <span className="hud-kpi-popover-val num">{activeHudBreakdown.summaryValue}</span>
+                        </div>
+                        {activeHudBreakdown.subtitle && (
+                          <div className="hud-kpi-popover-sub num">{activeHudBreakdown.subtitle}</div>
+                        )}
+                        <div className="hud-kpi-popover-list">
+                          {activeHudBreakdown.factors.map((f) => (
+                            <div key={f.label} className="hud-kpi-popover-row">
+                              <span className="hud-kpi-popover-label">{f.label}</span>
+                              <span className={`hud-kpi-popover-delta num tone-${f.tone}`}>
+                                {f.formatted}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="hud-kpi-popover-foot">Clicca per aprire la scheda</div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="hud-right">
-              <div className="hud-date-box num">{formatSimDate(world.day)}</div>
-              <div className="speed-controls">
+              <div
+                className={`hud-date-box num ${world.paused ? 'is-paused' : ''}`}
+                title={world.paused ? 'Simulazione in pausa — premi Play o Spazio per riprendere' : `Velocità ${world.speed}x attiva`}
+              >
+                <span>{formatSimDate(world.day)}</span>
+                {world.paused && <span className="hud-pause-pill">IN PAUSA</span>}
+              </div>
+              <div className={`speed-controls ${world.paused ? 'is-paused' : ''}`}>
                 <button
                   className={`speed-btn ${world.paused ? 'paused' : ''}`}
-                  title="Pausa / Riprendi (Spazio)"
+                  title={world.paused ? 'Riprendi simulazione (Spazio)' : 'Metti in pausa (Spazio)'}
+                  aria-label={world.paused ? 'Riprendi simulazione' : 'Metti in pausa'}
                   onClick={() =>
                     setWorld((prev) => {
                       const nextPaused = !prev.paused;
@@ -1764,10 +1794,21 @@ export default function App() {
                 {([1, 2, 4, 8] as const).map((spd) => (
                   <button
                     key={spd}
-                    className={`speed-btn num ${!world.paused && world.speed === spd ? 'active' : ''}`}
+                    className={`speed-btn num ${
+                      world.speed === spd
+                        ? world.paused
+                          ? 'selected-paused'
+                          : 'active'
+                        : ''
+                    }`}
+                    title={
+                      world.paused
+                        ? `Preseleziona velocità ${spd}x (resta in pausa finché non premi Play o Spazio)`
+                        : `Velocità ${spd}x`
+                    }
                     onClick={() => {
                       playUiClick();
-                      setWorld((prev) => ({ ...prev, speed: spd, paused: false }));
+                      setWorld((prev) => ({ ...prev, speed: spd }));
                     }}
                   >
                     {spd}x
@@ -1976,7 +2017,7 @@ export default function App() {
               target={inspectedNation}
               onClose={handleCloseForeignCard}
               onDiplomaticAction={handleDiplomaticAction}
-              onMinisterialMission={handleMinisterialMission}
+              onHoldSummit={handleHoldOfficialSummit}
               onLaunchCovertOp={handleLaunchCovertOp}
               onOpenIntelligence={handleOpenIntelligenceFromCard}
               onOpenDiplomacyTreaty={handleOpenDiplomacyTreatyFromCard}
@@ -1998,6 +2039,7 @@ export default function App() {
                   className={`map-mode-btn ${mapView === 'hoi4' ? 'active' : ''}`}
                   onClick={() => {
                     playUiClick();
+                    clearHover();
                     setMapView('hoi4');
                   }}
                   title="Mappa tattica piana stile Hearts of Iron IV"
@@ -2009,6 +2051,7 @@ export default function App() {
                   className={`map-mode-btn ${mapView === 'globe3d' ? 'active' : ''}`}
                   onClick={() => {
                     playUiClick();
+                    clearHover();
                     setMapView('globe3d');
                   }}
                   title="Globo 3D cartografico"
@@ -2038,25 +2081,31 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bottom Breaking News Ticker */}
+          {/* Bottom Breaking News Ticker (Multi-news strip — Issue #29) */}
           <footer className="news-ticker" onPointerEnter={clearHover}>
             <div className="ticker-label">LIVE</div>
             <div className="ticker-viewport">
-              {world.news[0] && (
-                <button
-                  className={`ticker-item severity-${world.news[0].severity}`}
-                  onClick={() => {
-                    playUiClick();
-                    setSelectedForeignIso(null);
-                    setActiveTab('news');
-                  }}
-                >
-                  <span className="num" style={{ opacity: 0.7, marginRight: 5 }}>
-                    [{world.news[0].dateStr}]
-                  </span>
-                  {world.news[0].title}
-                </button>
-              )}
+              {tickerNews.map((item, idx) => (
+                <React.Fragment key={item.id}>
+                  <button
+                    type="button"
+                    className={`ticker-item severity-${item.severity}`}
+                    title={`${item.title} — ${item.body}`}
+                    onClick={() => {
+                      playUiClick();
+                      setSelectedForeignIso(null);
+                      setActiveTab('news');
+                    }}
+                  >
+                    <span className={`ticker-dot severity-${item.severity}`} />
+                    <span className="ticker-date num">[{item.dateStr}]</span>
+                    <span className="ticker-title">{item.title}</span>
+                  </button>
+                  {idx < tickerNews.length - 1 && (
+                    <span className="ticker-sep" aria-hidden="true">•</span>
+                  )}
+                </React.Fragment>
+              ))}
             </div>
           </footer>
         </div>

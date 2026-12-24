@@ -27,7 +27,9 @@ interface PoliticsPanelProps {
   initialSubTab?: 'situation' | 'laws' | 'groups' | 'elections';
   getVoteForecast: (nation: Nation, law: LawDefinition, concessionsBoost?: number) => VoteForecast;
   onProposeLaw: (lawId: string, useConcessions: boolean) => void;
-  onOppositionAction: (action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget') => void;
+  onOppositionAction: (
+    action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget' | 'obstruction'
+  ) => void;
   onToggleCampaignPlank: (plankId: CampaignPlankId) => void;
   onExecuteCampaignAction: (actionId: CampaignActionId) => void;
   onCallSnapElection: () => void;
@@ -116,6 +118,10 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
     [onOppositionAction]
   );
 
+  const handleOpenAulaTab = useCallback(() => setTab('situation'), []);
+
+  const canToppleGov = nation.approvalPct < 42 || nation.stabilityPct < 45;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* Political Sub-Tabs (Geoplanetical inspired) */}
@@ -165,6 +171,133 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
               <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{formatSimDate(nation.nextElectionDay)}</div>
             </div>
           </div>
+
+          {/* Parliamentary Opposition Actions (Issue #35 — distinct from Campagna propaganda) */}
+          {!isGov && (
+            <div
+              style={{
+                background: 'var(--bg-card)',
+                border: '1px solid rgba(201, 157, 80, 0.36)',
+                borderRadius: 12,
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e5cf99' }}>
+                  Azioni Parlamentari di Opposizione
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ fontSize: 10.5, padding: '2px 7px', color: '#c8ae74' }}
+                  onClick={() => setTab('elections')}
+                >
+                  Comizi & Propaganda in Campagna →
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                Strumenti d’Aula per logorare la maggioranza e forzare la crisi di governo. Per comizi, dibattiti TV e blitz social usa la scheda <strong>Campagna</strong>.
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(14, 18, 23, 0.72)',
+                    border: '1px solid rgba(154, 165, 177, 0.16)',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#ece7da' }}>
+                      Ostruzionismo Parlamentare
+                    </div>
+                    <div style={{ fontSize: 10.5, color: '#9aa4ae', marginTop: 2 }}>
+                      Migliora la coesione d’opposizione e blocca l’agenda: Stabilità Gov -4.5%, Consenso Gov -2.5%, Tensioni +2.5% (10 CP).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={nation.politicalCapital < 10}
+                    onClick={() => onOppositionAction('obstruction')}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Scale size={12} /> 10 CP
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(14, 18, 23, 0.72)',
+                    border: '1px solid rgba(154, 165, 177, 0.16)',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#ece7da' }}>
+                      Contro-Manovra Ombra
+                    </div>
+                    <div style={{ fontSize: 10.5, color: '#9aa4ae', marginTop: 2 }}>
+                      Presenta un bilancio alternativo in Parlamento: forte balzo nei sondaggi (+4.4%) e pressione su ceto medio/imprese (14 CP).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={nation.politicalCapital < 14}
+                    onClick={() => onOppositionAction('shadow_budget')}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <FileText size={12} /> 14 CP
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'rgba(194, 93, 93, 0.12)',
+                    border: '1px solid rgba(194, 93, 93, 0.44)',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#f3d2d2' }}>
+                      Mozione di Sfiducia in Aula
+                    </div>
+                    <div style={{ fontSize: 10.5, color: '#c8b3b3', marginTop: 2 }}>
+                      Fa cadere l’esecutivo e porta subito alle urne. Richiede Consenso Gov &lt; 42% (ora {nation.approvalPct.toFixed(0)}%) o Stabilità &lt; 45% (ora {nation.stabilityPct.toFixed(0)}%). Costo: 20 CP.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={!canToppleGov || nation.politicalCapital < 20}
+                    onClick={handleNoConfidence}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Vote size={12} /> Sfiducia
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 12, padding: '12px 14px' }}>
             <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#e2e8f0', marginBottom: 8 }}>
@@ -446,6 +579,7 @@ const PoliticsPanelInner: React.FC<PoliticsPanelProps> = ({
           onExecuteAction={onExecuteCampaignAction}
           onCallSnapElection={onCallSnapElection}
           onNoConfidence={handleNoConfidence}
+          onOpenAula={handleOpenAulaTab}
         />
       )}
     </div>

@@ -925,26 +925,6 @@ const DiplomacyPanelInner: React.FC<DiplomacyPanelProps> = ({
                       >
                         Dialogo
                       </button>
-                      {!hasTrade && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          style={{ fontSize: 10.5, padding: '3px 7px' }}
-                          onClick={() => onDiplomaticAction(n.isoNum, 'trade_deal')}
-                        >
-                          Accordo
-                        </button>
-                      )}
-                      {!hasEnergy && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          style={{ fontSize: 10.5, padding: '3px 7px' }}
-                          onClick={() => onDiplomaticAction(n.isoNum, 'energy_deal')}
-                        >
-                          Energia
-                        </button>
-                      )}
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"

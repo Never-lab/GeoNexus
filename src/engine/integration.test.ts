@@ -60,12 +60,12 @@ describe('GeoNexus 2026 — Full World Integration (Italia 2026)', () => {
   it('publishes a fresh headline when the Italian grid crosses a live threshold', () => {
     let state = createInitialWorldState('380', 'government');
     expect(state.news[0]?.day).toBe(0);
+    expect(state.nations['380'].energyReserveRatio).toBeGreaterThanOrEqual(0.96);
 
-    for (let i = 0; i < 20 && state.nations['380'].energyReserveRatio >= 1; i++) {
-      state = advanceSimulationDay(state);
-    }
+    // Trigger a live solar storm grid shock so Italy crosses below the 96% critical threshold on Day 1
+    state = advanceSimulationDay({ ...state, solarStormDays: 2 });
 
-    expect(state.nations['380'].energyReserveRatio).toBeLessThan(1);
+    expect(state.nations['380'].energyReserveRatio).toBeLessThan(0.96);
     expect(state.news[0]?.day).toBeGreaterThan(0);
     expect(state.news.some((item) => item.day > 0 && item.category === 'energy')).toBe(true);
   });

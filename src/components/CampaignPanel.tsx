@@ -38,6 +38,7 @@ export interface CampaignPanelProps {
   onExecuteAction: (actionId: CampaignActionId) => void;
   onCallSnapElection: () => void;
   onNoConfidence: () => void;
+  onOpenAula?: () => void;
 }
 
 const PLANK_TOP_TARGETS: Record<string, string> = Object.fromEntries(
@@ -58,6 +59,7 @@ const CampaignPanelInner: React.FC<CampaignPanelProps> = ({
   onExecuteAction,
   onCallSnapElection,
   onNoConfidence,
+  onOpenAula,
 }) => {
   const career = world.career;
   const campaign = world.campaign;
@@ -564,16 +566,16 @@ const CampaignPanelInner: React.FC<CampaignPanelProps> = ({
           );
         })}
 
-        {/* Institutional Trigger: No Confidence (Opposition) or Snap Election (Government) */}
+        {/* Institutional Trigger: Snap Election (Government) or Link to Aula (Opposition, Issue #35) */}
         <div
           style={{
             marginTop: 2,
             padding: '9px 11px',
             borderRadius: 8,
-            background: isGov ? 'rgba(200, 174, 116, 0.08)' : 'rgba(194, 93, 93, 0.12)',
+            background: isGov ? 'rgba(200, 174, 116, 0.08)' : 'rgba(194, 93, 93, 0.1)',
             border: isGov
               ? '1px solid rgba(200, 174, 116, 0.36)'
-              : '1px solid rgba(194, 93, 93, 0.45)',
+              : '1px solid rgba(200, 174, 116, 0.36)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -582,12 +584,14 @@ const CampaignPanelInner: React.FC<CampaignPanelProps> = ({
         >
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: '#ece7da' }}>
-              {isGov ? 'Sciogli le Camere (Elezioni Anticipate)' : 'Mozione di Sfiducia in Parlamento!'}
+              {isGov
+                ? 'Sciogli le Camere (Elezioni Anticipate)'
+                : 'Azione Parlamentare: Ostruzionismo, Contro-Manovra & Sfiducia'}
             </div>
             <div style={{ fontSize: 10.5, color: '#9aa4ae', marginTop: 2 }}>
               {isGov
                 ? 'Sfrutta i sondaggi favorevoli e convoca il voto tra 90 giorni per consolidare la maggioranza (Costo: 15 CP).'
-                : `Fa cadere il governo e porta subito alle urne! Richiede consenso governo < 42% (ora ${nation.approvalPct.toFixed(0)}%) o stabilità < 45% (ora ${nation.stabilityPct.toFixed(0)}%). Costo: 20 CP.`}
+                : `Tutte le mosse d’Aula sono riunite nella scheda Aula. Stato sfiducia: Consenso Gov ${nation.approvalPct.toFixed(0)}% (<42%), Stabilità ${nation.stabilityPct.toFixed(0)}% (<45%).`}
             </div>
           </div>
           {isGov ? (
@@ -598,6 +602,15 @@ const CampaignPanelInner: React.FC<CampaignPanelProps> = ({
               style={{ flexShrink: 0 }}
             >
               <Vote size={12} /> Convoca
+            </button>
+          ) : onOpenAula ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              onClick={onOpenAula}
+              style={{ flexShrink: 0 }}
+            >
+              <Vote size={12} /> Apri Aula →
             </button>
           ) : (
             <button

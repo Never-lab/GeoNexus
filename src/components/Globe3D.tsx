@@ -1244,11 +1244,23 @@ const Globe3DInner: React.FC<Globe3DProps> = ({
       return typeof isoNum === 'string' ? isoNum : null;
     };
 
+    const clearGlobeHover = () => {
+      if (hoveredIsoRef.current !== null) {
+        const prevHover = hoveredIsoRef.current;
+        hoveredIsoRef.current = null;
+        applyHoverDeltaRef.current(prevHover, null);
+      }
+      if (onHoverRef.current) {
+        onHoverRef.current(null);
+      }
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       isPointerDown = true;
       pointerButton = e.button;
       pointerDownX = e.clientX;
       pointerDownY = e.clientY;
+      clearGlobeHover();
       domEl.style.cursor = 'grabbing';
     };
 
@@ -1318,11 +1330,16 @@ const Globe3DInner: React.FC<Globe3DProps> = ({
       domEl.style.cursor = 'grab';
     };
 
+    const onWheel = () => {
+      clearGlobeHover();
+    };
+
     domEl.addEventListener('pointerenter', refreshRect);
     domEl.addEventListener('pointerdown', onPointerDown);
     domEl.addEventListener('pointermove', onPointerMove);
     domEl.addEventListener('pointerup', onPointerUp);
     domEl.addEventListener('pointerleave', onPointerLeave);
+    domEl.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('resize', refreshRect, { passive: true });
 
     // ResizeObserver for crisp responsive viewport
@@ -1467,6 +1484,7 @@ const Globe3DInner: React.FC<Globe3DProps> = ({
       domEl.removeEventListener('pointermove', onPointerMove);
       domEl.removeEventListener('pointerup', onPointerUp);
       domEl.removeEventListener('pointerleave', onPointerLeave);
+      domEl.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', refreshRect);
 
       controls.dispose();

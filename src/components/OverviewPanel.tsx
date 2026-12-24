@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
+  BarChart3,
   Building2,
   CheckCircle2,
   ChevronRight,
@@ -9,14 +11,16 @@ import {
   GraduationCap,
   HeartPulse,
   HelpCircle,
+  Scale,
   Shield,
   Sparkles,
   Target,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { Nation, WorldState } from '../engine/types';
-import { formatBillions } from '../engine/constants';
+import { formatBillions, formatSignedBillions } from '../engine/constants';
 import { getHeadOfGovernment } from '../data/politicians';
 import { computeCabinetModifiers } from '../engine/cabinet';
 import { getInstitutionalRiskStatus } from '../engine/mandate';
@@ -94,6 +98,96 @@ const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNav
       : lvl === 'warn'
         ? 'rgba(201, 157, 80, 0.13)'
         : 'rgba(110, 168, 125, 0.11)';
+
+  const causalChainNodes = useMemo(() => {
+    const energyPct = Math.round(nation.energyReserveRatio * 100);
+    const oilShort = nation.resources?.oilGas?.shortagePct ?? 0;
+    const gridLevel: 'ok' | 'warn' | 'critical' =
+      nation.energyReserveRatio < 0.96 || oilShort > 12
+        ? 'critical'
+        : nation.energyReserveRatio < 1.02 || oilShort > 3
+          ? 'warn'
+          : 'ok';
+
+    const billIdx = Math.round(nation.electricityPriceIdx);
+    const billLevel: 'ok' | 'warn' | 'critical' =
+      billIdx >= 128 ? 'critical' : billIdx >= 110 ? 'warn' : 'ok';
+
+    const inflLevel: 'ok' | 'warn' | 'critical' =
+      nation.inflationPct >= 5.0 ? 'critical' : nation.inflationPct >= 3.2 ? 'warn' : 'ok';
+
+    const familyLevel: 'ok' | 'warn' | 'critical' =
+      nation.approvalPct < 42 ? 'critical' : nation.approvalPct < 50 ? 'warn' : 'ok';
+
+    const strikeLevel: 'ok' | 'warn' | 'critical' =
+      nation.activeStrikes.length > 0 || nation.unrestPct >= 50
+        ? 'critical'
+        : nation.unrestPct >= 34
+          ? 'warn'
+          : 'ok';
+
+    return [
+      {
+        id: 'grid',
+        label: 'Gas & Rete',
+        value: `${energyPct}%`,
+        level: gridLevel,
+        tab: 'energy' as const,
+        hint: `Fornitura ${nation.energySupplyGW.toFixed(1)} / ${nation.energyDemandGW.toFixed(1)} GW${oilShort > 0 ? ` · Carenza gas ${Math.round(oilShort)}%` : ''}`,
+      },
+      {
+        id: 'bills',
+        label: 'Bollette',
+        value: `idx ${billIdx}`,
+        level: billLevel,
+        tab: 'energy' as const,
+        hint: `Indice prezzo elettricità ${billIdx} (base 100)`,
+      },
+      {
+        id: 'inflation',
+        label: 'Inflazione',
+        value: `${nation.inflationPct.toFixed(1)}%`,
+        level: inflLevel,
+        tab: 'economy' as const,
+        hint: `Carovita annuo ${nation.inflationPct.toFixed(1)}% · IVA ${nation.taxes.vatTax}%`,
+      },
+      {
+        id: 'families',
+        label: 'Famiglie',
+        value: `${Math.round(nation.approvalPct)}%`,
+        level: familyLevel,
+        tab: 'politics' as const,
+        hint: `Consenso medio ${nation.approvalPct.toFixed(1)}%`,
+      },
+      {
+        id: 'strikes',
+        label: 'Scioperi',
+        value:
+          nation.activeStrikes.length > 0
+            ? `${nation.activeStrikes.length} attiv${nation.activeStrikes.length === 1 ? 'o' : 'i'}`
+            : `${Math.round(nation.unrestPct)}%`,
+        level: strikeLevel,
+        tab: 'politics' as const,
+        hint: `Tensioni sociali ${Math.round(nation.unrestPct)}% · ${nation.activeStrikes.length} scioperi attivi`,
+      },
+    ];
+  }, [
+    nation.energyReserveRatio,
+    nation.resources?.oilGas?.shortagePct,
+    nation.energySupplyGW,
+    nation.energyDemandGW,
+    nation.electricityPriceIdx,
+    nation.inflationPct,
+    nation.taxes.vatTax,
+    nation.approvalPct,
+    nation.activeStrikes.length,
+    nation.unrestPct,
+  ]);
+
+  const activeBottlenecks = useMemo(
+    () => causalChainNodes.filter((n) => n.level !== 'ok'),
+    [causalChainNodes]
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -185,6 +279,92 @@ const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNav
             )}
           </div>
         )}
+      </div>
+
+      {/* National Macro KPI Strip (Issue #29 — prioritized above global climate) */}
+      <div
+        className="overview-national-kpis"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          gap: 7,
+        }}
+      >
+        {[
+          {
+            label: 'Inflazione',
+            value: `${nation.inflationPct.toFixed(1)}%`,
+            color:
+              nation.inflationPct >= 5
+                ? '#e07b7b'
+                : nation.inflationPct >= 3.2
+                  ? '#dec084'
+                  : '#98c4a3',
+            tab: 'economy' as const,
+            title: 'Apri Economia — tasse, IVA e prezzi',
+          },
+          {
+            label: 'Disoccup.',
+            value: `${nation.unemploymentPct.toFixed(1)}%`,
+            color:
+              nation.unemploymentPct >= 10
+                ? '#e07b7b'
+                : nation.unemploymentPct >= 7.5
+                  ? '#dec084'
+                  : '#98c4a3',
+            tab: 'economy' as const,
+            title: 'Apri Economia — crescita e occupazione',
+          },
+          {
+            label: 'Stabilità',
+            value: `${Math.round(nation.stabilityPct)}%`,
+            color:
+              nation.stabilityPct < 45
+                ? '#e07b7b'
+                : nation.stabilityPct < 65
+                  ? '#dec084'
+                  : '#98c4a3',
+            tab: 'politics' as const,
+            title: 'Apri Politica — Aula, consenso e tensioni',
+          },
+          {
+            label: 'Saldo / mese',
+            value: formatSignedBillions(nation.monthlyBalanceB),
+            color:
+              nation.monthlyBalanceB >= 0
+                ? '#98c4a3'
+                : nation.monthlyBalanceB < -5
+                  ? '#e07b7b'
+                  : '#dec084',
+            tab: 'economy' as const,
+            title: `Entrate +${formatBillions(nation.monthlyRevenueB)} · Spese+Int -${formatBillions(nation.monthlyExpenseB + nation.monthlyInterestB)}`,
+          },
+        ].map((kpi) => (
+          <button
+            key={kpi.label}
+            type="button"
+            onClick={() => onNavigateTab(kpi.tab)}
+            title={kpi.title}
+            style={{
+              textAlign: 'left',
+              background: 'var(--bg-card)',
+              border: '1px solid rgba(200, 174, 116, 0.28)',
+              borderRadius: 7,
+              padding: '8px 9px',
+              cursor: 'pointer',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            <span style={{ fontSize: 9.5, fontWeight: 700, color: '#9ea8b3', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              {kpi.label}
+            </span>
+            <span className="num" style={{ fontSize: 14, fontWeight: 800, color: kpi.color }}>
+              {kpi.value}
+            </span>
+          </button>
+        ))}
       </div>
 
       {/* Optional Mini-Onboarding Guide */}
@@ -552,16 +732,140 @@ const OverviewPanelInner: React.FC<OverviewPanelProps> = ({ world, nation, onNav
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => onNavigateTab('economy')}>
-          Economia
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
+        <button
+          type="button"
+          className="btn btn-secondary overview-quick-btn"
+          style={{
+            justifyContent: 'space-between',
+            padding: '8px 10px',
+            borderColor: 'rgba(200, 174, 116, 0.34)',
+            background: 'rgba(28, 35, 44, 0.94)',
+          }}
+          onClick={() => onNavigateTab('economy')}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <BarChart3 size={13} color="#c8ae74" /> Economia
+          </span>
+          <ChevronRight size={13} color="#9ea8b3" />
         </button>
-        <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => onNavigateTab('energy')}>
-          Energia
+        <button
+          type="button"
+          className="btn btn-secondary overview-quick-btn"
+          style={{
+            justifyContent: 'space-between',
+            padding: '8px 10px',
+            borderColor:
+              nation.energyReserveRatio < 0.98
+                ? 'rgba(194, 93, 93, 0.5)'
+                : 'rgba(200, 174, 116, 0.34)',
+            background: 'rgba(28, 35, 44, 0.94)',
+          }}
+          onClick={() => onNavigateTab('energy')}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Zap size={13} color={nation.energyReserveRatio < 0.98 ? '#e07b7b' : '#dec084'} /> Energia
+          </span>
+          <ChevronRight size={13} color="#9ea8b3" />
         </button>
-        <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }} onClick={() => onNavigateTab('politics')}>
-          Politica
+        <button
+          type="button"
+          className="btn btn-secondary overview-quick-btn"
+          style={{
+            justifyContent: 'space-between',
+            padding: '8px 10px',
+            borderColor: 'rgba(200, 174, 116, 0.34)',
+            background: 'rgba(28, 35, 44, 0.94)',
+          }}
+          onClick={() => onNavigateTab('politics')}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Scale size={13} color="#9bc0db" /> Politica
+          </span>
+          <ChevronRight size={13} color="#9ea8b3" />
         </button>
+      </div>
+
+      {/* Interactive Cause-Effect Chain Mini-Diagram (Issue #34) */}
+      <div
+        style={{
+          background: 'var(--bg-card)',
+          border:
+            activeBottlenecks.some((b) => b.level === 'critical')
+              ? '1px solid rgba(194, 93, 93, 0.42)'
+              : '1px solid var(--border-subtle)',
+          borderRadius: 8,
+          padding: '10px 12px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Activity size={13} color="#c8ae74" />
+            <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#e0dcd0' }}>
+              Catena Causa-Effetto
+            </span>
+          </div>
+          <span style={{ fontSize: 10, color: '#9ea8b3' }}>Clicca un nodo per intervenire</span>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
+            paddingBottom: 2,
+          }}
+        >
+          {causalChainNodes.map((node, idx) => {
+            const col = levelColor(node.level);
+            const bg = levelBg(node.level);
+            return (
+              <React.Fragment key={node.id}>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab(node.tab)}
+                  title={`${node.hint} — Clicca per aprire la scheda`}
+                  style={{
+                    flex: '1 1 0',
+                    minWidth: 72,
+                    padding: '6px 5px',
+                    borderRadius: 6,
+                    background: bg,
+                    border: `1px solid ${col}70`,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 2,
+                    textAlign: 'center',
+                  }}
+                >
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: '#cfd7df', whiteSpace: 'nowrap' }}>
+                    {node.label}
+                  </span>
+                  <span className="num" style={{ fontSize: 11.5, fontWeight: 800, color: col }}>
+                    {node.value}
+                  </span>
+                </button>
+                {idx < causalChainNodes.length - 1 && (
+                  <ArrowRight
+                    size={12}
+                    color={node.level === 'critical' ? '#c25d5d' : node.level === 'warn' ? '#c99d50' : '#64707c'}
+                    style={{ flexShrink: 0 }}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+
+        <div style={{ fontSize: 10.5, color: activeBottlenecks.length > 0 ? '#dec084' : '#8fd1a0', marginTop: 7 }}>
+          {activeBottlenecks.length > 0
+            ? `Pressione attiva su: ${activeBottlenecks.map((b) => `${b.label} (${b.value})`).join(' · ')}`
+            : 'Filiera nazionale in equilibrio: nessun collo di bottiglia critico rilevato.'}
+        </div>
       </div>
 
       {/* Butterfly Effect Causal Diagnostics */}

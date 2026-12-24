@@ -4,12 +4,17 @@ import {
   SOCIAL_GROUP_META,
   formatSimDate,
 } from '../engine/constants';
-import { reviewBlocs } from '../engine/systems';
+import { reviewBlocs, withSanctionPressure } from '../engine/systems';
 import { ensureWorldWar } from '../engine/war';
 import { ensureWorldIntelligence } from '../engine/intelligence';
-import { ensureWorldDiplomacy } from '../engine/diplomacyAdvanced';
+import { computeTreatyModifiers, ensureWorldDiplomacy } from '../engine/diplomacyAdvanced';
 import { initializeCareerAndCampaign } from '../engine/campaign';
 import { ensureWorldMandate } from '../engine/mandate';
+import {
+  buildCausalLog,
+  cropConditions,
+  recalculateNationEconomy,
+} from '../engine/simulation';
 import {
   AllianceId,
   BudgetPolicy,
@@ -4325,21 +4330,28 @@ function computeInitialMarket(nations: Record<string, Nation>): GlobalMarket {
   return {
     prices,
     supplyDemandRatio,
-    oilShockLevel: 8,
+    oilShockLevel: 5,
   };
 }
 
-function buildInitialNews(): NewsItem[] {
+function buildInitialNews(nations: Record<string, Nation>): NewsItem[] {
   const dateStr = formatSimDate(0); // '01 Gen 2026'
+  const italy = nations['380'];
+  const ukraine = nations['804'];
+  const itEnergyPct = Math.round((italy?.energyReserveRatio ?? 0.98) * 100);
+  const itSpreadBps = Math.round(italy?.spreadBps ?? 128);
+  const itDebtPct = Math.round(italy?.debtToGdpPct ?? 137);
+  const uaEnergyPct = Math.round((ukraine?.energyReserveRatio ?? 0.88) * 100);
+
   return [
     {
       id: 'news_init_1',
       day: 0,
       dateStr,
       category: 'energy',
-      severity: 'warning',
-      title: 'Italia: rete elettrica al 104% nei picchi invernali, aperto il dossier nucleare e rinnovabili',
-      body: 'Con oltre metà della generazione stabile legata al gas estero, il Parlamento italiano valuta nuovi parchi solari/eolici e la legge sul nucleare SMR per mettere in sicurezza industria e bollette.',
+      severity: itEnergyPct < 100 ? 'warning' : 'info',
+      title: `Italia: rete elettrica al ${itEnergyPct}% nei picchi invernali, aperto il dossier nucleare e rinnovabili`,
+      body: `Con oltre metà della generazione stabile legata al gas estero (${italy?.energySupplyGW.toFixed(1) ?? '48.0'} GW su ${italy?.energyDemandGW.toFixed(1) ?? '49.0'} GW richiesti), il Parlamento italiano valuta nuovi parchi solari/eolici e la legge sul nucleare SMR per mettere in sicurezza industria e bollette.`,
       nationIso: '380',
     },
     {
@@ -4347,9 +4359,9 @@ function buildInitialNews(): NewsItem[] {
       day: 0,
       dateStr,
       category: 'economy',
-      severity: 'info',
-      title: 'Legge di Bilancio 2026: mercati vigili su debito pubblico e Spread BTP-Bund a 128 punti',
-      body: 'Gli investitori internazionali osservano la traiettoria dei conti pubblici italiani ed europei tra stimoli alla crescita manifatturiera e sostenibilità del debito al 137% del PIL.',
+      severity: itSpreadBps >= 180 ? 'warning' : 'info',
+      title: `Legge di Bilancio 2026: mercati vigili su debito pubblico e Spread BTP-Bund a ${itSpreadBps} punti`,
+      body: `Gli investitori internazionali osservano la traiettoria dei conti pubblici italiani ed europei tra stimoli alla crescita manifatturiera e sostenibilità del debito al ${itDebtPct}% del PIL.`,
       nationIso: '380',
     },
     {
@@ -4359,7 +4371,7 @@ function buildInitialNews(): NewsItem[] {
       category: 'war',
       severity: 'critical',
       title: 'Fronte orientale 2026: rete ucraina sotto pressione e regime di sanzioni alla Russia confermato',
-      body: 'Prosegue il conflitto ad alta intensità tra Mosca e Kyiv. Le infrastrutture energetiche ucraine operano con un margine ridotto all’88% mentre l’economia russa affronta inflazione e isolamento tecnologico.',
+      body: `Prosegue il conflitto ad alta intensità tra Mosca e Kyiv. Le infrastrutture energetiche ucraine operano con copertura al ${uaEnergyPct}% mentre l’economia russa affronta inflazione e isolamento tecnologico.`,
       nationIso: '804',
     },
     {
@@ -4416,10 +4428,10 @@ export function createInitialWorldState(
   }
 
   const activeWars = seedDiplomacy(nations);
-  const market = computeInitialMarket(nations);
-  const news = buildInitialNews();
+  const initialMarket = computeInitialMarket(nations);
+  const initialClimate = { co2Ppm: 427.2, warmingC: 0 };
 
-  const baseWorld = ensureWorldDiplomacy(
+  const seededWorld = ensureWorldDiplomacy(
     ensureWorldIntelligence(
       ensureWorldWar(
         reviewBlocs(
@@ -4433,10 +4445,10 @@ export function createInitialWorldState(
             euFederationProgress: 22,
             euFederated: false,
             nations,
-            climate: { co2Ppm: 427.2, warmingC: 0 },
+            climate: initialClimate,
             solarStormDays: 0,
-            market,
-            news,
+            market: initialMarket,
+            news: [],
             pendingEvent: null,
             pendingElectionResult: null,
             activeWars,
@@ -4449,5 +4461,74 @@ export function createInitialWorldState(
     )
   );
 
-  return ensureWorldMandate(initializeCareerAndCampaign(baseWorld, careerConfig));
+  // Day-0 live synchronization pass: evaluate every nation with the exact same pipeline as tick 1
+  // so StartScreen, HUD, Economy, Energy, Stato (Effetto Farfalla) and initial News never diverge.
+  const pressuredNations = withSanctionPressure(seededWorld.nations);
+  const evaluatedNations: Record<string, Nation> = {};
+  const evaluationContext: WorldState = {
+    ...seededWorld,
+    nations: pressuredNations,
+  };
+
+  for (const iso of Object.keys(pressuredNations)) {
+    const rawNation = pressuredNations[iso];
+    const crop = cropConditions(rawNation, initialClimate, 0);
+    const cropped: Nation = {
+      ...rawNation,
+      cropYield: crop.cropYield,
+      droughtSeverity: crop.droughtSeverity,
+    };
+    const recalculated = recalculateNationEconomy(
+      cropped,
+      initialMarket,
+      0,
+      computeTreatyModifiers(evaluationContext, iso)
+    );
+
+    const syncedHistory =
+      recalculated.history.length > 0
+        ? recalculated.history.map((pt, idx) =>
+            idx === recalculated.history.length - 1
+              ? {
+                  ...pt,
+                  gdpB: recalculated.gdpB,
+                  gdpGrowthPct: recalculated.gdpGrowthPct,
+                  approvalPct: recalculated.approvalPct,
+                  energyRatioPct: round2(recalculated.energyReserveRatio * 100),
+                  inflationPct: recalculated.inflationPct,
+                  debtToGdpPct: recalculated.debtToGdpPct,
+                  monthlyBalanceB: recalculated.monthlyBalanceB,
+                  unemploymentPct: recalculated.unemploymentPct,
+                }
+              : pt
+          )
+        : recalculated.history;
+
+    const syncedNation: Nation = {
+      ...recalculated,
+      history: syncedHistory,
+      causalLog:
+        recalculated.isMajor || iso === resolvedPlayerIso
+          ? buildCausalLog(recalculated, evaluationContext)
+          : recalculated.causalLog,
+    };
+
+    evaluatedNations[iso] = syncedNation;
+  }
+
+  const syncedMarket = computeInitialMarket(evaluatedNations);
+  const news = buildInitialNews(evaluatedNations);
+
+  const finalizedWorld: WorldState = {
+    ...seededWorld,
+    nations: evaluatedNations,
+    market: {
+      ...syncedMarket,
+      prices: initialMarket.prices,
+      oilShockLevel: initialMarket.oilShockLevel,
+    },
+    news,
+  };
+
+  return ensureWorldMandate(initializeCareerAndCampaign(finalizedWorld, careerConfig));
 }

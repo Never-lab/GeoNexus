@@ -5,6 +5,7 @@ import {
   PLANT_BLUEPRINTS,
   RESOURCE_META,
   formatBillions,
+  formatSignedBillions,
   getSimDateParts,
 } from './constants';
 import { computeCabinetModifiers, settleCabinetMonthly } from './cabinet';
@@ -37,9 +38,11 @@ import {
   CausalInsight,
   GlobalMarket,
   HistoryPoint,
+  KpiFactor,
   LawDefinition,
   ClimateState,
   Nation,
+  NationKpiBreakdowns,
   PlantType,
   PowerPlant,
   ResearchNodeId,
@@ -217,7 +220,15 @@ function getLawEffects(activeLawIds: string[]): AggregatedLawEffects {
   return agg;
 }
 
-function lafferRate(rate: number, peak: number): number {
+export const LAFFER_PEAKS: Partial<Record<keyof TaxPolicy, number>> = {
+  incomeTax: 40,
+  corporateTax: 32,
+  vatTax: 24,
+  tariffs: 22,
+  wealthTax: 8,
+};
+
+export function lafferRate(rate: number, peak: number): number {
   const excess = Math.max(0, rate - peak);
   return rate * Math.max(0.45, 1 - excess * 0.011);
 }
@@ -590,12 +601,12 @@ export function recalculateNationEconomy(
 
   // 7. Fiscal Accounts (Revenue, Expense, Sovereign Spread, Interest, Balance)
   const taxShareOfGdp =
-    lafferRate(nation.taxes.incomeTax, 40) * 0.0042 +
-    lafferRate(nation.taxes.corporateTax, 32) * 0.0028 +
-    lafferRate(nation.taxes.vatTax, 24) * 0.0052 +
+    lafferRate(nation.taxes.incomeTax, LAFFER_PEAKS.incomeTax ?? 40) * 0.0042 +
+    lafferRate(nation.taxes.corporateTax, LAFFER_PEAKS.corporateTax ?? 32) * 0.0028 +
+    lafferRate(nation.taxes.vatTax, LAFFER_PEAKS.vatTax ?? 24) * 0.0052 +
     nation.taxes.energyExcise * 0.0012 +
-    lafferRate(nation.taxes.tariffs, 22) * 0.001 +
-    lafferRate(nation.taxes.wealthTax, 8) * 0.0022 +
+    lafferRate(nation.taxes.tariffs, LAFFER_PEAKS.tariffs ?? 22) * 0.001 +
+    lafferRate(nation.taxes.wealthTax, LAFFER_PEAKS.wealthTax ?? 8) * 0.0022 +
     0.068; // Social contributions & non-tax public fees
 
   const complianceFactor = 0.88 + (nation.stabilityPct / 100) * 0.16;
@@ -1122,7 +1133,7 @@ export function resolveCrisisChoice(state: WorldState, choiceId: string): WorldS
   );
 }
 
-function buildCausalLog(nation: Nation, state: WorldState): CausalInsight[] {
+export function buildCausalLog(nation: Nation, state: WorldState): CausalInsight[] {
   const insights: CausalInsight[] = [];
 
   // 1. Energy insight
@@ -1289,6 +1300,423 @@ function buildCausalLog(nation: Nation, state: WorldState): CausalInsight[] {
   }
 
   return insights.slice(0, 6);
+}
+
+function makeFactor(
+  label: string,
+  delta: number,
+  formatted: string,
+  invertGood = false
+): KpiFactor {
+  const isPos = delta > 0;
+  const isNeg = delta < 0;
+  const tone: KpiFactor['tone'] =
+    !isPos && !isNeg
+      ? 'neutral'
+      : invertGood
+        ? isPos
+          ? 'negative'
+          : 'positive'
+        : isPos
+          ? 'positive'
+          : 'negative';
+  return { label, delta: round2(delta), formatted, tone };
+}
+
+export function computeNationBreakdowns(
+  state: WorldState,
+  nationIso: string
+): NationKpiBreakdowns {
+  const nation = state.nations[nationIso] ?? Object.values(state.nations)[0];
+  const treatyMods = computeTreatyModifiers(state, nation.isoNum);
+  const lawEffects = getLawEffects(nation.activeLawIds);
+  const cab =
+    nation.politicians && nation.politicians.length > 0
+      ? computeCabinetModifiers(nation)
+      : null;
+  const strikeIntensity = computeTotalStrikeIntensity(nation.activeStrikes);
+  const warCount = nation.atWarWith.length;
+  const sanctionTrade = nation.sanctionTrade ?? nation.sanctionedBy.length;
+  const sanctionFinance = nation.sanctionFinance ?? nation.sanctionedBy.length;
+  const deficitPct = Math.max(0, 1 - nation.energyReserveRatio);
+
+  // 1. GDP Growth Breakdown
+  const gdpFactors: KpiFactor[] = [];
+  const gdpPerCapitaK = nation.gdpB / Math.max(0.2, nation.populationM);
+  const convergenceBase = round2(0.72 + clamp(2.1 - gdpPerCapitaK / 20, 0, 2.5));
+  gdpFactors.push(
+    makeFactor('Base strutturale economia', convergenceBase, `+${convergenceBase.toFixed(2)}%`)
+  );
+
+  const energyGrowthImpact = round2(
+    deficitPct > 0
+      ? -(deficitPct * 14.5 + Math.max(0, (nation.electricityPriceIdx - 110) / 100) * 1.2)
+      : nation.energyReserveRatio >= 1.07
+        ? 0.18
+        : -Math.max(0, nation.electricityPriceIdx - 108) * 0.011
+  );
+  if (Math.abs(energyGrowthImpact) >= 0.03) {
+    gdpFactors.push(
+      makeFactor(
+        deficitPct > 0 ? 'Deficit e caro energia' : 'Sicurezza rete elettrica',
+        energyGrowthImpact,
+        `${energyGrowthImpact >= 0 ? '+' : ''}${energyGrowthImpact.toFixed(2)}%`
+      )
+    );
+  }
+
+  const avgIndustrialShortage =
+    (nation.resources.manufacturing.shortagePct +
+      nation.resources.tech.shortagePct +
+      nation.resources.minerals.shortagePct +
+      nation.resources.services.shortagePct) /
+    4;
+  const supplyChainDrag = round2(-avgIndustrialShortage * 0.055);
+  if (Math.abs(supplyChainDrag) >= 0.03) {
+    gdpFactors.push(
+      makeFactor('Carenze filiere industriali', supplyChainDrag, `${supplyChainDrag.toFixed(2)}%`)
+    );
+  }
+
+  const taxStimulus = round2(
+    (24 - nation.taxes.corporateTax) * 0.045 + (30 - nation.taxes.incomeTax) * 0.025
+  );
+  if (Math.abs(taxStimulus) >= 0.03) {
+    gdpFactors.push(
+      makeFactor(
+        taxStimulus >= 0 ? 'Fisco favorevole a imprese/redditi' : 'Pressione fiscale su imprese/redditi',
+        taxStimulus,
+        `${taxStimulus >= 0 ? '+' : ''}${taxStimulus.toFixed(2)}%`
+      )
+    );
+  }
+
+  const publicInvStimulus = round2(
+    (nation.budget.infrastructure - 3.0) * 0.14 +
+      (nation.budget.education - 4.5) * 0.09 +
+      (nation.budget.researchGreen - 1.8) * 0.18 +
+      (researchDone(nation, 'field_medicine') ? 0.12 : 0) +
+      ((nation.infrastructureQuality - 55) + (nation.educationQuality - 55)) * 0.0065
+  );
+  if (Math.abs(publicInvStimulus) >= 0.03) {
+    gdpFactors.push(
+      makeFactor(
+        'Infrastrutture, istruzione & ricerca',
+        publicInvStimulus,
+        `${publicInvStimulus >= 0 ? '+' : ''}${publicInvStimulus.toFixed(2)}%`
+      )
+    );
+  }
+
+  const debtSpreadDrag = round2(
+    -Math.max(0, nation.debtToGdpPct - 95) * 0.0085 - Math.max(0, nation.spreadBps - 115) * 0.005
+  );
+  if (Math.abs(debtSpreadDrag) >= 0.03) {
+    gdpFactors.push(
+      makeFactor('Peso debito & spread', debtSpreadDrag, `${debtSpreadDrag.toFixed(2)}%`)
+    );
+  }
+
+  const tradeGeoBoost = round2(
+    Math.min(0.42, nation.tradePartners.length * 0.045) +
+      (state.euFederated && nation.alliances.includes('UE') ? 0.85 : 0) +
+      treatyMods.gdpGrowthBonus
+  );
+  if (tradeGeoBoost >= 0.03) {
+    gdpFactors.push(
+      makeFactor('Export, partner & trattati', tradeGeoBoost, `+${tradeGeoBoost.toFixed(2)}%`)
+    );
+  }
+
+  const geoShockDrag = round2(
+    -(sanctionTrade * 0.55 + warCount * 1.65 + strikeIntensity * 1.45)
+  );
+  if (geoShockDrag <= -0.03) {
+    gdpFactors.push(
+      makeFactor('Sanzioni, scioperi o conflitti', geoShockDrag, `${geoShockDrag.toFixed(2)}%`)
+    );
+  }
+
+  if (Math.abs(lawEffects.gdpGrowthMod) >= 0.03) {
+    gdpFactors.push(
+      makeFactor(
+        'Riforme e leggi attive',
+        lawEffects.gdpGrowthMod,
+        `${lawEffects.gdpGrowthMod >= 0 ? '+' : ''}${lawEffects.gdpGrowthMod.toFixed(2)}%`
+      )
+    );
+  }
+  if (cab && Math.abs(cab.gdpGrowthDelta) >= 0.03) {
+    gdpFactors.push(
+      makeFactor(
+        'Efficacia Consiglio dei Ministri',
+        cab.gdpGrowthDelta,
+        `${cab.gdpGrowthDelta >= 0 ? '+' : ''}${cab.gdpGrowthDelta.toFixed(2)}%`
+      )
+    );
+  }
+
+  const targetGrowth = clamp(
+    convergenceBase +
+      energyGrowthImpact +
+      supplyChainDrag +
+      taxStimulus +
+      publicInvStimulus +
+      debtSpreadDrag +
+      tradeGeoBoost +
+      geoShockDrag +
+      lawEffects.gdpGrowthMod +
+      (cab ? cab.gdpGrowthDelta : 0),
+    -9.5,
+    11.0
+  );
+
+  // 2. Treasury & Monthly Balance Breakdown
+  const treasuryFactors: KpiFactor[] = [
+    makeFactor('Entrate fiscali mensili', nation.monthlyRevenueB, `+${formatBillions(nation.monthlyRevenueB)}`),
+    makeFactor('Spesa pubblica & centrali', -nation.monthlyExpenseB, `-${formatBillions(nation.monthlyExpenseB)}`),
+    makeFactor('Interessi sul debito', -nation.monthlyInterestB, `-${formatBillions(nation.monthlyInterestB)}`),
+  ];
+  const overLafferCount = (Object.entries(LAFFER_PEAKS) as Array<[keyof TaxPolicy, number]>).filter(
+    ([k, peak]) => nation.taxes[k] > peak
+  ).length;
+  if (overLafferCount > 0) {
+    treasuryFactors.push({
+      label: `${overLafferCount} ${overLafferCount === 1 ? 'aliquota oltre' : 'aliquote oltre'} soglia Laffer`,
+      delta: -overLafferCount,
+      formatted: 'Evasione ↑',
+      tone: 'negative',
+    });
+  }
+  if (nation.treasuryB < 0) {
+    treasuryFactors.push({
+      label: 'Scoperto di cassa (emissione titoli)',
+      delta: nation.treasuryB,
+      formatted: formatBillions(nation.treasuryB),
+      tone: 'negative',
+    });
+  }
+
+  // 3. Sovereign Spread & Debt Breakdown
+  const spreadFactors: KpiFactor[] = [];
+  const monthlyGdpB = Math.max(0.1, nation.gdpB / 12);
+  const primaryDeficitPctGdp = ((nation.monthlyExpenseB - nation.monthlyRevenueB) / monthlyGdpB) * 100;
+  const debtBps = round2(
+    Math.max(0, nation.debtToGdpPct - 55) * 1.18 + Math.max(0, nation.debtToGdpPct - 120) * 1.28
+  );
+  if (debtBps >= 2) {
+    spreadFactors.push(
+      makeFactor(`Debito/PIL (${nation.debtToGdpPct.toFixed(0)}%)`, debtBps, `+${Math.round(debtBps)} bps`, true)
+    );
+  }
+  const primaryDefBps = round2(Math.max(0, primaryDeficitPctGdp - 0.5) * 14);
+  if (primaryDefBps >= 2) {
+    spreadFactors.push(
+      makeFactor('Deficit primario mensile', primaryDefBps, `+${Math.round(primaryDefBps)} bps`, true)
+    );
+  }
+  const overdraftBps = nation.treasuryB < 0 ? round2(Math.min(180, -nation.treasuryB * 1.25)) : 0;
+  if (overdraftBps >= 2) {
+    spreadFactors.push(
+      makeFactor('Scoperto di cassa', overdraftBps, `+${Math.round(overdraftBps)} bps`, true)
+    );
+  }
+  const socialRiskBps = round2(
+    Math.max(0, 68 - nation.stabilityPct) * 1.65 + Math.max(0, nation.unrestPct - 25) * 1.2
+  );
+  if (socialRiskBps >= 2) {
+    spreadFactors.push(
+      makeFactor('Rischio stabilità / tensioni', socialRiskBps, `+${Math.round(socialRiskBps)} bps`, true)
+    );
+  }
+  const energySpreadBps = round2(deficitPct * 180);
+  if (energySpreadBps >= 2) {
+    spreadFactors.push(
+      makeFactor('Deficit rete elettrica', energySpreadBps, `+${Math.round(energySpreadBps)} bps`, true)
+    );
+  }
+  const geoSpreadBps = round2(warCount * 90 + sanctionFinance * 32);
+  if (geoSpreadBps >= 2) {
+    spreadFactors.push(
+      makeFactor('Guerra / sanzioni finanziarie', geoSpreadBps, `+${Math.round(geoSpreadBps)} bps`, true)
+    );
+  }
+  const growthSpreadBps = round2(-clamp(nation.gdpGrowthPct, -2, 4) * 9);
+  if (Math.abs(growthSpreadBps) >= 2) {
+    spreadFactors.push(
+      makeFactor(
+        'Dinamica crescita PIL',
+        growthSpreadBps,
+        `${growthSpreadBps > 0 ? '+' : ''}${Math.round(growthSpreadBps)} bps`,
+        true
+      )
+    );
+  }
+  const shieldBps =
+    -(nation.alliances.includes('UE') ? 22 : 0) -
+    (nation.alliances.includes('G7') ? 12 : 0) -
+    (nation.activeLawIds.includes('austerity_debt_brake') ? 35 : 0) -
+    (nation.activeLawIds.includes('eu_fiscal_union') ? 30 : 0) -
+    Math.round(treatyMods.spreadReductionBps);
+  if (shieldBps <= -2) {
+    spreadFactors.push(
+      makeFactor('Scudo alleanze, leggi & trattati', shieldBps, `${Math.round(shieldBps)} bps`, true)
+    );
+  }
+  if (cab && Math.abs(cab.spreadDeltaBps) >= 2) {
+    spreadFactors.push(
+      makeFactor(
+        'Credibilità Ministero Economia',
+        cab.spreadDeltaBps,
+        `${cab.spreadDeltaBps > 0 ? '+' : ''}${Math.round(cab.spreadDeltaBps)} bps`,
+        true
+      )
+    );
+  }
+
+  // 4. Energy Grid Breakdown
+  const { month } = getSimDateParts(state.day);
+  const hemiSign = nation.lat >= 0 ? 1 : -1;
+  const absLat = Math.abs(nation.lat);
+  const seasonCos = Math.cos((2 * Math.PI * month) / 12);
+  const winterLoad = Math.max(0, seasonCos * hemiSign) * 0.048;
+  const summerCoolingLoad = absLat < 50 ? Math.max(0, -seasonCos * hemiSign) * 0.064 : 0;
+  const seasonPct = Math.round((winterLoad + summerCoolingLoad - 0.008) * 100);
+
+  let rawOpGW = 0;
+  for (const p of nation.powerPlants) {
+    if (p.buildDaysLeft <= 0) rawOpGW += p.capacityGW;
+  }
+  const energyFactors: KpiFactor[] = [
+    makeFactor('Centrali operative', rawOpGW, `+${rawOpGW.toFixed(1)} GW`),
+  ];
+  const derateGW = round2(nation.energySupplyGW - treatyMods.energyBonusGW - rawOpGW);
+  if (Math.abs(derateGW) >= 0.2) {
+    energyFactors.push(
+      makeFactor(
+        derateGW < 0 ? 'Resa stagionale / gas / siccità' : 'Surplus resa eolica/stagionale',
+        derateGW,
+        `${derateGW >= 0 ? '+' : ''}${derateGW.toFixed(1)} GW`
+      )
+    );
+  }
+  if (treatyMods.energyBonusGW >= 0.1) {
+    energyFactors.push(
+      makeFactor('Corridoi energetici (trattati)', treatyMods.energyBonusGW, `+${treatyMods.energyBonusGW.toFixed(1)} GW`)
+    );
+  }
+  energyFactors.push(
+    makeFactor(
+      seasonPct > 1
+        ? `Domanda rete (picco ${winterLoad > summerCoolingLoad ? 'invernale' : 'estivo'} +${seasonPct}%)`
+        : 'Domanda elettrica nazionale',
+      -nation.energyDemandGW,
+      `-${nation.energyDemandGW.toFixed(1)} GW`
+    )
+  );
+  if ((nation.intelGridSabotageDays ?? 0) > 0) {
+    energyFactors.push(makeFactor('Sabotaggio rete attivo', -16, '-16% resa'));
+  }
+  if (nation.gridShock) {
+    energyFactors.push(makeFactor('Tempesta solare (rinnovabili)', -22, '-22% solare/eolico'));
+  }
+
+  // 5. Public Approval Breakdown
+  const approvalFactors: KpiFactor[] = [];
+  const inflImpact = round2(-Math.max(0, nation.inflationPct - 2.3) * 2.4);
+  if (inflImpact <= -0.4) {
+    approvalFactors.push(makeFactor(`Inflazione (${nation.inflationPct.toFixed(1)}%)`, inflImpact, `${inflImpact.toFixed(1)} pt`));
+  } else {
+    approvalFactors.push(makeFactor(`Prezzi stabili (${nation.inflationPct.toFixed(1)}%)`, 1.2, '+1.2 pt'));
+  }
+
+  const billImpact = round2(-Math.max(0, nation.electricityPriceIdx - 103) * 0.22);
+  if (billImpact <= -0.4) {
+    approvalFactors.push(makeFactor(`Bollette elettriche (idx ${Math.round(nation.electricityPriceIdx)})`, billImpact, `${billImpact.toFixed(1)} pt`));
+  }
+
+  const unempImpact = round2(-Math.max(0, nation.unemploymentPct - 6.0) * 1.4);
+  if (unempImpact <= -0.4) {
+    approvalFactors.push(makeFactor(`Disoccupazione (${nation.unemploymentPct.toFixed(1)}%)`, unempImpact, `${unempImpact.toFixed(1)} pt`));
+  }
+
+  const taxApproval = round2(
+    -(nation.taxes.incomeTax - 28) * 0.4 - (nation.taxes.vatTax - 19) * 0.5
+  );
+  if (Math.abs(taxApproval) >= 0.5) {
+    approvalFactors.push(
+      makeFactor(
+        taxApproval >= 0 ? 'Carico fiscale contenuto' : 'Pressione fiscale su famiglie',
+        taxApproval,
+        `${taxApproval >= 0 ? '+' : ''}${taxApproval.toFixed(1)} pt`
+      )
+    );
+  }
+
+  const welfareApproval = round2((nation.budget.welfare - 12) * 0.8 + (nation.healthcareQuality - 60) * 0.16);
+  if (Math.abs(welfareApproval) >= 0.5) {
+    approvalFactors.push(
+      makeFactor(
+        'Welfare & qualità sanità',
+        welfareApproval,
+        `${welfareApproval >= 0 ? '+' : ''}${welfareApproval.toFixed(1)} pt`
+      )
+    );
+  }
+
+  const growthApproval = round2(nation.gdpGrowthPct * 1.6);
+  if (Math.abs(growthApproval) >= 0.5) {
+    approvalFactors.push(
+      makeFactor('Slancio economia (PIL)', growthApproval, `${growthApproval >= 0 ? '+' : ''}${growthApproval.toFixed(1)} pt`)
+    );
+  }
+
+  if (cab && Math.abs(cab.approvalDelta * 0.45) >= 0.4) {
+    const cabApp = round2(cab.approvalDelta * 0.45);
+    approvalFactors.push(
+      makeFactor(
+        cab.activeScandals > 0 ? 'Scandali nel Governo' : 'Consenso squadra di Governo',
+        cabApp,
+        `${cabApp >= 0 ? '+' : ''}${cabApp.toFixed(1)} pt`
+      )
+    );
+  }
+
+  const sortByMagnitude = (arr: KpiFactor[]) =>
+    arr.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, 6);
+
+  return {
+    gdp: {
+      title: 'Crescita PIL — Fattori',
+      summaryValue: `${nation.gdpGrowthPct >= 0 ? '+' : ''}${nation.gdpGrowthPct.toFixed(2)}%/a`,
+      subtitle: `Tendenza mensile stimata: ${targetGrowth >= 0 ? '+' : ''}${targetGrowth.toFixed(2)}%/anno`,
+      factors: sortByMagnitude(gdpFactors),
+    },
+    treasury: {
+      title: 'Cassa & Bilancio Mensile',
+      summaryValue: `${formatSignedBillions(nation.monthlyBalanceB)}/m`,
+      subtitle: `Riserve liquide: ${formatBillions(nation.treasuryB)} · Commercio: ${formatSignedBillions(nation.tradeBalanceMonthlyB)}/m`,
+      factors: treasuryFactors.slice(0, 5),
+    },
+    debtSpread: {
+      title: 'Debito & Spread Sovrano',
+      summaryValue: `${Math.round(nation.spreadBps)} bps`,
+      subtitle: `Debito/PIL ${nation.debtToGdpPct.toFixed(1)}% · Interessi ${formatBillions(nation.monthlyInterestB)}/m`,
+      factors: sortByMagnitude(spreadFactors),
+    },
+    energy: {
+      title: 'Copertura Rete Elettrica',
+      summaryValue: `${Math.round(nation.energyReserveRatio * 100)}%`,
+      subtitle: `${nation.energySupplyGW.toFixed(1)} / ${nation.energyDemandGW.toFixed(1)} GW · Prezzo idx ${Math.round(nation.electricityPriceIdx)}`,
+      factors: energyFactors.slice(0, 6),
+    },
+    approval: {
+      title: 'Consenso Popolare — Fattori',
+      summaryValue: `${nation.approvalPct.toFixed(1)}%`,
+      subtitle: `Stabilità ${Math.round(nation.stabilityPct)}% · Tensioni ${Math.round(nation.unrestPct)}%`,
+      factors: sortByMagnitude(approvalFactors),
+    },
+  };
 }
 
 function settleNationMonthly(

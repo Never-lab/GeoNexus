@@ -20,7 +20,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { CovertOpType, Nation, SanctionInstrument, WorldState } from '../engine/types';
+import { CovertOpType, Nation, SanctionInstrument, SummitTrack, WorldState } from '../engine/types';
 import { formatBillions } from '../engine/constants';
 import { BLOC_LABEL, instrumentsFrom, SANCTION_INSTRUMENTS } from '../engine/systems';
 import {
@@ -29,9 +29,13 @@ import {
   ensureWorldIntelligence,
 } from '../engine/intelligence';
 import {
+  SUMMIT_TRACKS,
+  SUMMIT_TRACK_ORDER,
   TREATY_CATALOG,
   ensureWorldDiplomacy,
   getIncomingProposals,
+  getSummitCooldownRemaining,
+  getSummitOfficial,
   getTreatiesBetween,
 } from '../engine/diplomacyAdvanced';
 import { findWar, playerFrontProgress, WAR_DECLARE_COST } from '../engine/war';
@@ -70,6 +74,7 @@ interface ForeignNationCardProps {
     targetIso: string,
     ministryId: 'foreign' | 'economy' | 'energy' | 'defense'
   ) => void;
+  onHoldSummit?: (targetIso: string, track: SummitTrack) => void;
   onLaunchCovertOp?: (targetIso: string, opType: CovertOpType) => void;
   onOpenIntelligence?: (targetIso: string) => void;
   onOpenDiplomacyTreaty?: (targetIso: string) => void;
@@ -82,7 +87,7 @@ const ForeignNationCardInner: React.FC<ForeignNationCardProps> = ({
   target,
   onClose,
   onDiplomaticAction,
-  onMinisterialMission,
+  onHoldSummit,
   onLaunchCovertOp,
   onOpenIntelligence,
   onOpenDiplomacyTreaty,
@@ -576,7 +581,7 @@ const ForeignNationCardInner: React.FC<ForeignNationCardProps> = ({
                       color: '#c8ae74',
                     }}
                   >
-                    <FileCheck2 size={12} /> Trattati & Vertice Bilaterale
+                    <FileCheck2 size={12} /> Trattati Bilaterali
                   </span>
                   <span className="num" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                     {bilateralTreaties.length} attiv{bilateralTreaties.length === 1 ? 'o' : 'i'}
@@ -650,92 +655,113 @@ const ForeignNationCardInner: React.FC<ForeignNationCardProps> = ({
                   </button>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                  {onOpenDiplomacyTreaty && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={atWar}
-                      onClick={() => onOpenDiplomacyTreaty(target.isoNum)}
-                      title={`Apri il negoziatore trattati con ${target.name}`}
-                    >
-                      <FileCheck2 size={12} color="#c8ae74" /> Negozia Trattato
-                    </button>
-                  )}
-                  {onOpenDiplomacySummit && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={atWar}
-                      onClick={() => onOpenDiplomacySummit(target.isoNum)}
-                      title={`Convoca un vertice bilaterale tra funzionari con ${target.name}`}
-                    >
-                      <Users size={12} color="#8baec7" /> Vertice Funzionari
-                    </button>
-                  )}
-                </div>
+                {onOpenDiplomacyTreaty && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm btn-block"
+                    style={{ justifyContent: 'center' }}
+                    disabled={atWar}
+                    onClick={() => onOpenDiplomacyTreaty(target.isoNum)}
+                    title={`Apri il negoziatore trattati con ${target.name}`}
+                  >
+                    <FileCheck2 size={12} color="#c8ae74" /> Negozia Trattato Bilaterale
+                  </button>
+                )}
               </div>
             )}
 
-            {/* Bilateral Ministerial Missions */}
-            {onMinisterialMission && !atWar && (
+            {/* Unified Official Summits (same system, tracks, cooldowns & effects as Mondo -> Vertici & Scambi) */}
+            {onHoldSummit && !atWar && target.occupation !== 'annexed' && (
               <div style={{ borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 5,
-                    fontSize: 10.5,
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    color: '#c8ae74',
+                    justifyContent: 'space-between',
+                    gap: 6,
                     marginBottom: 6,
                   }}
                 >
-                  <Briefcase size={12} /> Missioni Bilaterali tra Ministri
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      color: '#c8ae74',
+                    }}
+                  >
+                    <Briefcase size={12} /> Vertici tra Funzionari
+                  </span>
+                  {onOpenDiplomacySummit && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '1px 5px', fontSize: 10 }}
+                      onClick={() => onOpenDiplomacySummit(target.isoNum)}
+                    >
+                      Storico →
+                    </button>
+                  )}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!canGovAct}
-                    onClick={() => onMinisterialMission(target.isoNum, 'foreign')}
-                    title="Invia il tuo Ministro degli Esteri a incontrare il collega"
-                  >
-                    <Globe2 size={12} color="#8baec7" /> Vertice Esteri
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!canGovAct}
-                    onClick={() => onMinisterialMission(target.isoNum, 'economy')}
-                    title="Invia il Ministro dell'Economia per intese industriali e commerciali"
-                  >
-                    <Landmark size={12} color="#c8ae74" /> Vertice Economia
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!canGovAct}
-                    onClick={() => onMinisterialMission(target.isoNum, 'energy')}
-                    title="Invia il Ministro dell'Energia per corridoi gas/elettricità"
-                  >
-                    <Zap size={12} color="#dec084" /> Vertice Energia
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!canGovAct}
-                    onClick={() => onMinisterialMission(target.isoNum, 'defense')}
-                    title="Invia il Ministro della Difesa per cooperazione militare"
-                  >
-                    <Shield size={12} color="#b2a5c4" /> Vertice Difesa
-                  </button>
+                  {SUMMIT_TRACK_ORDER.map((track) => {
+                    const meta = SUMMIT_TRACKS[track];
+                    const cdLeft = getSummitCooldownRemaining(effectiveDipWorld, target.isoNum, track);
+                    const hostOff = getSummitOfficial(player, track, false);
+                    const guestOff = getSummitOfficial(target, track, true);
+                    const lackCp = player.politicalCapital < meta.politicalCost;
+                    const lackCash = meta.treasuryCostB > 0 && player.treasuryB - meta.treasuryCostB < -30;
+                    const disabled = !canGovAct || cdLeft > 0 || !hostOff || !guestOff || lackCp || lackCash;
+
+                    const trackIcon =
+                      track === 'heads_of_government' ? (
+                        <Users size={12} color="#c8ae74" />
+                      ) : track === 'foreign' ? (
+                        <Globe2 size={12} color="#8baec7" />
+                      ) : track === 'economy' ? (
+                        <Landmark size={12} color="#c8ae74" />
+                      ) : track === 'energy' ? (
+                        <Zap size={12} color="#dec084" />
+                      ) : track === 'defense' ? (
+                        <Shield size={12} color="#b2a5c4" />
+                      ) : (
+                        <Eye size={12} color="#74a882" />
+                      );
+
+                    return (
+                      <button
+                        key={track}
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ justifyContent: 'space-between', padding: '5px 8px' }}
+                        disabled={disabled}
+                        onClick={() => onHoldSummit(target.isoNum, track)}
+                        title={`${meta.label} (${meta.politicalCost} CP${meta.treasuryCostB > 0 ? ` · ${formatBillions(meta.treasuryCostB)}` : ''}) — ${meta.effectsPreview}${!hostOff ? ' [Dicastero vacante]' : ''}`}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                          {trackIcon}
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {meta.shortLabel}
+                          </span>
+                        </span>
+                        <span className="num" style={{ fontSize: 9.5, color: cdLeft > 0 ? '#dec084' : '#9ea8b3', flexShrink: 0 }}>
+                          {cdLeft > 0 ? `${cdLeft}g` : `${meta.politicalCost}CP`}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* Diplomatic Actions */}
+            {/* Diplomatic Actions (non-duplicated bilateral relations, aid, sanctions & war) */}
             <div style={{ borderTop: '1px solid rgba(154,165,177,0.16)', paddingTop: 9 }}>
               <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', marginBottom: 7 }}>
-                Azioni Diplomatiche {!canGovAct && '(Solo Governo)'}
+                Relazioni, Sanzioni & Guerra {!canGovAct && '(Solo Governo)'}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                 <button
@@ -752,24 +778,6 @@ const ForeignNationCardInner: React.FC<ForeignNationCardProps> = ({
                 >
                   <Flame size={13} color="#d69562" /> Denuncia
                 </button>
-                {!hasTrade && !atWar && (
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!canGovAct}
-                    onClick={() => onDiplomaticAction(target.isoNum, 'trade_deal')}
-                  >
-                    <Handshake size={13} color="#9bc0db" /> Accordo Comm.
-                  </button>
-                )}
-                {!hasEnergy && !atWar && (
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={!canGovAct}
-                    onClick={() => onDiplomaticAction(target.isoNum, 'energy_deal')}
-                  >
-                    <Zap size={13} color="#dec084" /> Patto Energia
-                  </button>
-                )}
                 <button
                   className="btn btn-secondary btn-sm"
                   disabled={!canGovAct || atWar}

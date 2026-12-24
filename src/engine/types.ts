@@ -472,6 +472,33 @@ export interface LawDefinition {
   exclusiveWith?: string[];
 }
 
+export interface KpiFactor {
+  label: string;
+  delta: number;
+  formatted: string;
+  tone: 'positive' | 'negative' | 'neutral';
+}
+
+export interface KpiBreakdown {
+  title: string;
+  summaryValue: string;
+  subtitle?: string;
+  factors: KpiFactor[];
+}
+
+export interface NationKpiBreakdowns {
+  gdp: KpiBreakdown;
+  treasury: KpiBreakdown;
+  debtSpread: KpiBreakdown;
+  energy: KpiBreakdown;
+  approval: KpiBreakdown;
+}
+
+export interface VoteFactorBreakdown {
+  label: string;
+  delta: number;
+}
+
 export interface VoteForecast {
   lawId: string;
   yesSeats: number;
@@ -486,6 +513,8 @@ export interface VoteForecast {
     seats: number;
     stance: 'yes' | 'no' | 'abstain';
     score: number;
+    factors: VoteFactorBreakdown[];
+    primaryReason: string;
   }>;
 }
 

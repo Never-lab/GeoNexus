@@ -183,6 +183,23 @@ export function forecastLawVote(
 
     const score = round2(ideologyScore + coalitionMod + publicMod + concessionsBoost + cabVoteBonus);
 
+    const factors: VoteForecast['partyVotes'][number]['factors'] = [
+      { label: 'Ideologia', delta: round2(ideologyScore) },
+      {
+        label: party.inCoalition ? 'Coalizione' : 'Opposizione',
+        delta: round2(coalitionMod),
+      },
+    ];
+    if (Math.abs(publicMod) >= 0.01) {
+      factors.push({ label: 'Opinione pubblica', delta: round2(publicMod) });
+    }
+    if (Math.abs(cabVoteBonus) >= 0.01) {
+      factors.push({ label: 'Gabinetto', delta: round2(cabVoteBonus) });
+    }
+    if (concessionsBoost > 0) {
+      factors.push({ label: 'Concessioni', delta: round2(concessionsBoost) });
+    }
+
     let stance: 'yes' | 'no' | 'abstain';
     if (score >= 0.12) {
       stance = 'yes';
@@ -195,6 +212,18 @@ export function forecastLawVote(
       abstainSeats += party.seats;
     }
 
+    const alignedFactors =
+      stance === 'yes'
+        ? factors.filter((f) => f.delta > 0)
+        : stance === 'no'
+          ? factors.filter((f) => f.delta < 0)
+          : factors;
+    const pool = alignedFactors.length > 0 ? alignedFactors : factors;
+    const dominant = [...pool].sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
+    const primaryReason = dominant
+      ? `${dominant.label} (${dominant.delta >= 0 ? '+' : ''}${dominant.delta.toFixed(2)})`
+      : 'Equilibrio in aula';
+
     return {
       partyId: party.id,
       partyName: party.name,
@@ -203,6 +232,8 @@ export function forecastLawVote(
       seats: party.seats,
       stance,
       score,
+      factors,
+      primaryReason,
     };
   });
 
@@ -699,7 +730,7 @@ export function runElection(
 
 export function performOppositionAction(
   state: WorldState,
-  action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget'
+  action: 'rally' | 'no_confidence' | 'media_campaign' | 'shadow_budget' | 'obstruction'
 ): { state: WorldState; message: string; ok: boolean } {
   const nation = state.nations[state.playerNationIso];
   if (!nation) {
@@ -870,6 +901,51 @@ export function performOppositionAction(
       },
       ok: true,
       message: `Contro-Manovra presentata! Forte balzo nei sondaggi per ${playerParty.shortName}.`,
+    };
+  }
+
+  if (action === 'obstruction') {
+    const cost = 10;
+    if (nation.politicalCapital < cost) {
+      return {
+        state,
+        ok: false,
+        message: `Capitale Politico insufficiente per l’ostruzionismo (servono ${cost} punti).`,
+      };
+    }
+
+    const updatedGroups = nation.socialGroups.map((g) => ({
+      ...g,
+      approval: round2(clamp(g.approval - 2.5, 0, 100)),
+    }));
+
+    const updatedNation: Nation = {
+      ...nation,
+      politicalCapital: round2(nation.politicalCapital - cost),
+      parties: boostPartySupport(nation.parties, 1.8, 0.9),
+      socialGroups: updatedGroups,
+      approvalPct: computeWeightedApproval(updatedGroups),
+      stabilityPct: round2(clamp(nation.stabilityPct - 4.5, 0, 100)),
+      unrestPct: round2(clamp(nation.unrestPct + 2.5, 0, 100)),
+    };
+
+    const news = prependNews(state.news, {
+      day: state.day,
+      category: 'politics',
+      severity: 'warning',
+      title: `Ostruzionismo in Aula a ${nation.capital}: lavori parlamentari rallentati`,
+      body: `Centinaia di emendamenti presentati da ${playerParty.name} mettono in difficoltà la maggioranza, erodendo la tenuta dell’esecutivo.`,
+      nationIso: nation.isoNum,
+    });
+
+    return {
+      state: {
+        ...state,
+        nations: { ...state.nations, [nation.isoNum]: updatedNation },
+        news,
+      },
+      ok: true,
+      message: `Ostruzionismo efficace! La maggioranza perde stabilità (-4.5%) e consenso in Aula.`,
     };
   }
 

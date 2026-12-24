@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { PoliticalParty, VoteForecast } from '../engine/types';
 
 interface ParliamentHemicycleProps {
@@ -54,6 +54,18 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
   totalSeats,
   forecast,
 }) => {
+  const [inspectedPartyId, setInspectedPartyId] = useState<string | null>(null);
+
+  const voteByParty = useMemo(() => {
+    const map = new Map<string, VoteForecast['partyVotes'][number]>();
+    if (forecast) {
+      for (const pv of forecast.partyVotes) {
+        map.set(pv.partyId, pv);
+      }
+    }
+    return map;
+  }, [forecast]);
+
   const stanceByParty = useMemo(() => {
     const map = new Map<string, 'yes' | 'no' | 'abstain'>();
     if (forecast) {
@@ -216,11 +228,22 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
           .sort((a, b) => b.seats - a.seats)
           .map((p) => {
             const partyColor = getDistinctPartyColor(p);
-            const stance = forecast ? stanceByParty.get(p.id) : undefined;
-            const stanceInfo = stance ? STANCE_META[stance] : null;
+            const vote = forecast ? voteByParty.get(p.id) : undefined;
+            const stanceInfo = vote ? STANCE_META[vote.stance] : null;
+            const isInspected = Boolean(forecast && inspectedPartyId === p.id);
+            const tooltipText = vote
+              ? `${p.name} (${vote.stance === 'yes' ? 'SÌ' : vote.stance === 'no' ? 'NO' : 'AST'}, score ${vote.score >= 0 ? '+' : ''}${vote.score.toFixed(2)}): ${vote.factors
+                  .map((f) => `${f.label} ${f.delta >= 0 ? '+' : ''}${f.delta.toFixed(2)}`)
+                  .join(' · ')}`
+              : `${p.name} (${p.seats} seggi)`;
+
             return (
               <div
                 key={p.id}
+                title={tooltipText}
+                onMouseEnter={() => forecast && setInspectedPartyId(p.id)}
+                onMouseLeave={() => forecast && setInspectedPartyId((prev) => (prev === p.id ? null : prev))}
+                onClick={() => forecast && setInspectedPartyId((prev) => (prev === p.id ? null : p.id))}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -228,16 +251,21 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
                   fontSize: 11,
                   padding: '3px 7px',
                   borderRadius: 5,
-                  background: stanceInfo
-                    ? stanceInfo.bg
-                    : p.isPlayerParty
-                      ? 'rgba(200, 174, 116, 0.16)'
-                      : 'rgba(154, 165, 177, 0.08)',
-                  border: stanceInfo
-                    ? `1px solid ${stanceInfo.border}`
-                    : p.isPlayerParty
-                      ? '1px solid rgba(200, 174, 116, 0.5)'
-                      : '1px solid rgba(154, 165, 177, 0.16)',
+                  cursor: forecast ? 'pointer' : 'default',
+                  background: isInspected
+                    ? 'rgba(200, 174, 116, 0.22)'
+                    : stanceInfo
+                      ? stanceInfo.bg
+                      : p.isPlayerParty
+                        ? 'rgba(200, 174, 116, 0.16)'
+                        : 'rgba(154, 165, 177, 0.08)',
+                  border: isInspected
+                    ? '1px solid rgba(200, 174, 116, 0.78)'
+                    : stanceInfo
+                      ? `1px solid ${stanceInfo.border}`
+                      : p.isPlayerParty
+                        ? '1px solid rgba(200, 174, 116, 0.5)'
+                        : '1px solid rgba(154, 165, 177, 0.16)',
                 }}
               >
                 <span style={{ width: 8, height: 8, borderRadius: '50%', background: partyColor, flexShrink: 0 }} />
@@ -267,6 +295,109 @@ export const ParliamentHemicycle: React.FC<ParliamentHemicycleProps> = ({
             );
           })}
       </div>
+
+      {/* Per-Party Vote Reason & Factor Breakdown (Issue #34) */}
+      {forecast && forecast.partyVotes.length > 0 && (() => {
+        const activeVote = inspectedPartyId ? voteByParty.get(inspectedPartyId) : null;
+        if (activeVote) {
+          const st = STANCE_META[activeVote.stance];
+          return (
+            <div
+              style={{
+                marginTop: 8,
+                padding: '7px 9px',
+                borderRadius: 6,
+                background: 'rgba(13, 17, 22, 0.84)',
+                border: '1px solid rgba(200, 174, 116, 0.38)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
+                <strong style={{ color: '#ece7da' }}>
+                  {activeVote.partyName} ({activeVote.seats} seggi)
+                </strong>
+                <span className="num" style={{ fontWeight: 800, color: st.color }}>
+                  {st.label} · {activeVote.score >= 0 ? '+' : ''}
+                  {activeVote.score.toFixed(2)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {activeVote.factors.map((f) => (
+                  <span
+                    key={f.label}
+                    className="num"
+                    style={{
+                      fontSize: 10.5,
+                      padding: '2px 6px',
+                      borderRadius: 4,
+                      background:
+                        f.delta > 0
+                          ? 'rgba(110, 168, 125, 0.16)'
+                          : f.delta < 0
+                            ? 'rgba(194, 93, 93, 0.16)'
+                            : 'rgba(154, 165, 177, 0.12)',
+                      color: f.delta > 0 ? '#8fd1a0' : f.delta < 0 ? '#e69494' : '#b4bfcb',
+                    }}
+                  >
+                    {f.label}: {f.delta >= 0 ? '+' : ''}
+                    {f.delta.toFixed(2)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div
+            style={{
+              marginTop: 8,
+              padding: '6px 8px',
+              borderRadius: 6,
+              background: 'rgba(13, 17, 22, 0.65)',
+              border: '1px solid rgba(154, 165, 177, 0.14)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 3,
+            }}
+          >
+            <div style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#9ea8b3' }}>
+              Motivo principale di voto (passa su un partito per i fattori)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '3px 10px' }}>
+              {[...forecast.partyVotes]
+                .sort((a, b) => b.seats - a.seats)
+                .map((pv) => {
+                  const st = STANCE_META[pv.stance];
+                  return (
+                    <div
+                      key={pv.partyId}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        fontSize: 10.5,
+                        color: '#cbd5e1',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <span style={{ fontWeight: 700, color: st.color }}>{pv.shortName}</span>
+                      <span
+                        className="num"
+                        style={{ color: '#9ea8b3', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                      >
+                        {pv.primaryReason}
+                      </span>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

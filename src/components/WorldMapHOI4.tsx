@@ -1759,6 +1759,11 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = React.memo(({
       lastY = e.clientY;
       lastDragMoveTs = performance.now();
       tweenRef.current = null;
+      if (hoveredIsoRef.current !== null || hoveredProvinceRef.current !== null) {
+        hoveredIsoRef.current = null;
+        hoveredProvinceRef.current = null;
+        if (onHoverRef.current) onHoverRef.current(null);
+      }
       const cam = cameraRef.current;
       cam.vx = 0;
       cam.vy = 0;
@@ -1857,6 +1862,11 @@ export const WorldMapHOI4: React.FC<WorldMapHOI4Props> = React.memo(({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       tweenRef.current = null;
+      if (hoveredIsoRef.current !== null || hoveredProvinceRef.current !== null) {
+        hoveredIsoRef.current = null;
+        hoveredProvinceRef.current = null;
+        if (onHoverRef.current) onHoverRef.current(null);
+      }
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
