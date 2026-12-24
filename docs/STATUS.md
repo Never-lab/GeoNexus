@@ -1,9 +1,11 @@
 # Stato GeoNexus — 2026-12-24
 
 Fotografia del progetto dopo il porting del motore in Rust. Base: `main` a
-`de7edab` ("feat(native): restyle menus, buttons and embed real portraits") più il
-giro di scheletro repo/documentazione/skill/bot del 2026-12-24. Il codice TypeScript
-è congelato e non fa più parte del piano di sviluppo (vedi
+`1019d7d` ("chore(repo): Rust-first skeleton, docs, agent skills and release
+pipeline") più il giro di lavorazione del 2026-12-24 sul working tree: allineamento
+al web `573eaa5`, audit UI nativo (pass A/B/C1/C2), negoziazione trattati, musica
+procedurale a due stem e fix dalla verifica runtime. Il codice TypeScript è
+congelato e non fa più parte del piano di sviluppo (vedi
 [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## In una frase
@@ -20,15 +22,15 @@ procedurale in memoria.
 | Area | Stato attuale | Moduli principali |
 |---|---|---|
 | Simulazione mondo 2026 | 173 nazioni seminate da `native/assets/world_2026.json` (embedded nel binario); tick giornaliero e chiusura mensile | `economy.rs`, `game.rs`, `blocs.rs`, `events.rs` |
-| Economia e fisco | PIL, crescita, inflazione, disoccupazione, debito/PIL, spread, cassa, bilancio, 6 leve fiscali, spesa pubblica, inflazione/mercato, shock petrolio, clima e siccità, ricerca | `economy.rs` |
-| Energia | Riserva energetica, prezzo elettricità, centrali (Gas, Carbone, Solare, Eolico, Idro, Nucleare), dismissione/costruzione | `economy.rs` |
-| Politica e istituzioni | Governo/opposizione, leggi e parlamento, gruppi sociali, scioperi, elezioni, campagna, mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, scandali, tecnocrati, missioni bilaterali), politici e ritratti | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
-| Diplomazia e intelligence | 11 azioni diplomatiche, trattati (12 in apertura), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, vertici, sanzioni (commercio/finanza/energia), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
+| Economia e fisco | PIL, crescita, inflazione, disoccupazione, debito/PIL, spread, cassa, bilancio, 6 leve fiscali (UI Laffer con badge/barra/rendimento), spesa pubblica, inflazione/mercato, shock petrolio, clima e siccità, ricerca; snapshot Day-0 sincronizzato con news e breakdown KPI per HUD (`compute_nation_breakdowns`) | `economy.rs` |
+| Energia | Riserva energetica, prezzo elettricità, centrali (Gas, Carbone, Solare, Eolico, Idro, Nucleare), dismissione/costruzione, UI KPI/mix/card impianti | `economy.rs` |
+| Politica e istituzioni | Governo/opposizione, leggi e parlamento (breakdown voti per partito e motivi), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, scandali, tecnocrati), politici e ritratti | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
+| Diplomazia e intelligence | 11 azioni diplomatiche, 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
 | Guerra | Fronti attivi (apertura Russia-Ucraina), dichiarazione/pace con costi in Capitale Politico, direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `economy.rs`, `countries.rs`, `ui.rs` |
 | Mappa e globo | Globo 3D e mappa piatta HOI4 con confini 50m embedded, bordi ribbon, province admin-1, palette HOI4, 6 modi colore (Politica, PIL pro capite, Energia, Debito, Clima, Blocco), etichette, atmosfera Fresnel WGSL, oceano, graticola, stelle, camera orbitale con easing | `countries.rs`, `map.rs`, `globe.rs`, `camera.rs`, `picking.rs`, `view.rs`, `globe.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
-| Shell e UI | HUD 58px con chip e clock continuo (Pausa/1x/2x/4x/8x), rail 9 tab, drawer, inspector estero, ticker notizie, toast, tooltip, dock mappa, modali Pausa/Impostazioni/Salva-Carica/Crisi-Esito, schermata iniziale, tema war-room | `ui.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
-| Audio | Musica procedurale e SFX generati in PCM 48 kHz in memoria (nessun file audio, nessuna dipendenza) | `audio.rs` |
+| Shell e UI | HUD 58px con 5 KPI cliccabili (breakdown in popover), data con pill `IN PAUSA`, clock Pausa/1x/2x/4x/8x con `selected-paused`, rail flottante a icone con scroll e badge, drawer flottante `clamp(460,34vw,540)`, inspector estero flottante con Negoziatore Trattati/Vertici/Storico, ticker full-width a 5 news cliccabili, tab Notizie a card+filtri, Overview con strip KPI e catena causa-effetto, tooltip clampato, modali theme (Pausa/Impostazioni/Salva-Carica/Crisi-Esito/Dossier/Nomina) con backdrop corretto, schermata iniziale a due viste | `ui.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
+| Audio | Musica procedurale in PCM 48 kHz in memoria: 2 stem di 96 s (80 BPM) — base a 4 sezioni su progressione Dm–Bb–F–C–Gm–Dm–Bb–A e stem di tensione attivato da guerra/crisi con crossfade — più SFX UI/allerta invariati; nessun file audio, nessuna dipendenza | `audio.rs` |
 | Salvataggi e impostazioni | Save multi-slot validati in JSON; in sviluppo in `native/saves/` e `native/_userdata/`, nella build release accanto all'EXE; migrazione del vecchio slot singolo | `save.rs`, `settings.rs`, `overlay.rs` |
 
 ## Blocchi di porting
@@ -42,6 +44,7 @@ I quattro blocchi richiesti sono implementati e passati in code review del lead 
 | 2 | Governo, Gabinetto e Missioni Ministeriali | PASS |
 | 3 | Diplomazia 1.1.0, Parlamento ed Economia in UI | PASS con 2 fix |
 | 4 | Shell di partita, Salvataggi, Audio e Comandi | PASS con 1 fix |
+| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato, gate verdi (304 test); verifica visiva/uditiva di Nicholas in attesa |
 
 Dettaglio concetto-per-concetto e residui dichiarati:
 [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
@@ -54,23 +57,41 @@ non la dichiara al posto suo.
 
 - Restyle UI e ritratti reali (23 JPG 320x320 convertiti in RGBA 160x160 e
   embedded) sono nel commit `de7edab`.
-- È stato prodotto un audit UI nativo con difetti e polish residui:
-  `docs/track/ui-audit-2026-12-24.md` (analisi statica, non verifica runtime).
+- Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
+  i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
+  Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
+  deviazioni sono tracciati in [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
 
-## Blocco 5 — allineamento verso il web `573eaa5` (checkpoint 2026-12-24)
+## Blocco 5 — allineamento web `573eaa5`, UI, trattati e musica
 
-Nel commit del 2026-12-24 confluiscono anche le lavorazioni parallele presenti nel
-working tree, ferme a un checkpoint verde (263 test): snapshot Day-0 sincronizzato
-per apertura/player/ruolo (`opening_snapshot`, `opening_nation_for`, `opening_news`),
-breakdown KPI e soglie Laffer pubbliche, fattori di voto, meta vertici, trattati
-unificati, news strutturate, conferme a due passi in Salva/Impostazioni, token HUD
-nel tema, musica procedurale 96 s (base + tensione) e test annessi.
-
-L'inventario completo (50 concetti, 27 gap P0/P1/P2) è in
-`docs/track/blocco5-573eaa5-inventario.md`. **Non è dichiarato finito**: il
-collegamento alle UI di HUD/Overview/Parlamento e la verifica visiva/uditiva restano
-lavoro successivo, e i tipi KPI non ancora usati dalla UI sono marcati come tali.
+- **Motore #26/#34/#29/#35**: snapshot Day-0 deterministico usato da menu/HUD/reset
+  (`opening_snapshot`, `opening_news`, `opening_treaties`), 5 news iniziali live,
+  `oil_shock` 5, breakdown KPI (`KpiFactor`, `KpiBreakdown`, `NationKpiBreakdowns`,
+  `compute_nation_breakdowns`), `LAFFER_PEAKS`/`laffer_rate`, vote factors e
+  `primary_reason`, `OppositionAction::Obstruction`, sync trattati Trade/Energy,
+  `NewsLog` strutturato con parsing retrocompatibile dei save.
+- **Trattati e vertici**: `evaluate_treaty_acceptance`, `propose_detailed_treaty`,
+  `renew_treaty`, `revoke_treaty`, `ExchangeRecord` + `DiplomacyState.exchange_log`
+  (cap 50), UI Negoziatore Trattati con tab Trattati/Vertici/Storico e griglia
+  `Vertici tra Funzionari` a 6 track nell'inspector.
+- **UI**: pass A (HUD 5 KPI cliccabili + popover, pausa/pill/selected-paused, ticker
+  multi-news full-width, Notizie a card+filtri, Overview KPI/catena, sparkline,
+  footer drawer, load, Start, tooltip, FPS, clear hover), pass B (Laffer UI,
+  Parlamento/voti, azioni opposizione, Intelligence, Energia, Mondo paginato,
+  widget/tema/icone), pass C1 (inspector estero, Negoziatore, Dossier/Nomina modali),
+  pass C2 (rail/dock/drawer/inspector flottanti).
+- **Musica**: due stem procedurali da 96 s (base 4 sezioni Dm–Bb–F–C–Gm–Dm–Bb–A;
+  tensione su guerra/crisi con transizioni morbide), volumi coerenti con
+  `AudioSettings`; SFX invariati.
+- **Fix trovati in verifica runtime del lead**: rail flottante tagliato dai 400px di
+  default dell'`Area` (ora `default_size`), ordine/layout controlli velocità HUD,
+  backdrop modali in `Order::Middle` (prima un click sul backdrop lo portava sopra la
+  finestra Foreground bloccando i click su crisi/esito).
+- Inventario e stato: `docs/track/blocco5-573eaa5-inventario.md`,
+  `docs/track/ui-audit-2026-12-24.md`, dettaglio concetti e residui in
+  [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md). **Non è dichiarato
+  "fatto"**: la verifica visiva e uditiva resta a Nicholas.
 
 ## Build, release e dipendenze
 
@@ -92,23 +113,25 @@ lavoro successivo, e i tipi KPI non ancora usati dalla UI sono marcati come tali
 
 ## Verifiche eseguite in questa sessione
 
-Gate Rust in `native/`, eseguiti il 2026-12-24 sul working tree committato:
+Gate Rust in `native/`, eseguiti il 2026-12-24 sul working tree finale:
 
 - `cargo fmt --check` → exit 0
 - `cargo clippy --all-targets -- -D warnings` → exit 0
-- `cargo test` → 263 passed, 0 failed
-- `cargo build --release --locked` → exit 0 (`geonexus-native.exe`, ~121 MB con
-  asset embedded)
+- `cargo test` → 304 passed, 0 failed
+- `cargo build --release --locked` → exit 0 (`geonexus-native.exe`, asset embedded)
 - `cargo deny check` (cargo-deny 0.22.3) → `advisories ok, bans ok, licenses ok, sources ok`
 - `python scripts/validate-agent-assets.py` → `Agent assets OK: 6 skills, 5 rules, 2 manifests, AGENTS.md`
 - YAML di Dependabot e workflow parseato con PyYAML: OK; link relativi dei nuovi
   documenti verificati: OK (25 file).
 
-Non eseguiti in questa sessione: avvio runtime dell'EXE, verifica visiva, verifica
-uditiva su device reale. Nel corso della sessione altri agenti hanno lavorato in
-parallelo su `native/src/` (Blocco 5 e polish UI/audio); le loro modifiche sono state
-incluse nel commit perché il tree era verde ai gate sopra, ma non costituiscono
-verifica visiva né dichiarazione "fatto".
+Verifica runtime del lead (EXE release, 1920x1080): avvio partita, HUD e popover,
+pausa/pill `IN PAUSA`/velocità, ticker, tab Stato/Governo/Economia/Energia/Politica/
+Mondo/Guerra/Intelligence/Notizie, Dossier modale, inspector estero, Negoziatore
+Trattati (tabs Trattati/Storico), modale Pausa, crisi con scelta cliccabile. Fix
+applicati dopo la verifica: rail tagliato, ordine velocità HUD, backdrop modali che
+poteva finire sopra la finestra bloccandone i pulsanti.
+**Non verificati a schermo da Nicholas**: giudizio visivo complessivo, tutti i casi
+limite e verifica uditiva su device reale della nuova musica/SFX.
 
 ## Limiti noti
 

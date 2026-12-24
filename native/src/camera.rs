@@ -16,7 +16,7 @@ use crate::{
     game::{MapView, PlayPhase},
     globe::GLOBE_RADIUS,
     overlay::UiOverlayState,
-    picking::{shell_blocks_pointer, NationFocus, ShellPointerBlock},
+    picking::{clear_map_hover, shell_blocks_pointer, NationFocus, ShellPointerBlock},
     settings::GameSettings,
 };
 
@@ -148,7 +148,7 @@ fn orbit_camera(
     egui: Res<EguiWantsInput>,
     block: Res<ShellPointerBlock>,
     focus: Res<CameraFocus>,
-    selected: Option<Res<NationFocus>>,
+    mut selected: Option<ResMut<NationFocus>>,
     overlay: Option<Res<UiOverlayState>>,
     settings: Option<Res<GameSettings>>,
     economies: Query<&NationEconomy>,
@@ -175,6 +175,18 @@ fn orbit_camera(
     let reduced = settings
         .as_deref()
         .is_some_and(|settings| settings.graphics.reduced_animations);
+    if !pointer_blocked
+        && interaction_clears_hover(
+            mouse_buttons.just_pressed(MouseButton::Left),
+            mouse_buttons.pressed(MouseButton::Left),
+            mouse_motion.delta,
+            mouse_scroll.delta.y,
+        )
+    {
+        if let Some(focus) = selected.as_deref_mut() {
+            clear_map_hover(focus);
+        }
+    }
     let (transform, projection, orbit, map, map_camera, camera_global) = &mut *camera;
     if showing_map(*phase, *view) {
         // WASD / arrows pan (web WorldMapHOI4 listens on window; here gated
@@ -313,6 +325,17 @@ fn orbit_camera(
 
 fn showing_map(phase: PlayPhase, view: MapView) -> bool {
     phase == PlayPhase::Running && view == MapView::Map
+}
+
+/// Pointer input that must clear nation/province hover (web `clearGlobeHover`
+/// on pointerdown/wheel and flat-map drag start).
+pub fn interaction_clears_hover(
+    just_pressed_left: bool,
+    dragging: bool,
+    motion: Vec2,
+    scroll_y: f32,
+) -> bool {
+    just_pressed_left || (dragging && motion != Vec2::ZERO) || scroll_y != 0.0
 }
 
 pub fn apply_orbit(
@@ -503,6 +526,20 @@ pub fn keyboard_pan_axes(keys: &ButtonInput<KeyCode>) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interaction_clears_hover_on_pointerdown_drag_and_wheel() {
+        assert!(interaction_clears_hover(true, false, Vec2::ZERO, 0.0));
+        assert!(interaction_clears_hover(
+            false,
+            true,
+            Vec2::new(2.0, 0.0),
+            0.0
+        ));
+        assert!(interaction_clears_hover(false, false, Vec2::ZERO, -1.0));
+        assert!(!interaction_clears_hover(false, false, Vec2::ZERO, 0.0));
+        assert!(!interaction_clears_hover(false, true, Vec2::ZERO, 0.0));
+    }
 
     #[test]
     fn pitch_stays_inside_limit() {

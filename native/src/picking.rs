@@ -111,13 +111,22 @@ struct DragDistance {
 #[derive(Component)]
 pub struct Ocean;
 
+/// Clears nation/province hover (web `clearHover`): used on pointer down,
+/// wheel zoom, map drag and Map/Globe switches (issue #29 tooltip stickiness).
+pub fn clear_map_hover(focus: &mut NationFocus) {
+    focus.hovered = None;
+    focus.hovered_province = None;
+}
+
 fn track_drag_distance(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
     mut drag: ResMut<DragDistance>,
+    mut focus: ResMut<NationFocus>,
 ) {
     if mouse_buttons.just_pressed(MouseButton::Left) {
         drag.pixels = 0.0;
+        clear_map_hover(&mut focus);
     }
     if mouse_buttons.pressed(MouseButton::Left) {
         drag.pixels += mouse_motion.delta.length();
@@ -160,8 +169,7 @@ fn clear_hover_over_ui(
     mut focus: ResMut<NationFocus>,
 ) {
     if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
-        focus.hovered = None;
-        focus.hovered_province = None;
+        clear_map_hover(&mut focus);
     }
 }
 
@@ -405,6 +413,19 @@ mod tests {
         assert!(is_click(0.0));
         assert!(is_click(CLICK_DRAG_LIMIT));
         assert!(!is_click(CLICK_DRAG_LIMIT + 0.1));
+    }
+
+    #[test]
+    fn clear_map_hover_clears_nation_and_province_but_keeps_selection() {
+        let mut focus = NationFocus {
+            hovered: Some("276".into()),
+            hovered_province: Some("Bayern".into()),
+            selected: Some("380".into()),
+        };
+        clear_map_hover(&mut focus);
+        assert_eq!(focus.hovered, None);
+        assert_eq!(focus.hovered_province, None);
+        assert_eq!(focus.selected.as_deref(), Some("380"));
     }
 
     #[test]

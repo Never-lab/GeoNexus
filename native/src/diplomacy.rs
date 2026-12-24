@@ -4,10 +4,30 @@ use std::sync::OnceLock;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::blocs::BlocId;
 use crate::cabinet::{Ministry, Politician, TraitId};
 use crate::economy::{player_iso, NationEconomy, SocialGroupId};
 use crate::intel::IntelState;
 use crate::war::ActiveWars;
+
+/// Bilateral summit record shown in the "Storico" list (web `OfficialExchangeRecord`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExchangeRecord {
+    pub id: String,
+    pub day: u32,
+    pub date_str: String,
+    pub host_iso: String,
+    pub guest_iso: String,
+    pub track: SummitTrack,
+    pub host_official_id: String,
+    pub guest_official_id: String,
+    pub host_official_name: String,
+    pub guest_official_name: String,
+    /// `breakthrough` | `positive` | `stalled`.
+    pub outcome: String,
+    pub headline: String,
+    pub effects_summary: String,
+}
 
 /// Live treaties and incoming proposals. Monthly maintenance runs before intelligence settle.
 /// shortcut: diplomacy news stays out until the news panel exists
@@ -18,6 +38,9 @@ pub struct DiplomacyState {
     pub proposals: Vec<Proposal>,
     #[serde(default)]
     pub exchanges: u32,
+    /// Recorded bilateral summits, newest first (web `diplomacy.exchanges`, cap 50).
+    #[serde(default)]
+    pub exchange_log: Vec<ExchangeRecord>,
     #[serde(default)]
     pub summit_cooldowns: HashMap<String, u32>,
     /// Web `WorldState.euFederationProgress` (0..=100, seed 22).
@@ -805,15 +828,45 @@ fn hold_summit_inner(
         }
     };
     intel.shift_relation(player, target_iso, rel_gain);
-    diplomacy.exchanges += 1;
-    diplomacy
-        .summit_cooldowns
-        .insert(key, day + summit_cooldown(track));
     let effects_summary = effect_parts.join(" • ");
     let headline = format!(
         "{} {host_capital}–{guest_capital}: {outcome_tag} tra {host_name} e {guest_name}",
         track_short_label(track)
     );
+    let exchange_outcome = if is_breakthrough {
+        "breakthrough"
+    } else if is_stalled {
+        "stalled"
+    } else {
+        "positive"
+    };
+    diplomacy.exchange_log.insert(
+        0,
+        ExchangeRecord {
+            id: format!(
+                "exch_{}_{player}_{target_iso}_{day}_{}",
+                track_key(track),
+                diplomacy.exchanges
+            ),
+            day,
+            date_str: format_italian_date(day),
+            host_iso: player.to_string(),
+            guest_iso: target_iso.to_string(),
+            track,
+            host_official_id: host_id.clone(),
+            guest_official_id: guest_id.clone(),
+            host_official_name: host_name.clone(),
+            guest_official_name: guest_name.clone(),
+            outcome: exchange_outcome.to_string(),
+            headline: headline.clone(),
+            effects_summary: effects_summary.clone(),
+        },
+    );
+    diplomacy.exchange_log.truncate(50);
+    diplomacy.exchanges += 1;
+    diplomacy
+        .summit_cooldowns
+        .insert(key, day + summit_cooldown(track));
     let mut news = vec![crate::news::NewsDraft {
         day,
         category: news_category,
@@ -1094,20 +1147,13 @@ fn pair(treaty: &Treaty, left: &str, right: &str) -> bool {
 }
 
 fn treaty_label(kind: TreatyKind) -> &'static str {
-    match kind {
-        TreatyKind::PreferentialTrade => "Accordo Commerciale Preferenziale",
-        TreatyKind::EnergyCorridor => "Corridoio Energetico",
-        TreatyKind::DefensePact => "Patto di Difesa & Co-produzione",
-        TreatyKind::TechExchange => "Scambio Tecnologico & Chip",
-        TreatyKind::IntelSharing => "Condivisione Intelligence",
-        TreatyKind::NonAggression => "Patto di Non Aggressione",
-    }
+    treaty_meta(kind).label
 }
 
 /// Web `TREATY_CATALOG[kind].allowsSanctions`: only non-aggression may be
 /// negotiated/renewed while bilateral sanctions are active.
 pub fn treaty_allows_sanctions(kind: TreatyKind) -> bool {
-    kind == TreatyKind::NonAggression
+    treaty_meta(kind).allows_sanctions
 }
 
 /// Web `evaluateTreatyAcceptance` blocker for sanction regimes.
@@ -1151,21 +1197,1098 @@ pub fn treaty_acceptance_sanction_penalty(
 }
 
 fn treaty_days(kind: TreatyKind) -> u32 {
-    match kind {
-        TreatyKind::NonAggression => 540,
-        TreatyKind::DefensePact => 1080,
-        _ => 720,
-    }
+    treaty_meta(kind).duration_days
 }
 
 fn treaty_min_relation(kind: TreatyKind) -> f64 {
+    treaty_meta(kind).min_relation
+}
+
+// ============================================================================
+// DETAILED TREATY CATALOG, EVALUATION, PROPOSE, REVOKE & RENEW (web 573eaa5)
+// ============================================================================
+
+/// UI metadata for a treaty kind (web `TREATY_CATALOG`).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreatyMeta {
+    pub kind: TreatyKind,
+    pub label: &'static str,
+    pub short_label: &'static str,
+    pub description: &'static str,
+    pub political_cost: f64,
+    pub treasury_cost_b: f64,
+    pub duration_days: u32,
+    pub min_relation: f64,
+    pub allows_sanctions: bool,
+    pub monthly_bonus_summary: &'static str,
+    pub requirements_summary: &'static str,
+}
+
+/// Web `TREATY_ORDER`: display order of the six bilateral treaties.
+#[allow(dead_code)]
+pub const TREATY_ORDER: [TreatyKind; 6] = [
+    TreatyKind::PreferentialTrade,
+    TreatyKind::EnergyCorridor,
+    TreatyKind::DefensePact,
+    TreatyKind::TechExchange,
+    TreatyKind::IntelSharing,
+    TreatyKind::NonAggression,
+];
+
+/// Web `TREATY_CATALOG[kind]` with Italian labels, costs and summaries.
+#[allow(dead_code)]
+pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
+    let (
+        label,
+        short_label,
+        description,
+        political_cost,
+        treasury_cost_b,
+        duration_days,
+        min_relation,
+        allows_sanctions,
+        monthly_bonus_summary,
+        requirements_summary,
+    ) = match kind {
+        TreatyKind::PreferentialTrade => (
+            "Accordo Commerciale Preferenziale",
+            "Commercio Pref.",
+            "Abbatte i dazi bilaterali, integra le filiere manifatturiere e consolida le esportazioni strategiche tra i due Governi.",
+            10.0,
+            0.0,
+            720,
+            15.0,
+            false,
+            "+4% Export bilaterale • +0.08% PIL/anno • -5 bps Spread",
+            "Relazioni ≥ +15, nessuna guerra o sanzioni attive",
+        ),
+        TreatyKind::EnergyCorridor => (
+            "Corridoio Energetico",
+            "Corridoio Energia",
+            "Attiva interconnessioni elettriche dedicate e contratti di fornitura a lungo termine per proteggere la rete dai picchi stagionali.",
+            12.0,
+            2.0,
+            720,
+            20.0,
+            false,
+            "+Capacità elettrica interconnessa • Rete più resiliente • -4 bps Spread",
+            "Relazioni ≥ +20, cassa disponibile (-$2.0B), nessuna guerra o sanzioni",
+        ),
+        TreatyKind::DefensePact => (
+            "Patto di Difesa & Co-produzione",
+            "Patto Difesa",
+            "Coordina gli stati maggiori, avvia programmi congiunti nell’industria aerospaziale e militare e rafforza la deterrenza comune.",
+            16.0,
+            1.5,
+            1080,
+            45.0,
+            false,
+            "+2.5 Forza Militare • +1.2 Stabilità • -5 bps Spread",
+            "Relazioni ≥ +45, blocchi compatibili, cassa (-$1.5B), nessuna guerra o sanzioni",
+        ),
+        TreatyKind::TechExchange => (
+            "Scambio Tecnologico & Chip",
+            "Scambio Tech",
+            "Consorzio bilaterale su semiconduttori, accumulo energetico di rete e laboratori industriali ad alta intensità tecnologica.",
+            14.0,
+            1.0,
+            720,
+            30.0,
+            false,
+            "+2.2 pt/mese Ricerca • +0.06% PIL/anno • +1.5% Export Tech",
+            "Relazioni ≥ +30, cassa (-$1.0B), nessuna guerra o sanzioni",
+        ),
+        TreatyKind::IntelSharing => (
+            "Condivisione Intelligence",
+            "Intesa Intel",
+            "Protocollo classificato di scambio dossier, allerta precoce anti-sabotaggio e difesa cibernetica congiunta tra i servizi.",
+            14.0,
+            0.0,
+            720,
+            50.0,
+            false,
+            "+6 Difesa Controspionaggio • +2 PI/mese Agenzia • +0.8 Stabilità",
+            "Relazioni ≥ +50, alta fiducia bilaterale, nessuna guerra o sanzioni",
+        ),
+        TreatyKind::NonAggression => (
+            "Patto di Non Aggressione",
+            "Non Aggressione",
+            "Impegno diplomatico solenne alla de-escalation strategica e alla risoluzione pacifica delle crisi: rassicura mercati e frontiere.",
+            8.0,
+            0.0,
+            540,
+            -25.0,
+            true,
+            "-8 bps Spread sovrano • +1.5 Stabilità • Distensione progressiva",
+            "Relazioni ≥ -25, nessuna guerra attiva (negoziabile anche con rivali)",
+        ),
+    };
+    TreatyMeta {
+        kind,
+        label,
+        short_label,
+        description,
+        political_cost,
+        treasury_cost_b,
+        duration_days,
+        min_relation,
+        allows_sanctions,
+        monthly_bonus_summary,
+        requirements_summary,
+    }
+}
+
+fn treaty_key(kind: TreatyKind) -> &'static str {
     match kind {
-        TreatyKind::PreferentialTrade => 15.0,
-        TreatyKind::EnergyCorridor => 20.0,
-        TreatyKind::DefensePact => 45.0,
-        TreatyKind::TechExchange => 30.0,
-        TreatyKind::IntelSharing => 50.0,
-        TreatyKind::NonAggression => -25.0,
+        TreatyKind::PreferentialTrade => "preferential_trade",
+        TreatyKind::EnergyCorridor => "energy_corridor",
+        TreatyKind::DefensePact => "defense_pact",
+        TreatyKind::TechExchange => "tech_exchange",
+        TreatyKind::IntelSharing => "intel_sharing",
+        TreatyKind::NonAggression => "non_aggression",
+    }
+}
+
+fn treaty_track(kind: TreatyKind) -> SummitTrack {
+    match kind {
+        TreatyKind::PreferentialTrade | TreatyKind::TechExchange => SummitTrack::Economy,
+        TreatyKind::EnergyCorridor => SummitTrack::Energy,
+        TreatyKind::DefensePact => SummitTrack::Defense,
+        TreatyKind::IntelSharing => SummitTrack::Intelligence,
+        TreatyKind::NonAggression => SummitTrack::Foreign,
+    }
+}
+
+fn minister_trait_bonus(official: &Politician, kind: TreatyKind) -> f64 {
+    let mut bonus = 0.0;
+    if official.traits.contains(&TraitId::DiplomaticEnvoy) {
+        bonus += 5.0;
+    }
+    if official.traits.contains(&TraitId::CharismaticOrator) {
+        bonus += 3.0;
+    }
+    match kind {
+        TreatyKind::PreferentialTrade
+            if official.traits.contains(&TraitId::PragmaticIndustrialist)
+                || official.traits.contains(&TraitId::FiscalHawk) =>
+        {
+            bonus += 4.0;
+        }
+        TreatyKind::EnergyCorridor
+            if official.traits.contains(&TraitId::EnergyTechnocrat)
+                || official.traits.contains(&TraitId::GreenVisionary) =>
+        {
+            bonus += 5.0;
+        }
+        TreatyKind::DefensePact if official.traits.contains(&TraitId::DefenseArchitect) => {
+            bonus += 5.0;
+        }
+        TreatyKind::IntelSharing if official.traits.contains(&TraitId::Spymaster) => {
+            bonus += 5.0;
+        }
+        TreatyKind::TechExchange if official.traits.contains(&TraitId::PragmaticIndustrialist) => {
+            bonus += 4.0;
+        }
+        _ => {}
+    }
+    bonus
+}
+
+fn compute_ideology_centroid(nation: &NationEconomy) -> (f64, f64, f64) {
+    let mut seats_sum = 0.0;
+    let mut econ = 0.0;
+    let mut social = 0.0;
+    let mut green = 0.0;
+    for party in &nation.parties {
+        if !party.in_coalition {
+            continue;
+        }
+        let weight = (party.seats as f64).max(1.0);
+        seats_sum += weight;
+        econ += party.econ_axis * weight;
+        social += party.social_axis * weight;
+        green += party.green_axis * weight;
+    }
+    if seats_sum > 0.0 {
+        return (econ / seats_sum, social / seats_sum, green / seats_sum);
+    }
+    if let Some(leader) = crate::cabinet::head_of_government(&nation.politicians) {
+        return (leader.econ_axis, leader.social_axis, leader.green_axis);
+    }
+    (0.0, 0.0, 0.0)
+}
+
+fn ideology_distance(a: &NationEconomy, b: &NationEconomy) -> f64 {
+    let ca = compute_ideology_centroid(a);
+    let cb = compute_ideology_centroid(b);
+    let de = ca.0 - cb.0;
+    let ds = ca.1 - cb.1;
+    let dg = ca.2 - cb.2;
+    (de * de + ds * ds + dg * dg).sqrt()
+}
+
+/// Active treaties between `iso_a` and `iso_b` in either signatory order
+/// (web `getTreatiesBetween`).
+#[allow(dead_code)]
+pub fn get_treaties_between<'a>(
+    diplomacy: &'a DiplomacyState,
+    iso_a: &str,
+    iso_b: &str,
+) -> Vec<&'a Treaty> {
+    diplomacy
+        .treaties
+        .iter()
+        .filter(|treaty| treaty.active && pair(treaty, iso_a, iso_b))
+        .collect()
+}
+
+/// Active treaties where `iso` is signatory A or B
+/// (web `getNationActiveTreaties`).
+#[allow(dead_code)]
+pub fn active_partner_treaties<'a>(diplomacy: &'a DiplomacyState, iso: &str) -> Vec<&'a Treaty> {
+    diplomacy
+        .treaties
+        .iter()
+        .filter(|treaty| treaty.active && (treaty.a == iso || treaty.b == iso))
+        .collect()
+}
+
+fn other_signatory(treaty: &Treaty, iso: &str) -> Option<String> {
+    if treaty.a == iso {
+        Some(treaty.b.clone())
+    } else if treaty.b == iso {
+        Some(treaty.a.clone())
+    } else {
+        None
+    }
+}
+
+fn treaty_display_title(treaty: &Treaty, nations: &[NationEconomy]) -> String {
+    let name_a = nations
+        .iter()
+        .find(|nation| nation.iso_num == treaty.a)
+        .map(|nation| nation.name.as_str())
+        .unwrap_or(treaty.a.as_str());
+    let name_b = nations
+        .iter()
+        .find(|nation| nation.iso_num == treaty.b)
+        .map(|nation| nation.name.as_str())
+        .unwrap_or(treaty.b.as_str());
+    format!("{} {}–{}", treaty_label(treaty.kind), name_a, name_b)
+}
+
+/// Web `formatSimDate` (UTC date from 1 Jan 2026 + day, Italian month).
+#[allow(dead_code)]
+pub fn format_italian_date(day: u32) -> String {
+    let (year, month, date) = crate::game::GameClock { day }.date_parts();
+    format!(
+        "{date:02} {} {year}",
+        crate::economy::MONTHS_IT[(month - 1) as usize]
+    )
+}
+
+fn js_num(value: f64) -> String {
+    if value == 0.0 {
+        "0".to_string()
+    } else if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+fn signed_int(value: f64) -> String {
+    let rounded = js_round(value) as i64;
+    if rounded >= 0 {
+        format!("+{rounded}")
+    } else {
+        format!("{rounded}")
+    }
+}
+
+/// One weighted acceptance factor shown to the UI (web
+/// `TreatyAcceptanceReason`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreatyAcceptanceReason {
+    pub label: String,
+    pub delta: f64,
+}
+
+/// Result of evaluating a treaty proposal against the target nation (web
+/// `evaluateTreatyAcceptance`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreatyEvaluation {
+    pub kind: TreatyKind,
+    pub target_iso: String,
+    pub probability_pct: u32,
+    pub can_propose: bool,
+    pub blocker: Option<String>,
+    pub reasons: Vec<TreatyAcceptanceReason>,
+    pub host_official: Option<String>,
+    pub guest_official: Option<String>,
+    pub political_cost: f64,
+    pub treasury_cost_b: f64,
+}
+
+/// Outcome of propose/revoke/renew for the UI (`news` drafts are prepended by
+/// the caller, `treaty_index` points into `DiplomacyState.treaties`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreatyActionResult {
+    pub ok: bool,
+    pub accepted: bool,
+    pub message: String,
+    pub news: Vec<crate::news::NewsDraft>,
+    pub treaty_index: Option<usize>,
+}
+
+/// Web `evaluateTreatyAcceptance`: probability, blockers and weighted reasons
+/// for proposing `kind` from `player_iso` to `target_iso`.
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_treaty_acceptance(
+    player_iso: &str,
+    target_iso: &str,
+    kind: TreatyKind,
+    nations: &[NationEconomy],
+    intel: &IntelState,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    player_government: bool,
+) -> TreatyEvaluation {
+    let meta = treaty_meta(kind);
+    let invalid = || TreatyEvaluation {
+        kind,
+        target_iso: target_iso.to_string(),
+        probability_pct: 0,
+        can_propose: false,
+        blocker: Some("Nazione di destinazione non valida.".into()),
+        reasons: Vec::new(),
+        host_official: None,
+        guest_official: None,
+        political_cost: meta.political_cost,
+        treasury_cost_b: meta.treasury_cost_b,
+    };
+    if target_iso == player_iso {
+        return invalid();
+    }
+    let Some(player) = nations.iter().find(|nation| nation.iso_num == player_iso) else {
+        return invalid();
+    };
+    let Some(target) = nations.iter().find(|nation| nation.iso_num == target_iso) else {
+        return invalid();
+    };
+
+    let track = treaty_track(kind);
+    let host_official = official(player, track, true);
+    let guest_official = official(target, track, true);
+    let host_official_name = host_official.map(|person| person.full_name());
+    let guest_official_name = guest_official.map(|person| person.full_name());
+
+    let rel = js_round(intel.relation(player_iso, target_iso));
+    let at_war = wars.at_war(player_iso, target_iso);
+    let has_sanctions = intel.sanctions_against(player_iso, target_iso)
+        || intel.sanctions_against(target_iso, player_iso);
+    let active_between = get_treaties_between(diplomacy, player_iso, target_iso);
+    let already_active = active_between.iter().any(|treaty| treaty.kind == kind);
+
+    let mut blocker: Option<String> = None;
+    if !player_government {
+        blocker = Some(
+            "Sei all’opposizione: solo il Governo in carica può negoziare trattati internazionali."
+                .into(),
+        );
+    } else if target.is_annexed() {
+        blocker = Some(format!(
+            "{} è un territorio annesso e non conduce politica estera autonoma.",
+            target.name
+        ));
+    } else if at_war {
+        blocker = Some(format!(
+            "Impossibile negoziare trattati con {} durante uno stato di guerra.",
+            target.name
+        ));
+    } else if let Some(sanction_block) =
+        treaty_proposal_sanction_block(kind, has_sanctions, &target.name)
+    {
+        blocker = Some(sanction_block);
+    } else if already_active {
+        blocker = Some(format!(
+            "Esiste già un {} attivo con {}: puoi rinnovarlo dall’elenco.",
+            meta.short_label, target.name
+        ));
+    } else if rel < treaty_min_relation(kind) {
+        blocker = Some(format!(
+            "Relazioni insufficienti ({}): servono almeno {}.",
+            signed_int(rel),
+            signed_int(treaty_min_relation(kind))
+        ));
+    } else if player.political_capital < meta.political_cost {
+        blocker = Some(format!(
+            "Capitale Politico insufficiente (servono {} CP, disponibili {}).",
+            js_num(meta.political_cost),
+            js_num(player.political_capital.floor())
+        ));
+    } else if meta.treasury_cost_b > 0.0 && player.treasury_b - meta.treasury_cost_b < -30.0 {
+        blocker = Some(format!(
+            "Fondi in cassa insufficienti per l’investimento bilaterale (-{}).",
+            crate::economy::format_billions(meta.treasury_cost_b)
+        ));
+    }
+
+    if at_war || (has_sanctions && !treaty_allows_sanctions(kind)) || target.is_annexed() {
+        let label = if at_war {
+            "Conflitto armato in corso"
+        } else if has_sanctions {
+            "Regime di sanzioni bilaterali attivo"
+        } else {
+            "Territorio non sovrano"
+        };
+        return TreatyEvaluation {
+            kind,
+            target_iso: target_iso.to_string(),
+            probability_pct: 0,
+            can_propose: false,
+            blocker,
+            reasons: vec![TreatyAcceptanceReason {
+                label: label.into(),
+                delta: -100.0,
+            }],
+            host_official: host_official_name,
+            guest_official: guest_official_name,
+            political_cost: meta.political_cost,
+            treasury_cost_b: meta.treasury_cost_b,
+        };
+    }
+
+    let mut reasons: Vec<TreatyAcceptanceReason> = Vec::new();
+    let base = match kind {
+        TreatyKind::PreferentialTrade => 34.0,
+        TreatyKind::EnergyCorridor => 30.0,
+        TreatyKind::DefensePact => 14.0,
+        TreatyKind::TechExchange => 24.0,
+        TreatyKind::IntelSharing => 10.0,
+        TreatyKind::NonAggression => 42.0,
+    };
+    let mut score = base;
+    reasons.push(TreatyAcceptanceReason {
+        label: format!("Base negoziale ({})", meta.short_label),
+        delta: score,
+    });
+
+    let rel_delta = js_round(rel * 0.55);
+    if rel_delta != 0.0 {
+        score += rel_delta;
+        reasons.push(TreatyAcceptanceReason {
+            label: format!("Relazioni bilaterali ({})", signed_int(rel)),
+            delta: rel_delta,
+        });
+    }
+
+    let shared_alliances: Vec<&str> = player
+        .alliances
+        .iter()
+        .filter(|alliance| target.alliances.contains(alliance))
+        .map(String::as_str)
+        .collect();
+    if !shared_alliances.is_empty() {
+        let mut alliance_bonus = if shared_alliances.len() >= 2 {
+            18.0
+        } else {
+            12.0
+        };
+        if matches!(kind, TreatyKind::DefensePact | TreatyKind::IntelSharing)
+            && shared_alliances
+                .iter()
+                .any(|alliance| *alliance == "NATO" || *alliance == "UE")
+        {
+            alliance_bonus += 6.0;
+        }
+        score += alliance_bonus;
+        reasons.push(TreatyAcceptanceReason {
+            label: format!("Alleanze condivise ({})", shared_alliances.join(", ")),
+            delta: alliance_bonus,
+        });
+    }
+
+    if let (Some(player_bloc), Some(target_bloc)) = (player.bloc, target.bloc) {
+        if player_bloc == target_bloc && player_bloc != BlocId::Nonaligned {
+            score += 8.0;
+            reasons.push(TreatyAcceptanceReason {
+                label: "Allineamento nello stesso blocco geopolitico".into(),
+                delta: 8.0,
+            });
+        } else if (player_bloc == BlocId::Western && target_bloc == BlocId::Eastern)
+            || (player_bloc == BlocId::Eastern && target_bloc == BlocId::Western)
+        {
+            let bloc_drag = if matches!(kind, TreatyKind::DefensePact | TreatyKind::IntelSharing) {
+                -32.0
+            } else {
+                -20.0
+            };
+            score += bloc_drag;
+            reasons.push(TreatyAcceptanceReason {
+                label: "Appartenenza a blocchi geopolitici contrapposti".into(),
+                delta: bloc_drag,
+            });
+        }
+    }
+
+    let dist = ideology_distance(player, target);
+    if dist <= 0.6 {
+        score += 7.0;
+        reasons.push(TreatyAcceptanceReason {
+            label: "Affinità ideologica tra i due esecutivi".into(),
+            delta: 7.0,
+        });
+    } else if dist >= 1.25 {
+        let ideo_drag = -js_round(clamp((dist - 1.05) * 11.0, 4.0, 18.0));
+        score += ideo_drag;
+        reasons.push(TreatyAcceptanceReason {
+            label: "Distanza ideologica tra i Governi".into(),
+            delta: ideo_drag,
+        });
+    }
+
+    if let Some((label, delta)) = treaty_acceptance_sanction_penalty(kind, has_sanctions) {
+        score += delta;
+        reasons.push(TreatyAcceptanceReason {
+            label: label.into(),
+            delta,
+        });
+    }
+
+    if let Some(host) = host_official {
+        let host_base = js_round(
+            (host.competence * 0.55 + host.charisma * 0.45 - 58.0) * 0.36
+                + minister_trait_bonus(host, kind)
+                + crate::cabinet::compute_modifiers(player).diplomacy_bonus * 12.0,
+        );
+        if host_base != 0.0 {
+            score += host_base;
+            reasons.push(TreatyAcceptanceReason {
+                label: format!(
+                    "Delegazione {} (Comp. {}, Car. {})",
+                    host.full_name(),
+                    js_num(host.competence),
+                    js_num(host.charisma)
+                ),
+                delta: host_base,
+            });
+        }
+    }
+
+    if let Some(guest) = guest_official {
+        let guest_base = js_round(
+            (guest.competence * 0.5 + guest.charisma * 0.5 - 58.0) * 0.25
+                + if guest.traits.contains(&TraitId::DiplomaticEnvoy) {
+                    4.0
+                } else {
+                    0.0
+                },
+        );
+        if guest_base != 0.0 {
+            score += guest_base;
+            reasons.push(TreatyAcceptanceReason {
+                label: format!(
+                    "Controparte {} (Comp. {}, Car. {})",
+                    guest.full_name(),
+                    js_num(guest.competence),
+                    js_num(guest.charisma)
+                ),
+                delta: guest_base,
+            });
+        }
+    }
+
+    // endowment order: energy, oil/gas, minerals, agriculture, manufacturing, tech, services, defense
+    if kind == TreatyKind::EnergyCorridor
+        && (target.energy_reserve_ratio >= 1.05 || target.endowment[1] >= 1.0)
+    {
+        score += 10.0;
+        reasons.push(TreatyAcceptanceReason {
+            label: format!("Capacità energetica esportabile di {}", target.name),
+            delta: 10.0,
+        });
+    }
+    if kind == TreatyKind::TechExchange
+        && (target.endowment[5] >= 0.95 || target.budget_research() >= 1.8)
+    {
+        score += 7.0;
+        reasons.push(TreatyAcceptanceReason {
+            label: "Complementarità tecnologica e ricerca".into(),
+            delta: 7.0,
+        });
+    }
+    if kind == TreatyKind::PreferentialTrade
+        && player
+            .partner_isos()
+            .iter()
+            .any(|iso| iso.as_str() == target_iso)
+    {
+        score += 6.0;
+        reasons.push(TreatyAcceptanceReason {
+            label: "Canali commerciali già consolidati".into(),
+            delta: 6.0,
+        });
+    }
+    if !active_between.is_empty() {
+        let count = active_between.len();
+        let trust_bonus = (count as f64 * 4.0).min(10.0);
+        score += trust_bonus;
+        reasons.push(TreatyAcceptanceReason {
+            label: format!(
+                "Fiducia da {count} {}",
+                if count == 1 {
+                    "trattato attivo"
+                } else {
+                    "trattati attivi"
+                }
+            ),
+            delta: trust_bonus,
+        });
+    }
+
+    let probability_pct = js_round(clamp(score, 5.0, 98.0)) as u32;
+    let can_propose = blocker.is_none();
+    TreatyEvaluation {
+        kind,
+        target_iso: target_iso.to_string(),
+        probability_pct,
+        can_propose,
+        blocker,
+        reasons,
+        host_official: host_official_name,
+        guest_official: guest_official_name,
+        political_cost: meta.political_cost,
+        treasury_cost_b: meta.treasury_cost_b,
+    }
+}
+
+/// Web `proposeDetailedTreaty`: deterministic roll, acceptance/rejection costs,
+/// relation/stability/partner/group effects, news and treaty insertion at index 0.
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+pub fn propose_detailed_treaty(
+    diplomacy: &mut DiplomacyState,
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    wars: &ActiveWars,
+    day: u32,
+    player_government: bool,
+    target_iso: &str,
+    kind: TreatyKind,
+    roll_override: Option<f64>,
+) -> TreatyActionResult {
+    let player = player_iso();
+    let evaluation = evaluate_treaty_acceptance(
+        player,
+        target_iso,
+        kind,
+        nations,
+        intel,
+        wars,
+        diplomacy,
+        player_government,
+    );
+    let meta = treaty_meta(kind);
+    let player_index = nations.iter().position(|nation| nation.iso_num == player);
+    let target_index = nations
+        .iter()
+        .position(|nation| nation.iso_num == target_iso);
+    let (Some(player_index), Some(target_index)) = (player_index, target_index) else {
+        return TreatyActionResult {
+            ok: false,
+            accepted: false,
+            message: evaluation
+                .blocker
+                .unwrap_or_else(|| "Impossibile proporre questo trattato.".into()),
+            news: Vec::new(),
+            treaty_index: None,
+        };
+    };
+    if !evaluation.can_propose {
+        return TreatyActionResult {
+            ok: false,
+            accepted: false,
+            message: evaluation
+                .blocker
+                .unwrap_or_else(|| "Impossibile proporre questo trattato.".into()),
+            news: Vec::new(),
+            treaty_index: None,
+        };
+    }
+
+    let roll = roll_override
+        .map(|value| clamp(value, 0.0, 99.99))
+        .unwrap_or_else(|| {
+            deterministic_roll(&format!(
+                "treaty:{day}:{player}:{target_iso}:{}:{}:{}",
+                treaty_key(kind),
+                diplomacy.treaties.len(),
+                js_num(js_round(nations[player_index].political_capital))
+            ))
+        });
+    let accepted = roll < f64::from(evaluation.probability_pct);
+
+    let player_name = nations[player_index].name.clone();
+    let player_capital = nations[player_index].capital.clone();
+    let target_name = nations[target_index].name.clone();
+    let target_capital = nations[target_index].capital.clone();
+    let host_label = evaluation
+        .host_official
+        .clone()
+        .unwrap_or_else(|| format!("Delegazione {player_capital}"));
+    let guest_label = evaluation
+        .guest_official
+        .clone()
+        .unwrap_or_else(|| format!("Governo di {target_capital}"));
+
+    if !accepted {
+        let spent_cp = (meta.political_cost * 0.5).ceil().max(2.0);
+        let mut worst: Option<&TreatyAcceptanceReason> = None;
+        for reason in &evaluation.reasons {
+            if reason.delta < 0.0 && worst.is_none_or(|current| reason.delta < current.delta) {
+                worst = Some(reason);
+            }
+        }
+        let worst_reason = worst
+            .map(|reason| reason.label.clone())
+            .unwrap_or_else(|| "mancata convergenza politica sulle clausole bilaterali".into());
+        let pc = nations[player_index].political_capital;
+        nations[player_index].political_capital = round2(clamp(pc - spent_cp, 0.0, 100.0));
+        intel.shift_relation(player, target_iso, -2.0);
+        let news = vec![crate::news::NewsDraft {
+            day,
+            category: "diplomacy",
+            severity: "warning",
+            title: format!(
+                "{target_capital} respinge il {} proposto da {player_name}",
+                meta.short_label
+            ),
+            body: format!(
+                "La delegazione di {guest_label} ha declinato la proposta di {host_label} (probabilità stimata {}%): ostacolo principale \"{worst_reason}\".",
+                evaluation.probability_pct
+            ),
+            nation_iso: target_iso.to_string(),
+        }];
+        return TreatyActionResult {
+            ok: false,
+            accepted: false,
+            message: format!(
+                "{target_name} ha respinto il {} ({}%): {worst_reason}. (-{} CP)",
+                meta.label,
+                evaluation.probability_pct,
+                js_num(spent_cp)
+            ),
+            news,
+            treaty_index: None,
+        };
+    }
+
+    let level: u8 = if evaluation.probability_pct >= 86 {
+        2
+    } else {
+        1
+    };
+    let rel_boost = match kind {
+        TreatyKind::DefensePact | TreatyKind::IntelSharing => 12.0,
+        TreatyKind::NonAggression => 10.0,
+        _ => 8.0,
+    };
+    {
+        let nation = &mut nations[player_index];
+        nation.political_capital = round2(clamp(
+            nation.political_capital - meta.political_cost,
+            0.0,
+            100.0,
+        ));
+        nation.treasury_b = round2(nation.treasury_b - meta.treasury_cost_b);
+        if kind == TreatyKind::PreferentialTrade {
+            nation.add_trade_partner(target_iso);
+        }
+        if kind == TreatyKind::EnergyCorridor {
+            nation.add_energy_partner(target_iso);
+        }
+        nation.stability_pct = round2(clamp(
+            nation.stability_pct
+                + if kind == TreatyKind::NonAggression {
+                    1.5
+                } else {
+                    0.8
+                },
+            0.0,
+            100.0,
+        ));
+        match kind {
+            TreatyKind::PreferentialTrade | TreatyKind::TechExchange => {
+                nation.shift_groups(&[
+                    (SocialGroupId::Business, 2.0),
+                    (SocialGroupId::Workers, 1.0),
+                ]);
+            }
+            TreatyKind::EnergyCorridor => {
+                nation.shift_groups(&[
+                    (SocialGroupId::Business, 1.5),
+                    (SocialGroupId::MiddleClass, 1.5),
+                ]);
+            }
+            _ => {}
+        }
+    }
+    {
+        let nation = &mut nations[target_index];
+        if kind == TreatyKind::PreferentialTrade {
+            nation.add_trade_partner(player);
+        }
+        if kind == TreatyKind::EnergyCorridor {
+            nation.add_energy_partner(player);
+        }
+    }
+    intel.shift_relation(player, target_iso, rel_boost);
+
+    let title = format!("{} {}–{}", meta.label, player_name, target_name);
+    let news_category = match kind {
+        TreatyKind::PreferentialTrade | TreatyKind::TechExchange => "economy",
+        TreatyKind::EnergyCorridor => "energy",
+        TreatyKind::IntelSharing => "intelligence",
+        _ => "diplomacy",
+    };
+    let news = vec![crate::news::NewsDraft {
+        day,
+        category: news_category,
+        severity: "info",
+        title: format!("Trattato firmato: {title}"),
+        body: format!(
+            "{host_label} ({player_name}) e {guest_label} ({target_name}) ratificano l’intesa di Livello {level}. Effetti: {}.",
+            meta.monthly_bonus_summary
+        ),
+        nation_iso: target_iso.to_string(),
+    }];
+    diplomacy.treaties.insert(
+        0,
+        Treaty {
+            kind,
+            a: player.to_string(),
+            b: target_iso.to_string(),
+            level,
+            expires_day: day + treaty_days(kind),
+            active: true,
+        },
+    );
+    TreatyActionResult {
+        ok: true,
+        accepted: true,
+        message: format!(
+            "Trattato ratificato con {target_name}: {} (Liv. {level}, +{} relazioni).",
+            meta.label,
+            js_num(rel_boost)
+        ),
+        news,
+        treaty_index: Some(0),
+    }
+}
+
+fn failed_treaty_action(message: impl Into<String>) -> TreatyActionResult {
+    TreatyActionResult {
+        ok: false,
+        accepted: false,
+        message: message.into(),
+        news: Vec::new(),
+        treaty_index: None,
+    }
+}
+
+/// Web `revokeTreaty`: government-only unilateral termination with relation,
+/// stability, CP penalty and diplomacy warning news.
+#[allow(dead_code)]
+pub fn revoke_treaty(
+    diplomacy: &mut DiplomacyState,
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    day: u32,
+    player_government: bool,
+    treaty_index: usize,
+) -> TreatyActionResult {
+    let player = player_iso();
+    if !player_government {
+        return failed_treaty_action(
+            "Sei all’opposizione: solo il Governo in carica può revocare trattati internazionali.",
+        );
+    }
+    let Some(treaty) = diplomacy.treaties.get(treaty_index) else {
+        return failed_treaty_action("Trattato attivo non trovato.");
+    };
+    if !treaty.active {
+        return failed_treaty_action("Trattato attivo non trovato.");
+    }
+    let Some(partner_iso) = other_signatory(treaty, player) else {
+        return failed_treaty_action("Non sei firmatario di questo trattato.");
+    };
+    let Some(player_index) = nations.iter().position(|nation| nation.iso_num == player) else {
+        return failed_treaty_action("Stato firmatario non trovato.");
+    };
+    let Some(partner_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == partner_iso)
+    else {
+        return failed_treaty_action("Stato firmatario non trovato.");
+    };
+    let kind = treaty.kind;
+    let title = treaty_display_title(treaty, nations);
+    let player_name = nations[player_index].name.clone();
+    let partner_name = nations[partner_index].name.clone();
+    let rel_penalty = if matches!(kind, TreatyKind::DefensePact | TreatyKind::IntelSharing) {
+        -15.0
+    } else {
+        -10.0
+    };
+    let cp_cost = nations[player_index].political_capital.min(3.0);
+    {
+        let nation = &mut nations[player_index];
+        nation.political_capital = round2(clamp(nation.political_capital - cp_cost, 0.0, 100.0));
+        let stability_loss = if kind == TreatyKind::DefensePact {
+            1.5
+        } else {
+            0.5
+        };
+        nation.stability_pct = round2(clamp(nation.stability_pct - stability_loss, 0.0, 100.0));
+    }
+    intel.shift_relation(player, &partner_iso, rel_penalty);
+    diplomacy.treaties[treaty_index].active = false;
+    let news = vec![crate::news::NewsDraft {
+        day,
+        category: "diplomacy",
+        severity: "warning",
+        title: format!("{player_name} revoca il trattato con {partner_name}"),
+        body: format!(
+            "Interrotto unilateralmente \"{title}\". Le relazioni bilaterali scendono di {} punti.",
+            js_num(rel_penalty.abs())
+        ),
+        nation_iso: partner_iso,
+    }];
+    TreatyActionResult {
+        ok: true,
+        accepted: false,
+        message: format!(
+            "Trattato \"{title}\" revocato ({} relazioni con {partner_name}).",
+            js_num(rel_penalty)
+        ),
+        news,
+        treaty_index: Some(treaty_index),
+    }
+}
+
+/// Web `renewTreaty`: government-only extension/upgrade with reduced CP and
+/// treasury costs, war/sanction guards and diplomacy info news.
+#[allow(dead_code)]
+pub fn renew_treaty(
+    diplomacy: &mut DiplomacyState,
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    wars: &ActiveWars,
+    day: u32,
+    player_government: bool,
+    treaty_index: usize,
+) -> TreatyActionResult {
+    let player = player_iso();
+    if !player_government {
+        return failed_treaty_action(
+            "Sei all’opposizione: solo il Governo in carica può rinnovare i trattati.",
+        );
+    }
+    let Some(treaty) = diplomacy.treaties.get(treaty_index) else {
+        return failed_treaty_action("Trattato attivo non trovato.");
+    };
+    if !treaty.active {
+        return failed_treaty_action("Trattato attivo non trovato.");
+    }
+    let Some(partner_iso) = other_signatory(treaty, player) else {
+        return failed_treaty_action("Non sei firmatario di questo trattato.");
+    };
+    let Some(player_index) = nations.iter().position(|nation| nation.iso_num == player) else {
+        return failed_treaty_action("Stato firmatario non trovato.");
+    };
+    let Some(partner_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == partner_iso)
+    else {
+        return failed_treaty_action("Stato firmatario non trovato.");
+    };
+    let kind = treaty.kind;
+    let level = treaty.level;
+    let expires_day = treaty.expires_day;
+    let title = treaty_display_title(treaty, nations);
+    let meta = treaty_meta(kind);
+    let player_name = nations[player_index].name.clone();
+    let partner_name = nations[partner_index].name.clone();
+
+    if wars.at_war(player, &partner_iso) {
+        return failed_treaty_action(format!(
+            "Impossibile rinnovare un trattato in stato di guerra con {partner_name}."
+        ));
+    }
+    let has_sanctions = intel.sanctions_against(player, &partner_iso)
+        || intel.sanctions_against(&partner_iso, player);
+    if let Some(block) = treaty_renew_sanction_block(kind, has_sanctions, &partner_name) {
+        return failed_treaty_action(block);
+    }
+
+    let cp_cost = js_round(meta.political_cost * 0.6).max(5.0);
+    let treasury_cost_b = round2(meta.treasury_cost_b * 0.5);
+    if nations[player_index].political_capital < cp_cost {
+        return failed_treaty_action(format!(
+            "Capitale Politico insufficiente per il rinnovo (servono {} CP).",
+            js_num(cp_cost)
+        ));
+    }
+    if treasury_cost_b > 0.0 && nations[player_index].treasury_b - treasury_cost_b < -30.0 {
+        return failed_treaty_action(format!(
+            "Fondi in cassa insufficienti per il rinnovo (-{}).",
+            crate::economy::format_billions(treasury_cost_b)
+        ));
+    }
+
+    let rel = intel.relation(player, &partner_iso);
+    let max_expiry = day + meta.duration_days * 2;
+    let next_expiry = max_expiry.min(day.max(expires_day) + meta.duration_days);
+    let can_upgrade = level < 3 && rel >= meta.min_relation + 20.0;
+    let next_level = if can_upgrade { level + 1 } else { level };
+    let upgraded_note = if can_upgrade {
+        format!(" Potenziato al Livello {next_level}!")
+    } else {
+        String::new()
+    };
+
+    {
+        let nation = &mut nations[player_index];
+        nation.political_capital = round2(clamp(nation.political_capital - cp_cost, 0.0, 100.0));
+        nation.treasury_b = round2(nation.treasury_b - treasury_cost_b);
+    }
+    intel.shift_relation(player, &partner_iso, 5.0);
+    diplomacy.treaties[treaty_index].expires_day = next_expiry;
+    diplomacy.treaties[treaty_index].level = next_level;
+
+    let expiry_date = format_italian_date(next_expiry);
+    let news = vec![crate::news::NewsDraft {
+        day,
+        category: "diplomacy",
+        severity: "info",
+        title: format!("Rinnovato trattato: {title}"),
+        body: format!(
+            "{player_name} e {partner_name} estendono l’intesa bilaterale fino al {expiry_date}.{upgraded_note}"
+        ),
+        nation_iso: partner_iso,
+    }];
+    TreatyActionResult {
+        ok: true,
+        accepted: false,
+        message: format!("Trattato rinnovato fino al {expiry_date} (+5 relazioni).{upgraded_note}"),
+        news,
+        treaty_index: Some(treaty_index),
     }
 }
 
@@ -1260,6 +2383,7 @@ fn opening() -> &'static DiplomacyState {
             treaties,
             proposals,
             exchanges: 0,
+            exchange_log: Vec::new(),
             summit_cooldowns: HashMap::new(),
             eu_federation_progress: opening_eu_progress(),
             eu_federated: false,
@@ -1717,6 +2841,1391 @@ mod b3_treaty_tests {
         assert_eq!(
             treaty_kind_label(TreatyKind::EnergyCorridor),
             "Corridoio Energetico"
+        );
+    }
+}
+
+#[cfg(test)]
+mod detailed_treaty_tests {
+    use super::*;
+    use crate::blocs::BlocId;
+    use crate::economy::{economy_for, world_isos};
+    use crate::war::OccupationKind;
+
+    fn world() -> (DiplomacyState, IntelState, ActiveWars, Vec<NationEconomy>) {
+        (
+            DiplomacyState::default(),
+            IntelState::default(),
+            ActiveWars::default(),
+            world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect(),
+        )
+    }
+
+    fn nation_index(nations: &[NationEconomy], iso: &str) -> usize {
+        nations
+            .iter()
+            .position(|nation| nation.iso_num == iso)
+            .expect("nation")
+    }
+
+    fn group_approval(nation: &NationEconomy, id: SocialGroupId) -> f64 {
+        nation
+            .social_groups
+            .iter()
+            .find(|group| group.id == id)
+            .expect("social group")
+            .approval
+    }
+
+    fn war_between(left: &str, right: &str) -> ActiveWars {
+        let mut wars = ActiveWars::default();
+        let mut front = wars.fronts[0].clone();
+        front.attacker = left.to_string();
+        front.defender = right.to_string();
+        wars.fronts.push(front);
+        wars
+    }
+
+    fn assert_reason(evaluation: &TreatyEvaluation, label: &str, delta: f64) {
+        let reason = evaluation
+            .reasons
+            .iter()
+            .find(|reason| reason.label == label)
+            .unwrap_or_else(|| panic!("missing reason {label}: {:?}", evaluation.reasons));
+        assert_eq!(reason.delta, delta, "delta for {label}");
+    }
+
+    #[test]
+    fn treaty_catalog_matches_web() {
+        assert_eq!(
+            TREATY_ORDER,
+            [
+                TreatyKind::PreferentialTrade,
+                TreatyKind::EnergyCorridor,
+                TreatyKind::DefensePact,
+                TreatyKind::TechExchange,
+                TreatyKind::IntelSharing,
+                TreatyKind::NonAggression,
+            ]
+        );
+        let metas: Vec<TreatyMeta> = TREATY_ORDER.iter().map(|kind| treaty_meta(*kind)).collect();
+        let labels: Vec<&str> = metas.iter().map(|meta| meta.label).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Accordo Commerciale Preferenziale",
+                "Corridoio Energetico",
+                "Patto di Difesa & Co-produzione",
+                "Scambio Tecnologico & Chip",
+                "Condivisione Intelligence",
+                "Patto di Non Aggressione",
+            ]
+        );
+        let short_labels: Vec<&str> = metas.iter().map(|meta| meta.short_label).collect();
+        assert_eq!(
+            short_labels,
+            vec![
+                "Commercio Pref.",
+                "Corridoio Energia",
+                "Patto Difesa",
+                "Scambio Tech",
+                "Intesa Intel",
+                "Non Aggressione",
+            ]
+        );
+        let political: Vec<f64> = metas.iter().map(|meta| meta.political_cost).collect();
+        assert_eq!(political, vec![10.0, 12.0, 16.0, 14.0, 14.0, 8.0]);
+        let treasury: Vec<f64> = metas.iter().map(|meta| meta.treasury_cost_b).collect();
+        assert_eq!(treasury, vec![0.0, 2.0, 1.5, 1.0, 0.0, 0.0]);
+        let durations: Vec<u32> = metas.iter().map(|meta| meta.duration_days).collect();
+        assert_eq!(durations, vec![720, 720, 1080, 720, 720, 540]);
+        let relations: Vec<f64> = metas.iter().map(|meta| meta.min_relation).collect();
+        assert_eq!(relations, vec![15.0, 20.0, 45.0, 30.0, 50.0, -25.0]);
+        let sanctions: Vec<bool> = metas.iter().map(|meta| meta.allows_sanctions).collect();
+        assert_eq!(sanctions, vec![false, false, false, false, false, true]);
+        for (kind, meta) in TREATY_ORDER.iter().zip(&metas) {
+            assert_eq!(meta.kind, *kind);
+            assert!(!meta.description.is_empty());
+            assert!(!meta.monthly_bonus_summary.is_empty());
+            assert!(!meta.requirements_summary.is_empty());
+            assert_eq!(treaty_days(*kind), meta.duration_days);
+            assert_eq!(treaty_min_relation(*kind), meta.min_relation);
+            assert_eq!(treaty_allows_sanctions(*kind), meta.allows_sanctions);
+            assert_eq!(treaty_kind_label(*kind), meta.label);
+        }
+        let trade = treaty_meta(TreatyKind::PreferentialTrade);
+        assert_eq!(
+            trade.description,
+            "Abbatte i dazi bilaterali, integra le filiere manifatturiere e consolida le esportazioni strategiche tra i due Governi."
+        );
+        assert_eq!(
+            trade.monthly_bonus_summary,
+            "+4% Export bilaterale • +0.08% PIL/anno • -5 bps Spread"
+        );
+        assert_eq!(
+            trade.requirements_summary,
+            "Relazioni ≥ +15, nessuna guerra o sanzioni attive"
+        );
+        let defense = treaty_meta(TreatyKind::DefensePact);
+        assert!(defense.description.contains("nell’industria aerospaziale"));
+        assert_eq!(
+            defense.monthly_bonus_summary,
+            "+2.5 Forza Militare • +1.2 Stabilità • -5 bps Spread"
+        );
+        let non_aggression = treaty_meta(TreatyKind::NonAggression);
+        assert_eq!(
+            non_aggression.requirements_summary,
+            "Relazioni ≥ -25, nessuna guerra attiva (negoziabile anche con rivali)"
+        );
+        assert_eq!(
+            non_aggression.monthly_bonus_summary,
+            "-8 bps Spread sovrano • +1.5 Stabilità • Distensione progressiva"
+        );
+    }
+
+    #[test]
+    fn evaluate_treaty_acceptance_italy_spain_matches_web() {
+        let (diplomacy, intel, wars, nations) = world();
+        let evaluation = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(evaluation.kind, TreatyKind::PreferentialTrade);
+        assert_eq!(evaluation.target_iso, "724");
+        assert_eq!(evaluation.probability_pct, 98);
+        assert!(evaluation.can_propose);
+        assert_eq!(evaluation.blocker, None);
+        assert_eq!(evaluation.host_official.as_deref(), Some("Lorenzo Conti"));
+        assert_eq!(evaluation.guest_official.as_deref(), Some("Lucia Morales"));
+        assert_eq!(evaluation.political_cost, 10.0);
+        assert_eq!(evaluation.treasury_cost_b, 0.0);
+        let labels_deltas: Vec<(&str, f64)> = evaluation
+            .reasons
+            .iter()
+            .map(|reason| (reason.label.as_str(), reason.delta))
+            .collect();
+        assert_eq!(
+            labels_deltas,
+            vec![
+                ("Base negoziale (Commercio Pref.)", 34.0),
+                ("Relazioni bilaterali (+78)", 43.0),
+                ("Alleanze condivise (UE, NATO)", 18.0),
+                ("Distanza ideologica tra i Governi", -8.0),
+                ("Delegazione Lorenzo Conti (Comp. 90, Car. 64)", 17.0),
+                ("Controparte Lucia Morales (Comp. 87, Car. 74)", 6.0),
+                ("Canali commerciali già consolidati", 6.0),
+            ]
+        );
+
+        let defense = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::DefensePact,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(defense.probability_pct, 95);
+        assert_eq!(defense.host_official.as_deref(), Some("Marco Valeri"));
+        assert_reason(&defense, "Alleanze condivise (UE, NATO)", 24.0);
+
+        let tech = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::TechExchange,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(tech.probability_pct, 98);
+        assert_reason(&tech, "Complementarità tecnologica e ricerca", 7.0);
+
+        let intel_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::IntelSharing,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(intel_eval.probability_pct, 90);
+        assert_reason(&intel_eval, "Alleanze condivise (UE, NATO)", 24.0);
+
+        let mut intel_20 = intel.clone();
+        intel_20.set_relation_pair("380", "724", 20.0);
+        let energy = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::EnergyCorridor,
+            &nations,
+            &intel_20,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(energy.probability_pct, 81);
+        assert_reason(&energy, "Relazioni bilaterali (+20)", 11.0);
+        assert_reason(&energy, "Capacità energetica esportabile di Spagna", 10.0);
+    }
+
+    #[test]
+    fn evaluate_treaty_acceptance_blockers_match_web() {
+        let (diplomacy, intel, wars, nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let spain_index = nation_index(&nations, "724");
+
+        for target in ["380", "999"] {
+            let invalid = evaluate_treaty_acceptance(
+                "380",
+                target,
+                TreatyKind::PreferentialTrade,
+                &nations,
+                &intel,
+                &wars,
+                &diplomacy,
+                true,
+            );
+            assert_eq!(invalid.probability_pct, 0);
+            assert!(!invalid.can_propose);
+            assert_eq!(
+                invalid.blocker.as_deref(),
+                Some("Nazione di destinazione non valida.")
+            );
+            assert!(invalid.reasons.is_empty());
+            assert_eq!(invalid.host_official, None);
+            assert_eq!(invalid.guest_official, None);
+            assert_eq!(invalid.political_cost, 10.0);
+        }
+
+        let opposition = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            false,
+        );
+        assert!(!opposition.can_propose);
+        assert_eq!(
+            opposition.blocker.as_deref(),
+            Some(
+                "Sei all’opposizione: solo il Governo in carica può negoziare trattati internazionali."
+            )
+        );
+        assert!(opposition.probability_pct > 0);
+
+        let duplicate = evaluate_treaty_acceptance(
+            "380",
+            "276",
+            TreatyKind::TechExchange,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(!duplicate.can_propose);
+        assert_eq!(
+            duplicate.blocker.as_deref(),
+            Some("Esiste già un Scambio Tech attivo con Germania: puoi rinnovarlo dall’elenco.")
+        );
+
+        let mut annexed = nations.clone();
+        annexed[spain_index].occupation = Some(OccupationKind::Annexed);
+        let annexed_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &annexed,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(annexed_eval.probability_pct, 0);
+        assert!(!annexed_eval.can_propose);
+        assert_eq!(
+            annexed_eval.blocker.as_deref(),
+            Some("Spagna è un territorio annesso e non conduce politica estera autonoma.")
+        );
+        assert_eq!(
+            annexed_eval.reasons,
+            vec![TreatyAcceptanceReason {
+                label: "Territorio non sovrano".into(),
+                delta: -100.0,
+            }]
+        );
+        assert_eq!(annexed_eval.host_official.as_deref(), Some("Lorenzo Conti"));
+
+        let war_world = war_between("380", "724");
+        let war_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &nations,
+            &intel,
+            &war_world,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(war_eval.probability_pct, 0);
+        assert!(!war_eval.can_propose);
+        assert_eq!(
+            war_eval.blocker.as_deref(),
+            Some("Impossibile negoziare trattati con Spagna durante uno stato di guerra.")
+        );
+        assert_eq!(
+            war_eval.reasons,
+            vec![TreatyAcceptanceReason {
+                label: "Conflitto armato in corso".into(),
+                delta: -100.0,
+            }]
+        );
+
+        let sanctioned_defense = evaluate_treaty_acceptance(
+            "380",
+            "643",
+            TreatyKind::DefensePact,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_eq!(sanctioned_defense.probability_pct, 0);
+        assert!(!sanctioned_defense.can_propose);
+        assert_eq!(
+            sanctioned_defense.blocker.as_deref(),
+            Some(
+                "Sanzioni attive con Russia: revoca le sanzioni prima di proporre questo trattato."
+            )
+        );
+        assert_eq!(
+            sanctioned_defense.reasons,
+            vec![TreatyAcceptanceReason {
+                label: "Regime di sanzioni bilaterali attivo".into(),
+                delta: -100.0,
+            }]
+        );
+
+        let mut thawed = intel.clone();
+        thawed.set_relation_pair("380", "643", -10.0);
+        let non_aggression = evaluate_treaty_acceptance(
+            "380",
+            "643",
+            TreatyKind::NonAggression,
+            &nations,
+            &thawed,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(non_aggression.can_propose);
+        assert_eq!(non_aggression.blocker, None);
+        assert!(non_aggression.probability_pct > 0);
+        assert_reason(&non_aggression, "Tensioni dovute a sanzioni attive", -14.0);
+
+        let mut cold = intel.clone();
+        cold.set_relation_pair("380", "724", -10.0);
+        let relations_block = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &nations,
+            &cold,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(!relations_block.can_propose);
+        assert_eq!(
+            relations_block.blocker.as_deref(),
+            Some("Relazioni insufficienti (-10): servono almeno +15.")
+        );
+
+        let mut poor = nations.clone();
+        poor[italy_index].political_capital = 5.9;
+        let cp_block = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &poor,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(!cp_block.can_propose);
+        assert_eq!(
+            cp_block.blocker.as_deref(),
+            Some("Capitale Politico insufficiente (servono 10 CP, disponibili 5).")
+        );
+
+        let mut broke = nations.clone();
+        broke[italy_index].political_capital = 100.0;
+        broke[italy_index].treasury_b = -29.0;
+        let treasury_block = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::EnergyCorridor,
+            &broke,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(!treasury_block.can_propose);
+        assert_eq!(
+            treasury_block.blocker.as_deref(),
+            Some("Fondi in cassa insufficienti per l’investimento bilaterale (-$2.00B).")
+        );
+    }
+
+    #[test]
+    fn evaluate_treaty_bonuses_bloc_ideology_and_ministers_match_web() {
+        let (diplomacy, intel, wars, nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let spain_index = nation_index(&nations, "724");
+
+        let mut same_bloc = nations.clone();
+        same_bloc[italy_index].bloc = Some(BlocId::Western);
+        same_bloc[spain_index].bloc = Some(BlocId::Western);
+        let same_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &same_bloc,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_reason(
+            &same_eval,
+            "Allineamento nello stesso blocco geopolitico",
+            8.0,
+        );
+
+        let mut opposite = nations.clone();
+        opposite[italy_index].bloc = Some(BlocId::Western);
+        opposite[spain_index].bloc = Some(BlocId::Eastern);
+        let opposite_trade = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &opposite,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_reason(
+            &opposite_trade,
+            "Appartenenza a blocchi geopolitici contrapposti",
+            -20.0,
+        );
+        let opposite_defense = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::DefensePact,
+            &opposite,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_reason(
+            &opposite_defense,
+            "Appartenenza a blocchi geopolitici contrapposti",
+            -32.0,
+        );
+        assert_eq!(opposite_defense.probability_pct, 63);
+        let opposite_defense_with_same_bloc = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::DefensePact,
+            &same_bloc,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(opposite_defense.probability_pct < opposite_defense_with_same_bloc.probability_pct);
+
+        let mut close_ideology = nations.clone();
+        for party in &mut close_ideology[spain_index].parties {
+            if party.in_coalition {
+                party.econ_axis = 0.5;
+                party.social_axis = 0.65;
+                party.green_axis = -0.35;
+            }
+        }
+        let close_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::DefensePact,
+            &close_ideology,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_reason(&close_eval, "Affinità ideologica tra i due esecutivi", 7.0);
+        assert_eq!(close_eval.probability_pct, 98);
+
+        let mut far_ideology = nations.clone();
+        for party in &mut far_ideology[spain_index].parties {
+            if party.in_coalition {
+                party.econ_axis = -0.95;
+                party.social_axis = -0.95;
+                party.green_axis = 0.95;
+            }
+        }
+        let far_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::DefensePact,
+            &far_ideology,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_reason(&far_eval, "Distanza ideologica tra i Governi", -16.0);
+        assert!(close_eval.probability_pct > far_eval.probability_pct);
+
+        let mut cold_intel = intel.clone();
+        cold_intel.set_relation_pair("380", "724", 20.0);
+        let mut weak = nations.clone();
+        weak[italy_index].remove_trade_partner("724");
+        weak[spain_index].remove_trade_partner("380");
+        for person in &mut weak[italy_index].politicians {
+            if person.ministry == Some(Ministry::Economy) {
+                person.competence = 40.0;
+                person.charisma = 40.0;
+                person.traits.clear();
+            }
+        }
+        let weak_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &weak,
+            &cold_intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        let mut strong = weak.clone();
+        for person in &mut strong[italy_index].politicians {
+            if person.ministry == Some(Ministry::Economy) {
+                person.competence = 95.0;
+                person.charisma = 95.0;
+                person.traits = vec![TraitId::DiplomaticEnvoy];
+            }
+        }
+        let strong_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &strong,
+            &cold_intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(strong_eval.probability_pct > weak_eval.probability_pct);
+
+        let mut strong_guest = strong.clone();
+        for person in &mut strong_guest[spain_index].politicians {
+            if person.ministry == Some(Ministry::Economy) {
+                person.competence = 96.0;
+                person.charisma = 94.0;
+                person.traits = vec![TraitId::DiplomaticEnvoy];
+            }
+        }
+        let strong_both_eval = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &strong_guest,
+            &cold_intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert!(strong_both_eval.probability_pct > strong_eval.probability_pct);
+
+        let trust_one = evaluate_treaty_acceptance(
+            "380",
+            "250",
+            TreatyKind::EnergyCorridor,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        assert_reason(&trust_one, "Fiducia da 1 trattato attivo", 4.0);
+        let mut more_treaties = diplomacy.clone();
+        more_treaties.treaties.push(Treaty {
+            kind: TreatyKind::TechExchange,
+            a: "380".into(),
+            b: "250".into(),
+            level: 1,
+            expires_day: 900,
+            active: true,
+        });
+        let trust_two = evaluate_treaty_acceptance(
+            "380",
+            "250",
+            TreatyKind::EnergyCorridor,
+            &nations,
+            &intel,
+            &wars,
+            &more_treaties,
+            true,
+        );
+        assert_reason(&trust_two, "Fiducia da 2 trattati attivi", 8.0);
+        more_treaties.treaties.push(Treaty {
+            kind: TreatyKind::DefensePact,
+            a: "380".into(),
+            b: "250".into(),
+            level: 1,
+            expires_day: 900,
+            active: true,
+        });
+        let trust_three = evaluate_treaty_acceptance(
+            "380",
+            "250",
+            TreatyKind::EnergyCorridor,
+            &nations,
+            &intel,
+            &wars,
+            &more_treaties,
+            true,
+        );
+        assert_reason(&trust_three, "Fiducia da 3 trattati attivi", 10.0);
+    }
+
+    #[test]
+    fn propose_preferential_trade_success_and_duplicate_match_web() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let spain_index = nation_index(&nations, "724");
+        nations[italy_index].remove_trade_partner("724");
+        nations[spain_index].remove_trade_partner("380");
+        let business_before = group_approval(&nations[italy_index], SocialGroupId::Business);
+        let workers_before = group_approval(&nations[italy_index], SocialGroupId::Workers);
+        let spain_business_before = group_approval(&nations[spain_index], SocialGroupId::Business);
+        let treaties_before = diplomacy.treaties.len();
+
+        let result = propose_detailed_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            0,
+            true,
+            "724",
+            TreatyKind::PreferentialTrade,
+            Some(0.0),
+        );
+        assert!(result.ok);
+        assert!(result.accepted);
+        assert_eq!(result.treaty_index, Some(0));
+        assert_eq!(
+            result.message,
+            "Trattato ratificato con Spagna: Accordo Commerciale Preferenziale (Liv. 2, +8 relazioni)."
+        );
+        assert_eq!(diplomacy.treaties.len(), treaties_before + 1);
+        let treaty = &diplomacy.treaties[0];
+        assert_eq!(treaty.kind, TreatyKind::PreferentialTrade);
+        assert_eq!(treaty.a, "380");
+        assert_eq!(treaty.b, "724");
+        assert_eq!(treaty.level, 2);
+        assert_eq!(treaty.expires_day, 720);
+        assert!(treaty.active);
+        assert_eq!(diplomacy.treaties[0].kind, TreatyKind::PreferentialTrade);
+
+        assert_eq!(nations[italy_index].political_capital, 58.0);
+        assert_eq!(nations[italy_index].treasury_b, 18.84);
+        assert_eq!(nations[italy_index].stability_pct, 71.8);
+        assert_eq!(nations[spain_index].stability_pct, 71.0);
+        assert_eq!(intel.relation("380", "724"), 86.0);
+        assert_eq!(intel.relation("724", "380"), 86.0);
+        assert!(nations[italy_index].trades_with("724"));
+        assert!(nations[spain_index].trades_with("380"));
+        assert_eq!(
+            group_approval(&nations[italy_index], SocialGroupId::Business),
+            business_before + 2.0
+        );
+        assert_eq!(
+            group_approval(&nations[italy_index], SocialGroupId::Workers),
+            workers_before + 1.0
+        );
+        assert_eq!(
+            group_approval(&nations[spain_index], SocialGroupId::Business),
+            spain_business_before
+        );
+
+        assert_eq!(result.news.len(), 1);
+        let draft = &result.news[0];
+        assert_eq!(draft.day, 0);
+        assert_eq!(draft.category, "economy");
+        assert_eq!(draft.severity, "info");
+        assert_eq!(
+            draft.title,
+            "Trattato firmato: Accordo Commerciale Preferenziale Italia–Spagna"
+        );
+        assert_eq!(
+            draft.body,
+            "Lorenzo Conti (Italia) e Lucia Morales (Spagna) ratificano l’intesa di Livello 2. Effetti: +4% Export bilaterale • +0.08% PIL/anno • -5 bps Spread."
+        );
+        assert_eq!(draft.nation_iso, "724");
+
+        assert_eq!(get_treaties_between(&diplomacy, "724", "380").len(), 1);
+        assert!(active_partner_treaties(&diplomacy, "380")
+            .iter()
+            .any(
+                |treaty| treaty.kind == TreatyKind::PreferentialTrade && pair(treaty, "380", "724")
+            ));
+
+        let pc_after = nations[italy_index].political_capital;
+        let count_after = diplomacy.treaties.len();
+        let duplicate = propose_detailed_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            1,
+            true,
+            "724",
+            TreatyKind::PreferentialTrade,
+            Some(0.0),
+        );
+        assert!(!duplicate.ok);
+        assert!(!duplicate.accepted);
+        assert_eq!(duplicate.treaty_index, None);
+        assert!(duplicate.news.is_empty());
+        assert_eq!(
+            duplicate.message,
+            "Esiste già un Commercio Pref. attivo con Spagna: puoi rinnovarlo dall’elenco."
+        );
+        assert_eq!(nations[italy_index].political_capital, pc_after);
+        assert_eq!(diplomacy.treaties.len(), count_after);
+    }
+
+    #[test]
+    fn propose_energy_level_one_and_other_types_match_web() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let spain_index = nation_index(&nations, "724");
+        intel.set_relation_pair("380", "724", 20.0);
+        let business_before = group_approval(&nations[italy_index], SocialGroupId::Business);
+        let middle_before = group_approval(&nations[italy_index], SocialGroupId::MiddleClass);
+        let result = propose_detailed_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            3,
+            true,
+            "724",
+            TreatyKind::EnergyCorridor,
+            Some(0.0),
+        );
+        assert!(result.ok);
+        assert!(result.accepted);
+        assert_eq!(result.treaty_index, Some(0));
+        assert_eq!(
+            result.message,
+            "Trattato ratificato con Spagna: Corridoio Energetico (Liv. 1, +8 relazioni)."
+        );
+        let treaty = &diplomacy.treaties[0];
+        assert_eq!(treaty.kind, TreatyKind::EnergyCorridor);
+        assert_eq!(treaty.level, 1);
+        assert_eq!(treaty.expires_day, 723);
+        assert_eq!(nations[italy_index].political_capital, 56.0);
+        assert_eq!(nations[italy_index].treasury_b, 16.84);
+        assert_eq!(nations[italy_index].stability_pct, 71.8);
+        assert_eq!(intel.relation("380", "724"), 28.0);
+        assert!(nations[italy_index]
+            .energy_partner_isos()
+            .iter()
+            .any(|iso| iso == "724"));
+        assert!(nations[spain_index]
+            .energy_partner_isos()
+            .iter()
+            .any(|iso| iso == "380"));
+        assert_eq!(
+            group_approval(&nations[italy_index], SocialGroupId::Business),
+            business_before + 1.5
+        );
+        assert_eq!(
+            group_approval(&nations[italy_index], SocialGroupId::MiddleClass),
+            middle_before + 1.5
+        );
+        assert_eq!(result.news[0].category, "energy");
+        assert_eq!(
+            result.news[0].title,
+            "Trattato firmato: Corridoio Energetico Italia–Spagna"
+        );
+        assert_eq!(
+            result.news[0].body,
+            "Alessia Marchetti (Italia) e Fernando Reyes (Spagna) ratificano l’intesa di Livello 1. Effetti: +Capacità elettrica interconnessa • Rete più resiliente • -4 bps Spread."
+        );
+        assert_eq!(result.news[0].nation_iso, "724");
+
+        let cases = [
+            (TreatyKind::TechExchange, "economy", 8.0, 0.8, 1.0, 720),
+            (TreatyKind::DefensePact, "diplomacy", 12.0, 0.8, 1.5, 1080),
+            (
+                TreatyKind::IntelSharing,
+                "intelligence",
+                12.0,
+                0.8,
+                0.0,
+                720,
+            ),
+            (TreatyKind::NonAggression, "diplomacy", 10.0, 1.5, 0.0, 540),
+        ];
+        for (kind, category, rel_boost, stability_delta, treasury_cost, duration) in cases {
+            let (mut diplomacy, mut intel, wars, mut nations) = world();
+            let italy_index = nation_index(&nations, "380");
+            let meta = treaty_meta(kind);
+            let result = propose_detailed_treaty(
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                4,
+                true,
+                "724",
+                kind,
+                Some(0.0),
+            );
+            assert!(result.ok && result.accepted, "{kind:?}");
+            let treaty = &diplomacy.treaties[0];
+            assert_eq!(treaty.kind, kind);
+            assert_eq!(treaty.level, 2);
+            assert_eq!(treaty.expires_day, 4 + duration);
+            assert!(treaty.active);
+            assert_eq!(
+                nations[italy_index].political_capital,
+                68.0 - meta.political_cost
+            );
+            assert_eq!(
+                nations[italy_index].treasury_b,
+                round2(18.84 - treasury_cost)
+            );
+            assert_eq!(
+                nations[italy_index].stability_pct,
+                round2(71.0 + stability_delta)
+            );
+            assert_eq!(intel.relation("380", "724"), 78.0 + rel_boost);
+            assert_eq!(intel.relation("724", "380"), 78.0 + rel_boost);
+            assert_eq!(result.news.len(), 1);
+            assert_eq!(result.news[0].category, category);
+            assert_eq!(result.news[0].severity, "info");
+            assert_eq!(
+                result.news[0].title,
+                format!("Trattato firmato: {} Italia–Spagna", meta.label)
+            );
+            assert_eq!(result.news[0].nation_iso, "724");
+            assert_eq!(result.news[0].day, 4);
+            assert!(result.message.contains("(Liv. 2,"));
+            assert!(result.message.contains(if rel_boost == 12.0 {
+                "+12 relazioni"
+            } else if rel_boost == 10.0 {
+                "+10 relazioni"
+            } else {
+                "+8 relazioni"
+            }));
+        }
+    }
+
+    #[test]
+    fn propose_rejection_spends_cp_and_penalizes_relations_match_web() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let treaties_before = diplomacy.treaties.len();
+        let result = propose_detailed_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            5,
+            true,
+            "724",
+            TreatyKind::PreferentialTrade,
+            Some(99.9),
+        );
+        assert!(!result.ok);
+        assert!(!result.accepted);
+        assert_eq!(result.treaty_index, None);
+        assert_eq!(
+            result.message,
+            "Spagna ha respinto il Accordo Commerciale Preferenziale (98%): Distanza ideologica tra i Governi. (-5 CP)"
+        );
+        assert_eq!(nations[italy_index].political_capital, 63.0);
+        assert_eq!(nations[italy_index].treasury_b, 18.84);
+        assert_eq!(intel.relation("380", "724"), 76.0);
+        assert_eq!(intel.relation("724", "380"), 76.0);
+        assert_eq!(diplomacy.treaties.len(), treaties_before);
+        assert_eq!(result.news.len(), 1);
+        let draft = &result.news[0];
+        assert_eq!(draft.day, 5);
+        assert_eq!(draft.category, "diplomacy");
+        assert_eq!(draft.severity, "warning");
+        assert_eq!(
+            draft.title,
+            "Madrid respinge il Commercio Pref. proposto da Italia"
+        );
+        assert_eq!(
+            draft.body,
+            "La delegazione di Lucia Morales ha declinato la proposta di Lorenzo Conti (probabilità stimata 98%): ostacolo principale \"Distanza ideologica tra i Governi\"."
+        );
+        assert_eq!(draft.nation_iso, "724");
+    }
+
+    #[test]
+    fn propose_deterministic_roll_uses_web_seed() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let evaluation = evaluate_treaty_acceptance(
+            "380",
+            "724",
+            TreatyKind::PreferentialTrade,
+            &nations,
+            &intel,
+            &wars,
+            &diplomacy,
+            true,
+        );
+        let roll = deterministic_roll("treaty:0:380:724:preferential_trade:12:68");
+        let result = propose_detailed_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            0,
+            true,
+            "724",
+            TreatyKind::PreferentialTrade,
+            None,
+        );
+        assert_eq!(
+            result.accepted,
+            roll < f64::from(evaluation.probability_pct)
+        );
+        assert_eq!(result.ok, result.accepted);
+    }
+
+    #[test]
+    fn renew_treaty_extends_upgrades_and_news_match_web() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        assert_eq!(diplomacy.treaties[0].kind, TreatyKind::PreferentialTrade);
+        assert_eq!(diplomacy.treaties[0].a, "380");
+        assert_eq!(diplomacy.treaties[0].b, "250");
+        assert_eq!(diplomacy.treaties[0].level, 2);
+        assert_eq!(diplomacy.treaties[0].expires_day, 1080);
+        let result = renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 10, true, 0);
+        assert!(result.ok);
+        assert!(!result.accepted);
+        assert_eq!(result.treaty_index, Some(0));
+        assert_eq!(
+            result.message,
+            "Trattato rinnovato fino al 21 Dic 2029 (+5 relazioni). Potenziato al Livello 3!"
+        );
+        assert_eq!(diplomacy.treaties[0].expires_day, 1450);
+        assert_eq!(diplomacy.treaties[0].level, 3);
+        assert_eq!(nations[italy_index].political_capital, 62.0);
+        assert_eq!(nations[italy_index].treasury_b, 18.84);
+        assert_eq!(intel.relation("380", "250"), 75.0);
+        assert_eq!(intel.relation("250", "380"), 75.0);
+        assert_eq!(result.news.len(), 1);
+        let draft = &result.news[0];
+        assert_eq!(draft.day, 10);
+        assert_eq!(draft.category, "diplomacy");
+        assert_eq!(draft.severity, "info");
+        assert_eq!(
+            draft.title,
+            "Rinnovato trattato: Accordo Commerciale Preferenziale Italia–Francia"
+        );
+        assert_eq!(
+            draft.body,
+            "Italia e Francia estendono l’intesa bilaterale fino al 21 Dic 2029. Potenziato al Livello 3!"
+        );
+        assert_eq!(draft.nation_iso, "250");
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        intel.set_relation_pair("380", "276", 30.0);
+        let index = diplomacy
+            .treaties
+            .iter()
+            .position(|treaty| {
+                treaty.kind == TreatyKind::TechExchange && pair(treaty, "380", "276")
+            })
+            .expect("tech treaty");
+        assert_eq!(diplomacy.treaties[index].level, 2);
+        assert_eq!(diplomacy.treaties[index].expires_day, 900);
+        let result = renew_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            10,
+            true,
+            index,
+        );
+        assert!(result.ok);
+        assert_eq!(
+            result.message,
+            "Trattato rinnovato fino al 21 Dic 2029 (+5 relazioni)."
+        );
+        assert_eq!(diplomacy.treaties[index].level, 2);
+        assert_eq!(diplomacy.treaties[index].expires_day, 1450);
+        assert_eq!(nations[italy_index].political_capital, 60.0);
+        assert_eq!(nations[italy_index].treasury_b, 18.34);
+        assert_eq!(
+            result.news[0].title,
+            "Rinnovato trattato: Scambio Tecnologico & Chip Italia–Germania"
+        );
+        assert_eq!(
+            result.news[0].body,
+            "Italia e Germania estendono l’intesa bilaterale fino al 21 Dic 2029."
+        );
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        diplomacy.treaties.push(Treaty {
+            kind: TreatyKind::NonAggression,
+            a: "380".into(),
+            b: "724".into(),
+            level: 1,
+            expires_day: 540,
+            active: true,
+        });
+        let index = diplomacy.treaties.len() - 1;
+        intel.add_sanction("380", "724");
+        let result = renew_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            0,
+            true,
+            index,
+        );
+        assert!(result.ok);
+        assert_eq!(diplomacy.treaties[index].expires_day, 1080);
+        assert_eq!(diplomacy.treaties[index].level, 2);
+        assert!(result.message.ends_with("Potenziato al Livello 2!"));
+    }
+
+    #[test]
+    fn renew_treaty_guards_match_web() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        assert_eq!(
+            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, false, 0).message,
+            "Sei all’opposizione: solo il Governo in carica può rinnovare i trattati."
+        );
+        assert_eq!(
+            renew_treaty(
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                true,
+                999
+            )
+            .message,
+            "Trattato attivo non trovato."
+        );
+        diplomacy.treaties[0].active = false;
+        assert_eq!(
+            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            "Trattato attivo non trovato."
+        );
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let foreign_index = diplomacy
+            .treaties
+            .iter()
+            .position(|treaty| treaty.a != "380" && treaty.b != "380")
+            .expect("foreign treaty");
+        assert_eq!(
+            renew_treaty(
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                true,
+                foreign_index
+            )
+            .message,
+            "Non sei firmatario di questo trattato."
+        );
+
+        let (mut diplomacy, mut intel, _wars, mut nations) = world();
+        let war_world = war_between("380", "250");
+        let result = renew_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &war_world,
+            0,
+            true,
+            0,
+        );
+        assert!(!result.ok);
+        assert_eq!(
+            result.message,
+            "Impossibile rinnovare un trattato in stato di guerra con Francia."
+        );
+        assert_eq!(diplomacy.treaties[0].expires_day, 1080);
+        assert_eq!(intel.relation("380", "250"), 70.0);
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        intel.add_sanction("380", "250");
+        assert_eq!(
+            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            "Sanzioni attive con Francia: impossibile rinnovare il trattato."
+        );
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        nations[italy_index].political_capital = 5.0;
+        assert_eq!(
+            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            "Capitale Politico insufficiente per il rinnovo (servono 6 CP)."
+        );
+        assert_eq!(nations[italy_index].political_capital, 5.0);
+        assert_eq!(diplomacy.treaties[0].expires_day, 1080);
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        nations[italy_index].treasury_b = -30.0;
+        let index = diplomacy
+            .treaties
+            .iter()
+            .position(|treaty| {
+                treaty.kind == TreatyKind::TechExchange && pair(treaty, "380", "276")
+            })
+            .expect("tech treaty");
+        let result = renew_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            0,
+            true,
+            index,
+        );
+        assert!(!result.ok);
+        assert_eq!(
+            result.message,
+            "Fondi in cassa insufficienti per il rinnovo (-$0.50B)."
+        );
+        assert_eq!(diplomacy.treaties[index].expires_day, 900);
+
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        nations.retain(|nation| nation.iso_num != "250");
+        assert_eq!(
+            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            "Stato firmatario non trovato."
+        );
+    }
+
+    #[test]
+    fn revoke_treaty_penalties_news_and_guards_match_web() {
+        let (mut diplomacy, mut intel, _wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let result = revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 12, true, 0);
+        assert!(result.ok);
+        assert!(!result.accepted);
+        assert_eq!(result.treaty_index, Some(0));
+        assert_eq!(
+            result.message,
+            "Trattato \"Accordo Commerciale Preferenziale Italia–Francia\" revocato (-10 relazioni con Francia)."
+        );
+        assert!(!diplomacy.treaties[0].active);
+        assert_eq!(nations[italy_index].political_capital, 65.0);
+        assert_eq!(nations[italy_index].stability_pct, 70.5);
+        assert_eq!(intel.relation("380", "250"), 60.0);
+        assert_eq!(intel.relation("250", "380"), 60.0);
+        assert_eq!(result.news.len(), 1);
+        let draft = &result.news[0];
+        assert_eq!(draft.day, 12);
+        assert_eq!(draft.category, "diplomacy");
+        assert_eq!(draft.severity, "warning");
+        assert_eq!(draft.title, "Italia revoca il trattato con Francia");
+        assert_eq!(
+            draft.body,
+            "Interrotto unilateralmente \"Accordo Commerciale Preferenziale Italia–Francia\". Le relazioni bilaterali scendono di 10 punti."
+        );
+        assert_eq!(draft.nation_iso, "250");
+        assert_eq!(
+            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 13, true, 0).message,
+            "Trattato attivo non trovato."
+        );
+
+        let (mut diplomacy, mut intel, _wars, mut nations) = world();
+        let italy_index = nation_index(&nations, "380");
+        let defense_index = diplomacy
+            .treaties
+            .iter()
+            .position(|treaty| treaty.kind == TreatyKind::DefensePact && pair(treaty, "380", "840"))
+            .expect("defense treaty");
+        let relation_before = intel.relation("380", "840");
+        let stability_before = nations[italy_index].stability_pct;
+        let result = revoke_treaty(
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            0,
+            true,
+            defense_index,
+        );
+        assert!(result.ok);
+        assert!(!diplomacy.treaties[defense_index].active);
+        assert_eq!(intel.relation("380", "840"), relation_before - 15.0);
+        assert_eq!(intel.relation("840", "380"), relation_before - 15.0);
+        assert_eq!(nations[italy_index].stability_pct, stability_before - 1.5);
+        assert!(result.message.contains("(-15 relazioni con Stati Uniti)"));
+
+        let (mut diplomacy, mut intel, _wars, mut nations) = world();
+        assert_eq!(
+            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, false, 0).message,
+            "Sei all’opposizione: solo il Governo in carica può revocare trattati internazionali."
+        );
+        assert_eq!(
+            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, true, 999).message,
+            "Trattato attivo non trovato."
+        );
+        let foreign_index = diplomacy
+            .treaties
+            .iter()
+            .position(|treaty| treaty.a != "380" && treaty.b != "380")
+            .expect("foreign treaty");
+        assert_eq!(
+            revoke_treaty(
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                0,
+                true,
+                foreign_index
+            )
+            .message,
+            "Non sei firmatario di questo trattato."
+        );
+        diplomacy.treaties[0].active = false;
+        assert_eq!(
+            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, true, 0).message,
+            "Trattato attivo non trovato."
+        );
+
+        let (mut diplomacy, mut intel, _wars, mut nations) = world();
+        nations.retain(|nation| nation.iso_num != "250");
+        assert_eq!(
+            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, true, 0).message,
+            "Stato firmatario non trovato."
+        );
+    }
+
+    #[test]
+    fn treaty_list_helpers_and_italian_date_match_web() {
+        let (mut diplomacy, _intel, _wars, _nations) = world();
+        assert_eq!(get_treaties_between(&diplomacy, "380", "250").len(), 1);
+        assert_eq!(get_treaties_between(&diplomacy, "250", "380").len(), 1);
+        assert_eq!(get_treaties_between(&diplomacy, "380", "724").len(), 0);
+        assert_eq!(active_partner_treaties(&diplomacy, "380").len(), 3);
+        assert_eq!(active_partner_treaties(&diplomacy, "724").len(), 0);
+        diplomacy.treaties[0].active = false;
+        assert!(get_treaties_between(&diplomacy, "380", "250").is_empty());
+        assert_eq!(active_partner_treaties(&diplomacy, "380").len(), 2);
+        diplomacy.treaties.push(Treaty {
+            kind: TreatyKind::EnergyCorridor,
+            a: "724".into(),
+            b: "380".into(),
+            level: 1,
+            expires_day: 900,
+            active: true,
+        });
+        assert_eq!(active_partner_treaties(&diplomacy, "380").len(), 3);
+        assert_eq!(get_treaties_between(&diplomacy, "380", "724").len(), 1);
+
+        assert_eq!(format_italian_date(0), "01 Gen 2026");
+        assert_eq!(format_italian_date(10), "11 Gen 2026");
+        assert_eq!(format_italian_date(31), "01 Feb 2026");
+        assert_eq!(format_italian_date(365), "01 Gen 2027");
+        assert_eq!(format_italian_date(1450), "21 Dic 2029");
+    }
+
+    #[test]
+    fn hold_summit_records_exchange_log_entry_and_keeps_count() {
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let player = nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "380")
+            .expect("player");
+        player.political_capital = 95.0;
+        player.treasury_b = 60.0;
+        let outcome = hold_summit(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            12,
+            "724",
+            SummitTrack::Foreign,
+            false,
+        )
+        .expect("summit");
+        assert!(outcome.headline.contains("Esteri"));
+        assert_eq!(diplomacy.exchanges, 1);
+        assert_eq!(diplomacy.exchange_log.len(), 1);
+        let record = &diplomacy.exchange_log[0];
+        assert_eq!(record.id, "exch_foreign_380_724_12_0");
+        assert_eq!(record.day, 12);
+        assert_eq!(record.date_str, "13 Gen 2026");
+        assert_eq!(record.host_iso, "380");
+        assert_eq!(record.guest_iso, "724");
+        assert_eq!(record.track, SummitTrack::Foreign);
+        assert!(!record.host_official_id.is_empty());
+        assert!(!record.guest_official_id.is_empty());
+        assert!(!record.host_official_name.is_empty());
+        assert!(!record.guest_official_name.is_empty());
+        assert!(matches!(
+            record.outcome.as_str(),
+            "breakthrough" | "positive" | "stalled"
+        ));
+        assert_eq!(record.headline, outcome.headline);
+        assert_eq!(record.effects_summary, outcome.effects_summary);
+        assert!(
+            record.headline.contains("Svolta Strategica")
+                || record.headline.contains("Intesa Positiva")
+                || record.headline.contains("Colloqui Cauti")
         );
     }
 }

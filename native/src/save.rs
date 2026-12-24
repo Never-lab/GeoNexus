@@ -1026,6 +1026,7 @@ mod slot_tests {
             treaties: Vec::new(),
             proposals: Vec::new(),
             exchanges: 0,
+            exchange_log: Vec::new(),
             summit_cooldowns: Default::default(),
             eu_federation_progress: 88.0,
             eu_federated: true,

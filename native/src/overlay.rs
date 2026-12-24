@@ -37,6 +37,27 @@ pub enum PauseConfirm {
     Quit,
 }
 
+/// Tabs of the Treaty Negotiator modal (treaties / summits / history).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TreatyNegotiatorTab {
+    #[default]
+    Treaties,
+    Summits,
+    History,
+}
+
+impl TreatyNegotiatorTab {
+    pub const ALL: [Self; 3] = [Self::Treaties, Self::Summits, Self::History];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Treaties => "Trattati",
+            Self::Summits => "Vertici",
+            Self::History => "Storico",
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct UiOverlayState {
     pub pause_open: bool,
@@ -59,6 +80,9 @@ pub struct UiOverlayState {
     pub settings_test_notice: Option<String>,
     pub settings_test_notice_timer: f32,
     pub menu_confirm_quit: bool,
+    /// Bilateral treaty negotiator modal (`None` = closed).
+    pub treaty_negotiator_iso: Option<String>,
+    pub treaty_negotiator_tab: TreatyNegotiatorTab,
 }
 
 impl Default for UiOverlayState {
@@ -80,13 +104,28 @@ impl Default for UiOverlayState {
             settings_test_notice: None,
             settings_test_notice_timer: 0.0,
             menu_confirm_quit: false,
+            treaty_negotiator_iso: None,
+            treaty_negotiator_tab: TreatyNegotiatorTab::Treaties,
         }
     }
 }
 
 impl UiOverlayState {
     pub fn any_modal_open(&self) -> bool {
-        self.pause_open || self.settings_open || self.save_load_open
+        self.pause_open
+            || self.settings_open
+            || self.save_load_open
+            || self.treaty_negotiator_iso.is_some()
+    }
+
+    pub fn open_treaty_negotiator(&mut self, iso: impl Into<String>, tab: TreatyNegotiatorTab) {
+        self.treaty_negotiator_iso = Some(iso.into());
+        self.treaty_negotiator_tab = tab;
+    }
+
+    pub fn close_treaty_negotiator(&mut self) {
+        self.treaty_negotiator_iso = None;
+        self.treaty_negotiator_tab = TreatyNegotiatorTab::Treaties;
     }
 
     pub fn open_pause(
@@ -162,6 +201,7 @@ impl UiOverlayState {
         self.saved_clock = None;
         self.settings_test_notice = None;
         self.settings_test_notice_timer = 0.0;
+        self.close_treaty_negotiator();
     }
 
     /// Reset overlay/drawer state when going back to the main menu. The world
@@ -193,7 +233,8 @@ impl UiOverlayState {
     }
 
     /// HUD / keyboard speed selection (never toggles: Paused button uses
-    /// `toggle_pause`).
+    /// `toggle_pause`). While paused, choosing 1x/2x/4x/8x merely preselects
+    /// the speed and the clock stays paused (web `setWorld({speed})` parity).
     pub fn select_speed(
         &mut self,
         clock: &mut ClockSpeed,
@@ -205,7 +246,9 @@ impl UiOverlayState {
             return;
         }
         self.pause_last_running_speed = speed;
-        clock.set_speed(speed);
+        if clock.speed != GameSpeed::Paused {
+            clock.set_speed(speed);
+        }
         sfx.play(SfxKind::UiClick);
     }
 }
@@ -322,12 +365,38 @@ mod tests {
         fresh.toggle_pause(&mut paused, &mut sfx);
         assert_eq!(paused.speed, GameSpeed::X1);
 
-        // Selecting a speed updates the remembered running speed.
+        // Selecting a speed while running changes the clock and remembers it.
         fresh.select_speed(&mut paused, GameSpeed::X8, &mut sfx);
         assert_eq!(paused.speed, GameSpeed::X8);
         assert_eq!(fresh.pause_last_running_speed, GameSpeed::X8);
-        fresh.select_speed(&mut paused, GameSpeed::Paused, &mut sfx);
-        assert_eq!(paused.speed, GameSpeed::Paused);
+    }
+
+    #[test]
+    fn select_speed_while_paused_preselects_and_toggle_pause_resumes_it() {
+        let mut overlay = UiOverlayState::default();
+        let mut clock = ClockSpeed {
+            speed: GameSpeed::Paused,
+            carry_secs: 0.25,
+        };
+        let mut sfx = SfxRequests::default();
+        overlay.pause_last_running_speed = GameSpeed::X2;
+
+        overlay.select_speed(&mut clock, GameSpeed::X8, &mut sfx);
+        assert_eq!(clock.speed, GameSpeed::Paused);
+        assert_eq!(clock.carry_secs, 0.25);
+        assert_eq!(overlay.pause_last_running_speed, GameSpeed::X8);
+        assert!(matches!(
+            sfx.0.as_slice(),
+            [crate::audio::SfxRequest::Play(SfxKind::UiClick)]
+        ));
+
+        sfx.0.clear();
+        overlay.toggle_pause(&mut clock, &mut sfx);
+        assert_eq!(clock.speed, GameSpeed::X8);
+        assert!(matches!(
+            sfx.0.as_slice(),
+            [crate::audio::SfxRequest::Play(SfxKind::Resume)]
+        ));
     }
 
     #[test]
@@ -381,5 +450,36 @@ mod tests {
         assert!(overlay.pause_open && overlay.save_load_open);
         overlay.reset_for_main_menu();
         assert!(!overlay.pause_open && !overlay.save_load_open && !overlay.settings_open);
+    }
+
+    #[test]
+    fn treaty_negotiator_is_a_modal_and_resets_with_overlays() {
+        let mut overlay = UiOverlayState::default();
+        assert!(!overlay.any_modal_open());
+        assert_eq!(
+            TreatyNegotiatorTab::ALL.map(TreatyNegotiatorTab::label),
+            ["Trattati", "Vertici", "Storico"]
+        );
+
+        overlay.open_treaty_negotiator("076", TreatyNegotiatorTab::Summits);
+        assert!(overlay.any_modal_open());
+        assert_eq!(overlay.treaty_negotiator_iso.as_deref(), Some("076"));
+        assert_eq!(overlay.treaty_negotiator_tab, TreatyNegotiatorTab::Summits);
+
+        overlay.close_treaty_negotiator();
+        assert!(!overlay.any_modal_open());
+        assert_eq!(overlay.treaty_negotiator_iso, None);
+        assert_eq!(overlay.treaty_negotiator_tab, TreatyNegotiatorTab::Treaties);
+
+        overlay.open_treaty_negotiator("380", TreatyNegotiatorTab::History);
+        overlay.close_all_overlays();
+        assert_eq!(overlay.treaty_negotiator_iso, None);
+        assert_eq!(overlay.treaty_negotiator_tab, TreatyNegotiatorTab::Treaties);
+        assert!(!overlay.any_modal_open());
+
+        overlay.open_treaty_negotiator("380", TreatyNegotiatorTab::Summits);
+        overlay.reset_for_main_menu();
+        assert_eq!(overlay.treaty_negotiator_iso, None);
+        assert!(!overlay.any_modal_open());
     }
 }

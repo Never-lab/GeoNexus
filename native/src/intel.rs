@@ -79,6 +79,29 @@ struct Agent {
     completed: u32,
 }
 
+/// Read-only agent row for the native intelligence panels: a human label
+/// (`Agente 1 · skill 72 · stealth 68`) plus status and assignment instead of
+/// the internal `agent_{iso}_{day}_{n}` id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCard {
+    pub id: String,
+    pub label: String,
+    pub status: &'static str,
+    pub assigned: Option<String>,
+    pub ready: bool,
+}
+
+impl AgentStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Pronto",
+            Self::Deployed => "Schierato",
+            Self::Compromised => "Compromesso",
+            Self::Arrested => "Arrestato",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Network {
     strength: f64,
@@ -133,7 +156,7 @@ impl BudgetLevel {
         }
     }
 
-    fn monthly_cost(self) -> f64 {
+    pub(crate) fn monthly_cost(self) -> f64 {
         match self {
             Self::Minimal => 0.2,
             Self::Standard => 0.6,
@@ -142,7 +165,7 @@ impl BudgetLevel {
         }
     }
 
-    fn monthly_points(self) -> f64 {
+    pub(crate) fn monthly_points(self) -> f64 {
         match self {
             Self::Minimal => 4.0,
             Self::Standard => 8.0,
@@ -244,6 +267,20 @@ impl OpKind {
             Self::MilitarySabotage => "Sabotaggio",
             Self::LeakCompromat => "Compromat",
         }
+    }
+
+    /// UI-facing operation costs/requirements (same values as the engine
+    /// blueprint, without exposing the private blueprint struct).
+    pub(crate) fn ui_cost(self) -> (f64, f64, f64, f64, f64, u32) {
+        let blueprint = blueprint(self);
+        (
+            blueprint.cost_ip,
+            blueprint.cost_b,
+            blueprint.cost_cp,
+            blueprint.min_infiltration,
+            blueprint.min_dossier,
+            blueprint.duration,
+        )
     }
 }
 
@@ -422,11 +459,32 @@ impl Agency {
             .count()
     }
 
+    #[allow(dead_code)]
     pub fn ready_agent_ids(&self) -> Vec<String> {
         self.agents
             .iter()
             .filter(|agent| agent.status == AgentStatus::Ready)
             .map(|agent| agent.id.clone())
+            .collect()
+    }
+
+    /// Human-readable roster (numbered `Agente N`) for the intelligence UI.
+    pub fn agent_cards(&self) -> Vec<AgentCard> {
+        self.agents
+            .iter()
+            .enumerate()
+            .map(|(index, agent)| AgentCard {
+                id: agent.id.clone(),
+                label: format!(
+                    "Agente {} · skill {:.0} · stealth {:.0}",
+                    index + 1,
+                    agent.skill,
+                    agent.stealth
+                ),
+                status: agent.status.label(),
+                assigned: agent.assigned.clone(),
+                ready: agent.status == AgentStatus::Ready,
+            })
             .collect()
     }
 }

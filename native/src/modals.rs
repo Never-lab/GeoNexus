@@ -76,8 +76,13 @@ pub(crate) fn modal_frame(fill: Color32, border: Color32) -> egui::Frame {
 
 pub(crate) fn backdrop(ctx: &egui::Context, id: &str, alpha: u8) -> egui::Response {
     let screen = ctx.viewport_rect();
+    // Backdrops live in `Order::Middle` (above the map/shell cards, below the
+    // `Order::Foreground` modal windows). A click on the backdrop moves its
+    // area to the top of its own order; keeping it below Foreground ensures
+    // the modal window never ends up buried under its own backdrop (which
+    // would make every following click hit the backdrop instead of buttons).
     egui::Area::new(egui::Id::new(id))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());

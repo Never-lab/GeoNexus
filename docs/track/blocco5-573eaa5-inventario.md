@@ -250,3 +250,58 @@ Conteggio: **50 concetti** (6 Day-1 + 10 KPI engine + 7 HUD/UX + 4 Overview + 4 
 | Opposition/Sfiducia | `politics.ts:907-952`, `PoliticsPanel.tsx`, `CampaignPanel.tsx` | `politics.rs:277-405`, `ui.rs:5932-6565,10306-10325` |
 | Flussi/trattati/vertici | `diplomacy.ts`, `diplomacyAdvanced.ts`, `DiplomacyPanel.tsx`, `ForeignNationCard.tsx`, `App.tsx` | `foreign.rs:141-188`, `diplomacy.rs:314-713`, `ui.rs:1762-2100,6629-6972` |
 | HUD/UX/hover | `App.tsx`, `Globe3D.tsx`, `WorldMapHOI4.tsx`, `layout.css` | `ui.rs:659-1028,8073-8198`, `overlay.rs`, `game.rs`, `picking.rs`, `camera.rs`, `theme.rs`, `icons.rs` |
+
+---
+
+## 5. Stato implementazione (working tree post pass A/B/C1/C2, 2026-12-24)
+
+Aggiornamento sul working tree sopra `1019d7d` (non committato). Gate riportati dal lead in
+`native/`: `cargo fmt --check` -> 0, `cargo clippy --all-targets -- -D warnings` -> 0,
+`cargo test` -> **304 passed**, `cargo build --release --locked` -> 0. Dettaglio concetti e
+residui in `docs/TRACK-MIGRAZIONE-NATIVA.md` (sezione Blocco 5); stato audit UI in
+`docs/track/ui-audit-2026-12-24.md`. **Non dichiarato "fatto"**: verifica visiva/uditiva di
+Nicholas ancora in attesa.
+
+Conteggio gap: 27 gap dell'inventario (9 P0, 14 P1, 4 P2; `G24` non esiste nella
+numerazione originale) -> **25 chiusi**, **2 parziali** (`G25` per il residuo colori/widget
+fuori HUD/shell, `G28` per la verifica visiva manuale pendente). Tutti i P0 sono chiusi.
+
+| Gap | Prio | Copre | Stato | Evidenza nativa / test |
+|---|---|---|---|---|
+| G01 | P0 | D3,D5,D6 | chiuso | `economy.rs:3117-3164` `opening_snapshot` (pressione sanzioni `3129`, crop `3137`, recalc `3141`, history `3142-3151`, causal log `3152-3154`, news `3158`); `diplomacy.rs:2353-2367` `opening_treaties` raw (no ricorsione); `save.rs:340-399` `reset_opening_world(_as)`; `ui.rs:15722-15752` `reset_live_world`; `ui.rs:15923-15954` `begin_run`; `economy.rs:3168-3173` `opening_nation_for` + `ui.rs:15420` dossier. Test `economy.rs:6008,6162`, `save.rs:1003` |
+| G02 | P0 | D1,D4 | chiuso | `economy.rs:258-265` `GlobalMarket::default` con `oil_shock 5.0`; `economy.rs:3121,3159-3163` snapshot.market; `save.rs:387`; test `economy.rs:6008,6016` e `save.rs:1003` |
+| G03 | P0 | D2,D5,H5 | chiuso | `news.rs:25-32` `NewsItem`, `101-175` `NewsLog` strutturato + `from_save_items` legacy (`news.rs:49,169`), `161-163` `latest_items`; `economy.rs:3177` `opening_news` (5 news live), push `save.rs:396-399`; UI ticker `ui.rs:14130-14320`, tab Notizie `12558-12705`; test `news.rs:221,240`, `economy.rs:6008` |
+| G04 | P0 | D3 | chiuso | Test ri-baseline Day-0/Day-1: `economy.rs:4809` `italy_day_one_matches_the_typescript_tick`, `5749` `seed_history_causal_log_fiscal_and_trade_match_web`, `6008` `opening_snapshot_day_zero_matches_web_sync_and_news`, `6162` `opening_snapshot_day_one_matches_web_preview_and_integration`; suite 304 passed |
+| G05 | P0 | K1,K3-K10 | chiuso | `economy.rs:267-312` tipi Kpi; `2212-2234` `make_factor`; `2237-2247` `sort_by_magnitude`; `2254-2820` `compute_nation_breakdowns` (5 aree, etichette/soglie/sort/slice, input puri); test `economy.rs:6264` `kpi_breakdowns_and_laffer_match_web` |
+| G06 | P0 | K2,E4 | chiuso | `economy.rs:2150-2202` `LafferPeaks`/`LAFFER_PEAKS`/`for_key`/`over_count`; `2204-2207` `laffer_rate`; uso `economy.rs:2845-2850,3907-3912`; test `economy.rs:6264`, `ui.rs:17261` |
+| G07 | P0 | K1,F4,P1-P3 | chiuso | `laws.rs:757-774` `VoteFactor`/`PartyVote{factors,primary_reason}`; `laws.rs:787-930` calcolo factors/stance/primary_reason; test `laws.rs:1260` `forecast_votes_exposes_party_breakdown_and_concessions`; UI `ui.rs:9560-10286` |
+| G08 | P0 | F3,F11 | chiuso | `politics.rs:277-303` `Obstruction` in enum/ALL/title; `politics.rs:305-374` `OppositionOutcome`/`perform_opposition_detailed` con news warning; `ui.rs:16472-16496` push news; test `politics.rs:571` `obstruction_matches_web_costs_effects_and_news` |
+| G09 | P0 | F1,F2 | chiuso | `foreign.rs:141-179` TradeDeal sync `PreferentialTrade` (insert 0, expires day+720, level 1); `foreign.rs:180-225` EnergyDeal sync `EnergyCorridor`; test `foreign.rs:828` `legacy_trade_and_energy_deals_sync_unified_treaties` |
+| G10 | P1 | H1,H2 | chiuso | `ui.rs:233-322` `HudKpi`/`HudChipState`/`hud_chip_state`; `964-1107` HUD + hover/focus/click + popover lazy; `13608-13729` contenuto/chip; `13962-14118` `draw_hud_kpi_popover`; `overlay.rs:238-253` selezione pausa; test `ui.rs:16681,16730`, verifica runtime lead |
+| G11 | P1 | H3 | chiuso | `ui.rs:13731-13800` `draw_hud_date_box` (formato IT, `is-paused`, pill `IN PAUSA`, tooltip); `theme.rs:248-256`; verifica runtime lead |
+| G12 | P1 | H4 | chiuso | `overlay.rs:238-253` `select_speed` preserva pausa; `ui.rs:1027-1077` ordine LTR; `13809-13960` speed button/controls `selected-paused`/`is-paused`; `theme.rs:258-279`; test `overlay.rs:375,351`, `ui.rs:17139` |
+| G13 | P1 | H5 | chiuso | `ui.rs:1108-1122` ticker full-width prima di rail/dock/drawer; `14130-14320` 5 item da `news.latest_items(5)` con dot/data/sep/titolo e click -> News; test `ui.rs:17234`, verifica runtime lead |
+| G14 | P1 | O1 | chiuso | `ui.rs:5165-5228` `overview_kpi_cards`; `5230-5286` strip 4 KPI cliccabile; test `ui.rs:16911` `overview_kpi_cards_thresholds_and_titles` |
+| G15 | P1 | O2 | chiuso | `ui.rs:5014-5150` `causal_chain_nodes`; `5385-5507` `draw_causal_chain_card` (5 nodi, frecce, footer bottlenecks); test `ui.rs:16805,16870` |
+| G16 | P1 | O3 | chiuso | `ui.rs:5288-5384` `draw_overview_quick_nav` (Economia/Energia bordo warning <0.98/Politica); verifica a vista |
+| G17 | P1 | E1-E3 | chiuso | `ui.rs:8195-8234` metriche Laffer; `8237-8407` badge/tooltip/barra con tick/riga over/warning + commit tastiera `8400`; `theme.rs:338-360` token; test `ui.rs:17261`, `theme.rs:2043` |
+| G18 | P1 | P1-P3 | chiuso | `ui.rs:390-405` `inspected_party`; `9560-9584` `vote_tooltip`; `9598-10286` emiciclo con ispezione/breakdown; `10063-10118` griglia motivo principale; test `ui.rs:17301`, `laws.rs:1260` |
+| G19 | P1 | F5,F11,P4 | chiuso | `ui.rs:10215-10283` `opposition_action_row`; `10404-10492` card Azioni Parlamentari di Opposizione in Aula con costi/descrizioni/disabled + link Campagna; test `ui.rs:17435`, `politics.rs:571` |
+| G20 | P1 | F6 | chiuso | `ui.rs:11230-11275` footer opposizione con stato sfiducia live e `Apri Aula ->` (`11252-11259`); test `ui.rs:17435` |
+| G21 | P1 | F7-F10 | chiuso | `ui.rs:11717-11735` Mondo solo Dialogo + `Trattati & Vertici`; `ui.rs:4031-4250` `Relazioni, Sanzioni & Guerra`; `3924-4003` `Vertici tra Funzionari`; `4005-4029` `Trattati Bilaterali` + CTA; `2581-2724` Rinnova/Revoca; `3129-3428` Negoziatore; `foreign.rs` API legacy conservata |
+| G22 | P1 | H6 | chiuso | `camera.rs:330-339` `interaction_clears_hover` + `178-190` clear in `orbit_camera`; `picking.rs:116` `clear_map_hover`; `ui.rs:5593-5596` `switch_map_view`; test `camera.rs:531`, `picking.rs:419`, `ui.rs:17124` |
+| G23 | P1 | F8-F10 | chiuso | `diplomacy.rs:103-236` `SummitTrack::ORDER`/`meta`/`summit_official`/`summit_cooldown_remaining`; `462-475` `hold_summit`; `ui.rs:3924-4003` griglia 6 track, `3015-3128` `draw_summit_row`, `3720-3757` `perform_hold_summit`; test `diplomacy.rs:2788`, `ui.rs:17489` |
+| G25 | P2 | H7/S1/S2 | parziale | Token popover/pill/speed/rail/ticker/shell in `theme.rs:214-360` e uso HUD/shell (`ui.rs:964-14320`); test `theme.rs:2025,2071`; restano 165 righe con `Color32::from_rgb` e 3 `ComboBox` in `ui.rs` (audit B01/B07) |
+| G26 | P2 | S3 | chiuso | `icons.rs:8-44` enum esteso (ArrowRight, ChevronRight, Activity, BarChart3, Zap, Scale, Crown, Landmark, Eye, Users, FileText, Vote, Briefcase, Swords, Newspaper, Map); `icons.rs:105` paint, `460` icon, `467` crest; test `icons.rs:553`, `ui.rs:17160` |
+| G27 | P2 | O2/O4 | chiuso | `ui.rs:5014-5164` livelli/colori/hint catena; `5230-5591` strip/quick-nav/catena/obiettivi pill; test `ui.rs:16805,16870`; nota: CO2 non esposto in Energia (A10) fuori G27 |
+| G28 | P2 | E4/F5 | parziale | Stringhe/formati/ordinamenti implementati e coperti dai test `ui.rs:17261,17301,17435`; resta la verifica visiva manuale di Nicholas (gate umano, nessun test UI automatico) |
+
+Residui dichiarati:
+- verifica visiva e uditiva di Nicholas (inclusa musica 2 stem e crossfade su device reale);
+- A10: CO2 non esposto -> tile `Prezzo Elettricità` in Energia (`ui.rs:9232`);
+- B01/B07/G25: colori RGB hardcoded residui in `ui.rs` e 3 `ComboBox` egui in Governo;
+- alert rail solo Governo/Energia/Politica/Mondo/Guerra (`ui.rs:783-804`): Stato/Intelligence senza engine;
+- `run_mission` legacy non piu' in UI (`#[allow(dead_code)]`, `ui.rs:6330-6345`);
+- `Treaty` senza id/title/terminationReason: titolo derivato (`diplomacy.rs:1467-1479`) e indice; `ExchangeRecord`/`exchange_log` cap 50 (`diplomacy.rs:15-30,41-43,843-865`);
+- bandiere assenti (nessun asset/iso2): HUD/Pause/Save/Start senza flag.
+

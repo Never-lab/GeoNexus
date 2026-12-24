@@ -10,10 +10,12 @@ _cache/
 _userdata/
 saves/
 
-# Graphify local interpreter pointer and extraction cache
+# Graphify local interpreter pointer, extraction cache and local notes
 graphify-out/.graphify_python
 graphify-out/cache/
 graphify-out/.graphify_*
+graphify-out/memory/
+graphify-out/reflections/
 
 # Local learning notes
 docs/apprendimenti/

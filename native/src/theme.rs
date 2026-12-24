@@ -49,6 +49,7 @@ pub const BG_CARD_HOVER: Color32 = Color32::from_rgba_unmultiplied_const(34, 41,
 /// `--bg-input` rgba(15,19,24,0.96) (theme.css:14).
 pub const BG_INPUT: Color32 = Color32::from_rgba_unmultiplied_const(15, 19, 24, 245);
 /// `--bg-glass-subtle` rgba(20,25,32,0.94) (theme.css:15).
+#[allow(dead_code)]
 pub const BG_GLASS_SUBTLE: Color32 = Color32::from_rgba_unmultiplied_const(20, 25, 32, 240);
 
 // --- Borders (theme.css:18-20) ----------------------------------------------
@@ -210,127 +211,213 @@ pub const SCROLLBAR_THUMB_HOVER: Color32 =
 // 548-628 (nav rail), 630-720 (command drawer), 907-1106 (dock, ticker).
 
 /// Deep popover surface rgba(16,21,27,0.98) (`.hud-kpi-popover`, layout.css:349).
-#[allow(dead_code)]
 pub const BG_POPOVER: Color32 = Color32::from_rgba_unmultiplied_const(16, 21, 27, 250);
 /// Chrome surface rgba(18,23,29,0.96) (`.nav-rail`, `.command-drawer`, `.news-ticker`).
-#[allow(dead_code)]
 pub const BG_CHROME: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 245);
 /// Dark select/input surface rgba(14,18,23,0.92) (`.map-mode-select`).
-#[allow(dead_code)]
 pub const BG_INPUT_DARK: Color32 = Color32::from_rgba_unmultiplied_const(14, 18, 23, 235);
 /// Active pill/segment outline rgba(200,174,116,0.50) (`.nav-rail-btn.active`).
-#[allow(dead_code)]
 pub const SELECTED_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 128);
 
 /// Positive KPI/feedback text #84c294 (`.tone-positive`).
-#[allow(dead_code)]
 pub const TEXT_OK: Color32 = Color32::from_rgb(0x84, 0xc2, 0x94);
 /// Neutral/caution KPI text #dec084 (`.tone-neutral`).
-#[allow(dead_code)]
 pub const TEXT_WARN: Color32 = Color32::from_rgb(0xde, 0xc0, 0x84);
 /// Negative KPI/feedback text #e07b7b (`.tone-negative`).
-#[allow(dead_code)]
 pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xe0, 0x7b, 0x7b);
 /// Warning ticker/title text #fde68a (`.severity-warning`).
-#[allow(dead_code)]
 pub const TEXT_WARNING_SOFT: Color32 = Color32::from_rgb(0xfd, 0xe6, 0x8a);
 /// Critical ticker/title text #fda4af (`.severity-critical`).
-#[allow(dead_code)]
 pub const TEXT_CRITICAL: Color32 = Color32::from_rgb(0xfd, 0xa4, 0xaf);
 /// Crimson accent legible on dark surfaces #f0b8b8.
-#[allow(dead_code)]
 pub const ACCENT_CRIMSON_TEXT: Color32 = Color32::from_rgb(0xf0, 0xb8, 0xb8);
 
 /// HUD chip idle surface rgba(25,31,39,0.88) (layout.css:329).
-#[allow(dead_code)]
 pub const HUD_CHIP_BG: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 224);
 /// `.hud-kpi-chip.state-ok` border rgba(110,168,125,0.34).
-#[allow(dead_code)]
 pub const HUD_CHIP_OK_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(110, 168, 125, 87);
 /// `.hud-kpi-chip.state-warn` fill rgba(201,157,80,0.11).
-#[allow(dead_code)]
 pub const HUD_CHIP_WARN_BG: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 28);
 /// `.hud-kpi-chip.state-warn` border rgba(201,157,80,0.44).
-#[allow(dead_code)]
 pub const HUD_CHIP_WARN_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 112);
 /// `.hud-kpi-chip.state-danger` fill rgba(194,93,93,0.15).
-#[allow(dead_code)]
 pub const HUD_CHIP_DANGER_BG: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 38);
 /// `.hud-kpi-chip.state-danger` border rgba(194,93,93,0.54).
-#[allow(dead_code)]
 pub const HUD_CHIP_DANGER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 138);
 /// `.hud-date-box` surface rgba(25,31,39,0.92).
-#[allow(dead_code)]
 pub const HUD_DATE_BOX_BG: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 235);
 /// `.hud-date-box.is-paused` surface rgba(58,45,22,0.92).
-#[allow(dead_code)]
 pub const HUD_PAUSED_BG: Color32 = Color32::from_rgba_unmultiplied_const(58, 45, 22, 235);
 /// `.hud-date-box.is-paused` border rgba(201,157,80,0.72).
-#[allow(dead_code)]
 pub const HUD_PAUSED_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 184);
 /// `.hud-pause-pill` background #c99d50.
-#[allow(dead_code)]
 pub const HUD_PAUSE_PILL_BG: Color32 = Color32::from_rgb(0xc9, 0x9d, 0x50);
 /// `.hud-pause-pill` text #161107.
-#[allow(dead_code)]
 pub const HUD_PAUSE_PILL_TEXT: Color32 = Color32::from_rgb(0x16, 0x11, 0x07);
 /// `.speed-controls` surface rgba(20,25,32,0.94).
-#[allow(dead_code)]
 pub const SPEED_BG: Color32 = Color32::from_rgba_unmultiplied_const(20, 25, 32, 240);
+/// `.speed-controls.is-paused` border rgba(201,157,80,0.48).
+pub const SPEED_CONTROLS_PAUSED_BORDER: Color32 =
+    Color32::from_rgba_unmultiplied_const(201, 157, 80, 122);
 /// `.speed-btn.active` background #5b7256.
-#[allow(dead_code)]
 pub const SPEED_ACTIVE_BG: Color32 = Color32::from_rgb(0x5b, 0x72, 0x56);
 /// `.speed-btn.active` text #f3eee0.
-#[allow(dead_code)]
 pub const SPEED_ACTIVE_TEXT: Color32 = Color32::from_rgb(0xf3, 0xee, 0xe0);
 /// `.speed-btn.paused` background #c99d50.
-#[allow(dead_code)]
 pub const SPEED_PAUSED_BG: Color32 = Color32::from_rgb(0xc9, 0x9d, 0x50);
 /// `.speed-btn.paused` text #171208.
-#[allow(dead_code)]
 pub const SPEED_PAUSED_TEXT: Color32 = Color32::from_rgb(0x17, 0x12, 0x08);
 /// `.speed-btn.selected-paused` background rgba(201,157,80,0.20).
-#[allow(dead_code)]
 pub const SPEED_SELECTED_PAUSED_BG: Color32 =
     Color32::from_rgba_unmultiplied_const(201, 157, 80, 51);
 /// `.speed-btn.selected-paused` text #f0dfa8.
-#[allow(dead_code)]
 pub const SPEED_SELECTED_PAUSED_TEXT: Color32 = Color32::from_rgb(0xf0, 0xdf, 0xa8);
 /// `.speed-btn.selected-paused` inset outline rgba(201,157,80,0.62).
-#[allow(dead_code)]
 pub const SPEED_SELECTED_PAUSED_BORDER: Color32 =
     Color32::from_rgba_unmultiplied_const(201, 157, 80, 158);
 /// `.speed-btn:hover` wash rgba(154,165,177,0.14).
-#[allow(dead_code)]
 pub const SPEED_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 36);
 
 /// `.nav-rail-btn:hover` background rgba(42,50,61,0.78).
-#[allow(dead_code)]
 pub const RAIL_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(42, 50, 61, 199);
 /// `.nav-rail-btn.active` background rgba(200,174,116,0.15).
-#[allow(dead_code)]
 pub const RAIL_ACTIVE_BG: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 38);
 /// `.nav-rail-btn.active` border rgba(200,174,116,0.50).
-#[allow(dead_code)]
 pub const RAIL_ACTIVE_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 128);
+/// Floating card outline rgba(170,180,192,0.24) (`.command-drawer`, `.map-mode-pill`).
+pub const BORDER_GLASS: Color32 = Color32::from_rgba_unmultiplied_const(170, 180, 192, 61);
+/// HUD bottom divider rgba(196,174,118,0.26) (`layout.css` `.top-hud`).
+pub const HUD_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(196, 174, 118, 66);
+/// Map legend label #d8d2c3 (`.map-legend` inline label).
+pub const MAP_LEGEND_LABEL: Color32 = Color32::from_rgb(0xd8, 0xd2, 0xc3);
+/// Drawer header surface rgba(25,31,39,0.85) (`.drawer-header`).
+pub const DRAWER_HEADER_BG: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 217);
+/// Drawer header divider rgba(200,174,116,0.22) (`.drawer-header`).
+pub const DRAWER_HEADER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 56);
+/// Drawer footer surface rgba(7,12,24,0.78) (`.drawer-footer`).
+pub const DRAWER_FOOTER_BG: Color32 = Color32::from_rgba_unmultiplied_const(7, 12, 24, 199);
+/// Foreign inspector surface rgba(18,23,29,0.97) (`.foreign-inspector`).
+pub const BG_INSPECTOR: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 247);
+/// Foreign inspector border while at war rgba(194,93,93,0.65).
+pub const INSPECTOR_AT_WAR_BORDER: Color32 =
+    Color32::from_rgba_unmultiplied_const(194, 93, 93, 166);
+
+/// `--shadow-glass`: offset [0,10], blur 28, rgba(5,8,12,158) (theme.css:46).
+pub fn shadow_glass() -> Shadow {
+    Shadow {
+        offset: [0, 10],
+        blur: 28,
+        spread: 0,
+        color: Color32::from_rgba_unmultiplied(5, 8, 12, 158),
+    }
+}
+
+/// `.map-legend` shadow 0 4px 14px rgba(4,7,10,0.5).
+pub fn shadow_light() -> Shadow {
+    Shadow {
+        offset: [0, 4],
+        blur: 14,
+        spread: 0,
+        color: Color32::from_rgba_unmultiplied(4, 7, 10, 128),
+    }
+}
 /// `.news-ticker` top border rgba(196,174,118,0.24).
-#[allow(dead_code)]
 pub const TICKER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(196, 174, 118, 61);
 /// `.ticker-label` wash rgba(200,174,116,0.14).
-#[allow(dead_code)]
 pub const TICKER_LABEL_BG: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 36);
 /// `.ticker-label` divider rgba(200,174,116,0.30).
-#[allow(dead_code)]
 pub const TICKER_LABEL_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 77);
 /// `.ticker-item:hover` wash rgba(148,163,184,0.10).
-#[allow(dead_code)]
 pub const TICKER_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(148, 163, 184, 26);
+
+// --- Laffer, votes, rows and special state tokens -----------------------------
+// Sources: EconomyPanel.tsx, ParliamentHemicycle.tsx, PoliticsPanel.tsx and
+// CampaignPanel.tsx inline colours (web `573eaa5`).
+
+/// Laffer badge background beyond the peak (rgba(194,93,93,0.22)).
+pub const LAFFER_OVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 56);
+/// Laffer badge border beyond the peak (rgba(194,93,93,0.50)).
+pub const LAFFER_OVER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 128);
+/// Laffer badge text beyond the peak #f0a6a6.
+pub const LAFFER_OVER_TEXT: Color32 = Color32::from_rgb(0xf0, 0xa6, 0xa6);
+/// Laffer badge background within the peak (rgba(154,165,177,0.14)).
+pub const LAFFER_OK_BG: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 36);
+/// Laffer badge border within the peak (rgba(154,165,177,0.22)).
+pub const LAFFER_OK_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 56);
+/// Laffer badge text within the peak #9ea8b3.
+pub const LAFFER_OK_TEXT: Color32 = Color32::from_rgb(0x9e, 0xa8, 0xb3);
+/// Current tax value colour beyond the peak #e69494.
+pub const LAFFER_OVER_VALUE: Color32 = Color32::from_rgb(0xe6, 0x94, 0x94);
+/// Current tax value colour within the peak #e5d4a6.
+pub const LAFFER_OK_VALUE: Color32 = Color32::from_rgb(0xe5, 0xd4, 0xa6);
+/// Highlighted over-Laffer row fill rgba(194,93,93,0.08).
+pub const LAFFER_ROW_OVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 20);
+/// Highlighted over-Laffer row border rgba(194,93,93,0.34).
+pub const LAFFER_ROW_OVER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 87);
+/// Laffer zone bar optimal fill rgba(110,168,125,0.34).
+pub const LAFFER_BAR_OK: Color32 = Color32::from_rgba_unmultiplied_const(110, 168, 125, 87);
+/// Laffer zone bar diminishing-returns start rgba(194,93,93,0.45).
+pub const LAFFER_BAR_OVER_START: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 115);
+/// Laffer zone bar diminishing-returns end rgba(194,93,93,0.58).
+pub const LAFFER_BAR_OVER_END: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 148);
+/// Laffer peak tick #e5d4a6.
+pub const LAFFER_BAR_TICK: Color32 = Color32::from_rgb(0xe5, 0xd4, 0xa6);
+/// Over-Laffer warning line text #eb9b9b.
+pub const LAFFER_WARNING_TEXT: Color32 = Color32::from_rgb(0xeb, 0x9b, 0x9b);
+
+/// Favorable vote text #8fd1a0.
+pub const VOTE_YES_TEXT: Color32 = Color32::from_rgb(0x8f, 0xd1, 0xa0);
+/// Contrary vote text #e69494.
+pub const VOTE_NO_TEXT: Color32 = Color32::from_rgb(0xe6, 0x94, 0x94);
+/// Abstain vote text #b4bfcb.
+pub const VOTE_ABSTAIN_TEXT: Color32 = Color32::from_rgb(0xb4, 0xbf, 0xcb);
+/// Vote breakdown panel fill rgba(13,17,22,0.84).
+pub const VOTE_PANEL_BG: Color32 = Color32::from_rgba_unmultiplied_const(13, 17, 22, 214);
+/// Soft vote panel fill rgba(13,17,22,0.65).
+pub const VOTE_PANEL_BG_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(13, 17, 22, 166);
+/// Vote breakdown panel border rgba(200,174,116,0.38).
+pub const VOTE_PANEL_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 97);
+/// Soft vote panel border rgba(154,165,177,0.14).
+pub const VOTE_PANEL_BORDER_SOFT: Color32 =
+    Color32::from_rgba_unmultiplied_const(154, 165, 177, 36);
+/// Positive factor chip fill rgba(110,168,125,0.16).
+pub const VOTE_FACTOR_POS_BG: Color32 = Color32::from_rgba_unmultiplied_const(110, 168, 125, 41);
+/// Negative factor chip fill rgba(194,93,93,0.16).
+pub const VOTE_FACTOR_NEG_BG: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 41);
+/// Neutral factor chip fill rgba(154,165,177,0.12).
+pub const VOTE_FACTOR_ZERO_BG: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 31);
+/// Inspected party chip fill rgba(200,174,116,0.22).
+pub const PARTY_INSPECTED_BG: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 56);
+/// Inspected party chip border rgba(200,174,116,0.78).
+pub const PARTY_INSPECTED_BORDER: Color32 =
+    Color32::from_rgba_unmultiplied_const(200, 174, 116, 199);
+
+/// Dark action row fill rgba(14,18,23,0.72).
+pub const ROW_DARK_BG: Color32 = Color32::from_rgba_unmultiplied_const(14, 18, 23, 184);
+/// Dark action row fill for campaign cards rgba(13,17,22,0.72).
+pub const ROW_DARK_BG_DEEP: Color32 = Color32::from_rgba_unmultiplied_const(13, 17, 22, 184);
+/// Dark action row border rgba(154,165,177,0.16).
+pub const ROW_DARK_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 41);
+/// Opposition card amber border rgba(201,157,80,0.36).
+pub const OPPOSITION_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(201, 157, 80, 92);
+/// No-confidence row fill rgba(194,93,93,0.12).
+pub const DANGER_ROW_BG: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 31);
+/// No-confidence row border rgba(194,93,93,0.44).
+pub const DANGER_ROW_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(194, 93, 93, 112);
+/// Warm brass heading text #e5cf99.
+pub const TEXT_SOFT_BRASS: Color32 = Color32::from_rgb(0xe5, 0xcf, 0x99);
+/// Pale danger heading text #f3d2d2.
+pub const TEXT_DANGER_PALE: Color32 = Color32::from_rgb(0xf3, 0xd2, 0xd2);
+/// Muted danger description #c8b3b3.
+pub const TEXT_DANGER_MUTED: Color32 = Color32::from_rgb(0xc8, 0xb3, 0xb3);
+/// Cool gray action description #9aa4ae.
+pub const TEXT_MUTED_COOL: Color32 = Color32::from_rgb(0x9a, 0xa4, 0xae);
+/// Vote reason grid text #cbd5e1.
+pub const TEXT_REASON: Color32 = Color32::from_rgb(0xcb, 0xd5, 0xe1);
 
 // --- Corner radii (theme.css:52-57) -----------------------------------------
 
 /// `--radius-xs` 3px (theme.css:52).
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
 pub const RADIUS_XS: u8 = 3;
 /// `--radius-sm` 5px (theme.css:53).
 pub const RADIUS_SM: u8 = 5;
@@ -394,12 +481,7 @@ fn war_room_visuals() -> Visuals {
     // Window: panel fill, brass-strong stroke, --radius-lg (drawers/modals),
     // --shadow-glass offset/blur/colour (theme.css:46, 55).
     visuals.window_corner_radius = CornerRadius::same(RADIUS_LG);
-    visuals.window_shadow = Shadow {
-        offset: [0, 10],
-        blur: 28,
-        spread: 0,
-        color: Color32::from_rgba_unmultiplied_const(5, 8, 12, 158),
-    };
+    visuals.window_shadow = shadow_glass();
     visuals.window_fill = BG_PANEL;
     visuals.window_stroke = Stroke::new(1.0, BORDER_STRONG);
     visuals.menu_corner_radius = CornerRadius::same(RADIUS_MD);
@@ -1607,7 +1689,6 @@ pub fn text_input(
 
 /// Segmented tab / toggle pill: active gets the brass tint + `SELECTED_BORDER`,
 /// idle is transparent with a muted hover wash, disabled fades to 45%.
-#[allow(dead_code)]
 pub fn segmented_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -1670,7 +1751,6 @@ pub fn segmented_button(
 
 /// Compact rounded meter (replaces raw egui `ProgressBar`): rounded track,
 /// rounded coloured fill clamped to 0..=1. `width <= 0` fills available width.
-#[allow(dead_code)]
 pub fn meter(
     ui: &mut egui::Ui,
     progress: f32,
@@ -1957,6 +2037,58 @@ mod tests {
         approx_rgba(BG_CHROME, [18, 23, 29, 245]);
         assert_eq!(RAIL_ACTIVE_BG.to_srgba_unmultiplied()[3], 38);
         assert_eq!(TICKER_BORDER.to_srgba_unmultiplied()[3], 61);
+    }
+
+    #[test]
+    fn laffer_and_vote_tokens_match_web_inline_styles() {
+        assert_eq!(LAFFER_OVER_TEXT, Color32::from_rgb(240, 166, 166));
+        assert_eq!(LAFFER_OK_TEXT, Color32::from_rgb(158, 168, 179));
+        assert_eq!(LAFFER_OVER_VALUE, Color32::from_rgb(230, 148, 148));
+        assert_eq!(LAFFER_OK_VALUE, Color32::from_rgb(229, 212, 166));
+        assert_eq!(LAFFER_BAR_TICK, Color32::from_rgb(229, 212, 166));
+        assert_eq!(LAFFER_WARNING_TEXT, Color32::from_rgb(235, 155, 155));
+        approx_rgba(LAFFER_OVER_BG, [194, 93, 93, 56]);
+        approx_rgba(LAFFER_OK_BG, [154, 165, 177, 36]);
+        approx_rgba(LAFFER_ROW_OVER_BG, [194, 93, 93, 20]);
+        approx_rgba(LAFFER_BAR_OK, [110, 168, 125, 87]);
+        approx_rgba(LAFFER_BAR_OVER_START, [194, 93, 93, 115]);
+        approx_rgba(LAFFER_BAR_OVER_END, [194, 93, 93, 148]);
+        assert_eq!(VOTE_YES_TEXT, Color32::from_rgb(143, 209, 160));
+        assert_eq!(VOTE_NO_TEXT, Color32::from_rgb(230, 148, 148));
+        assert_eq!(VOTE_ABSTAIN_TEXT, Color32::from_rgb(180, 191, 203));
+        approx_rgba(VOTE_PANEL_BG, [13, 17, 22, 214]);
+        approx_rgba(VOTE_PANEL_BORDER, [200, 174, 116, 97]);
+        approx_rgba(VOTE_FACTOR_POS_BG, [110, 168, 125, 41]);
+        approx_rgba(VOTE_FACTOR_NEG_BG, [194, 93, 93, 41]);
+        approx_rgba(PARTY_INSPECTED_BG, [200, 174, 116, 56]);
+        approx_rgba(PARTY_INSPECTED_BORDER, [200, 174, 116, 199]);
+        assert_eq!(TEXT_SOFT_BRASS, Color32::from_rgb(229, 207, 153));
+        assert_eq!(TEXT_DANGER_PALE, Color32::from_rgb(243, 210, 210));
+        assert_eq!(TEXT_DANGER_MUTED, Color32::from_rgb(200, 179, 179));
+    }
+
+    #[test]
+    fn floating_shell_tokens_and_shadows_match_layout_css() {
+        approx_rgba(BORDER_GLASS, [170, 180, 192, 61]);
+        approx_rgba(HUD_BORDER, [196, 174, 118, 66]);
+        assert_eq!(MAP_LEGEND_LABEL, Color32::from_rgb(0xd8, 0xd2, 0xc3));
+        approx_rgba(DRAWER_HEADER_BG, [25, 31, 39, 217]);
+        approx_rgba(DRAWER_HEADER_BORDER, [200, 174, 116, 56]);
+        approx_rgba(DRAWER_FOOTER_BG, [7, 12, 24, 199]);
+        approx_rgba(BG_INSPECTOR, [18, 23, 29, 247]);
+        approx_rgba(INSPECTOR_AT_WAR_BORDER, [194, 93, 93, 166]);
+        approx_rgba(BG_INPUT_DARK, [14, 18, 23, 235]);
+        let glass = shadow_glass();
+        assert_eq!(glass.offset, [0, 10]);
+        assert_eq!(glass.blur, 28);
+        approx_rgba(glass.color, [5, 8, 12, 158]);
+        let light = shadow_light();
+        assert_eq!(light.offset, [0, 4]);
+        assert_eq!(light.blur, 14);
+        approx_rgba(light.color, [4, 7, 10, 128]);
+        let visuals = war_room_visuals();
+        assert_eq!(visuals.window_shadow.offset, glass.offset);
+        assert_eq!(visuals.window_shadow.blur, glass.blur);
     }
 
     #[test]

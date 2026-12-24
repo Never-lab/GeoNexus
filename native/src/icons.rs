@@ -27,6 +27,22 @@ pub enum Icon {
     Menu,
     Monitor,
     ArrowLeft,
+    ArrowRight,
+    ChevronRight,
+    Activity,
+    BarChart3,
+    Zap,
+    Scale,
+    Crown,
+    Landmark,
+    Eye,
+    Users,
+    FileText,
+    Vote,
+    Briefcase,
+    Swords,
+    Newspaper,
+    Map,
 }
 
 struct Pen<'a> {
@@ -276,6 +292,167 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             pen.line(19.0, 12.0, 5.0, 12.0);
             pen.poly(&[(11.0, 6.0), (5.0, 12.0), (11.0, 18.0)], false);
         }
+        Icon::ArrowRight => {
+            pen.line(5.0, 12.0, 19.0, 12.0);
+            pen.poly(&[(13.0, 6.0), (19.0, 12.0), (13.0, 18.0)], false);
+        }
+        Icon::ChevronRight => {
+            pen.poly(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)], false);
+        }
+        Icon::Activity => {
+            pen.poly(
+                &[
+                    (2.5, 12.0),
+                    (7.5, 12.0),
+                    (10.0, 5.0),
+                    (14.0, 19.0),
+                    (16.5, 12.0),
+                    (21.5, 12.0),
+                ],
+                false,
+            );
+        }
+        Icon::BarChart3 => {
+            pen.line(6.0, 20.0, 6.0, 13.0);
+            pen.line(12.0, 20.0, 12.0, 6.0);
+            pen.line(18.0, 20.0, 18.0, 15.0);
+        }
+        Icon::Zap => {
+            pen.poly(
+                &[
+                    (13.0, 2.5),
+                    (4.5, 13.5),
+                    (11.5, 13.5),
+                    (10.5, 21.5),
+                    (19.5, 10.5),
+                    (12.5, 10.5),
+                ],
+                true,
+            );
+        }
+        Icon::Scale => {
+            pen.line(12.0, 4.0, 12.0, 20.0);
+            pen.line(4.0, 7.0, 20.0, 7.0);
+            pen.line(8.0, 20.0, 16.0, 20.0);
+            pen.arc(7.0, 10.0, 4.0, 0.0, 180.0, 8);
+            pen.arc(17.0, 10.0, 4.0, 0.0, 180.0, 8);
+        }
+        Icon::Crown => {
+            pen.poly(
+                &[
+                    (3.5, 18.5),
+                    (5.0, 7.5),
+                    (9.5, 12.0),
+                    (12.0, 4.5),
+                    (14.5, 12.0),
+                    (19.0, 7.5),
+                    (20.5, 18.5),
+                ],
+                true,
+            );
+            pen.line(5.0, 21.0, 19.0, 21.0);
+        }
+        Icon::Landmark => {
+            pen.poly(&[(3.0, 10.0), (12.0, 4.0), (21.0, 10.0)], true);
+            pen.line(4.0, 10.0, 20.0, 10.0);
+            for x in [6.5, 10.5, 13.5, 17.5] {
+                pen.line(x, 11.5, x, 18.0);
+            }
+            pen.line(3.0, 20.5, 21.0, 20.5);
+        }
+        Icon::Eye => {
+            let mut upper = Vec::new();
+            let mut lower = Vec::new();
+            for i in 0..=12 {
+                let t = i as f32 / 12.0;
+                let x = 2.5 + 19.0 * t;
+                let lift = 6.0 * (std::f32::consts::PI * t).sin();
+                upper.push(pen.p(x, 12.0 - lift));
+                lower.push(pen.p(x, 12.0 + lift));
+            }
+            pen.painter.add(Shape::line(upper, pen.stroke));
+            pen.painter.add(Shape::line(lower, pen.stroke));
+            pen.circle(12.0, 12.0, 2.6);
+        }
+        Icon::Users => {
+            pen.circle(9.0, 8.0, 3.0);
+            pen.poly(
+                &[
+                    (3.0, 20.0),
+                    (4.5, 15.5),
+                    (9.0, 14.2),
+                    (13.5, 15.5),
+                    (15.0, 20.0),
+                ],
+                false,
+            );
+            pen.circle(17.5, 9.0, 2.3);
+            pen.poly(
+                &[(16.0, 14.8), (19.0, 14.2), (21.0, 16.0), (21.5, 20.0)],
+                false,
+            );
+        }
+        Icon::FileText => {
+            pen.poly(
+                &[
+                    (5.0, 3.5),
+                    (14.5, 3.5),
+                    (19.0, 8.0),
+                    (19.0, 20.5),
+                    (5.0, 20.5),
+                ],
+                true,
+            );
+            pen.poly(&[(14.5, 3.5), (14.5, 8.0), (19.0, 8.0)], false);
+            pen.line(8.5, 12.0, 15.5, 12.0);
+            pen.line(8.5, 15.5, 15.5, 15.5);
+            pen.line(8.5, 18.5, 12.5, 18.5);
+        }
+        Icon::Vote => {
+            pen.rect(3.5, 13.5, 20.5, 21.0, 1.5);
+            pen.line(8.0, 13.5, 16.0, 13.5);
+            pen.poly(&[(8.0, 10.5), (10.8, 13.0), (16.0, 6.5)], false);
+        }
+        Icon::Briefcase => {
+            pen.rect(3.0, 7.0, 21.0, 20.0, 2.0);
+            pen.poly(&[(8.0, 7.0), (8.0, 4.5), (16.0, 4.5), (16.0, 7.0)], false);
+            pen.line(3.0, 12.5, 21.0, 12.5);
+            pen.line(10.5, 12.5, 13.5, 12.5);
+        }
+        Icon::Swords => {
+            // Blade A: bottom-left grip to top-right tip.
+            pen.line(19.5, 4.5, 9.0, 15.0);
+            pen.line(7.5, 12.5, 11.5, 16.5);
+            pen.line(9.0, 15.0, 4.5, 19.5);
+            // Blade B: bottom-right grip to top-left tip.
+            pen.line(4.5, 4.5, 15.0, 15.0);
+            pen.line(16.5, 12.5, 12.5, 16.5);
+            pen.line(15.0, 15.0, 19.5, 19.5);
+        }
+        Icon::Newspaper => {
+            pen.rect(3.5, 5.0, 20.5, 19.0, 2.0);
+            pen.line(7.5, 9.0, 7.5, 15.0);
+            pen.line(11.0, 9.0, 17.0, 9.0);
+            pen.line(11.0, 12.5, 17.0, 12.5);
+            pen.line(11.0, 16.0, 15.0, 16.0);
+        }
+        Icon::Map => {
+            pen.poly(
+                &[
+                    (3.0, 6.0),
+                    (8.5, 4.0),
+                    (15.5, 6.0),
+                    (21.0, 4.0),
+                    (21.0, 18.0),
+                    (15.5, 20.0),
+                    (8.5, 18.0),
+                    (3.0, 20.0),
+                ],
+                true,
+            );
+            pen.line(8.5, 4.0, 8.5, 18.0);
+            pen.line(15.5, 6.0, 15.5, 20.0);
+        }
     }
 }
 
@@ -398,6 +575,22 @@ mod tests {
                 Icon::Menu,
                 Icon::Monitor,
                 Icon::ArrowLeft,
+                Icon::ArrowRight,
+                Icon::ChevronRight,
+                Icon::Activity,
+                Icon::BarChart3,
+                Icon::Zap,
+                Icon::Scale,
+                Icon::Crown,
+                Icon::Landmark,
+                Icon::Eye,
+                Icon::Users,
+                Icon::FileText,
+                Icon::Vote,
+                Icon::Briefcase,
+                Icon::Swords,
+                Icon::Newspaper,
+                Icon::Map,
             ] {
                 let response = icon(ui, glyph, 16.0, Color32::WHITE);
                 assert_eq!(response.rect.width(), 16.0);
