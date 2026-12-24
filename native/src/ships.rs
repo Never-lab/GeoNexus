@@ -14,6 +14,17 @@ use crate::{
 const SHIP_ALTITUDE: f32 = 0.02;
 const SHIP_LIFT: f32 = 0.02;
 
+/// Fallback root scale when no camera is reachable (historical value).
+const FALLBACK_SCALE: f32 = 0.4;
+
+/// Root scale vs camera distance from the world centre: keeps the hull
+/// icon-sized at regional zoom without vanishing at world zoom.
+/// At 2.6 (MIN_DISTANCE) -> ~0.21, 3.65 (regional focus) -> ~0.30,
+/// 7.0 (MAX_DISTANCE) -> 0.5 (cap).
+pub(crate) fn zoom_scale(distance: f32) -> f32 {
+    (distance * 0.082).clamp(0.18, 0.5)
+}
+
 pub struct ShipsPlugin;
 
 impl Plugin for ShipsPlugin {
@@ -42,6 +53,7 @@ pub(crate) fn sync_trade_ships(
     mut routes: ResMut<ShipRoutes>,
     nations: Query<(&Nation, &NationEconomy)>,
     ships: Query<Entity, With<TradeShip>>,
+    camera: Query<&Transform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -70,6 +82,11 @@ pub(crate) fn sync_trade_ships(
         commands.entity(entity).despawn();
     }
     routes.key = key;
+
+    let spawn_scale = camera
+        .iter()
+        .next()
+        .map_or(FALLBACK_SCALE, |t| zoom_scale(t.translation.length()));
 
     let from = lat_lon_dir(player.lat as f32, player.lon as f32);
 
@@ -109,8 +126,9 @@ pub(crate) fn sync_trade_ships(
             if ahead.length_squared() > 1e-8 {
                 transform.look_to(ahead, up);
             }
-            // Root scale keeps ships icon-sized at regional zoom.
-            transform.scale = Vec3::splat(0.4);
+            // Root scale zooms with the camera (see zoom_scale) so ships
+            // stay icon-sized at regional zoom.
+            transform.scale = Vec3::splat(spawn_scale);
             commands
                 .spawn((
                     Name::new(format!("Trade {partner_iso}{label}")),
@@ -160,7 +178,15 @@ pub(crate) fn sync_trade_ships(
     }
 }
 
-fn move_ships(time: Res<Time>, mut ships: Query<(&TradeShip, &mut Transform)>) {
+fn move_ships(
+    time: Res<Time>,
+    camera: Query<&Transform, (With<Camera3d>, Without<TradeShip>)>,
+    mut ships: Query<(&TradeShip, &mut Transform)>,
+) {
+    let scale = camera
+        .iter()
+        .next()
+        .map_or(FALLBACK_SCALE, |t| zoom_scale(t.translation.length()));
     for (ship, mut transform) in &mut ships {
         let t = (time.elapsed_secs() * ship.speed + ship.phase).fract();
         let (pos, ahead, up) = ship_pose(ship.from, ship.to, t);
@@ -168,6 +194,8 @@ fn move_ships(time: Res<Time>, mut ships: Query<(&TradeShip, &mut Transform)>) {
         if ahead.length_squared() > 1e-8 {
             transform.look_to(ahead, up);
         }
+        // look_to preserves scale; assign explicitly anyway.
+        transform.scale = Vec3::splat(scale);
     }
 }
 
@@ -218,6 +246,17 @@ fn lat_lon_dir(lat: f32, lon: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_scale_hits_min_mid_max_and_clamps() {
+        assert!((zoom_scale(2.6) - 0.2132).abs() < 1e-4, "min: {}", zoom_scale(2.6));
+        assert!((zoom_scale(3.65) - 0.2993).abs() < 1e-4, "mid: {}", zoom_scale(3.65));
+        assert_eq!(zoom_scale(7.0), 0.5);
+        assert_eq!(zoom_scale(0.0), 0.18);
+        assert_eq!(zoom_scale(100.0), 0.5);
+        assert!(zoom_scale(3.65) > zoom_scale(2.6));
+        assert!(zoom_scale(7.0) > zoom_scale(3.65));
+    }
 
     #[test]
     fn trade_arc_stays_above_the_ocean() {

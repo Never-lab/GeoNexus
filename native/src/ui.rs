@@ -802,7 +802,15 @@ fn draw_hover_tooltip(
     // Stessi rect shell usati da picking (`ShellPointerBlock`, aggiornati
     // sopra in questo stesso frame): niente tooltip sui pannelli.
     let point = Vec2::new(pointer.x, pointer.y);
-    if [block.hud, block.dock, block.panel, block.rail, block.inspector]
+    let shell_rects = [
+        block.hud,
+        block.dock,
+        block.panel,
+        block.rail,
+        block.inspector,
+        block.ticker,
+    ];
+    if shell_rects
         .into_iter()
         .flatten()
         .any(|rect| rect.contains(point))
@@ -824,6 +832,22 @@ fn draw_hover_tooltip(
         x.clamp(screen.min.x, (screen.max.x - W).max(screen.min.x)),
         y.clamp(screen.min.y, (screen.max.y - H).max(screen.min.y)),
     );
+    // Estimated final box (same flip/clamp as the render below; may differ by
+    // a few px from the real Area): hide the tooltip if it would cover a shell
+    // panel even when the pointer itself is off it.
+    let tooltip_box = egui::Rect::from_min_size(pos, egui::vec2(W, H));
+    if shell_rects.into_iter().flatten().any(|rect| {
+        let shell = egui::Rect::from_min_max(
+            egui::pos2(rect.min.x, rect.min.y),
+            egui::pos2(rect.max.x, rect.max.y),
+        );
+        tooltip_box.min.x < shell.max.x
+            && tooltip_box.max.x > shell.min.x
+            && tooltip_box.min.y < shell.max.y
+            && tooltip_box.max.y > shell.min.y
+    }) {
+        return;
+    }
     egui::Area::new(egui::Id::new("hover-tooltip"))
         .order(egui::Order::Tooltip)
         .interactable(false)
@@ -926,8 +950,31 @@ fn draw_inspector(
     );
     ui.horizontal(|ui| {
         for candidate in InspectorTab::ALL {
+            // Stesso stile dei bottoni rail (`draw_tab_rail`): fill/bordo/testo
+            // da token theme, attivo vs inattivo.
+            let active = *tab == candidate;
+            let fill = if active {
+                crate::theme::SELECTED_BG
+            } else {
+                crate::theme::BUTTON_BG
+            };
+            let stroke = egui::Stroke::new(
+                1.0,
+                if active {
+                    crate::theme::BORDER_STRONG
+                } else {
+                    crate::theme::BORDER_SUBTLE
+                },
+            );
+            let text = egui::RichText::new(candidate.title())
+                .size(10.0)
+                .color(if active {
+                    crate::theme::SELECTED_TEXT
+                } else {
+                    crate::theme::TEXT_SECONDARY
+                });
             if ui
-                .selectable_label(*tab == candidate, candidate.title())
+                .add(egui::Button::new(text).fill(fill).stroke(stroke))
                 .clicked()
             {
                 *tab = candidate;

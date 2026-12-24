@@ -168,6 +168,13 @@ fn orbit_camera(
                 };
             }
         }
+        let aspect = match &**projection {
+            Projection::Orthographic(ortho) if ortho.area.height() > 0.0 => {
+                Some(ortho.area.width() / ortho.area.height())
+            }
+            _ => None,
+        };
+        map.center = clamp_map_center(map.center, map.height, aspect);
         **transform = map_transform(map);
         return;
     }
@@ -246,6 +253,24 @@ pub fn apply_zoom(distance: f32, scroll_y: f32) -> f32 {
 
 pub fn clamp_distance(distance: f32) -> f32 {
     distance.clamp(MIN_DISTANCE, MAX_DISTANCE)
+}
+
+/// Clamp the flat-map center (x=lon [-180,180], y=lat [-90,90]) so the world
+/// cannot be panned off screen: keep a quarter of the visible half-extent of
+/// margin, i.e. x in [-180+half_w*0.25, 180-half_w*0.25] (same on y with
+/// half_h). Without a readable aspect, fall back to [-170,170]x[-85,85].
+pub fn clamp_map_center(center: Vec2, height: f32, aspect: Option<f32>) -> Vec2 {
+    let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
+        return Vec2::new(center.x.clamp(-170.0, 170.0), center.y.clamp(-85.0, 85.0));
+    };
+    let half_w = height * aspect / 2.0;
+    let half_h = height / 2.0;
+    let (lo_x, hi_x) = (-180.0 + half_w * 0.25, 180.0 - half_w * 0.25);
+    let (lo_y, hi_y) = (-90.0 + half_h * 0.25, 90.0 - half_h * 0.25);
+    Vec2::new(
+        center.x.clamp(lo_x.min(hi_x), lo_x.max(hi_x)),
+        center.y.clamp(lo_y.min(hi_y), lo_y.max(hi_y)),
+    )
 }
 
 /// Smoothstep easing on [0, 1]; inputs outside the range are clamped.
@@ -395,6 +420,22 @@ mod tests {
                 "lat {lat} lon {lon}: got {got}, want {want}"
             );
         }
+    }
+
+    #[test]
+    fn map_center_clamped_to_world_with_fallback() {
+        // height 240, aspect 16/9: half_w ~= 213.3 (margin ~= 53.3), half_h 120 (margin 30)
+        let got = clamp_map_center(Vec2::new(999.0, -999.0), 240.0, Some(16.0 / 9.0));
+        assert!((got.x - 126.7).abs() < 0.1, "got {got}");
+        assert!((got.y + 60.0).abs() < 0.1, "got {got}");
+        assert_eq!(
+            clamp_map_center(Vec2::new(999.0, -999.0), 240.0, None),
+            Vec2::new(170.0, -85.0)
+        );
+        assert_eq!(
+            clamp_map_center(Vec2::new(0.0, 0.0), 240.0, Some(16.0 / 9.0)),
+            Vec2::ZERO
+        );
     }
 
     #[test]

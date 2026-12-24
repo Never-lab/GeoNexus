@@ -13,6 +13,17 @@ use crate::{
 /// instead of (well, in addition to) the low grazing ship arc.
 const LONG_ROUTE_MIN_ANGLE: f32 = 35.0 * PI / 180.0;
 
+/// Fallback root scale when no camera is reachable (historical value).
+const FALLBACK_SCALE: f32 = 0.35;
+
+/// Root scale vs camera distance from the world centre: keeps the wing
+/// span icon-sized at regional zoom without vanishing at world zoom.
+/// At 2.6 (MIN_DISTANCE) -> ~0.21, 3.65 (regional focus) -> ~0.30,
+/// 7.0 (MAX_DISTANCE) -> 0.5 (cap).
+pub(crate) fn zoom_scale(distance: f32) -> f32 {
+    (distance * 0.082).clamp(0.18, 0.5)
+}
+
 pub struct PlanesPlugin;
 
 impl Plugin for PlanesPlugin {
@@ -42,6 +53,7 @@ pub(crate) fn sync_trade_planes(
     mut routes: ResMut<PlaneRoutes>,
     nations: Query<(&Nation, &NationEconomy)>,
     planes: Query<Entity, With<TradePlane>>,
+    camera: Query<&Transform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -69,6 +81,11 @@ pub(crate) fn sync_trade_planes(
         commands.entity(entity).despawn();
     }
     routes.key = key;
+
+    let spawn_scale = camera
+        .iter()
+        .next()
+        .map_or(FALLBACK_SCALE, |t| zoom_scale(t.translation.length()));
 
     let from = lat_lon_dir(player.lat as f32, player.lon as f32);
     // Fuselage length 0.18 (same axis as the ship hull, forward = -Z);
@@ -108,10 +125,10 @@ pub(crate) fn sync_trade_planes(
                     speed: 0.055 + (index % 3) as f32 * 0.01,
                 },
                 GlobeSurface,
-                // Root scale shrinks the 0.36 wing span so planes stay
-                // icon-sized when the camera zooms into a region.
+                // Root scale zooms with the camera (see zoom_scale) so the
+                // 0.36 wing span stays icon-sized at regional zoom.
                 Transform::from_translation(plane_pose(from, to, phase, GLOBE_RADIUS))
-                    .with_scale(Vec3::splat(0.35)),
+                    .with_scale(Vec3::splat(spawn_scale)),
             ))
             .with_children(move |parent| {
                 parent.spawn((
@@ -136,7 +153,15 @@ pub(crate) fn sync_trade_planes(
     }
 }
 
-fn move_planes(time: Res<Time>, mut planes: Query<(&TradePlane, &mut Transform)>) {
+fn move_planes(
+    time: Res<Time>,
+    camera: Query<&Transform, (With<Camera3d>, Without<TradePlane>)>,
+    mut planes: Query<(&TradePlane, &mut Transform)>,
+) {
+    let scale = camera
+        .iter()
+        .next()
+        .map_or(FALLBACK_SCALE, |t| zoom_scale(t.translation.length()));
     for (plane, mut transform) in &mut planes {
         let t = (time.elapsed_secs() * plane.speed + plane.phase).fract();
         let pos = plane_pose(plane.from, plane.to, t, GLOBE_RADIUS);
@@ -152,6 +177,8 @@ fn move_planes(time: Res<Time>, mut planes: Query<(&TradePlane, &mut Transform)>
             // wings level with the horizon, i. e. zero roll.
             transform.look_to(ahead, radial);
         }
+        // look_to preserves scale; assign explicitly anyway.
+        transform.scale = Vec3::splat(scale);
     }
 }
 
@@ -247,6 +274,17 @@ mod tests {
         // Routed over the North Pole: mid-arc sits high on +Y.
         let mid = plane_pose(from, to, 0.5, GLOBE_RADIUS);
         assert!(mid.y > GLOBE_RADIUS);
+    }
+
+    #[test]
+    fn zoom_scale_hits_min_mid_max_and_clamps() {
+        assert!((zoom_scale(2.6) - 0.2132).abs() < 1e-4, "min: {}", zoom_scale(2.6));
+        assert!((zoom_scale(3.65) - 0.2993).abs() < 1e-4, "mid: {}", zoom_scale(3.65));
+        assert_eq!(zoom_scale(7.0), 0.5);
+        assert_eq!(zoom_scale(0.0), 0.18);
+        assert_eq!(zoom_scale(100.0), 0.5);
+        assert!(zoom_scale(3.65) > zoom_scale(2.6));
+        assert!(zoom_scale(7.0) > zoom_scale(3.65));
     }
 
     #[test]
