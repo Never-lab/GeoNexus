@@ -88,6 +88,11 @@ Gap ordinati: (1) rail+tab+drawer gated, (2) tempo continuo 1/2/4/8x in HUD (man
 - Disegno in `ui.rs`: painter egui Foreground, top-40 per PIL + giocatore/selezionata/hover, culling emisfero `dot>0.12`, scarto fuori viewport/shell, ombra testuale, font fisso 11. Solo vista Globo (piatta in seguito). Conversione coordinate verificata a schermo: asse Y corretto.
 - Verifica mia: build ok (21 warning), test 91/91, screenshot `docs/rust-labels-2026-12-24.png` — Denmark/UK/Germany/France/Turkey/Egypt/China ecc. ai centroidi giusti, leggibili. Nomi in inglese da Natural Earth (gia' cosi' nell'inspector). Limiti: niente decluttering, centroide planare, Russia su anello piu' grande soltanto.
 
+## Soak anno 2026 completo (verifica runtime)
+- Lancio exe, Italia, 13× "Avanza mese" risolvendo le crisi con click sulla modale: data HUD arrivata a **2027-01-26** (390 giorni), processo rispondente per tutto il giro (`docs/rust-soak-2027.png`).
+- Esito: modale "Esito mandato — Default sovrano", ticker "Giorno 390 — Default sovrano", cassa −128.1 e spread 258: l'Italia lasciata passiva per tutto l'anno va in default (bilanciamento idle, non crash). Prima iterazione di soak si era fermata a 2026-01-31 per click a vuoto che deselezionavano la nazione — comportamento gate reale, non baco del gioco.
+- In corso: subagent S (label anche sulla mappa piatta) e T (Overview inspector con KPI estere complete), entrambi solo `ui.rs`.
+
 ## Tooltip cursore (subagent H, verificato a runtime)
 - `draw_hover_tooltip` in `ui.rs`: Area 220px a pointer+14 (flip/clamp in viewport), non interattiva, solo fuori dai pannelli shell. Dati: nome(iso), PIL, Energia, Debito/PIL, Spread, Blocco, Relazioni (esteri) — tutti gia' letti nel file per altre tab.
 - Verifica mia: build ok (21 warning), test 83/83, hover su Francia → box "France (250), PIL 3210, Energia 122%, Debito/PIL 113.5%, Spread 74, Blocco Occidentale, Relazioni 70" (`docs/rust-tooltip-2026-12-24.png`).

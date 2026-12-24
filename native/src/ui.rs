@@ -483,18 +483,31 @@ fn draw_nation_panel(
             });
         });
     block.ticker = Some(ui_rect(ticker.response.rect));
-    // Globe labels: only in-game on the globe (never menu, never flat map).
-    if **phase == PlayPhase::Running && **view == MapView::Globe {
-        draw_globe_labels(
-            ctx,
-            &centroids,
-            &economies,
-            &cameras,
-            player_iso(),
-            selected_iso.as_deref(),
-            hovered_iso.as_deref(),
-            &block,
-        );
+    // Nation labels: only in-game (never menu). Globe and flat map share
+    // candidates/gating/style; only the world point and hemisphere culling differ.
+    if **phase == PlayPhase::Running {
+        match **view {
+            MapView::Globe => draw_globe_labels(
+                ctx,
+                &centroids,
+                &economies,
+                &cameras,
+                player_iso(),
+                selected_iso.as_deref(),
+                hovered_iso.as_deref(),
+                &block,
+            ),
+            MapView::Map => draw_map_labels(
+                ctx,
+                &centroids,
+                &economies,
+                &cameras,
+                player_iso(),
+                selected_iso.as_deref(),
+                hovered_iso.as_deref(),
+                &block,
+            ),
+        }
     }
     Ok(())
 }
@@ -509,27 +522,15 @@ fn draw_nation_panel(
 /// l'esempio ufficiale mappa x->left, y->top degli UI node: stesso sistema
 /// top-left/y-giù di egui, quindi conversione diretta a `egui::pos2`.
 /// Font fisso 11 (niente scaling su distanza: senza taratura a schermo).
-#[allow(clippy::too_many_arguments)]
-fn draw_globe_labels(
-    ctx: &egui::Context,
-    centroids: &Query<(&Nation, &NationCentroid)>,
+/// Shared label candidates (globe + flat map): top 40 by GDP + player +
+/// selected/hovered, deduplicated by iso (BTreeSet).
+fn label_candidates(
     economies: &Query<(&Nation, &mut NationEconomy)>,
-    cameras: &Query<(&Camera, &GlobalTransform)>,
     player: &str,
     selected: Option<&str>,
     hovered: Option<&str>,
-    block: &ShellPointerBlock,
-) {
-    use std::collections::{BTreeMap, BTreeSet};
-
-    let Some((camera, cam_transform)) = cameras.iter().next() else {
-        return;
-    };
-    let cam_pos = cam_transform.translation();
-    if cam_pos.length_squared() == 0.0 {
-        return;
-    }
-    let cam_dir = cam_pos.normalize();
+) -> std::collections::BTreeSet<String> {
+    use std::collections::BTreeSet;
 
     let mut ranked: Vec<(String, f64)> = economies
         .iter()
@@ -545,8 +546,13 @@ fn draw_globe_labels(
     if let Some(iso) = hovered {
         wanted.insert(iso.to_string());
     }
+    wanted
+}
 
-    let by_iso: BTreeMap<String, (String, (f32, f32))> = centroids
+type LabelsByIso = std::collections::BTreeMap<String, (String, (f32, f32))>;
+
+fn labels_by_iso(centroids: &Query<(&Nation, &NationCentroid)>) -> LabelsByIso {
+    centroids
         .iter()
         .map(|(nation, centroid)| {
             (
@@ -554,15 +560,85 @@ fn draw_globe_labels(
                 (nation.name.clone(), centroid.lat_lon),
             )
         })
-        .collect();
+        .collect()
+}
 
+/// Shared viewport/shell gating: 40px margin inside the viewport rect and
+/// not over any shell rect (hud/dock/panel/rail/inspector/ticker).
+fn label_pos_visible(
+    rect: &egui::Rect,
+    block: &ShellPointerBlock,
+    pos: egui::Pos2,
+) -> bool {
+    if pos.x < rect.min.x + 40.0
+        || pos.y < rect.min.y + 40.0
+        || pos.x > rect.max.x - 40.0
+        || pos.y > rect.max.y - 40.0
+    {
+        return false;
+    }
+    let point = Vec2::new(pos.x, pos.y);
+    ![
+        block.hud,
+        block.dock,
+        block.panel,
+        block.rail,
+        block.inspector,
+        block.ticker,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|shell_rect| shell_rect.contains(point))
+}
+
+/// Shared label paint: 1px shadow offset, then TEXT_PRIMARY, fixed font 11
+/// (no distance scaling; on the flat map it stays small when zoomed in).
+fn paint_nation_label(painter: &egui::Painter, name: &str, pos: egui::Pos2) {
+    let font = egui::FontId::proportional(11.0);
+    let shadow = egui::Color32::from_black_alpha(140); // ~0.55 alpha
+    painter.text(
+        pos + egui::vec2(1.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        shadow,
+    );
+    painter.text(
+        pos,
+        egui::Align2::CENTER_CENTER,
+        name,
+        font,
+        crate::theme::TEXT_PRIMARY,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_globe_labels(
+    ctx: &egui::Context,
+    centroids: &Query<(&Nation, &NationCentroid)>,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    cameras: &Query<(&Camera, &GlobalTransform)>,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+    block: &ShellPointerBlock,
+) {
+    let Some((camera, cam_transform)) = cameras.iter().next() else {
+        return;
+    };
+    let cam_pos = cam_transform.translation();
+    if cam_pos.length_squared() == 0.0 {
+        return;
+    }
+    let cam_dir = cam_pos.normalize();
+
+    let wanted = label_candidates(economies, player, selected, hovered);
+    let by_iso = labels_by_iso(centroids);
     let rect = ctx.viewport_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
         egui::Id::new("globe-labels"),
     ));
-    let font = egui::FontId::proportional(11.0);
-    let shadow = egui::Color32::from_black_alpha(140); // ~0.55 alpha
     for iso in &wanted {
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
@@ -575,42 +651,56 @@ fn draw_globe_labels(
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if pos.x < rect.min.x + 40.0
-            || pos.y < rect.min.y + 40.0
-            || pos.x > rect.max.x - 40.0
-            || pos.y > rect.max.y - 40.0
-        {
+        if !label_pos_visible(&rect, block, pos) {
             continue;
         }
-        let point = Vec2::new(pos.x, pos.y);
-        if [
-            block.hud,
-            block.dock,
-            block.panel,
-            block.rail,
-            block.inspector,
-            block.ticker,
-        ]
-        .into_iter()
-        .flatten()
-        .any(|shell_rect| shell_rect.contains(point))
-        {
+        paint_nation_label(&painter, name, pos);
+    }
+}
+
+/// Flat-map labels: same candidates/gating/style as the globe, no hemisphere
+/// culling. World point from map.rs flat meshes: x=lon (wrapped to
+/// [-180,180]), y=lat (positive north), nations at z=0, borders at z=0.005
+/// (sea -0.02, graticule -0.01), so z=0.01 sits just above the countries.
+/// Centroids come from the existing `NationCentroid` components (globe
+/// entities carry them; map entities do not, and visibility does not remove
+/// components). Same top-left `world_to_viewport` -> egui conversion as globe.
+#[allow(clippy::too_many_arguments)]
+fn draw_map_labels(
+    ctx: &egui::Context,
+    centroids: &Query<(&Nation, &NationCentroid)>,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    cameras: &Query<(&Camera, &GlobalTransform)>,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+    block: &ShellPointerBlock,
+) {
+    const MAP_LABEL_Z: f32 = 0.01;
+
+    let Some((camera, cam_transform)) = cameras.iter().next() else {
+        return;
+    };
+    let wanted = label_candidates(economies, player, selected, hovered);
+    let by_iso = labels_by_iso(centroids);
+    let rect = ctx.viewport_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("map-labels"),
+    ));
+    for iso in &wanted {
+        let Some((name, (lat, lon))) = by_iso.get(iso) else {
+            continue;
+        };
+        let world = Vec3::new(*lon, *lat, MAP_LABEL_Z);
+        let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+            continue;
+        };
+        let pos = egui::pos2(viewport.x, viewport.y);
+        if !label_pos_visible(&rect, block, pos) {
             continue;
         }
-        painter.text(
-            pos + egui::vec2(1.0, 1.0),
-            egui::Align2::CENTER_CENTER,
-            name,
-            font.clone(),
-            shadow,
-        );
-        painter.text(
-            pos,
-            egui::Align2::CENTER_CENTER,
-            name,
-            font.clone(),
-            crate::theme::TEXT_PRIMARY,
-        );
+        paint_nation_label(&painter, name, pos);
     }
 }
 
@@ -773,6 +863,24 @@ fn draw_inspector(
     egui::ScrollArea::vertical().show(ui, |ui| match *tab {
         InspectorTab::Overview => match selected_economy {
             Some(economy) => {
+                ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
+                ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
+                ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
+                ui.label(format!(
+                    "Disoccupazione {:.2}%",
+                    economy.unemployment_pct
+                ));
+                ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
+                ui.label(format!("Spread {:.2} pb", economy.spread_bps));
+                ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
+                ui.label(format!(
+                    "Saldo mese {:.2} mld $",
+                    economy.monthly_balance_b
+                ));
+                ui.label(format!(
+                    "Energia {:.2}%",
+                    economy.energy_reserve_ratio * 100.0
+                ));
                 ui.label(format!(
                     "Ricerca {:.1} / {:.1} / {:.1}",
                     economy.research[0], economy.research[1], economy.research[2]
