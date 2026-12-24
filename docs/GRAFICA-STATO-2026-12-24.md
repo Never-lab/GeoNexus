@@ -83,6 +83,11 @@ Gap ordinati: (1) rail+tab+drawer gated, (2) tempo continuo 1/2/4/8x in HUD (man
 - Shader WGSL custom (`native/src/shaders/atmosphere.wgsl`, registrato con `embedded_asset!` cosi' l'exe non richiede cartella assets — il primo tentativo via AssetServer falliva con "Path not found" accanto all'exe), materiale `AtmosphereMaterial` con uniform colore, rim `pow(...,3)` picco alpha 0.65, guscio BackSide a `R×1.10`, depth_write off.
 - Verifica mia: build/test verdi (90/90), log senza errori shader, screenshot `docs/rust-fresnel-2026-12-24.png` — alone morbido sul limbo, disco pulito.
 
+## Label majors sul globo (subagent R, verificata a runtime)
+- Centroide shoelace dell'anello esterno piu' grande al load (`NationCentroid` in `countries.rs`, lon unwrap antimeridiano); deviazione documentata: componente separata invece di campo su `CountryShape`/`Nation` (i costruttori in `map.rs` fuori scope).
+- Disegno in `ui.rs`: painter egui Foreground, top-40 per PIL + giocatore/selezionata/hover, culling emisfero `dot>0.12`, scarto fuori viewport/shell, ombra testuale, font fisso 11. Solo vista Globo (piatta in seguito). Conversione coordinate verificata a schermo: asse Y corretto.
+- Verifica mia: build ok (21 warning), test 91/91, screenshot `docs/rust-labels-2026-12-24.png` — Denmark/UK/Germany/France/Turkey/Egypt/China ecc. ai centroidi giusti, leggibili. Nomi in inglese da Natural Earth (gia' cosi' nell'inspector). Limiti: niente decluttering, centroide planare, Russia su anello piu' grande soltanto.
+
 ## Tooltip cursore (subagent H, verificato a runtime)
 - `draw_hover_tooltip` in `ui.rs`: Area 220px a pointer+14 (flip/clamp in viewport), non interattiva, solo fuori dai pannelli shell. Dati: nome(iso), PIL, Energia, Debito/PIL, Spread, Blocco, Relazioni (esteri) — tutti gia' letti nel file per altre tab.
 - Verifica mia: build ok (21 warning), test 83/83, hover su Francia → box "France (250), PIL 3210, Energia 122%, Debito/PIL 113.5%, Spread 74, Blocco Occidentale, Relazioni 70" (`docs/rust-tooltip-2026-12-24.png`).

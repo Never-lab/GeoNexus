@@ -41,6 +41,13 @@ pub struct Nation {
     pub name: String,
 }
 
+/// (lat, lon) centroid of the nation's largest exterior ring; globe labels
+/// only. Kept separate from `Nation` so other spawn sites stay untouched.
+#[derive(Component)]
+pub struct NationCentroid {
+    pub lat_lon: (f32, f32),
+}
+
 #[derive(Component)]
 pub struct NationPaint {
     pub base: Color,
@@ -182,12 +189,14 @@ fn spawn_countries(
             continue;
         };
         let base = nation_color(&country.iso_num);
+        let centroid = country.centroid();
         commands.spawn((
             Name::new(country.name.clone()),
             Nation {
                 iso_num: country.iso_num.clone(),
                 name: country.name,
             },
+            NationCentroid { lat_lon: centroid },
             NationPaint { base },
             GlobeSurface,
             Mesh3d(meshes.add(mesh)),
@@ -227,6 +236,15 @@ pub(crate) struct CountryShape {
     pub(crate) iso_num: String,
     pub(crate) name: String,
     pub(crate) polygons: Vec<Polygon<f64>>,
+}
+
+impl CountryShape {
+    /// (lat, lon) shoelace centroid of the largest exterior ring, lon in
+    /// [-180, 180]. Method (not a field) because `map.rs` also constructs
+    /// `CountryShape` literals outside this slice's scope.
+    pub(crate) fn centroid(&self) -> (f32, f32) {
+        largest_exterior_centroid(&self.polygons)
+    }
 }
 
 pub(crate) fn load_countries() -> Result<Vec<CountryShape>, String> {
@@ -343,6 +361,57 @@ fn unwrapped_ring(ring: &[geojson::Position], seed_lon: f64) -> LineString<f64> 
         }
     }
     LineString::new(coords)
+}
+
+/// (lat, lon) shoelace centroid of the largest exterior ring (max |area| in
+/// lon/lat plane). Lons are unwrapped sequentially from the ring's first
+/// point so antimeridian crossings stay contiguous, then the result lon is
+/// renormalized to [-180, 180]. Degenerate/empty input falls back to the
+/// first exterior point, then (0, 0).
+fn largest_exterior_centroid(polygons: &[Polygon<f64>]) -> (f32, f32) {
+    let normalize_lon = |lon: f64| (lon + 180.0).rem_euclid(360.0) - 180.0;
+    let mut best: Option<(f64, (f64, f64))> = None;
+    for polygon in polygons {
+        let ring = &polygon.exterior().0;
+        if ring.len() < 3 {
+            continue;
+        }
+        let mut pts: Vec<(f64, f64)> = Vec::with_capacity(ring.len());
+        let mut prev_lon = ring[0].x;
+        for point in ring {
+            let lon = unwrap_lon(prev_lon, point.x);
+            prev_lon = lon;
+            pts.push((lon, point.y));
+        }
+        if let (Some(first), Some(last)) = (pts.first().copied(), pts.last().copied()) {
+            if first != last {
+                pts.push(first);
+            }
+        }
+        let mut area2 = 0.0;
+        let mut cx = 0.0;
+        let mut cy = 0.0;
+        for window in pts.windows(2) {
+            let cross = window[0].0 * window[1].1 - window[1].0 * window[0].1;
+            area2 += cross;
+            cx += (window[0].0 + window[1].0) * cross;
+            cy += (window[0].1 + window[1].1) * cross;
+        }
+        if area2.abs() < 1e-12 {
+            continue;
+        }
+        let centroid = (cx / (3.0 * area2), cy / (3.0 * area2));
+        if best.is_none_or(|(area, _)| area2.abs() > area) {
+            best = Some((area2.abs(), centroid));
+        }
+    }
+    match best {
+        Some((_, (lon, lat))) => (lat as f32, normalize_lon(lon) as f32),
+        None => polygons
+            .first()
+            .and_then(|polygon| polygon.exterior().0.first())
+            .map_or((0.0, 0.0), |c| (c.y as f32, normalize_lon(c.x) as f32)),
+    }
 }
 
 fn unwrap_lon(prev: f64, lon: f64) -> f64 {
@@ -884,6 +953,34 @@ mod tests {
     }
 
     #[test]
+    fn largest_exterior_centroid_square_and_antimeridian() {
+        let square = |pts: [(f64, f64); 4]| {
+            let mut coords: Vec<Coord<f64>> =
+                pts.iter().map(|&(x, y)| Coord { x, y }).collect();
+            coords.push(coords[0]);
+            Polygon::new(LineString::new(coords), vec![])
+        };
+        // lon 10..20, lat 40..50 -> center (45, 15).
+        let (lat, lon) = largest_exterior_centroid(&[square([
+            (10.0, 40.0),
+            (20.0, 40.0),
+            (20.0, 50.0),
+            (10.0, 50.0),
+        ])]);
+        assert!((lat - 45.0).abs() < 1e-4, "lat {lat}");
+        assert!((lon - 15.0).abs() < 1e-4, "lon {lon}");
+        // Crossing the antimeridian: 170..-170 unwraps to 170..190 -> center lon 180.
+        let (lat, lon) = largest_exterior_centroid(&[square([
+            (170.0, 0.0),
+            (-170.0, 0.0),
+            (-170.0, 10.0),
+            (170.0, 10.0),
+        ])]);
+        assert!((lat - 5.0).abs() < 1e-4, "lat {lat}");
+        assert!(lon.abs() > 179.99, "lon {lon} not renormalized to antimeridian");
+    }
+
+    #[test]
     fn loads_world_countries_and_builds_italy() {
         let countries = load_countries().expect("world geojson");
         assert_eq!(countries.len(), 173);
@@ -895,6 +992,13 @@ mod tests {
             .expect("Italy");
         let mesh = country_mesh(&italy.polygons).expect("Italy mesh");
         assert!(mesh.count_vertices() > 3);
+        // Italy bbox is roughly lat 38..47, lon 8..18: centroid must land inside.
+        assert!(
+            (38.0..47.0).contains(&italy.centroid().0)
+                && (8.0..18.0).contains(&italy.centroid().1),
+            "Italy centroid {:?}",
+            italy.centroid()
+        );
         for country in &countries {
             assert!(
                 crate::economy::economy_for(&country.iso_num).is_some(),

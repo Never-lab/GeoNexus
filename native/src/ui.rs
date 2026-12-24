@@ -3,7 +3,7 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 
 use crate::{
     campaign::CampaignState,
-    countries::Nation,
+    countries::{lat_lon_to_vec3, Nation, NationCentroid},
     diplomacy::DiplomacyState,
     economy::{advance_world, economy_for, world_isos, ClimateState, GlobalMarket, NationEconomy},
     economy::{player_iso, set_player_iso},
@@ -12,6 +12,7 @@ use crate::{
         days_due, ClockSpeed, GameClock, GameSpeed, MapMode, MapView, PlayPhase,
         FEATURED_NATIONS, MAX_FRAME_SECS,
     },
+    globe::GLOBE_RADIUS,
     intel::IntelState,
     mandate::{self, MandateState},
     news::NewsLog,
@@ -139,6 +140,8 @@ fn draw_nation_panel(
     mut time_speed: ResMut<ClockSpeed>,
     mut world: WorldResources,
     nations: Query<(Entity, &Nation)>,
+    centroids: Query<(&Nation, &NationCentroid)>,
+    cameras: Query<(&Camera, &GlobalTransform)>,
     mut economies: Query<(&Nation, &mut NationEconomy)>,
     mut notice: ResMut<SaveNotice>,
     mut shell: ShellState,
@@ -202,6 +205,9 @@ fn draw_nation_panel(
             .find(|(nation, _)| nation.iso_num == iso)
             .map(|(_, economy)| economy.clone())
     });
+    // Clone for the globe labels drawn after the panels (focus is lent to tabs).
+    let selected_iso = focus.selected.clone();
+    let hovered_iso = focus.hovered.clone();
     let (year, month, day) = clock.date_parts();
     if **phase == PlayPhase::Running && world.7.objectives.is_empty() {
         if let Some(nation) = player_nation(&economies) {
@@ -477,7 +483,135 @@ fn draw_nation_panel(
             });
         });
     block.ticker = Some(ui_rect(ticker.response.rect));
+    // Globe labels: only in-game on the globe (never menu, never flat map).
+    if **phase == PlayPhase::Running && **view == MapView::Globe {
+        draw_globe_labels(
+            ctx,
+            &centroids,
+            &economies,
+            &cameras,
+            player_iso(),
+            selected_iso.as_deref(),
+            hovered_iso.as_deref(),
+            &block,
+        );
+    }
     Ok(())
+}
+
+/// Label mondo sul globo: painter puro (niente Area/widget), proiettate dal
+/// centroide di ogni nazione candidata. Candidati: top 40 per PIL + giocatore
+/// + selezionata/hoverata, deduplicati per iso. Culling emisfero
+/// dot(normalize(punto), normalize(cam_pos)) > 0.12 e margine viewport 40px;
+/// scartate anche le label sopra i rect della shell. Coordinate:
+/// `Camera::world_to_viewport` (Bevy 0.20, verificato via docs.rs/Context7)
+/// usa il rettangolo viewport con origine top-left (docs `Viewport`) e
+/// l'esempio ufficiale mappa x->left, y->top degli UI node: stesso sistema
+/// top-left/y-giù di egui, quindi conversione diretta a `egui::pos2`.
+/// Font fisso 11 (niente scaling su distanza: senza taratura a schermo).
+#[allow(clippy::too_many_arguments)]
+fn draw_globe_labels(
+    ctx: &egui::Context,
+    centroids: &Query<(&Nation, &NationCentroid)>,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    cameras: &Query<(&Camera, &GlobalTransform)>,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+    block: &ShellPointerBlock,
+) {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let Some((camera, cam_transform)) = cameras.iter().next() else {
+        return;
+    };
+    let cam_pos = cam_transform.translation();
+    if cam_pos.length_squared() == 0.0 {
+        return;
+    }
+    let cam_dir = cam_pos.normalize();
+
+    let mut ranked: Vec<(String, f64)> = economies
+        .iter()
+        .map(|(nation, economy)| (nation.iso_num.clone(), economy.gdp_b))
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut wanted: BTreeSet<String> =
+        ranked.iter().take(40).map(|(iso, _)| iso.clone()).collect();
+    wanted.insert(player.to_string());
+    if let Some(iso) = selected {
+        wanted.insert(iso.to_string());
+    }
+    if let Some(iso) = hovered {
+        wanted.insert(iso.to_string());
+    }
+
+    let by_iso: BTreeMap<String, (String, (f32, f32))> = centroids
+        .iter()
+        .map(|(nation, centroid)| {
+            (
+                nation.iso_num.clone(),
+                (nation.name.clone(), centroid.lat_lon),
+            )
+        })
+        .collect();
+
+    let rect = ctx.viewport_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("globe-labels"),
+    ));
+    let font = egui::FontId::proportional(11.0);
+    let shadow = egui::Color32::from_black_alpha(140); // ~0.55 alpha
+    for iso in &wanted {
+        let Some((name, (lat, lon))) = by_iso.get(iso) else {
+            continue;
+        };
+        let world = lat_lon_to_vec3(*lat, *lon, GLOBE_RADIUS + 0.02);
+        if world.normalize_or_zero().dot(cam_dir) <= 0.12 {
+            continue;
+        }
+        let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+            continue;
+        };
+        let pos = egui::pos2(viewport.x, viewport.y);
+        if pos.x < rect.min.x + 40.0
+            || pos.y < rect.min.y + 40.0
+            || pos.x > rect.max.x - 40.0
+            || pos.y > rect.max.y - 40.0
+        {
+            continue;
+        }
+        let point = Vec2::new(pos.x, pos.y);
+        if [
+            block.hud,
+            block.dock,
+            block.panel,
+            block.rail,
+            block.inspector,
+            block.ticker,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|shell_rect| shell_rect.contains(point))
+        {
+            continue;
+        }
+        painter.text(
+            pos + egui::vec2(1.0, 1.0),
+            egui::Align2::CENTER_CENTER,
+            name,
+            font.clone(),
+            shadow,
+        );
+        painter.text(
+            pos,
+            egui::Align2::CENTER_CENTER,
+            name,
+            font.clone(),
+            crate::theme::TEXT_PRIMARY,
+        );
+    }
 }
 
 /// Tooltip cursore sulla nazione hoverata. Niente input: Area su layer
