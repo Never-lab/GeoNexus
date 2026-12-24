@@ -300,7 +300,7 @@ fn hold_summit(
     let Some(guest) = nations.iter().find(|nation| nation.iso_num == target_iso) else {
         return Err("partner assente".into());
     };
-    if guest.annexed {
+    if guest.is_annexed() {
         return Err("annesso".into());
     }
     let Some(host_official) = official(host, track, false) else {
@@ -602,7 +602,7 @@ fn monthly_proposal(
         .filter(|nation| {
             nation.iso_num != player
                 && nation.is_major
-                && !nation.annexed
+                && !nation.is_annexed()
                 && !diplomacy.proposals.iter().any(|proposal| {
                     proposal.to_iso == player && proposal.from_iso == nation.iso_num
                 })
@@ -723,44 +723,7 @@ fn official(nation: &NationEconomy, track: SummitTrack, fallback: bool) -> Optio
 }
 
 fn diplomacy_bonus(nation: &NationEconomy) -> f64 {
-    let mut bonus = 0.0;
-    let mut filled_foreign = false;
-    let mut seen = Vec::new();
-    for person in &nation.politicians {
-        let Some(ministry) = person.ministry else {
-            continue;
-        };
-        if seen.contains(&ministry) {
-            continue;
-        }
-        seen.push(ministry);
-        let comp = (person.competence - 50.0) / 50.0;
-        let charm = (person.charisma - 50.0) / 50.0;
-        let loyalty = if person.loyalty < 40.0 {
-            0.55 + (person.loyalty / 40.0) * 0.45
-        } else {
-            1.0
-        };
-        let effect = if comp > 0.0 {
-            comp * loyalty
-        } else {
-            comp * (2.0 - loyalty)
-        };
-        if ministry == Ministry::Foreign {
-            filled_foreign = true;
-            bonus += effect * 0.26 + charm * 0.12;
-        }
-        if person.traits.contains(&TraitId::CharismaticOrator) {
-            bonus += 0.06;
-        }
-        if person.traits.contains(&TraitId::DiplomaticEnvoy) {
-            bonus += 0.2;
-        }
-    }
-    if !filled_foreign {
-        bonus -= 0.15;
-    }
-    round2(clamp(bonus, -0.3, 0.75))
+    crate::cabinet::diplomacy_bonus(nation)
 }
 
 fn trait_bonus(official: &Politician, track: SummitTrack) -> f64 {

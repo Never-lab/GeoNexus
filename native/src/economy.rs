@@ -9,7 +9,10 @@ use crate::{
     diplomacy::{self, DiplomacyState, TreatyKind},
     game::GameClock,
     intel::{self, IntelState},
-    war::{advance_wars, recover_forces, ActiveWars, Forces},
+    war::{
+        advance_wars, recover_forces, ActiveWars, CampaignDirective, Forces, OccupationKind,
+        ReinforcementPriority, WarPhase,
+    },
 };
 
 pub struct EconomyPlugin;
@@ -38,6 +41,12 @@ pub struct NationEconomy {
     pub iso_num: String,
     #[serde(default)]
     pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) capital: String,
+    #[serde(default)]
+    pub(crate) continent: String,
+    #[serde(default)]
+    pub(crate) leader_title: String,
     pub is_major: bool,
     pub(crate) nuclear_law: bool,
     #[serde(default)]
@@ -62,6 +71,10 @@ pub struct NationEconomy {
     pub forces: Forces,
     pub controller_iso: String,
     pub occupied: bool,
+    /// Explicit occupation kind (`occupied` / `annexed`). Older saves only
+    /// carry `occupied` / `annexed` booleans; `occupation_kind()` falls back.
+    #[serde(default)]
+    pub occupation: Option<OccupationKind>,
     pub research: [f64; 3],
     pub research_done: [bool; 3],
     #[serde(default)]
@@ -116,6 +129,11 @@ pub struct NationEconomy {
     sanction_finance: f64,
     sanction_energy: f64,
     pub(crate) war_count: f64,
+    /// Legacy opening snapshot of the ally defense bonus. Kept only so old
+    /// saves keep deserializing; war logic now recomputes the bonus from live
+    /// alliances and bilateral relations.
+    #[serde(default)]
+    #[allow(dead_code)]
     pub(crate) ally_defense_bonus: f64,
     drought_severity: f64,
     crop_yield: f64,
@@ -145,6 +163,8 @@ pub struct NationEconomy {
     pub(crate) parties: Vec<crate::cabinet::Party>,
     #[serde(default)]
     pub(crate) politicians: Vec<crate::cabinet::Politician>,
+    #[serde(default)]
+    pub(crate) last_cabinet_action_day: std::collections::HashMap<String, u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -250,7 +270,7 @@ pub fn advance_world(
     campaign: &mut crate::campaign::CampaignState,
     events: &mut crate::events::EventState,
     rng: &mut impl FnMut() -> f64,
-) {
+) -> Vec<crate::news::NewsDraft> {
     clock.advance_day();
     let day = clock.day;
     let month = clock.month_index();
@@ -266,7 +286,7 @@ pub fn advance_world(
         nation.sanction_finance = nation.sanctioned_by;
         nation.sanction_energy = nation.sanctioned_by;
     }
-    advance_wars(wars, nations);
+    let mut war_news = advance_wars(wars, nations, intel, day);
     let war_count = wars.fronts.len() as f64;
     market.oil_shock = round2(clamp(
         market.oil_shock * 0.996 + war_count * 0.004,
@@ -318,17 +338,20 @@ pub fn advance_world(
     }
     if clock.is_month_end() {
         let month_grid = grid_snapshot(nations);
+        let mut cabinet_news = Vec::new();
         for nation in nations.iter_mut() {
             let mods = treaty_mods(&nation.iso_num, &month_grid, wars, diplomacy);
             let detailed = nation.is_major || nation.iso_num == player_iso();
             nation.settle_month(market, day, month, mods, detailed, rng);
-            crate::cabinet::settle_month(
+            cabinet_news.extend(crate::cabinet::settle_month(
                 nation,
                 day,
-                nation.iso_num == player_iso() && campaign.player_government,
-            );
+                nation.iso_num == player_iso(),
+                campaign.player_government,
+            ));
             nation.advance_research(mods.research, nation.intel_cyber_sabotage_days > 0);
         }
+        war_news.extend(cabinet_news);
         update_market(market, nations, war_count);
         crate::blocs::review(nations, intel, wars);
         run_major_ai(nations, market, wars, diplomacy, intel, day, month, rng);
@@ -353,6 +376,7 @@ pub fn advance_world(
     } else {
         crate::politics::run_due_elections(nations, &world().nation_order, day, true, campaign);
     }
+    war_news
 }
 
 impl NationEconomy {
@@ -1131,9 +1155,12 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         .iter()
         .map(|plant| plant_maintenance(plant.kind, plant.capacity_gw))
         .sum();
-    NationEconomy {
+    let mut economy = NationEconomy {
         iso_num: seed.iso_num.clone(),
         name: seed.name.clone(),
+        capital: seed.capital.clone(),
+        continent: seed.continent.clone(),
+        leader_title: seed.leader_title.clone(),
         is_major: seed.is_major,
         nuclear_law: seed.nuclear_law,
         law_ids: if seed.law_ids.is_empty() && seed.nuclear_law {
@@ -1160,6 +1187,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         forces: seed.forces,
         controller_iso: String::new(),
         occupied: false,
+        occupation: None,
         research: [0.0; 3],
         research_done: [false; 3],
         annexed: false,
@@ -1242,8 +1270,80 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         next_election_day: seed.next_election_day,
         parties: seed.parties.clone(),
         politicians: seed.politicians.clone(),
+        last_cabinet_action_day: std::collections::HashMap::new(),
         bloc: None,
+    };
+    let identity = crate::politicians::NationIdentity {
+        iso_num: seed.iso_num.clone(),
+        name: seed.name.clone(),
+        capital: seed.capital.clone(),
+        continent: seed.continent.clone(),
+        leader_title: seed.leader_title.clone(),
+        is_major: seed.is_major,
+    };
+    crate::politicians::ensure_nation_politicians(
+        &mut economy,
+        Some(&seed.politicians),
+        Some(identity),
+    );
+    economy
+}
+
+/// Ensure a nation roster exists and its politicians carry full identity data,
+/// hydrating legacy saves from the deterministic seed roster.
+pub(crate) fn ensure_politicians(nation: &mut NationEconomy) {
+    let needs_meta =
+        nation.capital.is_empty() || nation.continent.is_empty() || nation.leader_title.is_empty();
+    let needs_roster = nation.politicians.is_empty();
+    let needs_identity = nation.politicians.iter().any(|person| {
+        person.first_name.is_empty()
+            || person.last_name.is_empty()
+            || person.portrait.is_empty()
+            || person.role_title.is_empty()
+    });
+    if !needs_meta && !needs_roster && !needs_identity {
+        return;
     }
+    let meta = nation_identity(&nation.iso_num);
+    if let Some(meta) = &meta {
+        if nation.capital.is_empty() {
+            nation.capital = meta.capital.clone();
+        }
+        if nation.continent.is_empty() {
+            nation.continent = meta.continent.clone();
+        }
+        if nation.leader_title.is_empty() {
+            nation.leader_title = meta.leader_title.clone();
+        }
+        if nation.name.is_empty() {
+            nation.name = meta.name.clone();
+        }
+    }
+    let seed = seed_roster(&nation.iso_num);
+    crate::politicians::ensure_nation_politicians(nation, seed.as_deref(), meta);
+}
+
+pub(crate) fn nation_identity(iso: &str) -> Option<crate::politicians::NationIdentity> {
+    world()
+        .nations
+        .iter()
+        .find(|seed| seed.iso_num == iso)
+        .map(|seed| crate::politicians::NationIdentity {
+            iso_num: seed.iso_num.clone(),
+            name: seed.name.clone(),
+            capital: seed.capital.clone(),
+            continent: seed.continent.clone(),
+            leader_title: seed.leader_title.clone(),
+            is_major: seed.is_major,
+        })
+}
+
+fn seed_roster(iso: &str) -> Option<Vec<crate::cabinet::Politician>> {
+    world()
+        .nations
+        .iter()
+        .find(|seed| seed.iso_num == iso)
+        .map(|seed| seed.politicians.clone())
 }
 
 fn review_opening_blocs(
@@ -1267,6 +1367,23 @@ fn review_opening_blocs(
 }
 
 impl NationEconomy {
+    pub fn occupation_kind(&self) -> Option<OccupationKind> {
+        match self.occupation {
+            Some(kind) => Some(kind),
+            None if self.annexed => Some(OccupationKind::Annexed),
+            None if self.occupied => Some(OccupationKind::Occupied),
+            None => None,
+        }
+    }
+
+    pub fn is_annexed(&self) -> bool {
+        self.occupation_kind() == Some(OccupationKind::Annexed)
+    }
+
+    pub fn under_foreign_control(&self) -> bool {
+        !self.controller_iso.is_empty() && self.controller_iso != self.iso_num
+    }
+
     pub(crate) fn oil_shortage_pct(&self) -> f64 {
         self.resources[OIL].shortage_pct
     }
@@ -1277,6 +1394,23 @@ impl NationEconomy {
 
     pub(crate) fn drought(&self) -> f64 {
         self.drought_severity
+    }
+
+    /// Active sanction instruments against this nation (issue #14 adapted
+    /// to native: the opening 2026 sanctions set all three fractions, so a
+    /// nation sanctioned at day 0 reports the full package).
+    pub fn sanction_labels(&self) -> Vec<&'static str> {
+        let mut labels = Vec::new();
+        if self.sanction_trade > 0.0 {
+            labels.push("Comm.");
+        }
+        if self.sanction_finance > 0.0 {
+            labels.push("Finanza");
+        }
+        if self.sanction_energy > 0.0 {
+            labels.push("Energia");
+        }
+        labels
     }
 
     pub(crate) fn in_eu(&self) -> bool {
@@ -1477,6 +1611,19 @@ impl NationEconomy {
         self.approval_pct = weighted_approval(&self.social_groups);
     }
 
+    /// Web `shiftAllSocialGroups`: empty groups still yield approval 50.
+    pub(crate) fn shift_all_groups(&mut self, delta_all: f64, specific: &[(SocialGroupId, f64)]) {
+        for group in &mut self.social_groups {
+            let extra = specific
+                .iter()
+                .find(|(id, _)| *id == group.id)
+                .map(|(_, value)| *value)
+                .unwrap_or(0.0);
+            group.approval = round2(clamp(group.approval + delta_all + extra, 0.0, 100.0));
+        }
+        self.approval_pct = weighted_approval(&self.social_groups);
+    }
+
     pub(crate) fn add_research_points(&mut self, index: usize, points: f64) {
         const THRESHOLD: [f64; 3] = [100.0, 120.0, 90.0];
         if index >= 3 || self.research_done[index] {
@@ -1505,6 +1652,32 @@ impl NationEconomy {
                 self.research[index] = round1((self.research[index] - amount).max(0.0));
             }
         }
+    }
+
+    pub(crate) fn has_energy_surplus(&self) -> bool {
+        self.endowment[OIL] >= 1.1
+            || self.energy_reserve_ratio >= 1.12
+            || self.resources[OIL].net_export > 0.0
+            || self.resources[ENERGY].net_export > 0.0
+    }
+
+    pub(crate) fn accelerate_plants(&mut self, days: u32) -> u32 {
+        let mut accelerated = 0;
+        for plant in &mut self.plants {
+            if plant.build_days_left > 0 {
+                accelerated += 1;
+                plant.build_days_left = plant.build_days_left.saturating_sub(days).max(1);
+            }
+        }
+        accelerated
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plant_build_days(&self) -> Vec<u32> {
+        self.plants
+            .iter()
+            .map(|plant| plant.build_days_left)
+            .collect()
     }
 
     pub(crate) fn building_plants(&self) -> usize {
@@ -1787,6 +1960,12 @@ struct WorldSeed {
     iso_num: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    capital: String,
+    #[serde(default)]
+    continent: String,
+    #[serde(default)]
+    leader_title: String,
     is_major: bool,
     nuclear_law: bool,
     #[serde(default)]
@@ -2450,10 +2629,21 @@ pub fn opening_fronts() -> Vec<crate::war::WarFront> {
         .map(|war| crate::war::WarFront {
             attacker: war.attacker.clone(),
             defender: war.defender.clone(),
+            // Web world seed: Russia-Ukraine started on day -1407.
+            start_day: if war.attacker == "643" && war.defender == "804" {
+                -1407
+            } else {
+                0
+            },
             intensity: war.intensity,
             attacker_progress: war.attacker_progress,
             attacker_commit: war.attacker_commit,
             defender_commit: war.defender_commit,
+            attacker_directive: CampaignDirective::Limited,
+            defender_directive: CampaignDirective::Limited,
+            attacker_priority: ReinforcementPriority::Auto,
+            defender_priority: ReinforcementPriority::Auto,
+            phase: WarPhase::Fighting,
             capitulated: false,
             winner: String::new(),
             loser: String::new(),
@@ -2543,6 +2733,25 @@ mod tests {
         let peru = economy_for("604").expect("Peru");
         assert_eq!(peru.gdp_b, 290.0);
         assert!(!peru.is_major);
+    }
+
+    #[test]
+    fn sanction_labels_follow_active_instruments() {
+        let mut nation = economy_for("643").expect("Russia");
+        nation.sanction_trade = 0.4;
+        nation.sanction_finance = 0.0;
+        nation.sanction_energy = 0.2;
+        assert_eq!(nation.sanction_labels(), vec!["Comm.", "Energia"]);
+        nation.sanction_finance = 0.1;
+        assert_eq!(
+            nation.sanction_labels(),
+            vec!["Comm.", "Finanza", "Energia"]
+        );
+        let mut clean = economy_for("380").expect("Italy");
+        clean.sanction_trade = 0.0;
+        clean.sanction_finance = 0.0;
+        clean.sanction_energy = 0.0;
+        assert!(clean.sanction_labels().is_empty());
     }
 
     #[test]

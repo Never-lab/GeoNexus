@@ -1,4 +1,3 @@
-use crate::cabinet::{Ministry, TraitId};
 use crate::economy::{NationEconomy, SocialGroupId};
 
 /// Parliament laws. Passive books stay unchanged until a law is enacted.
@@ -595,7 +594,7 @@ pub fn forecast(nation: &NationEconomy, law: &Law, concessions: f64) -> (u32, u3
         -0.22,
         0.28,
     );
-    let vote_bonus = law_vote_bonus(nation);
+    let vote_bonus = crate::cabinet::law_vote_bonus(nation);
     let mut yes = 0;
     let mut no = 0;
     let mut abstain = 0;
@@ -708,45 +707,6 @@ pub fn propose(
         nation.nuclear_law = true;
     }
     Ok(true)
-}
-
-fn law_vote_bonus(nation: &NationEconomy) -> f64 {
-    let mut bonus = 0.0;
-    let mut seen = Vec::new();
-    for person in &nation.politicians {
-        let Some(ministry) = person.ministry else {
-            continue;
-        };
-        if seen.contains(&ministry) {
-            continue;
-        }
-        seen.push(ministry);
-        let comp = (person.competence - 50.0) / 50.0;
-        let charm = (person.charisma - 50.0) / 50.0;
-        let loyalty = if person.loyalty < 40.0 {
-            0.55 + (person.loyalty / 40.0) * 0.45
-        } else {
-            1.0
-        };
-        let effect = if comp > 0.0 {
-            comp * loyalty
-        } else {
-            comp * (2.0 - loyalty)
-        };
-        if ministry == Ministry::HeadOfGovernment {
-            bonus += effect * 0.07 + charm * 0.04;
-        }
-        if person.traits.contains(&TraitId::IronChancellor) {
-            bonus += 0.06;
-        }
-        if person.traits.contains(&TraitId::PopulistTribune) {
-            bonus += 0.04;
-        }
-        if person.traits.contains(&TraitId::BackroomBroker) {
-            bonus += 0.1;
-        }
-    }
-    round2(clamp(bonus, -0.18, 0.3))
 }
 
 fn clamp(value: f64, min: f64, max: f64) -> f64 {

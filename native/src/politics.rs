@@ -194,13 +194,30 @@ fn promote_career_premier(nation: &mut NationEconomy) {
     else {
         return;
     };
+    let parties = nation.parties.clone();
+    let leader_title = nation.leader_title.clone();
     for person in &mut nation.politicians {
-        if person.ministry == Some(crate::cabinet::Ministry::HeadOfGovernment) {
+        if person.ministry == Some(crate::cabinet::Ministry::HeadOfGovernment)
+            && person.id != career_id
+        {
             person.ministry = None;
+            person.role_title = crate::politicians::build_reserve_role_title(person, &parties);
+            person.tenure_days = 0;
+            person.in_scandal = false;
+            person.scandal_headline = None;
         }
     }
-    nation.politicians[career].ministry = Some(crate::cabinet::Ministry::HeadOfGovernment);
-    nation.politicians[career].loyalty = 100.0;
+    let career = &mut nation.politicians[career];
+    career.ministry = Some(crate::cabinet::Ministry::HeadOfGovernment);
+    career.role_title = crate::politicians::build_ministry_role_title(
+        crate::cabinet::Ministry::HeadOfGovernment,
+        &leader_title,
+    );
+    career.tenure_days = 0;
+    career.loyalty = 100.0;
+    career.in_scandal = false;
+    career.scandal_headline = None;
+    crate::cabinet::apply_modifiers(nation);
 }
 
 #[derive(Clone, Copy)]

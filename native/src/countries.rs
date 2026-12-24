@@ -9,9 +9,11 @@ use bevy::{
 use geo::{Coord, LineString, Polygon, TriangulateEarcut};
 use geojson::{GeoJson, Geometry, GeometryValue};
 
-use crate::economy::NationEconomy;
+use crate::blocs::BlocId;
+use crate::economy::{player_iso, NationEconomy};
 use crate::game::MapMode;
 use crate::globe::GLOBE_RADIUS;
+use crate::picking::{nation_look, NationFocus};
 
 const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
 pub(crate) const BORDER_RADIUS: f32 = GLOBE_RADIUS + 0.013;
@@ -61,6 +63,8 @@ struct NationMetrics {
     gdp_per_capita_k: f64,
     energy_reserve_ratio: f64,
     debt_to_gdp_pct: f64,
+    drought_severity: f64,
+    bloc: Option<BlocId>,
 }
 
 /// Fallback per nazioni senza economia (o con valori non finiti) nei modi
@@ -116,6 +120,7 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
         m.gdp_per_capita_k.is_finite()
             && m.energy_reserve_ratio.is_finite()
             && m.debt_to_gdp_pct.is_finite()
+            && m.drought_severity.is_finite()
     });
     match mode {
         MapMode::Politica => nation_color(iso_num),
@@ -130,6 +135,77 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
         MapMode::Debito => {
             finite.map_or_else(|| srgb(NO_DATA_COLOR), |m| debt_color(m.debt_to_gdp_pct))
         }
+        MapMode::Clima => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| drought_color(m.drought_severity),
+        ),
+        MapMode::Blocco => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| m.bloc.map_or_else(|| srgb(NO_DATA_COLOR), bloc_color),
+        ),
+    }
+}
+
+/// Bands for drought severity (0..1): <0.2 normal, 0.2-0.5 dry, >0.5 severe.
+fn drought_color(severity: f64) -> Color {
+    if severity < 0.2 {
+        srgb([0x4f, 0x7d, 0x5a]) // #4f7d5a
+    } else if severity <= 0.5 {
+        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
+    } else {
+        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
+    }
+}
+
+fn bloc_color(bloc: BlocId) -> Color {
+    match bloc {
+        BlocId::Western => srgb([0x3a, 0x6e, 0xa5]), // #3a6ea5
+        BlocId::Eastern => srgb([0xa5, 0x3a, 0x3a]), // #a53a3a
+        BlocId::Nonaligned => srgb([0x8a, 0x8f, 0x98]), // #8a8f98
+    }
+}
+
+/// Country that supplies the political color: its controller when occupied
+/// or annexed (`controller_iso` differs from its own ISO), otherwise itself.
+pub fn effective_color_iso<'a>(iso_num: &'a str, controller_iso: &'a str) -> &'a str {
+    if controller_iso.is_empty() || controller_iso == iso_num {
+        iso_num
+    } else {
+        controller_iso
+    }
+}
+
+/// Political tint matching web `resolveHoi4NationTint`: controlled nations
+/// take the controller's HOI4 color; the player's own territory and land held
+/// by the player get the subtle warm parchment refinement (lerp 0.08 toward
+/// rgb(215, 205, 175)).
+pub fn political_base_color(iso_num: &str, controller_iso: &str, player_iso: &str) -> Color {
+    let effective = effective_color_iso(iso_num, controller_iso);
+    let base = nation_color(effective);
+    if iso_num == player_iso || effective == player_iso {
+        let c = base.to_srgba();
+        let target = [215.0 / 255.0, 205.0 / 255.0, 175.0 / 255.0];
+        Color::srgb(
+            c.red + (target[0] - c.red) * 0.08,
+            c.green + (target[1] - c.green) * 0.08,
+            c.blue + (target[2] - c.blue) * 0.08,
+        )
+    } else {
+        base
+    }
+}
+
+fn paint_color_with_context(
+    mode: MapMode,
+    iso_num: &str,
+    metrics: Option<NationMetrics>,
+    controller_iso: &str,
+    player: &str,
+) -> Color {
+    if mode == MapMode::Politica {
+        political_base_color(iso_num, controller_iso, player)
+    } else {
+        paint_color(mode, iso_num, metrics)
     }
 }
 
@@ -151,12 +227,15 @@ pub(crate) fn with_paint_alpha(color: Color, mode: MapMode, is_map: bool) -> Col
     Color::srgba(c.red, c.green, c.blue, paint_alpha(mode, is_map))
 }
 
-/// Recolora solo quando il modo cambia: mappa iso->metriche dalle entita'
-/// con `NationEconomy` (solo superficie Globo), applicata a ogni entita'
-/// con `NationPaint` (entrambe le superfici, materiale dedicato esistente:
-/// niente rebuild mesh ne' materiali condivisi per fascia).
+/// Recolora solo al cambio del modo o dello stato delle nazioni (occupazione,
+/// salvataggio, metriche): niente scritture per frame. I colori politici
+/// seguono il controllore (`controller_iso`) e la tinta giocatore come il web;
+/// hover/selezione restano coerenti applicando lo stesso `nation_look` di
+/// `picking.rs`.
 fn recolor_nations_by_mode(
     mode: Res<MapMode>,
+    focus: Res<NationFocus>,
+    changed: Query<(), Changed<NationEconomy>>,
     economies: Query<(&Nation, &NationEconomy)>,
     mut paints: Query<(
         &Nation,
@@ -165,10 +244,48 @@ fn recolor_nations_by_mode(
         Option<&MapSurface>,
     )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut last_sig: Local<Option<String>>,
 ) {
-    if !mode.is_changed() {
+    if last_sig.is_some() && !mode.is_changed() && changed.is_empty() {
         return;
     }
+    let player = player_iso();
+    let mut controller_sig: Vec<String> = economies
+        .iter()
+        .map(|(nation, economy)| format!("{}:{}", nation.iso_num, economy.controller_iso))
+        .collect();
+    controller_sig.sort();
+    let mut sig = format!("{:?}|{}|{}", *mode, player, controller_sig.join(","));
+    if *mode != MapMode::Politica {
+        let mut metric_sig: Vec<String> = economies
+            .iter()
+            .map(|(nation, economy)| {
+                let per_capita = if economy.population_m > 0.0 {
+                    economy.gdp_b / economy.population_m
+                } else {
+                    0.0
+                };
+                format!(
+                    "{}:{:.4}:{:.4}:{:.4}",
+                    nation.iso_num,
+                    per_capita,
+                    economy.energy_reserve_ratio,
+                    economy.debt_to_gdp_pct
+                )
+            })
+            .collect();
+        metric_sig.sort();
+        sig.push('|');
+        sig.push_str(&metric_sig.join(","));
+    }
+    if last_sig.as_deref() == Some(sig.as_str()) {
+        return;
+    }
+    *last_sig = Some(sig);
+    let controllers: BTreeMap<String, String> = economies
+        .iter()
+        .map(|(nation, economy)| (nation.iso_num.clone(), economy.controller_iso.clone()))
+        .collect();
     let metrics: BTreeMap<String, NationMetrics> = economies
         .iter()
         .filter_map(|(nation, economy)| {
@@ -178,23 +295,35 @@ fn recolor_nations_by_mode(
                     gdp_per_capita_k: economy.gdp_b / economy.population_m,
                     energy_reserve_ratio: economy.energy_reserve_ratio,
                     debt_to_gdp_pct: economy.debt_to_gdp_pct,
+                    drought_severity: economy.drought(),
+                    bloc: economy.bloc,
                 },
             ))
         })
         .collect();
     for (nation, mut paint, material, map_surface) in &mut paints {
+        let controller_iso = controllers
+            .get(&nation.iso_num)
+            .map(String::as_str)
+            .unwrap_or("");
         let color = with_paint_alpha(
-            paint_color(
+            paint_color_with_context(
                 *mode,
                 &nation.iso_num,
                 metrics.get(&nation.iso_num).copied(),
+                controller_iso,
+                player,
             ),
             *mode,
             map_surface.is_some(),
         );
         paint.base = color;
+        let selected = focus.selected.as_deref() == Some(nation.iso_num.as_str());
+        let hovered = focus.hovered.as_deref() == Some(nation.iso_num.as_str());
+        let (look, emissive) = nation_look(color, selected, hovered);
         if let Some(mut asset) = materials.get_mut(&material.0) {
-            asset.base_color = color;
+            asset.base_color = look;
+            asset.emissive = emissive;
         }
     }
 }
@@ -571,9 +700,9 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
                 (v[0], v[1])
             };
             subdivide_and_project_triangle(
-                vertex(tri[0] as usize),
-                vertex(tri[1] as usize),
-                vertex(tri[2] as usize),
+                vertex(tri[0]),
+                vertex(tri[1]),
+                vertex(tri[2]),
                 0,
                 &mut positions,
                 &mut normals,
@@ -1095,14 +1224,49 @@ mod tests {
     }
 
     #[test]
+    fn drought_and_bloc_bands() {
+        assert_color(drought_color(0.19), [0x4f, 0x7d, 0x5a]);
+        assert_color(drought_color(0.2), [0xc1, 0x9a, 0x3f]);
+        assert_color(drought_color(0.5), [0xc1, 0x9a, 0x3f]);
+        assert_color(drought_color(0.51), [0x9c, 0x3d, 0x34]);
+        assert_color(bloc_color(BlocId::Western), [0x3a, 0x6e, 0xa5]);
+        assert_color(bloc_color(BlocId::Eastern), [0xa5, 0x3a, 0x3a]);
+        assert_color(bloc_color(BlocId::Nonaligned), [0x8a, 0x8f, 0x98]);
+        // No bloc yet (opening save before review) falls back to no-data grey.
+        let metrics = NationMetrics {
+            gdp_per_capita_k: 1.0,
+            energy_reserve_ratio: 1.0,
+            debt_to_gdp_pct: 10.0,
+            drought_severity: 0.0,
+            bloc: None,
+        };
+        assert_color(
+            paint_color(MapMode::Blocco, "380", Some(metrics)),
+            NO_DATA_COLOR,
+        );
+        assert_color(
+            paint_color(MapMode::Clima, "380", Some(metrics)),
+            [0x4f, 0x7d, 0x5a],
+        );
+    }
+
+    #[test]
     fn non_politica_without_metrics_is_neutral_grey() {
-        for mode in [MapMode::PilProCapite, MapMode::Energia, MapMode::Debito] {
+        for mode in [
+            MapMode::PilProCapite,
+            MapMode::Energia,
+            MapMode::Debito,
+            MapMode::Clima,
+            MapMode::Blocco,
+        ] {
             assert_color(paint_color(mode, "380", None), NO_DATA_COLOR);
         }
         let bad = NationMetrics {
             gdp_per_capita_k: f64::NAN,
             energy_reserve_ratio: 1.0,
             debt_to_gdp_pct: 10.0,
+            drought_severity: 0.0,
+            bloc: None,
         };
         assert_color(
             paint_color(MapMode::Energia, "380", Some(bad)),
@@ -1115,6 +1279,62 @@ mod tests {
                 .to_f32_array(),
             nation_color("380").to_srgba().to_f32_array()
         );
+    }
+
+    fn color_channels(color: Color) -> [f32; 3] {
+        let c = color.to_srgba().to_f32_array();
+        [c[0], c[1], c[2]]
+    }
+
+    #[test]
+    fn controlled_territory_takes_controller_color() {
+        assert_eq!(effective_color_iso("804", "643"), "643");
+        assert_eq!(effective_color_iso("804", ""), "804");
+        assert_eq!(effective_color_iso("380", "380"), "380");
+        let controller = color_channels(nation_color("643"));
+        let occupied = color_channels(political_base_color("804", "643", "380"));
+        for channel in 0..3 {
+            assert!(
+                (occupied[channel] - controller[channel]).abs() < 1e-6,
+                "channel {channel}: {occupied:?} != {controller:?}"
+            );
+        }
+        let independent = color_channels(political_base_color("804", "", "380"));
+        let own = color_channels(nation_color("804"));
+        assert_eq!(independent, own);
+        let self_controlled = color_channels(political_base_color("804", "804", "380"));
+        assert_eq!(self_controlled, own);
+        // Non-political modes ignore the controller.
+        let metrics = NationMetrics {
+            gdp_per_capita_k: 42.0,
+            energy_reserve_ratio: 1.0,
+            debt_to_gdp_pct: 80.0,
+            drought_severity: 0.1,
+            bloc: Some(BlocId::Western),
+        };
+        assert_eq!(
+            color_channels(paint_color_with_context(
+                MapMode::PilProCapite,
+                "804",
+                Some(metrics),
+                "643",
+                "380",
+            )),
+            color_channels(paint_color(MapMode::PilProCapite, "804", Some(metrics),))
+        );
+    }
+
+    #[test]
+    fn player_and_player_held_get_warm_refinement() {
+        let base = color_channels(nation_color("380"));
+        let player = color_channels(political_base_color("380", "", "380"));
+        let held_by_player = color_channels(political_base_color("040", "380", "380"));
+        let target = [215.0 / 255.0, 205.0 / 255.0, 175.0 / 255.0];
+        let distance = |c: [f32; 3]| {
+            (c[0] - target[0]).powi(2) + (c[1] - target[1]).powi(2) + (c[2] - target[2]).powi(2)
+        };
+        assert!(distance(player) < distance(base));
+        assert_eq!(player, held_by_player);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use bevy_egui::input::EguiWantsInput;
 use crate::countries::{Nation, NationPaint};
 
 const CLICK_DRAG_LIMIT: f32 = 6.0;
-const HOVER_FACTOR: f32 = 1.18;
+pub const HOVER_FACTOR: f32 = 1.18;
 const SELECTED_BRASS_MIX: f32 = 0.25;
 const SELECTED_BRASS: [f32; 3] = [200.0 / 255.0, 174.0 / 255.0, 116.0 / 255.0];
 
@@ -195,6 +195,27 @@ fn clear_selection_on_ocean_click(
     }
 }
 
+/// Shared look for a nation material: selected brass tint wins over hover,
+/// otherwise base; emissive follows the same focus state. Used by picking and
+/// by mode/controller recoloring so hover/selection stay coherent.
+pub fn nation_look(base: Color, selected: bool, hovered: bool) -> (Color, LinearRgba) {
+    let color = if selected {
+        selected_tint(base)
+    } else if hovered {
+        hover_tint(base, HOVER_FACTOR)
+    } else {
+        base
+    };
+    let emissive = if selected {
+        LinearRgba::rgb(0.18, 0.16, 0.08)
+    } else if hovered {
+        LinearRgba::rgb(0.08, 0.08, 0.06)
+    } else {
+        LinearRgba::BLACK
+    };
+    (color, emissive)
+}
+
 fn refresh_nation_look(
     focus: Res<NationFocus>,
     nations: Query<(&Nation, &NationPaint, &MeshMaterial3d<StandardMaterial>)>,
@@ -204,30 +225,17 @@ fn refresh_nation_look(
         return;
     }
     for (nation, paint, material) in &nations {
-        let Some(mut material) = materials.get_mut(&material.0) else {
+        let Some(mut asset) = materials.get_mut(&material.0) else {
             continue;
         };
         let selected = focus.selected.as_deref() == Some(nation.iso_num.as_str());
         let hovered = focus.hovered.as_deref() == Some(nation.iso_num.as_str());
-        let desired = if selected {
-            selected_tint(paint.base)
-        } else if hovered {
-            hover_tint(paint.base, HOVER_FACTOR)
-        } else {
-            paint.base
-        };
-        if material.base_color != desired {
-            material.base_color = desired;
+        let (desired, emissive) = nation_look(paint.base, selected, hovered);
+        if asset.base_color != desired {
+            asset.base_color = desired;
         }
-        let emissive = if selected {
-            LinearRgba::rgb(0.18, 0.16, 0.08)
-        } else if hovered {
-            LinearRgba::rgb(0.08, 0.08, 0.06)
-        } else {
-            LinearRgba::BLACK
-        };
-        if material.emissive != emissive {
-            material.emissive = emissive;
+        if asset.emissive != emissive {
+            asset.emissive = emissive;
         }
     }
 }
@@ -317,6 +325,29 @@ mod tests {
         let luminance = |c: [f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         assert!(luminance(hovered) > luminance(base_arr));
         assert_eq!(hovered[2], 1.0);
+    }
+
+    #[test]
+    fn nation_look_prefers_selection_and_tints_hover() {
+        let base = Color::srgb(0.2, 0.3, 0.8);
+        let (idle_color, idle_emissive) = nation_look(base, false, false);
+        assert_eq!(
+            idle_color.to_srgba().to_f32_array(),
+            base.to_srgba().to_f32_array()
+        );
+        assert_eq!(idle_emissive, LinearRgba::BLACK);
+        let (hover_color, _) = nation_look(base, false, true);
+        assert_ne!(
+            hover_color.to_srgba().to_f32_array(),
+            base.to_srgba().to_f32_array()
+        );
+        let (selected_color, _) = nation_look(base, true, false);
+        let (selected_hover_color, selected_emissive) = nation_look(base, true, true);
+        assert_eq!(
+            selected_color.to_srgba().to_f32_array(),
+            selected_hover_color.to_srgba().to_f32_array()
+        );
+        assert_eq!(selected_emissive, LinearRgba::rgb(0.18, 0.16, 0.08));
     }
 
     #[test]

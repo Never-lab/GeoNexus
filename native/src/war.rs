@@ -2,8 +2,99 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::economy::{player_iso, NationEconomy};
+use crate::intel::IntelState;
+use crate::news::NewsDraft;
 
-/// Live fronts. shortcut: ally defense stays at the opening snapshot until diplomacy moves relations
+pub const WAR_DECLARE_COST: f64 = 25.0;
+pub const PEACE_COST: f64 = 10.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CampaignDirective {
+    Hold,
+    #[default]
+    Limited,
+    Offensive,
+}
+
+impl CampaignDirective {
+    pub const ALL: [Self; 3] = [Self::Hold, Self::Limited, Self::Offensive];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hold => "Tenere",
+            Self::Limited => "Pressione limitata",
+            Self::Offensive => "Offensiva",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReinforcementPriority {
+    #[default]
+    Auto,
+    High,
+    Medium,
+    Low,
+}
+
+impl ReinforcementPriority {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::High, Self::Medium, Self::Low];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::High => "Alta",
+            Self::Medium => "Media",
+            Self::Low => "Bassa",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreatyTerm {
+    StatusQuo,
+    Reparations,
+    Occupation,
+    Annexation,
+}
+
+impl TreatyTerm {
+    pub const ALL: [Self; 4] = [
+        Self::StatusQuo,
+        Self::Reparations,
+        Self::Occupation,
+        Self::Annexation,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::StatusQuo => "Status quo",
+            Self::Reparations => "Riparazioni",
+            Self::Occupation => "Occupazione",
+            Self::Annexation => "Annessione",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OccupationKind {
+    Occupied,
+    Annexed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarPhase {
+    #[default]
+    Fighting,
+    Capitulated,
+}
+
+/// Live fronts.
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveWars {
     pub fronts: Vec<WarFront>,
@@ -13,13 +104,47 @@ pub struct ActiveWars {
 pub struct WarFront {
     pub attacker: String,
     pub defender: String,
+    #[serde(default)]
+    pub start_day: i32,
     pub intensity: f64,
     pub attacker_progress: f64,
     pub attacker_commit: ForceCommit,
     pub defender_commit: ForceCommit,
+    #[serde(default)]
+    pub attacker_directive: CampaignDirective,
+    #[serde(default)]
+    pub defender_directive: CampaignDirective,
+    #[serde(default)]
+    pub attacker_priority: ReinforcementPriority,
+    #[serde(default)]
+    pub defender_priority: ReinforcementPriority,
+    #[serde(default)]
+    pub phase: WarPhase,
+    #[serde(default)]
     pub capitulated: bool,
+    #[serde(default)]
     pub winner: String,
+    #[serde(default)]
     pub loser: String,
+}
+
+impl WarFront {
+    pub fn sync_phase(&mut self) {
+        if self.capitulated {
+            self.phase = WarPhase::Capitulated;
+        } else if self.phase == WarPhase::Capitulated {
+            self.capitulated = true;
+        }
+    }
+
+    pub fn is_capitulated(&self) -> bool {
+        self.capitulated || self.phase == WarPhase::Capitulated
+    }
+}
+
+pub fn ensure_war_record(mut war: WarFront) -> WarFront {
+    war.sync_phase();
+    war
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -36,6 +161,27 @@ pub struct Forces {
     pub sea: f64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SideCombatPower {
+    pub total: f64,
+    pub land: f64,
+    pub air: f64,
+    pub sea: f64,
+    pub mobility: f64,
+    pub fuel: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrontBrief {
+    pub control: f64,
+    pub air: f64,
+    pub sea: f64,
+    pub supply: f64,
+    pub own_power: f64,
+    pub enemy_power: f64,
+    pub causes: Vec<String>,
+}
+
 impl Default for ActiveWars {
     fn default() -> Self {
         Self {
@@ -45,6 +191,7 @@ impl Default for ActiveWars {
 }
 
 impl ActiveWars {
+    #[allow(dead_code)]
     pub fn involves(&self, iso: &str) -> Option<&WarFront> {
         self.fronts
             .iter()
@@ -59,85 +206,7 @@ impl ActiveWars {
     }
 }
 
-pub fn advance_wars(wars: &mut ActiveWars, nations: &mut [NationEconomy]) {
-    let player = player_iso();
-    let mut next = Vec::new();
-    for mut war in wars.fronts.drain(..) {
-        let Some(atk_i) = index_of(nations, &war.attacker) else {
-            continue;
-        };
-        let Some(def_i) = index_of(nations, &war.defender) else {
-            continue;
-        };
-        if war.capitulated {
-            if !war.winner.is_empty() && war.winner != player && !war.loser.is_empty() {
-                apply_occupation(nations, &war.winner, &war.loser);
-                continue;
-            }
-            next.push(war);
-            continue;
-        }
-        if war.attacker != player {
-            let commit = ai_commit(&nations[atk_i], true);
-            war.attacker_commit = commit;
-        }
-        if war.defender != player {
-            let commit = ai_commit(&nations[def_i], false);
-            war.defender_commit = commit;
-        }
-        let atk_power = side_power(&nations[atk_i], &nations[def_i], war.attacker_commit, true);
-        let def_power = side_power(&nations[def_i], &nations[atk_i], war.defender_commit, false)
-            * (1.0 + nations[def_i].ally_defense_bonus);
-        let pace = (land_mobility(nations[atk_i].infrastructure_quality)
-            + land_mobility(nations[def_i].infrastructure_quality))
-            / 2.0;
-        let delta = clamp(
-            (atk_power - def_power) * 0.04 * front_factor(&nations[atk_i], &nations[def_i]) * pace,
-            -1.6,
-            1.6,
-        );
-        war.attacker_progress = round2(clamp(war.attacker_progress + delta, -100.0, 100.0));
-        war.intensity = round2(clamp(war.intensity * 0.999 + 0.05, 25.0, 100.0));
-        nations[atk_i].war_exhaustion =
-            round2(clamp(nations[atk_i].war_exhaustion + 0.25, 0.0, 100.0));
-        nations[def_i].war_exhaustion =
-            round2(clamp(nations[def_i].war_exhaustion + 0.25, 0.0, 100.0));
-        attrit(&mut nations[atk_i], war.attacker_commit);
-        attrit(&mut nations[def_i], war.defender_commit);
-
-        let Some((winner, loser)) = capitulation(&war, &nations[atk_i], &nations[def_i]) else {
-            next.push(war);
-            continue;
-        };
-        let involves_player = war.attacker == player || war.defender == player;
-        if involves_player && winner == player {
-            war.capitulated = true;
-            war.winner = winner;
-            war.loser = loser;
-            next.push(war);
-            continue;
-        }
-        let mutual = nations[atk_i].war_exhaustion > 88.0
-            && nations[def_i].war_exhaustion > 88.0
-            && war.attacker_progress.abs() < 55.0;
-        if mutual {
-            end_hostilities(nations, &winner, &loser);
-        } else {
-            apply_occupation(nations, &winner, &loser);
-        }
-    }
-    wars.fronts = next;
-}
-
-pub fn recover_forces(nation: &mut NationEconomy) {
-    let target = default_forces(nation.military_strength, nation.endowment[5]);
-    let rate = if nation.war_count > 0.0 { 0.04 } else { 0.1 };
-    nation.forces.land = round2(nation.forces.land * (1.0 - rate) + target.land * rate);
-    nation.forces.air = round2(nation.forces.air * (1.0 - rate) + target.air * rate);
-    nation.forces.sea = round2(nation.forces.sea * (1.0 - rate) + target.sea * rate);
-}
-
-fn default_forces(military: f64, tech: f64) -> Forces {
+pub fn default_forces(military: f64, tech: f64) -> Forces {
     let mil = if military == 0.0 { 40.0 } else { military };
     Forces {
         land: round2(clamp(mil, 8.0, 100.0)),
@@ -146,27 +215,61 @@ fn default_forces(military: f64, tech: f64) -> Forces {
     }
 }
 
-fn ai_commit(nation: &NationEconomy, attacker: bool) -> ForceCommit {
-    let fuel = fuel_readiness(nation);
+pub fn staff_commit(directive: CampaignDirective, effort: f64) -> ForceCommit {
+    let (land_mix, air_mix, sea_mix) = match directive {
+        CampaignDirective::Hold => (0.38, 0.42, 0.28),
+        CampaignDirective::Offensive => (1.0, 0.88, 0.58),
+        CampaignDirective::Limited => (0.72, 0.55, 0.36),
+    };
     ForceCommit {
-        land: if attacker { 72.0 } else { 78.0 },
-        air: js_round(clamp(38.0 + fuel * 22.0, 20.0, 70.0)),
-        sea: js_round(clamp(18.0 + fuel * 16.0, 10.0, 45.0)),
+        land: js_round(clamp(effort * land_mix, 0.0, 100.0)),
+        air: js_round(clamp(effort * air_mix, 0.0, 100.0)),
+        sea: js_round(clamp(effort * sea_mix, 0.0, 100.0)),
     }
 }
 
-fn fuel_readiness(nation: &NationEconomy) -> f64 {
+pub fn default_commit() -> ForceCommit {
+    staff_commit(CampaignDirective::Limited, 75.0)
+}
+
+pub fn land_mobility(infrastructure_quality: f64) -> f64 {
+    clamp(0.38 + (infrastructure_quality / 100.0) * 0.78, 0.38, 1.16)
+}
+
+pub fn fuel_readiness(nation: &NationEconomy) -> f64 {
     let energy = clamp(0.45 + nation.energy_reserve_ratio * 0.5, 0.4, 1.15);
     let oil = clamp(1.0 - nation.oil_shortage_pct() / 140.0, 0.35, 1.05);
     round2(energy * oil)
 }
 
-fn side_power(
+pub fn player_front_progress(war: &WarFront, player: &str) -> f64 {
+    if war.attacker == player {
+        war.attacker_progress
+    } else {
+        -war.attacker_progress
+    }
+}
+
+pub fn front_label(progress: f64) -> &'static str {
+    if progress >= 55.0 {
+        "Stai avanzando"
+    } else if progress <= -55.0 {
+        "Il fronte arretra"
+    } else if progress > 3.0 {
+        "Leggero vantaggio"
+    } else if progress < -3.0 {
+        "Leggero svantaggio"
+    } else {
+        "Fronte fermo"
+    }
+}
+
+pub fn side_combat_power(
     nation: &NationEconomy,
     opponent: &NationEconomy,
     commit: ForceCommit,
     attacker: bool,
-) -> f64 {
+) -> SideCombatPower {
     let ready = 1.0 - nation.war_exhaustion * 0.004;
     let mobility = land_mobility(nation.infrastructure_quality);
     let theater = if attacker {
@@ -178,18 +281,17 @@ fn side_power(
     let land = nation.forces.land * (commit.land / 100.0) * mobility * theater * ready;
     let air = nation.forces.air * (commit.air / 100.0) * fuel * ready;
     let sea = nation.forces.sea * (commit.sea / 100.0) * fuel * ready;
-    land * 1.15 + air * 0.7 + sea * 0.55
+    SideCombatPower {
+        total: land * 1.15 + air * 0.7 + sea * 0.55,
+        land,
+        air,
+        sea,
+        mobility: round2(mobility * theater),
+        fuel,
+    }
 }
 
-fn land_mobility(infrastructure: f64) -> f64 {
-    clamp(0.38 + (infrastructure / 100.0) * 0.78, 0.38, 1.16)
-}
-
-fn front_factor(attacker: &NationEconomy, defender: &NationEconomy) -> f64 {
-    clamp(1.12 - capital_km(attacker, defender) / 14000.0, 0.38, 1.08)
-}
-
-fn capital_km(left: &NationEconomy, right: &NationEconomy) -> f64 {
+pub fn capital_distance_km(left: &NationEconomy, right: &NationEconomy) -> f64 {
     let to_rad = std::f64::consts::PI / 180.0;
     let d_lat = (right.lat - left.lat) * to_rad;
     let d_lon = (right.lon - left.lon) * to_rad;
@@ -197,6 +299,485 @@ fn capital_km(left: &NationEconomy, right: &NationEconomy) -> f64 {
     let lat2 = right.lat * to_rad;
     let h = (d_lat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (d_lon / 2.0).sin().powi(2);
     6371.0 * 2.0 * h.sqrt().atan2((1.0 - h).sqrt())
+}
+
+pub fn war_front_factor(attacker: &NationEconomy, defender: &NationEconomy) -> f64 {
+    clamp(
+        1.12 - capital_distance_km(attacker, defender) / 14000.0,
+        0.38,
+        1.08,
+    )
+}
+
+/// Dynamic ally defense bonus: every other nation not at war with the
+/// defender, sharing at least one alliance and with relation >= 40 gives
+/// +0.03 (cap 0.18). Relations come from the live bilateral table.
+pub fn ally_defense_bonus(
+    defender: &NationEconomy,
+    nations: &[NationEconomy],
+    wars: &ActiveWars,
+    intel: &IntelState,
+) -> f64 {
+    let mut allies = 0;
+    for other in nations {
+        if other.iso_num == defender.iso_num {
+            continue;
+        }
+        if wars.at_war(&defender.iso_num, &other.iso_num) {
+            continue;
+        }
+        let shared = defender.shares_alliance(other);
+        let relation = intel.relation(&defender.iso_num, &other.iso_num);
+        if shared && relation >= 40.0 {
+            allies += 1;
+        }
+    }
+    (f64::from(allies) * 0.03).min(0.18)
+}
+
+pub fn commit_of(war: &WarFront, iso: &str) -> ForceCommit {
+    if war.attacker == iso {
+        war.attacker_commit
+    } else {
+        war.defender_commit
+    }
+}
+
+pub fn directive_of(war: &WarFront, iso: &str) -> CampaignDirective {
+    if war.attacker == iso {
+        war.attacker_directive
+    } else {
+        war.defender_directive
+    }
+}
+
+pub fn priority_of(war: &WarFront, iso: &str) -> ReinforcementPriority {
+    if war.attacker == iso {
+        war.attacker_priority
+    } else {
+        war.defender_priority
+    }
+}
+
+pub fn priority_weight(priority: ReinforcementPriority) -> f64 {
+    match priority {
+        ReinforcementPriority::High => 3.0,
+        ReinforcementPriority::Low => 1.0,
+        ReinforcementPriority::Auto | ReinforcementPriority::Medium => 2.0,
+    }
+}
+
+pub fn single_front_effort(priority: ReinforcementPriority) -> f64 {
+    match priority {
+        ReinforcementPriority::High => 100.0,
+        ReinforcementPriority::Medium => 70.0,
+        ReinforcementPriority::Low => 40.0,
+        ReinforcementPriority::Auto => 75.0,
+    }
+}
+
+pub fn with_order(
+    mut war: WarFront,
+    iso: &str,
+    directive: CampaignDirective,
+    priority: ReinforcementPriority,
+) -> WarFront {
+    if war.attacker == iso {
+        war.attacker_directive = directive;
+        war.attacker_priority = priority;
+    } else {
+        war.defender_directive = directive;
+        war.defender_priority = priority;
+    }
+    war
+}
+
+pub fn with_commit(mut war: WarFront, iso: &str, commit: ForceCommit) -> WarFront {
+    if war.attacker == iso {
+        war.attacker_commit = commit;
+    } else {
+        war.defender_commit = commit;
+    }
+    war
+}
+
+pub fn allocate_player_fronts(wars: &mut ActiveWars, player: &str) {
+    let fronts: Vec<usize> = wars
+        .fronts
+        .iter()
+        .enumerate()
+        .filter(|(_, war)| {
+            !war.is_capitulated() && (war.attacker == player || war.defender == player)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if fronts.is_empty() {
+        return;
+    }
+    let weights: Vec<f64> = fronts
+        .iter()
+        .map(|&index| priority_weight(priority_of(&wars.fronts[index], player)))
+        .collect();
+    let weight_sum: f64 = weights.iter().sum();
+    for (slot, &index) in fronts.iter().enumerate() {
+        let war = wars.fronts[index].clone();
+        let effort = if fronts.len() == 1 {
+            single_front_effort(priority_of(&war, player))
+        } else {
+            js_round(100.0 * weights[slot] / weight_sum)
+        };
+        let commit = staff_commit(directive_of(&war, player), effort);
+        wars.fronts[index] = with_commit(war, player, commit);
+    }
+}
+
+fn require_player_front(
+    wars: &ActiveWars,
+    player: &str,
+    government: bool,
+    index: usize,
+) -> Result<(), String> {
+    if !government {
+        return Err("Sei all’opposizione: solo il Governo dirige la campagna.".into());
+    }
+    let Some(war) = wars.fronts.get(index) else {
+        return Err("Questo fronte non accetta più ordini.".into());
+    };
+    if war.is_capitulated() {
+        return Err("Questo fronte non accetta più ordini.".into());
+    }
+    if war.attacker != player && war.defender != player {
+        return Err("Puoi dirigere solo i tuoi fronti.".into());
+    }
+    Ok(())
+}
+
+pub fn set_directive(
+    wars: &mut ActiveWars,
+    player: &str,
+    government: bool,
+    index: usize,
+    directive: CampaignDirective,
+) -> Result<String, String> {
+    require_player_front(wars, player, government, index)?;
+    let war = wars.fronts[index].clone();
+    let priority = priority_of(&war, player);
+    wars.fronts[index] = with_order(war, player, directive, priority);
+    allocate_player_fronts(wars, player);
+    Ok(format!(
+        "Direttiva: {}. Lo stato maggiore schiera le forze.",
+        directive.label()
+    ))
+}
+
+pub fn set_priority(
+    wars: &mut ActiveWars,
+    player: &str,
+    government: bool,
+    index: usize,
+    priority: ReinforcementPriority,
+) -> Result<String, String> {
+    require_player_front(wars, player, government, index)?;
+    let war = wars.fronts[index].clone();
+    let directive = directive_of(&war, player);
+    wars.fronts[index] = with_order(war, player, directive, priority);
+    allocate_player_fronts(wars, player);
+    Ok(format!("Priorità rinforzi: {}.", priority.label()))
+}
+
+#[allow(dead_code)]
+fn committed_elsewhere(fronts: &[WarFront], iso: &str, exclude: usize, branch: usize) -> f64 {
+    let mut used = 0.0;
+    for (index, war) in fronts.iter().enumerate() {
+        if index == exclude {
+            continue;
+        }
+        if war.attacker != iso && war.defender != iso {
+            continue;
+        }
+        let commit = commit_of(war, iso);
+        used += match branch {
+            0 => commit.land,
+            1 => commit.air,
+            _ => commit.sea,
+        };
+    }
+    used
+}
+
+/// Explicit staff commit kept available (tests / future UI controls).
+#[allow(dead_code)]
+pub fn set_commit(
+    wars: &mut ActiveWars,
+    player: &str,
+    government: bool,
+    index: usize,
+    commit: ForceCommit,
+) -> Result<String, String> {
+    if !government {
+        return Err("Sei all’opposizione: solo il Governo schiera le forze.".into());
+    }
+    let Some(war) = wars.fronts.get(index) else {
+        return Err("Questo fronte non accetta più ordini di schieramento.".into());
+    };
+    if war.is_capitulated() {
+        return Err("Questo fronte non accetta più ordini di schieramento.".into());
+    }
+    if war.attacker != player && war.defender != player {
+        return Err("Puoi schierare forze solo sui tuoi fronti.".into());
+    }
+    let next_commit = ForceCommit {
+        land: js_round(clamp(commit.land, 0.0, 100.0)),
+        air: js_round(clamp(commit.air, 0.0, 100.0)),
+        sea: js_round(clamp(commit.sea, 0.0, 100.0)),
+    };
+    for (branch, label, value) in [
+        (0, "di terra", next_commit.land),
+        (1, "aeree", next_commit.air),
+        (2, "navali", next_commit.sea),
+    ] {
+        let free = 100.0 - committed_elsewhere(&wars.fronts, player, index, branch);
+        if value > free {
+            return Err(format!(
+                "Forze {label} insufficienti: restano {free} punti su questo fronte."
+            ));
+        }
+    }
+    let war = wars.fronts[index].clone();
+    wars.fronts[index] = with_commit(war, player, next_commit);
+    Ok("Schieramento aggiornato.".into())
+}
+
+pub fn front_brief(
+    war: &WarFront,
+    nations: &[NationEconomy],
+    wars: &ActiveWars,
+    intel: &IntelState,
+    player: &str,
+) -> Option<FrontBrief> {
+    let ready = ensure_war_record(war.clone());
+    let player_is_attacker = ready.attacker == player;
+    if !player_is_attacker && ready.defender != player {
+        return None;
+    }
+    let enemy_iso = if player_is_attacker {
+        ready.defender.as_str()
+    } else {
+        ready.attacker.as_str()
+    };
+    let player_nation = nations.iter().find(|nation| nation.iso_num == player)?;
+    let enemy_nation = nations.iter().find(|nation| nation.iso_num == enemy_iso)?;
+    let own = side_combat_power(
+        player_nation,
+        enemy_nation,
+        commit_of(&ready, player),
+        player_is_attacker,
+    );
+    let foe = side_combat_power(
+        enemy_nation,
+        player_nation,
+        commit_of(&ready, enemy_iso),
+        !player_is_attacker,
+    );
+    let enemy_power = if player_is_attacker {
+        foe.total * (1.0 + ally_defense_bonus(enemy_nation, nations, wars, intel))
+    } else {
+        foe.total
+    };
+    let own_power = if !player_is_attacker {
+        own.total * (1.0 + ally_defense_bonus(player_nation, nations, wars, intel))
+    } else {
+        own.total
+    };
+    let progress = player_front_progress(&ready, player);
+    let (attacker_nation, defender_nation) = if ready.attacker == player {
+        (player_nation, enemy_nation)
+    } else {
+        (enemy_nation, player_nation)
+    };
+    let mut causes: Vec<String> = Vec::new();
+    if own.mobility < 0.72 {
+        causes.push("Le infrastrutture rallentano i mezzi di terra.".into());
+    }
+    if player_is_attacker && land_mobility(enemy_nation.infrastructure_quality) < 0.7 {
+        causes.push("Il teatro nemico ha strade scarse: l’avanzata di terra costa di più.".into());
+    }
+    if own.fuel < 0.78 {
+        causes.push("Energia o petrolio scarsi: aria e mare rendono poco.".into());
+    }
+    if war_front_factor(attacker_nation, defender_nation) < 0.72 {
+        causes.push("La distanza tra le capitali allunga il fronte.".into());
+    }
+    if own_power + 1.0 < enemy_power {
+        causes.push("La potenza schierata è sotto quella avversaria.".into());
+    } else {
+        causes.push("La potenza schierata regge il confronto.".into());
+    }
+    if progress <= -20.0 {
+        causes.push(
+            "Il fronte arretra: prima di alzare la direttiva, guarda il rifornimento.".into(),
+        );
+    }
+    let air_share = if own.air + foe.air <= 0.0 {
+        50.0
+    } else {
+        own.air / (own.air + foe.air) * 100.0
+    };
+    let sea_share = if own.sea + foe.sea <= 0.0 {
+        50.0
+    } else {
+        own.sea / (own.sea + foe.sea) * 100.0
+    };
+    Some(FrontBrief {
+        control: js_round(clamp((progress + 100.0) / 2.0, 0.0, 100.0)),
+        air: js_round(clamp(air_share, 0.0, 100.0)),
+        sea: js_round(clamp(sea_share, 0.0, 100.0)),
+        supply: js_round(clamp(own.mobility.min(own.fuel) * 100.0, 0.0, 100.0)),
+        own_power: round2(own_power),
+        enemy_power: round2(enemy_power),
+        causes,
+    })
+}
+
+pub fn end_hostilities(
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    winner_iso: &str,
+    loser_iso: &str,
+) {
+    let Some(winner_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == winner_iso)
+    else {
+        return;
+    };
+    let Some(loser_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == loser_iso)
+    else {
+        return;
+    };
+    let winner = &mut nations[winner_index];
+    winner.war_count = (winner.war_count - 1.0).max(0.0);
+    winner.war_exhaustion = round2((winner.war_exhaustion - 20.0).max(0.0));
+    winner.stability_pct = round2(clamp(winner.stability_pct + 4.0, 0.0, 100.0));
+    let loser = &mut nations[loser_index];
+    loser.war_count = (loser.war_count - 1.0).max(0.0);
+    loser.war_exhaustion = round2((loser.war_exhaustion - 20.0).max(0.0));
+    loser.stability_pct = round2(clamp(loser.stability_pct + 2.0, 0.0, 100.0));
+    intel.set_relation_pair(winner_iso, loser_iso, -35.0);
+}
+
+pub fn apply_treaty_to_nations(
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    winner_iso: &str,
+    loser_iso: &str,
+    term: TreatyTerm,
+) -> String {
+    let Some(winner_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == winner_iso)
+    else {
+        return "Trattato non applicabile.".into();
+    };
+    let Some(loser_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == loser_iso)
+    else {
+        return "Trattato non applicabile.".into();
+    };
+    let winner_name = nations[winner_index].name.clone();
+    let loser_name = nations[loser_index].name.clone();
+    match term {
+        TreatyTerm::Reparations => {
+            let purse = nations[loser_index].treasury_b.max(0.0);
+            let cap = (nations[loser_index].gdp_b * 0.04).max(2.0);
+            let paid = round2(purse.min(cap));
+            nations[loser_index].treasury_b = round2(nations[loser_index].treasury_b - paid);
+            nations[winner_index].treasury_b = round2(nations[winner_index].treasury_b + paid);
+            end_hostilities(nations, intel, winner_iso, loser_iso);
+            format!("{loser_name} paga riparazioni per {paid:.1} miliardi.")
+        }
+        TreatyTerm::Occupation | TreatyTerm::Annexation => {
+            let kind = if term == TreatyTerm::Annexation {
+                OccupationKind::Annexed
+            } else {
+                OccupationKind::Occupied
+            };
+            let loser = &mut nations[loser_index];
+            loser.controller_iso = winner_iso.to_string();
+            loser.occupied = true;
+            loser.annexed = kind == OccupationKind::Annexed;
+            loser.occupation = Some(kind);
+            loser.stability_pct = round2(clamp(loser.stability_pct - 8.0, 0.0, 100.0));
+            end_hostilities(nations, intel, winner_iso, loser_iso);
+            if term == TreatyTerm::Annexation {
+                format!("{loser_name} è ammesso come territorio di {winner_name}.")
+            } else {
+                format!("{winner_name} occupa {loser_name}.")
+            }
+        }
+        TreatyTerm::StatusQuo => {
+            end_hostilities(nations, intel, winner_iso, loser_iso);
+            format!("Cessate il fuoco tra {winner_name} e {loser_name}, senza cessioni.")
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn settle_war_treaty(
+    wars: &mut ActiveWars,
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    player: &str,
+    government: bool,
+    front_index: usize,
+    term: TreatyTerm,
+    day: u32,
+) -> Result<NewsDraft, String> {
+    if !government {
+        return Err("Sei all’opposizione: solo il Governo firma i trattati.".into());
+    }
+    let Some(raw) = wars.fronts.get(front_index).cloned() else {
+        return Err("Il trattato si firma solo dopo la capitolazione.".into());
+    };
+    let war = ensure_war_record(raw);
+    if !war.is_capitulated() || war.winner.is_empty() || war.loser.is_empty() {
+        return Err("Il trattato si firma solo dopo la capitolazione.".into());
+    }
+    if war.winner != player {
+        return Err("Solo il vincitore detta i termini del trattato.".into());
+    }
+    let winner_name = nations
+        .iter()
+        .find(|nation| nation.iso_num == war.winner)
+        .map(|nation| nation.name.clone())
+        .unwrap_or_else(|| war.winner.clone());
+    let loser_name = nations
+        .iter()
+        .find(|nation| nation.iso_num == war.loser)
+        .map(|nation| nation.name.clone())
+        .unwrap_or_else(|| war.loser.clone());
+    let detail = apply_treaty_to_nations(nations, intel, &war.winner, &war.loser, term);
+    wars.fronts.remove(front_index);
+    Ok(NewsDraft {
+        day,
+        category: "war",
+        severity: "warning",
+        title: format!("Trattato firmato: {winner_name} e {loser_name}"),
+        body: detail,
+        nation_iso: war.loser,
+    })
+}
+
+fn ai_commit(nation: &NationEconomy, attacker: bool) -> ForceCommit {
+    let fuel = fuel_readiness(nation);
+    ForceCommit {
+        land: if attacker { 72.0 } else { 78.0 },
+        air: js_round(clamp(38.0 + fuel * 22.0, 20.0, 70.0)),
+        sea: js_round(clamp(18.0 + fuel * 16.0, 10.0, 45.0)),
+    }
 }
 
 fn attrit(nation: &mut NationEconomy, commit: ForceCommit) {
@@ -249,26 +830,178 @@ fn capitulation(
     None
 }
 
-fn apply_occupation(nations: &mut [NationEconomy], winner: &str, loser: &str) {
-    if let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == loser) {
-        nation.controller_iso = winner.to_string();
-        nation.occupied = true;
-        nation.stability_pct = round2(clamp(nation.stability_pct - 8.0, 0.0, 100.0));
-    }
-    end_hostilities(nations, winner, loser);
+pub fn recover_forces(nation: &mut NationEconomy) {
+    let target = default_forces(nation.military_strength, nation.endowment[5]);
+    let rate = if nation.war_count > 0.0 { 0.04 } else { 0.1 };
+    nation.forces.land = round2(nation.forces.land * (1.0 - rate) + target.land * rate);
+    nation.forces.air = round2(nation.forces.air * (1.0 - rate) + target.air * rate);
+    nation.forces.sea = round2(nation.forces.sea * (1.0 - rate) + target.sea * rate);
 }
 
-fn end_hostilities(nations: &mut [NationEconomy], winner: &str, loser: &str) {
-    if let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == winner) {
-        nation.war_count = (nation.war_count - 1.0).max(0.0);
-        nation.war_exhaustion = round2((nation.war_exhaustion - 20.0).max(0.0));
-        nation.stability_pct = round2(clamp(nation.stability_pct + 4.0, 0.0, 100.0));
+pub fn ceasefire_refusal(
+    wars: &ActiveWars,
+    nations: &[NationEconomy],
+    player: &str,
+    target_iso: &str,
+) -> Option<String> {
+    let war = wars.fronts.iter().find(|war| {
+        (war.attacker == player && war.defender == target_iso)
+            || (war.attacker == target_iso && war.defender == player)
+    })?;
+    if war.is_capitulated() {
+        return Some("La guerra è già decisa: il trattato si firma dalla sezione Guerra.".into());
     }
-    if let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == loser) {
-        nation.war_count = (nation.war_count - 1.0).max(0.0);
-        nation.war_exhaustion = round2((nation.war_exhaustion - 20.0).max(0.0));
-        nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
+    let progress = player_front_progress(war, player);
+    let opponent = nations.iter().find(|nation| nation.iso_num == target_iso)?;
+    if progress < -20.0 && opponent.war_exhaustion < 55.0 {
+        return Some(format!(
+            "{} rifiuta la pace: il fronte è a tuo sfavore ({}) e il loro logoramento è ancora basso ({}%).",
+            opponent.name,
+            js_round(progress),
+            js_round(opponent.war_exhaustion)
+        ));
     }
+    None
+}
+
+fn nation_name(nations: &[NationEconomy], iso: &str) -> String {
+    nations
+        .iter()
+        .find(|nation| nation.iso_num == iso)
+        .map(|nation| nation.name.clone())
+        .unwrap_or_else(|| iso.to_string())
+}
+
+/// Daily war progression. Recomputes the player's staff deployment from the
+/// saved directives/priorities, updates fronts and returns war news items.
+pub fn advance_wars(
+    wars: &mut ActiveWars,
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    day: u32,
+) -> Vec<NewsDraft> {
+    let player = player_iso();
+    allocate_player_fronts(wars, player);
+    let all_fronts = wars.fronts.clone();
+    let snapshot = ActiveWars { fronts: all_fronts };
+    let mut news = Vec::new();
+    let mut next = Vec::new();
+    for raw in wars.fronts.drain(..) {
+        let mut war = ensure_war_record(raw);
+        let Some(atk_i) = index_of(nations, &war.attacker) else {
+            continue;
+        };
+        let Some(def_i) = index_of(nations, &war.defender) else {
+            continue;
+        };
+        if war.is_capitulated() {
+            if !war.winner.is_empty() && war.winner != player && !war.loser.is_empty() {
+                let detail = apply_treaty_to_nations(
+                    nations,
+                    intel,
+                    &war.winner,
+                    &war.loser,
+                    TreatyTerm::Occupation,
+                );
+                let loser_name = nation_name(nations, &war.loser);
+                news.push(NewsDraft {
+                    day,
+                    category: "war",
+                    severity: "critical",
+                    title: format!("Capitolazione: {loser_name}"),
+                    body: detail,
+                    nation_iso: war.loser.clone(),
+                });
+                continue;
+            }
+            next.push(war);
+            continue;
+        }
+        if war.attacker != player {
+            let commit = ai_commit(&nations[atk_i], true);
+            war.attacker_commit = commit;
+        }
+        if war.defender != player {
+            let commit = ai_commit(&nations[def_i], false);
+            war.defender_commit = commit;
+        }
+        let atk_power =
+            side_combat_power(&nations[atk_i], &nations[def_i], war.attacker_commit, true).total;
+        let def_power =
+            side_combat_power(&nations[def_i], &nations[atk_i], war.defender_commit, false).total
+                * (1.0 + ally_defense_bonus(&nations[def_i], nations, &snapshot, intel));
+        let pace = (land_mobility(nations[atk_i].infrastructure_quality)
+            + land_mobility(nations[def_i].infrastructure_quality))
+            / 2.0;
+        let delta = clamp(
+            (atk_power - def_power)
+                * 0.04
+                * war_front_factor(&nations[atk_i], &nations[def_i])
+                * pace,
+            -1.6,
+            1.6,
+        );
+        war.attacker_progress = round2(clamp(war.attacker_progress + delta, -100.0, 100.0));
+        war.intensity = round2(clamp(war.intensity * 0.999 + 0.05, 25.0, 100.0));
+        nations[atk_i].war_exhaustion =
+            round2(clamp(nations[atk_i].war_exhaustion + 0.25, 0.0, 100.0));
+        nations[def_i].war_exhaustion =
+            round2(clamp(nations[def_i].war_exhaustion + 0.25, 0.0, 100.0));
+        attrit(&mut nations[atk_i], war.attacker_commit);
+        attrit(&mut nations[def_i], war.defender_commit);
+
+        let Some((winner, loser)) = capitulation(&war, &nations[atk_i], &nations[def_i]) else {
+            next.push(war);
+            continue;
+        };
+        let involves_player = war.attacker == player || war.defender == player;
+        if involves_player && winner == player {
+            let loser_name = nation_name(nations, &loser);
+            let winner_name = nation_name(nations, &winner);
+            let loser_iso = loser.clone();
+            war.capitulated = true;
+            war.phase = WarPhase::Capitulated;
+            war.winner = winner;
+            war.loser = loser;
+            next.push(war);
+            news.push(NewsDraft {
+                day,
+                category: "war",
+                severity: "critical",
+                title: format!("{loser_name} capitola davanti a {winner_name}"),
+                body: "Il fronte è crollato. Dalla sezione Guerra puoi dettare il trattato.".into(),
+                nation_iso: loser_iso,
+            });
+            continue;
+        }
+        let mutual = nations[atk_i].war_exhaustion > 88.0 && nations[def_i].war_exhaustion > 88.0;
+        let term = if mutual && war.attacker_progress.abs() < 55.0 {
+            TreatyTerm::StatusQuo
+        } else {
+            TreatyTerm::Occupation
+        };
+        let detail = apply_treaty_to_nations(nations, intel, &winner, &loser, term);
+        let winner_name = nation_name(nations, &winner);
+        let loser_name = nation_name(nations, &loser);
+        news.push(NewsDraft {
+            day,
+            category: "war",
+            severity: "warning",
+            title: if mutual {
+                format!(
+                    "Armistizio tra {} e {}",
+                    nation_name(nations, &war.attacker),
+                    nation_name(nations, &war.defender)
+                )
+            } else {
+                format!("{loser_name} cede il fronte a {winner_name}")
+            },
+            body: detail,
+            nation_iso: loser,
+        });
+    }
+    wars.fronts = next;
+    news
 }
 
 fn index_of(nations: &[NationEconomy], iso: &str) -> Option<usize> {
@@ -285,4 +1018,794 @@ fn js_round(value: f64) -> f64 {
 
 fn round2(value: f64) -> f64 {
     js_round(value * 100.0) / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::economy::{economy_for, world_isos};
+
+    fn sample_nations() -> Vec<NationEconomy> {
+        world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect()
+    }
+
+    fn find<'a>(nations: &'a [NationEconomy], iso: &str) -> &'a NationEconomy {
+        nations
+            .iter()
+            .find(|nation| nation.iso_num == iso)
+            .expect(iso)
+    }
+
+    fn front(attacker: &str, defender: &str, day: i32) -> WarFront {
+        WarFront {
+            attacker: attacker.into(),
+            defender: defender.into(),
+            start_day: day,
+            intensity: 65.0,
+            attacker_progress: 0.0,
+            attacker_commit: default_commit(),
+            defender_commit: default_commit(),
+            attacker_directive: CampaignDirective::Limited,
+            defender_directive: CampaignDirective::Limited,
+            attacker_priority: ReinforcementPriority::Auto,
+            defender_priority: ReinforcementPriority::Auto,
+            phase: WarPhase::Fighting,
+            capitulated: false,
+            winner: String::new(),
+            loser: String::new(),
+        }
+    }
+
+    fn wars_with(fronts: Vec<WarFront>) -> ActiveWars {
+        ActiveWars { fronts }
+    }
+
+    #[test]
+    fn labels_and_default_commit_match_typescript() {
+        assert_eq!(WAR_DECLARE_COST, 25.0);
+        assert_eq!(PEACE_COST, 10.0);
+        assert_eq!(CampaignDirective::Hold.label(), "Tenere");
+        assert_eq!(CampaignDirective::Limited.label(), "Pressione limitata");
+        assert_eq!(CampaignDirective::Offensive.label(), "Offensiva");
+        assert_eq!(ReinforcementPriority::Auto.label(), "Auto");
+        assert_eq!(ReinforcementPriority::High.label(), "Alta");
+        assert_eq!(ReinforcementPriority::Medium.label(), "Media");
+        assert_eq!(ReinforcementPriority::Low.label(), "Bassa");
+        assert_eq!(TreatyTerm::StatusQuo.label(), "Status quo");
+        assert_eq!(TreatyTerm::Reparations.label(), "Riparazioni");
+        assert_eq!(TreatyTerm::Occupation.label(), "Occupazione");
+        assert_eq!(TreatyTerm::Annexation.label(), "Annessione");
+        assert_eq!(
+            default_commit(),
+            ForceCommit {
+                land: 54.0,
+                air: 41.0,
+                sea: 27.0
+            }
+        );
+        assert_eq!(priority_weight(ReinforcementPriority::High), 3.0);
+        assert_eq!(priority_weight(ReinforcementPriority::Auto), 2.0);
+        assert_eq!(priority_weight(ReinforcementPriority::Low), 1.0);
+        assert_eq!(single_front_effort(ReinforcementPriority::High), 100.0);
+        assert_eq!(single_front_effort(ReinforcementPriority::Medium), 70.0);
+        assert_eq!(single_front_effort(ReinforcementPriority::Low), 40.0);
+        assert_eq!(single_front_effort(ReinforcementPriority::Auto), 75.0);
+    }
+
+    #[test]
+    fn directive_recomputes_player_commit_and_gates_requests() {
+        let mut wars = wars_with(vec![front("380", "040", 0)]);
+        let held = set_directive(&mut wars, "380", true, 0, CampaignDirective::Hold)
+            .expect("hold accepted");
+        // Single front, Auto priority = effort 75; staffCommit(hold, 75).
+        assert_eq!(
+            wars.fronts[0].attacker_commit,
+            ForceCommit {
+                land: 29.0,
+                air: 32.0,
+                sea: 21.0
+            }
+        );
+        assert!(held.contains("Tenere"));
+        let pushed = set_directive(&mut wars, "380", true, 0, CampaignDirective::Offensive)
+            .expect("offensive accepted");
+        assert_eq!(
+            wars.fronts[0].attacker_commit,
+            ForceCommit {
+                land: 75.0,
+                air: 66.0,
+                sea: 44.0
+            }
+        );
+        assert!(pushed.contains("Offensiva"));
+        assert_eq!(
+            wars.fronts[0].attacker_directive,
+            CampaignDirective::Offensive
+        );
+        let high = set_priority(&mut wars, "380", true, 0, ReinforcementPriority::High)
+            .expect("priority accepted");
+        assert_eq!(
+            wars.fronts[0].attacker_commit,
+            ForceCommit {
+                land: 100.0,
+                air: 88.0,
+                sea: 58.0
+            }
+        );
+        assert!(high.contains("Alta"));
+
+        let err = set_directive(&mut wars, "380", false, 0, CampaignDirective::Hold)
+            .expect_err("opposition blocked");
+        assert_eq!(
+            err,
+            "Sei all’opposizione: solo il Governo dirige la campagna."
+        );
+        let err = set_directive(&mut wars, "380", true, 7, CampaignDirective::Hold)
+            .expect_err("missing front");
+        assert_eq!(err, "Questo fronte non accetta più ordini.");
+        let message =
+            set_priority(&mut wars, "380", true, 0, ReinforcementPriority::Low).expect("own ok");
+        assert!(message.contains("Bassa"));
+        wars.fronts[0].capitulated = true;
+        wars.fronts[0].phase = WarPhase::Capitulated;
+        let err = set_directive(&mut wars, "380", true, 0, CampaignDirective::Hold)
+            .expect_err("capitulated blocked");
+        assert_eq!(err, "Questo fronte non accetta più ordini.");
+    }
+
+    #[test]
+    fn priority_splits_multiple_fronts_and_caps_total_share() {
+        let mut wars = wars_with(vec![front("380", "040", 0), front("380", "250", 0)]);
+        set_priority(&mut wars, "380", true, 0, ReinforcementPriority::High).expect("high");
+        set_priority(&mut wars, "380", true, 1, ReinforcementPriority::Low).expect("low");
+        let austria = wars.fronts[0].attacker_commit;
+        let france = wars.fronts[1].attacker_commit;
+        assert!(austria.land > france.land);
+        assert!(austria.land + france.land <= 100.0);
+        // Efforts are 75 and 25 for weights 3:1.
+        assert_eq!(austria.land, 54.0);
+        assert_eq!(france.land, 18.0);
+        let err = set_directive(&mut wars, "643", true, 0, CampaignDirective::Offensive)
+            .expect_err("foreign front");
+        assert_eq!(err, "Puoi dirigere solo i tuoi fronti.");
+    }
+
+    #[test]
+    fn single_front_priority_efforts_match_web() {
+        for (priority, expected) in [
+            (
+                ReinforcementPriority::Auto,
+                ForceCommit {
+                    land: 54.0,
+                    air: 41.0,
+                    sea: 27.0,
+                },
+            ),
+            (
+                ReinforcementPriority::Medium,
+                ForceCommit {
+                    land: 50.0,
+                    air: 39.0,
+                    sea: 25.0,
+                },
+            ),
+            (
+                ReinforcementPriority::Low,
+                ForceCommit {
+                    land: 29.0,
+                    air: 22.0,
+                    sea: 14.0,
+                },
+            ),
+        ] {
+            let mut wars = wars_with(vec![front("380", "040", 0)]);
+            set_priority(&mut wars, "380", true, 0, priority).expect("priority");
+            assert_eq!(wars.fronts[0].attacker_commit, expected);
+        }
+    }
+
+    #[test]
+    fn set_commit_checks_shared_pool_and_gates() {
+        let mut wars = wars_with(vec![front("380", "040", 0), front("380", "250", 0)]);
+        // Default second-front commit is 54/41/27, leaving 46 land points free.
+        let err = set_commit(
+            &mut wars,
+            "380",
+            true,
+            0,
+            ForceCommit {
+                land: 60.0,
+                air: 40.0,
+                sea: 20.0,
+            },
+        )
+        .expect_err("not enough free land");
+        assert_eq!(
+            err,
+            "Forze di terra insufficienti: restano 46 punti su questo fronte."
+        );
+        let ok = set_commit(
+            &mut wars,
+            "380",
+            true,
+            0,
+            ForceCommit {
+                land: 40.0,
+                air: 40.0,
+                sea: 20.0,
+            },
+        )
+        .expect("within pool");
+        assert_eq!(ok, "Schieramento aggiornato.");
+        assert_eq!(wars.fronts[0].attacker_commit.land, 40.0);
+        let err = set_commit(
+            &mut wars,
+            "380",
+            false,
+            0,
+            ForceCommit {
+                land: 10.0,
+                air: 10.0,
+                sea: 10.0,
+            },
+        )
+        .expect_err("opposition");
+        assert_eq!(
+            err,
+            "Sei all’opposizione: solo il Governo schiera le forze."
+        );
+        let err = set_commit(
+            &mut wars,
+            "380",
+            true,
+            0,
+            ForceCommit {
+                land: 10.0,
+                air: 70.0,
+                sea: 10.0,
+            },
+        )
+        .expect_err("air pool");
+        assert!(err.contains("Forze aeree insufficienti: restano 59 punti su questo fronte."));
+        let err = set_commit(
+            &mut wars,
+            "643",
+            true,
+            0,
+            ForceCommit {
+                land: 10.0,
+                air: 10.0,
+                sea: 10.0,
+            },
+        )
+        .expect_err("foreign");
+        assert_eq!(err, "Puoi schierare forze solo sui tuoi fronti.");
+    }
+
+    #[test]
+    fn treaty_annexation_transfers_control_and_ends_hostilities() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let mut wars = wars_with(vec![{
+            let mut war = front("380", "040", 0);
+            war.attacker_progress = 100.0;
+            war.capitulated = true;
+            war.phase = WarPhase::Capitulated;
+            war.winner = "380".into();
+            war.loser = "040".into();
+            war
+        }]);
+        let war_exhaustion = find(&nations, "040").war_exhaustion;
+        let stability = find(&nations, "040").stability_pct;
+        let news = settle_war_treaty(
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            "380",
+            true,
+            0,
+            TreatyTerm::Annexation,
+            42,
+        )
+        .expect("treaty signed");
+        let austria = find(&nations, "040");
+        assert_eq!(austria.controller_iso, "380");
+        assert_eq!(austria.occupation, Some(OccupationKind::Annexed));
+        assert!(austria.is_annexed());
+        assert!(austria.occupied);
+        let expected_stability = round2(clamp(
+            round2(clamp(stability - 8.0, 0.0, 100.0)) + 2.0,
+            0.0,
+            100.0,
+        ));
+        assert_eq!(austria.stability_pct, expected_stability);
+        assert_eq!(
+            austria.war_exhaustion,
+            round2((war_exhaustion - 20.0).max(0.0))
+        );
+        assert_eq!(intel.relation("380", "040"), -35.0);
+        assert_eq!(intel.relation("040", "380"), -35.0);
+        assert!(wars.fronts.is_empty());
+        assert_eq!(news.day, 42);
+        assert_eq!(news.category, "war");
+        assert_eq!(news.severity, "warning");
+        assert!(news.title.starts_with("Trattato firmato:"));
+        assert!(news.body.contains("territorio di"));
+        assert_eq!(news.nation_iso, "040");
+    }
+
+    #[test]
+    fn treaty_gates_and_terms_follow_web() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let mut wars = wars_with(vec![front("380", "040", 0)]);
+        let err = settle_war_treaty(
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            "380",
+            false,
+            0,
+            TreatyTerm::StatusQuo,
+            1,
+        )
+        .expect_err("opposition");
+        assert_eq!(
+            err,
+            "Sei all’opposizione: solo il Governo firma i trattati."
+        );
+        let err = settle_war_treaty(
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            "380",
+            true,
+            0,
+            TreatyTerm::StatusQuo,
+            1,
+        )
+        .expect_err("fighting");
+        assert_eq!(err, "Il trattato si firma solo dopo la capitolazione.");
+        wars.fronts[0].capitulated = true;
+        wars.fronts[0].phase = WarPhase::Capitulated;
+        wars.fronts[0].winner = "040".into();
+        wars.fronts[0].loser = "380".into();
+        let err = settle_war_treaty(
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            "380",
+            true,
+            0,
+            TreatyTerm::StatusQuo,
+            1,
+        )
+        .expect_err("not winner");
+        assert_eq!(err, "Solo il vincitore detta i termini del trattato.");
+
+        // Reparations cap: loser gdp * 0.04, min with positive treasury.
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let winner_index = nations.iter().position(|n| n.iso_num == "380").unwrap();
+        let loser_index = nations.iter().position(|n| n.iso_num == "040").unwrap();
+        nations[loser_index].gdp_b = 1000.0;
+        nations[loser_index].treasury_b = 100.0;
+        nations[winner_index].treasury_b = 5.0;
+        let detail = apply_treaty_to_nations(
+            &mut nations,
+            &mut intel,
+            "380",
+            "040",
+            TreatyTerm::Reparations,
+        );
+        assert_eq!(detail, "Austria paga riparazioni per 40.0 miliardi.");
+        assert_eq!(find(&nations, "040").treasury_b, 60.0);
+        assert_eq!(find(&nations, "380").treasury_b, 45.0);
+        assert!(find(&nations, "040").controller_iso.is_empty());
+        assert_eq!(intel.relation("380", "040"), -35.0);
+
+        // Treasury below the 2B floor pays what it has; negative pays zero.
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let loser = nations.iter_mut().find(|n| n.iso_num == "040").unwrap();
+        loser.treasury_b = -5.0;
+        let detail = apply_treaty_to_nations(
+            &mut nations,
+            &mut intel,
+            "380",
+            "040",
+            TreatyTerm::Reparations,
+        );
+        assert_eq!(detail, "Austria paga riparazioni per 0.0 miliardi.");
+        assert_eq!(find(&nations, "040").treasury_b, -5.0);
+
+        // Status quo leaves territory unchanged.
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let before = find(&nations, "040").controller_iso.clone();
+        apply_treaty_to_nations(
+            &mut nations,
+            &mut intel,
+            "380",
+            "040",
+            TreatyTerm::StatusQuo,
+        );
+        assert_eq!(find(&nations, "040").controller_iso, before);
+        assert!(!find(&nations, "040").occupied);
+        assert_eq!(intel.relation("040", "380"), -35.0);
+    }
+
+    #[test]
+    fn treaty_occupation_sets_occupied_kind() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let detail = apply_treaty_to_nations(
+            &mut nations,
+            &mut intel,
+            "380",
+            "040",
+            TreatyTerm::Occupation,
+        );
+        assert_eq!(detail, "Italia occupa Austria.");
+        let austria = find(&nations, "040");
+        assert_eq!(austria.controller_iso, "380");
+        assert_eq!(austria.occupation, Some(OccupationKind::Occupied));
+        assert_eq!(austria.occupation_kind(), Some(OccupationKind::Occupied));
+        assert!(austria.occupied);
+        assert!(!austria.is_annexed());
+    }
+
+    #[test]
+    fn war_front_factor_and_ally_defense_bonus_are_dynamic() {
+        let nations = sample_nations();
+        let italy = find(&nations, "380");
+        let france = find(&nations, "250");
+        let australia = find(&nations, "036");
+        assert!(war_front_factor(italy, france) > war_front_factor(italy, australia));
+        assert!(capital_distance_km(italy, france) > 0.0);
+
+        let mut base = economy_for("380").expect("italy");
+        base.iso_num = "AAA".into();
+        base.alliances = vec!["TEST".into()];
+        base.war_exhaustion = 0.0;
+        let mut other = economy_for("250").expect("france");
+        other.iso_num = "BBB".into();
+        other.alliances = vec!["TEST".into()];
+        let mut third = other.clone();
+        third.iso_num = "CCC".into();
+        let mut enemy = other.clone();
+        enemy.iso_num = "DDD".into();
+        enemy.alliances.clear();
+        let nations = vec![base.clone(), other, third, enemy];
+        let mut intel = IntelState::default();
+        let wars = wars_with(vec![]);
+        intel.set_relation_pair("AAA", "BBB", 50.0);
+        intel.set_relation_pair("AAA", "CCC", 40.0);
+        let bonus = ally_defense_bonus(&nations[0], &nations, &wars, &intel);
+        assert!((bonus - 0.06).abs() < 1e-9);
+        // Below threshold and without shared alliance do not count.
+        intel.set_relation_pair("AAA", "BBB", 39.0);
+        assert!((ally_defense_bonus(&nations[0], &nations, &wars, &intel) - 0.03).abs() < 1e-9);
+        // At war with an ally excludes it.
+        let wars = wars_with(vec![front("AAA", "BBB", 0)]);
+        intel.set_relation_pair("AAA", "BBB", 50.0);
+        assert!((ally_defense_bonus(&nations[0], &nations, &wars, &intel) - 0.03).abs() < 1e-9);
+        // Cap at 0.18 with six qualifying allies.
+        let mut many = vec![base];
+        for index in 0..7 {
+            let mut ally = nations[1].clone();
+            ally.iso_num = format!("A{index}");
+            ally.alliances = vec!["TEST".into()];
+            intel.set_relation_pair("AAA", &ally.iso_num, 60.0);
+            many.push(ally);
+        }
+        assert_eq!(ally_defense_bonus(&many[0], &many, &wars, &intel), 0.18);
+    }
+
+    #[test]
+    fn side_power_and_front_brief_match_typescript_rules() {
+        let mut nations = sample_nations();
+        let italy = find(&nations, "380").clone();
+        let austria = find(&nations, "040").clone();
+        let commit = ForceCommit {
+            land: 70.0,
+            air: 50.0,
+            sea: 30.0,
+        };
+        let mut strong_italy = italy.clone();
+        strong_italy.infrastructure_quality = 88.0;
+        strong_italy.energy_reserve_ratio = 1.1;
+        let mut strong_austria = austria.clone();
+        strong_austria.infrastructure_quality = 80.0;
+        let strong = side_combat_power(&strong_italy, &strong_austria, commit, true);
+        let mut weak_land_italy = strong_italy.clone();
+        weak_land_italy.infrastructure_quality = 36.0;
+        let mut weak_austria = strong_austria.clone();
+        weak_austria.infrastructure_quality = 34.0;
+        let weak_land = side_combat_power(&weak_land_italy, &weak_austria, commit, true);
+        assert!(land_mobility(36.0) < land_mobility(88.0));
+        assert!(weak_land.land < strong.land);
+        let mut weak_fuel_italy = strong_italy.clone();
+        weak_fuel_italy.energy_reserve_ratio = 0.55;
+        let weak_fuel = side_combat_power(&weak_fuel_italy, &strong_austria, commit, true);
+        assert!(fuel_readiness(&weak_fuel_italy) < fuel_readiness(&strong_italy));
+        assert!(weak_fuel.air < strong.air);
+        assert!(weak_fuel.sea < strong.sea);
+
+        let mut wars = wars_with(vec![front("380", "040", 0)]);
+        nations
+            .iter_mut()
+            .find(|n| n.iso_num == "380")
+            .unwrap()
+            .energy_reserve_ratio = 1.1;
+        let intel = IntelState::default();
+        let base_brief = front_brief(&wars.fronts[0], &nations, &wars, &intel, "380").unwrap();
+        let player = nations.iter_mut().find(|n| n.iso_num == "380").unwrap();
+        player.energy_reserve_ratio = 0.5;
+        let strained = front_brief(&wars.fronts[0], &nations, &wars, &intel, "380").unwrap();
+        assert!(strained.supply < base_brief.supply);
+        assert!(strained
+            .causes
+            .iter()
+            .any(|cause| cause.contains("petrolio")));
+        assert_eq!(
+            base_brief.control,
+            js_round(clamp((0.0 + 100.0) / 2.0, 0.0, 100.0))
+        );
+        wars.fronts[0].attacker_progress = 100.0;
+        let advanced = front_brief(&wars.fronts[0], &nations, &wars, &intel, "380").unwrap();
+        assert_eq!(advanced.control, 100.0);
+        assert_eq!(front_label(55.0), "Stai avanzando");
+        assert_eq!(front_label(-55.0), "Il fronte arretra");
+        assert_eq!(front_label(3.5), "Leggero vantaggio");
+        assert_eq!(front_label(-3.5), "Leggero svantaggio");
+        assert_eq!(front_label(0.0), "Fronte fermo");
+    }
+
+    #[test]
+    fn front_brief_reports_infrastructure_distance_and_power_causes() {
+        let nations = sample_nations();
+        let wars = wars_with(vec![front("380", "036", 0)]);
+        let intel = IntelState::default();
+        let mut harsh = nations.clone();
+        let italy = harsh.iter_mut().find(|n| n.iso_num == "380").unwrap();
+        italy.infrastructure_quality = 20.0;
+        italy.energy_reserve_ratio = 0.4;
+        let australia = harsh.iter_mut().find(|n| n.iso_num == "036").unwrap();
+        australia.infrastructure_quality = 20.0;
+        australia.military_strength = 100.0;
+        let brief = front_brief(&wars.fronts[0], &harsh, &wars, &intel, "380").unwrap();
+        assert!(brief
+            .causes
+            .iter()
+            .any(|cause| cause == "Le infrastrutture rallentano i mezzi di terra."));
+        assert!(brief
+            .causes
+            .iter()
+            .any(|cause| cause.starts_with("Il teatro nemico ha strade scarse")));
+        assert!(brief
+            .causes
+            .iter()
+            .any(|cause| cause == "La distanza tra le capitali allunga il fronte."));
+        assert!(brief
+            .causes
+            .iter()
+            .any(|cause| cause == "La potenza schierata è sotto quella avversaria."));
+        assert!(!brief
+            .causes
+            .iter()
+            .any(|cause| cause == "La potenza schierata regge il confronto."));
+        let mut war = front("380", "040", 0);
+        war.attacker_progress = -30.0;
+        let wars = wars_with(vec![war]);
+        let brief = front_brief(&wars.fronts[0], &nations, &wars, &intel, "380").unwrap();
+        assert!(brief
+            .causes
+            .iter()
+            .any(|cause| cause.contains("Il fronte arretra")));
+    }
+
+    #[test]
+    fn ceasefire_refusal_matches_web_messages() {
+        let mut nations = sample_nations();
+        let wars = wars_with(vec![front("380", "040", 0)]);
+        assert!(ceasefire_refusal(&wars, &nations, "380", "250").is_none());
+        let mut war = front("380", "040", 0);
+        war.attacker_progress = -40.0;
+        let wars = wars_with(vec![war.clone()]);
+        nations
+            .iter_mut()
+            .find(|n| n.iso_num == "040")
+            .unwrap()
+            .war_exhaustion = 12.0;
+        let refusal = ceasefire_refusal(&wars, &nations, "380", "040").expect("refused");
+        assert!(refusal.contains("Austria rifiuta la pace"));
+        assert!(refusal.contains("(-40)"));
+        assert!(refusal.contains("(12%)"));
+        nations
+            .iter_mut()
+            .find(|n| n.iso_num == "040")
+            .unwrap()
+            .war_exhaustion = 60.0;
+        assert!(ceasefire_refusal(&wars, &nations, "380", "040").is_none());
+        war.capitulated = true;
+        let wars = wars_with(vec![war]);
+        assert_eq!(
+            ceasefire_refusal(&wars, &nations, "380", "040").unwrap(),
+            "La guerra è già decisa: il trattato si firma dalla sezione Guerra."
+        );
+    }
+
+    #[test]
+    fn advance_wars_capitulates_player_win_until_treaty() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let italy = nations.iter_mut().find(|n| n.iso_num == "380").unwrap();
+        italy.military_strength = 95.0;
+        italy.forces = default_forces(95.0, 1.0);
+        let mut war = front("380", "040", 0);
+        war.attacker_progress = 99.6;
+        war.attacker_directive = CampaignDirective::Offensive;
+        war.attacker_priority = ReinforcementPriority::High;
+        let mut wars = wars_with(vec![war]);
+        let news = advance_wars(&mut wars, &mut nations, &mut intel, 5);
+        assert_eq!(wars.fronts.len(), 1);
+        let war = &wars.fronts[0];
+        assert_eq!(war.phase, WarPhase::Capitulated);
+        assert!(war.capitulated);
+        assert_eq!(war.winner, "380");
+        assert_eq!(war.loser, "040");
+        assert_eq!(news.len(), 1);
+        assert_eq!(news[0].severity, "critical");
+        assert_eq!(news[0].category, "war");
+        assert!(news[0].title.contains("capitola davanti a"));
+        // Treaty is available next.
+        let treaty = settle_war_treaty(
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            "380",
+            true,
+            0,
+            TreatyTerm::Occupation,
+            6,
+        )
+        .expect("treaty after capitulation");
+        assert_eq!(treaty.severity, "warning");
+        assert!(wars.fronts.is_empty());
+    }
+
+    #[test]
+    fn advance_wars_auto_occupies_when_player_loses() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let italy = nations.iter_mut().find(|n| n.iso_num == "380").unwrap();
+        italy.war_exhaustion = 90.0;
+        italy.stability_pct = 60.0;
+        let mut war = front("040", "380", 0);
+        war.attacker_progress = 99.6;
+        let mut wars = wars_with(vec![war]);
+        let news = advance_wars(&mut wars, &mut nations, &mut intel, 7);
+        assert!(wars.fronts.is_empty());
+        let italy = find(&nations, "380");
+        assert_eq!(italy.controller_iso, "040");
+        assert_eq!(italy.occupation, Some(OccupationKind::Occupied));
+        assert!(italy.occupied);
+        assert_eq!(intel.relation("380", "040"), -35.0);
+        assert_eq!(intel.relation("040", "380"), -35.0);
+        assert_eq!(news.len(), 1);
+        assert_eq!(news[0].severity, "warning");
+        assert!(news[0].title.contains("cede il fronte"));
+        assert_eq!(news[0].nation_iso, "380");
+    }
+
+    #[test]
+    fn advance_wars_ai_mutual_exhaustion_is_status_quo_armistice() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let russia = nations.iter_mut().find(|n| n.iso_num == "643").unwrap();
+        russia.war_exhaustion = 95.0;
+        let ukraine = nations.iter_mut().find(|n| n.iso_num == "804").unwrap();
+        ukraine.war_exhaustion = 95.0;
+        let mut war = front("643", "804", -1407);
+        war.attacker_progress = 10.0;
+        // Neither is the default player (380), so this is AI-AI.
+        let mut wars = wars_with(vec![war]);
+        let news = advance_wars(&mut wars, &mut nations, &mut intel, 9);
+        assert!(wars.fronts.is_empty());
+        let ukraine = find(&nations, "804");
+        assert!(ukraine.controller_iso.is_empty());
+        assert!(!ukraine.occupied);
+        assert_eq!(news.len(), 1);
+        assert_eq!(news[0].severity, "warning");
+        assert!(news[0].title.starts_with("Armistizio tra"));
+        assert!(news[0].body.contains("senza cessioni"));
+    }
+
+    #[test]
+    fn saved_orders_recompute_staff_commit_on_load_and_day_tick() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let mut war = front("380", "040", 0);
+        war.attacker_directive = CampaignDirective::Offensive;
+        war.attacker_priority = ReinforcementPriority::High;
+        war.attacker_commit = default_commit();
+        let mut wars = wars_with(vec![war]);
+        let expected = ForceCommit {
+            land: 100.0,
+            air: 88.0,
+            sea: 58.0,
+        };
+        // Save-load path recomputes the player's staff deployment from orders.
+        allocate_player_fronts(&mut wars, "380");
+        assert_eq!(wars.fronts[0].attacker_commit, expected);
+        // A stale commit from an old save gets refreshed at the next day tick too.
+        wars.fronts[0].attacker_commit = default_commit();
+        let _ = advance_wars(&mut wars, &mut nations, &mut intel, 1);
+        assert_eq!(wars.fronts[0].attacker_commit, expected);
+    }
+
+    #[test]
+    fn front_brief_enemy_power_uses_dynamic_ally_bonus() {
+        let nations = sample_nations();
+        let wars = wars_with(vec![front("380", "040", 0)]);
+        let dynamic = IntelState::default();
+        let baseline = front_brief(&wars.fronts[0], &nations, &wars, &dynamic, "380").unwrap();
+        let mut isolated_intel = IntelState::default();
+        for nation in &nations {
+            if nation.iso_num != "040" {
+                isolated_intel.set_relation_pair("040", &nation.iso_num, 0.0);
+            }
+        }
+        let isolated =
+            front_brief(&wars.fronts[0], &nations, &wars, &isolated_intel, "380").unwrap();
+        assert!(baseline.enemy_power > isolated.enemy_power);
+    }
+
+    #[test]
+    fn old_save_defaults_new_war_fields_and_keeps_occupied_flag() {
+        let mut value = serde_json::to_value(front("380", "040", 5)).expect("front json");
+        let object = value.as_object_mut().expect("object");
+        for key in [
+            "start_day",
+            "attacker_directive",
+            "defender_directive",
+            "attacker_priority",
+            "defender_priority",
+            "phase",
+        ] {
+            object.remove(key).expect("new field present");
+        }
+        let old: WarFront = serde_json::from_value(value).expect("old front decodes");
+        assert_eq!(old.start_day, 0);
+        assert_eq!(old.attacker_directive, CampaignDirective::Limited);
+        assert_eq!(old.defender_directive, CampaignDirective::Limited);
+        assert_eq!(old.attacker_priority, ReinforcementPriority::Auto);
+        assert_eq!(old.defender_priority, ReinforcementPriority::Auto);
+        assert_eq!(old.phase, WarPhase::Fighting);
+        assert!(!old.is_capitulated());
+
+        let mut old_capitulation = serde_json::to_value(front("380", "040", 5)).expect("front");
+        let object = old_capitulation.as_object_mut().unwrap();
+        object.remove("phase").unwrap();
+        object.remove("start_day").unwrap();
+        object.insert("capitulated".into(), serde_json::Value::Bool(true));
+        let old: WarFront = serde_json::from_value(old_capitulation).expect("old capitulated");
+        assert_eq!(old.phase, WarPhase::Fighting);
+        assert!(old.is_capitulated());
+        assert_eq!(ensure_war_record(old).phase, WarPhase::Capitulated);
+
+        let mut economy = economy_for("804").expect("ukraine");
+        economy.controller_iso = "643".into();
+        economy.occupied = true;
+        let mut value = serde_json::to_value(&economy).expect("economy json");
+        value.as_object_mut().unwrap().remove("occupation");
+        let old: NationEconomy = serde_json::from_value(value).expect("old economy");
+        assert_eq!(old.occupation, None);
+        assert_eq!(old.occupation_kind(), Some(OccupationKind::Occupied));
+        assert!(old.occupied);
+        assert!(!old.is_annexed());
+    }
 }

@@ -619,7 +619,7 @@ fn player_agency<'a>(
     let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
-    if !nation.is_major || nation.annexed {
+    if !nation.is_major || nation.is_annexed() {
         return Err("Questa nazione non ha un servizio autonomo".into());
     }
     intel
@@ -679,7 +679,7 @@ pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: 
         let Some(nation_index) = nations.iter().position(|nation| nation.iso_num == iso) else {
             continue;
         };
-        if !nations[nation_index].is_major || nations[nation_index].annexed {
+        if !nations[nation_index].is_major || nations[nation_index].is_annexed() {
             continue;
         }
         let budget = intel.agencies[index].budget_level;
@@ -713,7 +713,7 @@ pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: 
             let Some(target_nation) = nations.iter().find(|nation| nation.iso_num == target) else {
                 continue;
             };
-            if target_nation.annexed {
+            if target_nation.is_annexed() {
                 continue;
             }
             let target_posture = snapshot
@@ -792,9 +792,9 @@ pub fn run_ai(intel: &mut IntelState, nations: &mut [NationEconomy], wars: &Acti
         .iter()
         .filter(|iso| {
             iso.as_str() != player
-                && nations
-                    .iter()
-                    .any(|nation| nation.iso_num == **iso && nation.is_major && !nation.annexed)
+                && nations.iter().any(|nation| {
+                    nation.iso_num == **iso && nation.is_major && !nation.is_annexed()
+                })
         })
         .cloned()
         .collect();
@@ -909,7 +909,7 @@ fn best_target(
         .filter(|target| {
             nations
                 .iter()
-                .any(|nation| nation.iso_num == **target && !nation.annexed)
+                .any(|nation| nation.iso_num == **target && !nation.is_annexed())
         })
         .filter_map(|target| {
             let rel = intel.relation(iso, target);
@@ -1029,7 +1029,11 @@ fn launch_block(
     let Some(agency) = intel.agency(actor) else {
         return Some("Agenzia assente");
     };
-    if !actor_nation.is_major || actor_nation.annexed || target_nation.annexed || actor == target {
+    if !actor_nation.is_major
+        || actor_nation.is_annexed()
+        || target_nation.is_annexed()
+        || actor == target
+    {
         return Some("Bersaglio non operativo");
     }
     let blueprint = blueprint(kind);
@@ -1183,10 +1187,10 @@ fn resolve_op(
 ) {
     let target_ok = nations
         .iter()
-        .any(|nation| nation.iso_num == op.target && !nation.annexed);
+        .any(|nation| nation.iso_num == op.target && !nation.is_annexed());
     let actor_ok = nations
         .iter()
-        .any(|nation| nation.iso_num == actor && !nation.annexed);
+        .any(|nation| nation.iso_num == actor && !nation.is_annexed());
     if !target_ok || !actor_ok {
         free_agent(intel, actor, op);
         return;
@@ -1577,7 +1581,7 @@ fn active_assignments(agency: &Agency, nations: &[NationEconomy]) -> HashMap<Str
     for op in &agency.operations {
         let alive = nations
             .iter()
-            .any(|nation| nation.iso_num == op.target && !nation.annexed);
+            .any(|nation| nation.iso_num == op.target && !nation.is_annexed());
         if alive {
             if let Some(agent) = &op.assigned {
                 assignments

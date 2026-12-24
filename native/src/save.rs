@@ -128,6 +128,10 @@ impl NativeSave {
         climate.warming_c = self.climate.warming_c;
         climate.reference_emission_mt = self.climate.reference_emission_mt;
         *wars = self.wars.clone();
+        for war in &mut wars.fronts {
+            war.sync_phase();
+        }
+        crate::war::allocate_player_fronts(wars, crate::economy::player_iso());
         *intel = self.intel.clone();
         *diplomacy = self.diplomacy.clone();
         *campaign = self.campaign.clone();
@@ -143,6 +147,7 @@ impl NativeSave {
                 return Err(format!("missing economy for {}", nation.iso_num));
             };
             *economy = saved.clone();
+            crate::economy::ensure_politicians(&mut economy);
         }
         let player = crate::economy::player_iso();
         let missing_party = nations.iter().any(|(nation, economy)| {
@@ -357,6 +362,240 @@ mod tests {
         let path = std::env::temp_dir().join("geonexus-native-missing-slot.json");
         let _ = std::fs::remove_file(&path);
         assert_eq!(read_save(&path).unwrap_err(), "nessun salvataggio");
+    }
+
+    #[test]
+    fn old_save_without_war_orders_loads_with_web_defaults() {
+        let mut save = sample_save();
+        let ukraine = save
+            .nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "804")
+            .expect("Ukraine");
+        ukraine.occupied = true;
+        ukraine.controller_iso = "643".into();
+        let mut value = serde_json::to_value(&save).expect("encode");
+        let object = value.as_object_mut().expect("object");
+        let fronts = object
+            .get_mut("wars")
+            .and_then(|wars| wars.get_mut("fronts"))
+            .and_then(|fronts| fronts.as_array_mut())
+            .expect("war fronts");
+        let front = fronts[0].as_object_mut().expect("front object");
+        for key in [
+            "start_day",
+            "attacker_directive",
+            "defender_directive",
+            "attacker_priority",
+            "defender_priority",
+            "phase",
+        ] {
+            front
+                .remove(key)
+                .expect("new field present in current save");
+        }
+        let nations = object
+            .get_mut("nations")
+            .and_then(|nations| nations.as_array_mut())
+            .expect("nations");
+        for nation in nations.iter_mut() {
+            if nation.get("iso_num").and_then(|iso| iso.as_str()) == Some("804") {
+                nation
+                    .as_object_mut()
+                    .expect("nation object")
+                    .remove("occupation");
+            }
+        }
+        let loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
+        loaded.validate().expect("valid old save");
+        let front = &loaded.wars.fronts[0];
+        assert_eq!(front.start_day, 0);
+        assert_eq!(
+            front.attacker_directive,
+            crate::war::CampaignDirective::Limited
+        );
+        assert_eq!(
+            front.defender_directive,
+            crate::war::CampaignDirective::Limited
+        );
+        assert_eq!(
+            front.attacker_priority,
+            crate::war::ReinforcementPriority::Auto
+        );
+        assert_eq!(
+            front.defender_priority,
+            crate::war::ReinforcementPriority::Auto
+        );
+        assert_eq!(front.phase, crate::war::WarPhase::Fighting);
+        let ukraine = loaded
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "804")
+            .expect("Ukraine");
+        assert_eq!(ukraine.occupation, None);
+        assert!(ukraine.occupied);
+        assert!(!ukraine.is_annexed());
+        assert!(ukraine.occupation_kind().is_some());
+    }
+
+    #[test]
+    fn save_roundtrip_keeps_politician_identity_and_cabinet_cooldowns() {
+        let mut save = sample_save();
+        let italy = save
+            .nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        italy
+            .last_cabinet_action_day
+            .insert("fast_track_energy".into(), 42);
+        let head = italy
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(crate::cabinet::Ministry::HeadOfGovernment))
+            .expect("PM");
+        assert_eq!(head.full_name(), "Chiara Bellini");
+        assert!(!head.portrait.is_empty());
+        let text = serde_json::to_string(&save).expect("encode");
+        let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
+        loaded.validate().expect("valid save");
+        let italy = loaded
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(
+            italy
+                .last_cabinet_action_day
+                .get("fast_track_energy")
+                .copied(),
+            Some(42)
+        );
+        let head = italy
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(crate::cabinet::Ministry::HeadOfGovernment))
+            .expect("PM");
+        assert_eq!(head.full_name(), "Chiara Bellini");
+        assert_eq!(head.role_title, "Presidente del Consiglio");
+        assert_eq!(head.portrait_key.as_deref(), Some("it_premier"));
+        assert_eq!(head.tenure_days, 420);
+        assert!(!head.portrait.is_empty());
+    }
+
+    #[test]
+    fn old_save_without_politician_identity_and_cabinet_cooldowns_hydrates() {
+        let mut value = serde_json::to_value(sample_save()).expect("encode");
+        let nations = value
+            .as_object_mut()
+            .expect("object")
+            .get_mut("nations")
+            .and_then(|nations| nations.as_array_mut())
+            .expect("nations");
+        for nation in nations {
+            let nation_obj = nation.as_object_mut().expect("nation");
+            for key in [
+                "last_cabinet_action_day",
+                "capital",
+                "continent",
+                "leader_title",
+            ] {
+                nation_obj.remove(key);
+            }
+            let politicians = nation_obj
+                .get_mut("politicians")
+                .and_then(|politicians| politicians.as_array_mut())
+                .expect("politicians");
+            for person in politicians {
+                let person_obj = person.as_object_mut().expect("person");
+                for key in [
+                    "first_name",
+                    "last_name",
+                    "age",
+                    "gender",
+                    "birthplace",
+                    "role_title",
+                    "ideology_label",
+                    "bio",
+                    "background",
+                    "portrait",
+                    "portrait_key",
+                    "tenure_days",
+                    "scandal_headline",
+                ] {
+                    person_obj.remove(key);
+                }
+            }
+        }
+        let mut loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
+        loaded.validate().expect("valid old save");
+        let italy = loaded
+            .nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert!(italy
+            .politicians
+            .iter()
+            .all(|person| person.first_name.is_empty()));
+        assert!(italy.last_cabinet_action_day.is_empty());
+        crate::economy::ensure_politicians(italy);
+        let head = italy
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(crate::cabinet::Ministry::HeadOfGovernment))
+            .expect("PM");
+        assert_eq!(head.full_name(), "Chiara Bellini");
+        assert_eq!(head.portrait_key.as_deref(), Some("it_premier"));
+        assert!(!head.ideology_label.is_empty());
+        assert!(!head.portrait.is_empty());
+        assert!(!head.role_title.is_empty());
+        assert_eq!(italy.leader_title, "Presidente del Consiglio");
+        assert_eq!(italy.capital, "Roma");
+        assert_eq!(italy.continent, "Europa");
+    }
+
+    #[test]
+    fn old_save_without_politicians_hydrates_full_roster() {
+        let mut value = serde_json::to_value(sample_save()).expect("encode");
+        let nations = value
+            .as_object_mut()
+            .expect("object")
+            .get_mut("nations")
+            .and_then(|nations| nations.as_array_mut())
+            .expect("nations");
+        for nation in nations {
+            if nation.get("iso_num").and_then(|iso| iso.as_str()) == Some("380") {
+                nation
+                    .as_object_mut()
+                    .expect("nation")
+                    .remove("politicians");
+            }
+        }
+        let mut loaded: NativeSave = serde_json::from_value(value).expect("decode legacy save");
+        loaded.validate().expect("valid legacy save");
+        let italy = loaded
+            .nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert!(italy.politicians.is_empty());
+        crate::economy::ensure_politicians(italy);
+        assert!(italy.politicians.len() >= 13);
+        for ministry in crate::cabinet::MINISTRY_ORDER {
+            assert!(italy
+                .politicians
+                .iter()
+                .any(|person| person.ministry == Some(ministry)));
+        }
+        assert!(italy
+            .politicians
+            .iter()
+            .all(|person| !person.first_name.is_empty() && !person.portrait.is_empty()));
+        let map = crate::cabinet::cabinet_map(&italy.politicians);
+        assert_eq!(map[0].unwrap().full_name(), "Chiara Bellini");
+        let mods = crate::cabinet::compute_modifiers(italy);
+        assert_eq!(mods.filled_ministries, 9);
     }
 
     #[test]

@@ -17,6 +17,8 @@ mod map;
 mod news;
 mod picking;
 mod planes;
+mod politician_pools;
+mod politicians;
 mod politics;
 mod routes;
 mod save;

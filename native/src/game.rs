@@ -28,14 +28,18 @@ pub enum MapMode {
     PilProCapite,
     Energia,
     Debito,
+    Clima,
+    Blocco,
 }
 
 impl MapMode {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Politica,
         Self::PilProCapite,
         Self::Energia,
         Self::Debito,
+        Self::Clima,
+        Self::Blocco,
     ];
 
     pub fn label(self) -> &'static str {
@@ -44,6 +48,8 @@ impl MapMode {
             Self::PilProCapite => "PIL pro capite",
             Self::Energia => "Energia",
             Self::Debito => "Debito",
+            Self::Clima => "Clima",
+            Self::Blocco => "Blocco",
         }
     }
 
@@ -54,6 +60,8 @@ impl MapMode {
             Self::PilProCapite => "PIL pro capite: <10k / 10-30k / >30k $",
             Self::Energia => "Energia: <97% / 97-100% / >=100%",
             Self::Debito => "Debito/PIL: <60% / 60-100% / >100%",
+            Self::Clima => "Siccità: <0.2 / 0.2-0.5 / >0.5",
+            Self::Blocco => "Blocco: occidentale / orientale / non allineato",
         }
     }
 }

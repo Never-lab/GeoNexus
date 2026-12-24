@@ -1,5 +1,23 @@
 use bevy::prelude::*;
 
+/// Structured news item produced by war, foreign and cabinet systems. Mirrors
+/// the web `NewsItem` (minus id/dateStr) and is rendered into `NewsLog` text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewsDraft {
+    pub day: u32,
+    pub category: &'static str,
+    pub severity: &'static str,
+    pub title: String,
+    pub body: String,
+    pub nation_iso: String,
+}
+
+impl NewsDraft {
+    pub fn text(&self) -> String {
+        format!("{} — {}", self.title, self.body)
+    }
+}
+
 /// In-memory news feed: (day, text) entries, oldest first.
 /// Persisted in saves as `Vec<(u32, String)>` via `to_save_items`/`from_save_items`.
 #[derive(Resource, Default)]
@@ -14,6 +32,19 @@ impl NewsLog {
         self.items.push((day, text));
         while self.items.len() > Self::MAX_ITEMS {
             self.items.remove(0);
+        }
+    }
+
+    /// Push a structured draft using the backward-compatible tuple format with
+    /// category/severity prefixed so the UI and saves keep the metadata.
+    pub fn push_draft(&mut self, draft: &NewsDraft) {
+        let text = format!("[{} · {}] {}", draft.category, draft.severity, draft.text());
+        self.push(draft.day, text);
+    }
+
+    pub fn push_drafts(&mut self, drafts: &[NewsDraft]) {
+        for draft in drafts {
+            self.push_draft(draft);
         }
     }
 
@@ -32,7 +63,7 @@ impl NewsLog {
 
 #[cfg(test)]
 mod tests {
-    use super::NewsLog;
+    use super::{NewsDraft, NewsLog};
 
     #[test]
     fn push_keeps_newest_and_caps_at_100() {
@@ -43,5 +74,22 @@ mod tests {
         assert_eq!(log.items.len(), 100);
         assert_eq!(log.items.first().unwrap().0, 5);
         assert_eq!(log.items.last().unwrap(), &(104, "news 104".to_string()));
+    }
+
+    #[test]
+    fn push_draft_prefixes_category_and_severity() {
+        let mut log = NewsLog::default();
+        log.push_draft(&NewsDraft {
+            day: 12,
+            category: "politics",
+            severity: "warning",
+            title: "Titolo".into(),
+            body: "Corpo".into(),
+            nation_iso: "380".into(),
+        });
+        assert_eq!(
+            log.items[0],
+            (12, "[politics · warning] Titolo — Corpo".to_string())
+        );
     }
 }

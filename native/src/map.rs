@@ -37,7 +37,9 @@ pub(crate) fn flat_project(lon: f64, lat: f64) -> Vec2 {
 
 fn miller_y(lat: f64) -> f64 {
     let clamped = lat.clamp(-84.0, 84.0);
-    1.25 * (std::f64::consts::FRAC_PI_4 + 0.4 * clamped.to_radians()).tan().ln()
+    1.25 * (std::f64::consts::FRAC_PI_4 + 0.4 * clamped.to_radians())
+        .tan()
+        .ln()
         * 180.0
         / std::f64::consts::PI
 }
@@ -337,11 +339,7 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
             (v[0], v[1])
         };
         for tri in triangulation.triangle_indices.as_chunks::<3>().0 {
-            let triangle = [
-                vertex(tri[0] as usize),
-                vertex(tri[1] as usize),
-                vertex(tri[2] as usize),
-            ];
+            let triangle = [vertex(tri[0]), vertex(tri[1]), vertex(tri[2])];
             for &(lo, hi, offset) in &LON_STRIPS {
                 let clipped = clip_polygon_x(&triangle, lo, hi);
                 if clipped.len() < 3 {
@@ -491,8 +489,7 @@ pub(crate) fn load_provinces() -> Result<Vec<ProvinceShape>, String> {
             .rings
             .iter()
             .filter_map(|ring| {
-                let pts: Vec<(f64, f64)> =
-                    ring.iter().map(|p| (p[0], p[1])).collect();
+                let pts: Vec<(f64, f64)> = ring.iter().map(|p| (p[0], p[1])).collect();
                 let unwrapped = unwrap_ring(&pts);
                 (unwrapped.len() >= 3).then_some(unwrapped)
             })
@@ -530,9 +527,7 @@ fn point_in_ring(lon: f64, lat: f64, ring: &[(f64, f64)]) -> bool {
     for i in 0..ring.len() {
         let (x1, y1) = ring[i];
         let (x2, y2) = ring[(i + ring.len() - 1) % ring.len()];
-        if (y1 > lat) != (y2 > lat)
-            && lon < (x2 - x1) * (lat - y1) / (y2 - y1 + 1e-12) + x1
-        {
+        if (y1 > lat) != (y2 > lat) && lon < (x2 - x1) * (lat - y1) / (y2 - y1 + 1e-12) + x1 {
             inside = !inside;
         }
     }
@@ -558,10 +553,7 @@ pub(crate) fn province_anchor(p: &ProvinceShape) -> (String, f32, f32, f64) {
         }
         let area = twice_area.abs() * 0.5;
         if best.is_none_or(|(a, _)| area > a) {
-            best = Some((
-                area,
-                (cx / (3.0 * twice_area), cy / (3.0 * twice_area)),
-            ));
+            best = Some((area, (cx / (3.0 * twice_area), cy / (3.0 * twice_area))));
         }
     }
     let (area, (lon, lat)) = best.unwrap_or((0.0, (0.0, 0.0)));
@@ -633,7 +625,9 @@ const TERRAIN_TW: u32 = 1024;
 const TERRAIN_TH: u32 = 482;
 
 fn hash2i(ix: i32, iy: i32) -> f64 {
-    let mut n = (ix as u32).wrapping_mul(374_761_393).wrapping_add((iy as u32).wrapping_mul(668_265_263));
+    let mut n = (ix as u32)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((iy as u32).wrapping_mul(668_265_263));
     n ^= n >> 13;
     n = n.wrapping_mul(1_274_126_177);
     ((n ^ (n >> 16)) as f64) / 4_294_967_295.0
@@ -690,27 +684,27 @@ fn ridged_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32) -> f64 {
 
 /// (lat, lon, rLat, rLon, angleDeg, height) — web `MOUNTAIN_BELTS`.
 const MOUNTAIN_BELTS: [(f64, f64, f64, f64, f64, f64); 30] = [
-    (46.3, 10.5, 1.8, 5.5, 14.0, 0.95),   // Alps
-    (42.7, 0.7, 1.0, 3.0, -10.0, 0.72),   // Pyrenees
-    (42.3, 13.4, 3.2, 1.2, -32.0, 0.56),  // Apennines
-    (47.4, 23.2, 2.8, 4.5, -22.0, 0.62),  // Carpathians
-    (43.2, 19.8, 2.4, 3.6, -28.0, 0.58),  // Dinaric & Balkans
-    (64.5, 13.5, 6.5, 2.8, 28.0, 0.65),   // Scandinavian Mts
-    (42.5, 44.5, 1.6, 5.2, -18.0, 0.92),  // Caucasus
-    (59.5, 59.8, 8.5, 1.8, 5.0, 0.52),    // Urals
-    (38.6, 35.5, 2.5, 7.5, -6.0, 0.66),   // Anatolian / Taurus
-    (33.2, 49.5, 4.5, 4.2, -38.0, 0.72),  // Zagros
-    (35.2, 71.0, 3.2, 7.0, 16.0, 1.0),    // Hindu Kush & Pamir
-    (30.8, 84.5, 4.2, 13.0, -16.0, 1.2),  // Himalayas & Tibet
-    (34.5, 91.0, 4.8, 12.5, -4.0, 0.92),  // Tibetan Plateau
-    (42.2, 82.0, 2.2, 10.5, 8.0, 0.85),   // Tian Shan
-    (49.0, 89.0, 3.2, 8.5, -24.0, 0.74),  // Altai
-    (56.0, 118.0, 5.0, 16.0, 14.0, 0.55), // East Siberian Highlands
-    (36.6, 138.2, 2.6, 1.4, 24.0, 0.66),  // Japanese Alps
-    (33.5, -1.5, 1.9, 8.2, 18.0, 0.68),   // Atlas Mts
-    (9.2, 38.8, 4.5, 3.5, 12.0, 0.76),    // Ethiopian Highlands
-    (-4.0, 34.5, 7.5, 3.2, 8.0, 0.58),    // East African Rift
-    (-29.0, 28.0, 3.2, 3.5, 25.0, 0.55),  // Drakensberg
+    (46.3, 10.5, 1.8, 5.5, 14.0, 0.95),     // Alps
+    (42.7, 0.7, 1.0, 3.0, -10.0, 0.72),     // Pyrenees
+    (42.3, 13.4, 3.2, 1.2, -32.0, 0.56),    // Apennines
+    (47.4, 23.2, 2.8, 4.5, -22.0, 0.62),    // Carpathians
+    (43.2, 19.8, 2.4, 3.6, -28.0, 0.58),    // Dinaric & Balkans
+    (64.5, 13.5, 6.5, 2.8, 28.0, 0.65),     // Scandinavian Mts
+    (42.5, 44.5, 1.6, 5.2, -18.0, 0.92),    // Caucasus
+    (59.5, 59.8, 8.5, 1.8, 5.0, 0.52),      // Urals
+    (38.6, 35.5, 2.5, 7.5, -6.0, 0.66),     // Anatolian / Taurus
+    (33.2, 49.5, 4.5, 4.2, -38.0, 0.72),    // Zagros
+    (35.2, 71.0, 3.2, 7.0, 16.0, 1.0),      // Hindu Kush & Pamir
+    (30.8, 84.5, 4.2, 13.0, -16.0, 1.2),    // Himalayas & Tibet
+    (34.5, 91.0, 4.8, 12.5, -4.0, 0.92),    // Tibetan Plateau
+    (42.2, 82.0, 2.2, 10.5, 8.0, 0.85),     // Tian Shan
+    (49.0, 89.0, 3.2, 8.5, -24.0, 0.74),    // Altai
+    (56.0, 118.0, 5.0, 16.0, 14.0, 0.55),   // East Siberian Highlands
+    (36.6, 138.2, 2.6, 1.4, 24.0, 0.66),    // Japanese Alps
+    (33.5, -1.5, 1.9, 8.2, 18.0, 0.68),     // Atlas Mts
+    (9.2, 38.8, 4.5, 3.5, 12.0, 0.76),      // Ethiopian Highlands
+    (-4.0, 34.5, 7.5, 3.2, 8.0, 0.58),      // East African Rift
+    (-29.0, 28.0, 3.2, 3.5, 25.0, 0.55),    // Drakensberg
     (53.0, -122.0, 10.5, 4.8, -34.0, 0.88), // Canadian Rockies
     (40.5, -110.5, 8.2, 5.5, -16.0, 0.86),  // US Rockies & Sierra
     (22.5, -102.5, 6.5, 3.2, -30.0, 0.66),  // Sierra Madre
@@ -745,9 +739,7 @@ const BIOME_PATCHES: [(f64, f64, f64, f64, u8, f64); 15] = [
 /// Inverse of `miller_y` (web `mapYToLat` formula, degree-equivalents).
 fn miller_inverse_y(y: f64) -> f64 {
     let raw = y * std::f64::consts::PI / 180.0;
-    (2.5 * (0.8 * raw).exp().atan() - 0.625 * std::f64::consts::PI)
-        / std::f64::consts::PI
-        * 180.0
+    (2.5 * (0.8 * raw).exp().atan() - 0.625 * std::f64::consts::PI) / std::f64::consts::PI * 180.0
 }
 
 /// Scanline even-odd land mask at texture resolution, from all country
@@ -755,7 +747,8 @@ fn miller_inverse_y(y: f64) -> f64 {
 fn rasterize_land(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool> {
     let (y_min, y_max) = flat_y_range();
     let (y_min, y_max) = (y_min as f64, y_max as f64);
-    let row_lat = |py: usize| miller_inverse_y(y_max - (py as f64 + 0.5) / th as f64 * (y_max - y_min));
+    let row_lat =
+        |py: usize| miller_inverse_y(y_max - (py as f64 + 0.5) / th as f64 * (y_max - y_min));
     let row_of_y = |y: f64| ((y_max - y) / (y_max - y_min) * th as f64 - 0.5).round() as i64;
 
     // Bucket edges by covered rows.
@@ -775,9 +768,20 @@ fn rasterize_land(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool>
     };
     for country in countries {
         for polygon in &country.polygons {
-            push_ring(&polygon.exterior().0.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), &mut row_edges);
+            push_ring(
+                &polygon
+                    .exterior()
+                    .0
+                    .iter()
+                    .map(|c| (c.x, c.y))
+                    .collect::<Vec<_>>(),
+                &mut row_edges,
+            );
             for interior in polygon.interiors() {
-                push_ring(&interior.0.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), &mut row_edges);
+                push_ring(
+                    &interior.0.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(),
+                    &mut row_edges,
+                );
             }
         }
     }
@@ -799,7 +803,7 @@ fn rasterize_land(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool>
             }
         }
         xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        for span in xs.chunks_exact(2) {
+        for span in xs.as_chunks::<2>().0 {
             for shift in [-360.0, 0.0, 360.0] {
                 let a = (span[0] + shift).max(-180.0);
                 let b = (span[1] + shift).min(180.0);
@@ -807,7 +811,9 @@ fn rasterize_land(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool>
                     continue;
                 }
                 let px0 = ((a + 180.0) / 360.0 * tw as f64 - 0.5).ceil().max(0.0) as i64;
-                let px1 = ((b + 180.0) / 360.0 * tw as f64 - 0.5).floor().min((tw - 1) as f64) as i64;
+                let px1 = ((b + 180.0) / 360.0 * tw as f64 - 0.5)
+                    .floor()
+                    .min((tw - 1) as f64) as i64;
                 for px in px0..=px1 {
                     land[py * tw + px as usize] = true;
                 }
@@ -872,9 +878,14 @@ fn generate_terrain_image(countries: &[CountryShape]) -> Image {
                 return false;
             }
             let (x, y) = (i % tw, i / tw);
-            [(x.wrapping_add(1) % tw, y), ((x + tw - 1) % tw, y), (x, y.saturating_sub(1)), (x, (y + 1).min(th - 1))]
-                .iter()
-                .any(|&(nx, ny)| !land[ny * tw + nx])
+            [
+                (x.wrapping_add(1) % tw, y),
+                ((x + tw - 1) % tw, y),
+                (x, y.saturating_sub(1)),
+                (x, (y + 1).min(th - 1)),
+            ]
+            .iter()
+            .any(|&(nx, ny)| !land[ny * tw + nx])
         })
         .collect();
 
@@ -1130,7 +1141,8 @@ mod tests {
         let at = |lon: f64, lat: f64| {
             let px = (((lon + 180.0) / 360.0) * tw as f64) as usize;
             let (y_min, y_max) = flat_y_range();
-            let py = (((y_max as f64 - miller_y(lat)) / (y_max as f64 - y_min as f64)) * th as f64) as usize;
+            let py = (((y_max as f64 - miller_y(lat)) / (y_max as f64 - y_min as f64)) * th as f64)
+                as usize;
             land[py.min(th - 1) * tw + px.min(tw - 1)]
         };
         assert!(at(12.5, 42.0), "Italy pixel must be land");
@@ -1144,11 +1156,12 @@ mod tests {
         assert_eq!(image.texture_descriptor.size.height, TERRAIN_TH);
         let data = image.data.expect("rgba data");
         assert_eq!(data.len(), tw * th * 4);
-        assert!(data.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         // Italy land pixel is a biome color (not dark ocean blue).
         let px = (((12.5 + 180.0) / 360.0) * tw as f64) as usize;
         let (y_min, y_max) = flat_y_range();
-        let py = (((y_max as f64 - miller_y(42.0)) / (y_max as f64 - y_min as f64)) * th as f64) as usize;
+        let py = (((y_max as f64 - miller_y(42.0)) / (y_max as f64 - y_min as f64)) * th as f64)
+            as usize;
         let i = (py * tw + px) * 4;
         let (r, g, b) = (data[i] as i32, data[i + 1] as i32, data[i + 2] as i32);
         assert!(r > 45 && g > 45, "Italy biome too dark: {r},{g},{b}");
@@ -1262,7 +1275,10 @@ mod tests {
             .find(|p| p.name == "Piemonte")
             .expect("Piemonte region");
         let (_name, lat, lon, area) = province_anchor(piemonte);
-        assert!((43.0..46.5).contains(&lat) && (6.0..9.0).contains(&lon), "{lat},{lon}");
+        assert!(
+            (43.0..46.5).contains(&lat) && (6.0..9.0).contains(&lon),
+            "{lat},{lon}"
+        );
         assert!(area > 1.0, "area {area}"); // deg², Piemonte ≈ 2.9
 
         let segments = province_border_segments(&provinces);

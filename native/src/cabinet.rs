@@ -1,9 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-use crate::economy::NationEconomy;
+use crate::economy::{NationEconomy, SocialGroupId};
+use crate::intel::IntelState;
+use crate::news::NewsDraft;
+pub use crate::politicians::CabinetDirectiveId;
+use crate::politicians::{
+    build_ministry_role_title, build_ministry_role_title_string, build_reserve_role_title, clamp,
+    deterministic_unit, hash_string, js_round, ministry_meta, round1, round2, scandal_headlines,
+    technocrat_traits, GenerateOptions,
+};
+use crate::war::ActiveWars;
 
 /// Live cabinet modifiers, monthly loyalty, and post-election realignment.
-/// shortcut: cabinet news and tenure stay out until the native panel shows ministers
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ministry {
@@ -40,8 +48,22 @@ pub enum TraitId {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Politician {
     pub id: String,
+    #[serde(default)]
+    pub first_name: String,
+    #[serde(default)]
+    pub last_name: String,
+    #[serde(default)]
+    pub age: u32,
+    #[serde(default)]
+    pub gender: crate::politicians::Gender,
+    #[serde(default)]
+    pub birthplace: String,
     pub party_id: String,
+    #[serde(default)]
+    pub role_title: String,
     pub ministry: Option<Ministry>,
+    #[serde(default)]
+    pub ideology_label: String,
     pub competence: f64,
     pub loyalty: f64,
     pub charisma: f64,
@@ -49,10 +71,22 @@ pub struct Politician {
     pub ambition: f64,
     pub traits: Vec<TraitId>,
     #[serde(default)]
+    pub portrait: crate::politicians::PortraitSpec,
+    #[serde(default)]
+    pub portrait_key: Option<String>,
+    #[serde(default)]
     pub in_scandal: bool,
+    #[serde(default)]
+    pub scandal_headline: Option<String>,
     pub econ_axis: f64,
     pub social_axis: f64,
     pub green_axis: f64,
+    #[serde(default)]
+    pub bio: String,
+    #[serde(default)]
+    pub background: String,
+    #[serde(default)]
+    pub tenure_days: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +94,8 @@ pub struct Party {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub short_name: String,
     pub seats: u32,
     pub econ_axis: f64,
     pub social_axis: f64,
@@ -69,7 +105,7 @@ pub struct Party {
     pub support_pct: f64,
 }
 
-const MINISTRY_ORDER: [Ministry; 9] = [
+pub const MINISTRY_ORDER: [Ministry; 9] = [
     Ministry::HeadOfGovernment,
     Ministry::Economy,
     Ministry::Foreign,
@@ -83,201 +119,137 @@ const MINISTRY_ORDER: [Ministry; 9] = [
 
 impl Ministry {
     pub fn label(self) -> &'static str {
+        ministry_meta(self).label
+    }
+
+    pub fn short_label(self) -> &'static str {
+        ministry_meta(self).short_label
+    }
+
+    pub fn key(self) -> &'static str {
+        crate::politicians::ministry_key(self)
+    }
+}
+
+/// Public cabinet modifiers matching the web `CabinetModifiers` contract.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CabinetModifiers {
+    pub gdp_growth_delta: f64,
+    pub spread_delta_bps: f64,
+    pub revenue_mult: f64,
+    pub energy_build_speed_bonus: f64,
+    pub energy_efficiency_bonus: f64,
+    pub stability_delta: f64,
+    pub unrest_delta: f64,
+    pub approval_delta: f64,
+    pub healthcare_delta: f64,
+    pub military_delta: f64,
+    pub political_capital_delta: f64,
+    pub diplomacy_bonus: f64,
+    pub law_vote_bonus: f64,
+    pub scandal_risk_reduction: f64,
+    pub avg_competence: f64,
+    pub avg_loyalty: f64,
+    pub filled_ministries: u32,
+    pub total_ministries: u32,
+    pub active_scandals: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecruitOutcome {
+    pub message: String,
+    pub news: Vec<NewsDraft>,
+    pub politician: Politician,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScandalChoice {
+    Dismiss,
+    Defend,
+    Inquiry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionMinistry {
+    Foreign,
+    Economy,
+    Energy,
+    Defense,
+}
+
+impl MissionMinistry {
+    pub const ALL: [Self; 4] = [Self::Foreign, Self::Economy, Self::Energy, Self::Defense];
+
+    pub fn ministry(self) -> Ministry {
         match self {
-            Self::HeadOfGovernment => "Governo",
-            Self::Economy => "Economia",
-            Self::Foreign => "Esteri",
-            Self::Defense => "Difesa",
-            Self::Interior => "Interno",
-            Self::Energy => "Energia",
-            Self::Health => "Sanita",
-            Self::Justice => "Giustizia",
-            Self::Intelligence => "Servizi",
+            Self::Foreign => Ministry::Foreign,
+            Self::Economy => Ministry::Economy,
+            Self::Energy => Ministry::Energy,
+            Self::Defense => Ministry::Defense,
         }
     }
 }
 
-pub fn appoint(
-    nation: &mut NationEconomy,
-    ministry: Ministry,
-    politician_id: &str,
-    government: bool,
-) -> Result<String, String> {
-    if !government {
-        return Err("Solo il governo nomina i ministri".into());
+pub fn format_billions(val: f64) -> String {
+    let abs = val.abs();
+    let sign = if val < 0.0 { "-" } else { "" };
+    if abs >= 1000.0 {
+        format!("{sign}${:.2}T", abs / 1000.0)
+    } else if abs >= 10.0 {
+        format!("{sign}${abs:.1}B")
+    } else {
+        format!("{sign}${abs:.2}B")
     }
-    if ministry == Ministry::HeadOfGovernment {
-        return Err("Il capo del governo cambia solo con le elezioni".into());
+}
+
+fn currency_text(value: f64) -> String {
+    if (value.fract()).abs() < 1e-9 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
     }
-    let Some(candidate) = nation
-        .politicians
-        .iter()
-        .find(|person| person.id == politician_id)
-    else {
-        return Err("Candidato assente".into());
-    };
-    if candidate.ministry == Some(Ministry::HeadOfGovernment) {
-        return Err("Il capo del governo non si sposta".into());
-    }
-    if candidate.ministry == Some(ministry) {
-        return Err("Guida gia quel dicastero".into());
-    }
-    let candidate_party = candidate.party_id.clone();
-    let incumbent = nation
-        .politicians
-        .iter()
-        .find(|person| person.ministry == Some(ministry))
-        .map(|person| {
-            (
-                person.id.clone(),
-                person.party_id.clone(),
-                person.loyalty,
-                person.in_scandal,
-            )
-        });
-    let incumbent_party = incumbent.as_ref().and_then(|(_, party_id, _, _)| {
-        nation
-            .parties
-            .iter()
-            .find(|party| party.id == *party_id)
-            .cloned()
-    });
-    let dismissing_loyal = incumbent.as_ref().is_some_and(|(_, _, loyalty, scandal)| {
-        incumbent_party
-            .as_ref()
-            .is_some_and(|party| party.in_coalition && *loyalty >= 65.0 && !*scandal)
-    });
-    let cost = if dismissing_loyal { 10.0 } else { 6.0 };
-    if nation.political_capital < cost {
-        return Err("Capitale politico insufficiente".into());
-    }
-    let candidate_party_row = nation
-        .parties
-        .iter()
-        .find(|party| party.id == candidate_party);
-    let bipartisan = candidate_party_row.is_some_and(|party| !party.in_coalition);
-    let coalition_partner =
-        candidate_party_row.is_some_and(|party| party.in_coalition && !party.is_player_party);
-    let incumbent_id = incumbent.as_ref().map(|(id, _, _, _)| id.clone());
-    let incumbent_party_id = incumbent.as_ref().map(|(_, party, _, _)| party.clone());
-    for person in &mut nation.politicians {
-        if incumbent_id.as_deref() == Some(person.id.as_str()) {
-            person.ministry = None;
-            let drop = if person.in_scandal { 6.0 } else { 16.0 };
-            person.loyalty = js_round(clamp(person.loyalty - drop, 5.0, 100.0));
-            person.in_scandal = false;
-            continue;
-        }
-        if person.id == politician_id {
-            person.ministry = Some(ministry);
-            person.loyalty = js_round(clamp(person.loyalty + 14.0, 15.0, 100.0));
-            continue;
-        }
-        if person.ministry.is_some() && person.ministry != Some(Ministry::HeadOfGovernment) {
-            if dismissing_loyal && incumbent_party_id.as_deref() == Some(person.party_id.as_str()) {
-                person.loyalty = js_round(clamp(person.loyalty - 6.0, 5.0, 100.0));
-            } else if coalition_partner && person.party_id == candidate_party {
-                person.loyalty = js_round(clamp(person.loyalty + 4.0, 5.0, 100.0));
-            } else if bipartisan && person.party_id != "independent" {
-                person.loyalty = js_round(clamp(person.loyalty - 3.0, 5.0, 100.0));
+}
+
+fn floor_text(value: f64) -> String {
+    format!("{}", value.floor() as i64)
+}
+
+fn ensure_roster(nation: &mut NationEconomy) {
+    crate::economy::ensure_politicians(nation);
+}
+
+pub fn cabinet_map(politicians: &[Politician]) -> [Option<&Politician>; 9] {
+    let mut map: [Option<&Politician>; 9] = [None; 9];
+    for person in politicians {
+        if let Some(ministry) = person.ministry {
+            let index = ministry_index(ministry);
+            if map[index].is_none() {
+                map[index] = Some(person);
             }
         }
     }
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
-    let stability = if dismissing_loyal {
-        -2.0
-    } else if bipartisan {
-        -1.0
-    } else {
-        1.0
-    };
-    nation.stability_pct = round2(clamp(nation.stability_pct + stability, 0.0, 100.0));
-    if bipartisan {
-        nation.shift_groups(&[(crate::economy::SocialGroupId::MiddleClass, 1.5)]);
-    }
-    apply_modifiers(nation);
-    Ok(format!("Nominato a {}", ministry.label()))
+    map
 }
 
-pub fn dismiss(
-    nation: &mut NationEconomy,
-    ministry: Ministry,
-    government: bool,
-) -> Result<String, String> {
-    if !government {
-        return Err("Solo il governo revoca i ministri".into());
-    }
-    if ministry == Ministry::HeadOfGovernment {
-        return Err("Il capo del governo non si revoca".into());
-    }
-    let Some(index) = nation
-        .politicians
+pub fn head_of_government(politicians: &[Politician]) -> Option<&Politician> {
+    politicians
         .iter()
-        .position(|person| person.ministry == Some(ministry))
-    else {
-        return Err("Dicastero gia vacante".into());
-    };
-    let scandal = nation.politicians[index].in_scandal;
-    let loyalty = nation.politicians[index].loyalty;
-    let party_id = nation.politicians[index].party_id.clone();
-    let coalition = nation
-        .parties
+        .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+}
+
+fn ministry_index(ministry: Ministry) -> usize {
+    MINISTRY_ORDER
         .iter()
-        .any(|party| party.id == party_id && party.in_coalition);
-    let cost = if scandal {
-        2.0
-    } else if coalition && loyalty >= 65.0 {
-        6.0
-    } else {
-        4.0
-    };
-    if nation.political_capital < cost {
-        return Err("Capitale politico insufficiente".into());
-    }
-    nation.politicians[index].ministry = None;
-    nation.politicians[index].loyalty =
-        js_round(clamp(nation.politicians[index].loyalty - 15.0, 5.0, 100.0));
-    nation.politicians[index].in_scandal = false;
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
-    let stability = if scandal { 1.5 } else { -1.5 };
-    nation.stability_pct = round2(clamp(nation.stability_pct + stability, 0.0, 100.0));
-    apply_modifiers(nation);
-    Ok(format!("Revocato da {}", ministry.label()))
+        .position(|candidate| *candidate == ministry)
+        .expect("ministry in order")
 }
 
-pub fn apply_modifiers(nation: &mut NationEconomy) {
-    let mods = modifiers(&nation.politicians);
-    nation.cab_growth = mods.growth;
-    nation.cab_spread_bps = mods.spread;
-    nation.cab_revenue_mult = mods.revenue;
-    nation.cab_energy_build_speed = mods.build;
-    nation.cab_energy_efficiency = mods.efficiency;
-    nation.cab_stability = mods.stability;
-    nation.cab_unrest = mods.unrest;
-    nation.cab_approval = mods.approval;
-    nation.cab_healthcare = mods.healthcare;
-    nation.cab_military = mods.military;
-    nation.cab_political_capital = mods.political;
+fn ministry_bit(ministry: Ministry) -> u16 {
+    1 << ministry_index(ministry)
 }
 
-struct CabinetMods {
-    growth: f64,
-    spread: f64,
-    revenue: f64,
-    build: f64,
-    efficiency: f64,
-    stability: f64,
-    unrest: f64,
-    approval: f64,
-    healthcare: f64,
-    military: f64,
-    political: f64,
-    scandal: f64,
-    diplomacy: f64,
-}
-
-fn modifiers(politicians: &[Politician]) -> CabinetMods {
-    let mut scandal = 0.0;
+pub fn modifiers(politicians: &[Politician]) -> CabinetModifiers {
+    let mut active_scandals = 0u32;
     let mut gdp = 0.0;
     let mut spread = 0.0;
     let mut revenue = 1.0;
@@ -290,8 +262,12 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
     let mut military = 0.0;
     let mut political = 0.0;
     let mut diplomacy = 0.0;
+    let mut law_vote = 0.0;
+    let mut scandal = 0.0;
     let mut filled_mask = 0u16;
-    let mut filled = 0;
+    let mut filled = 0u32;
+    let mut comp_sum = 0.0;
+    let mut loyalty_sum = 0.0;
     for person in politicians {
         let Some(ministry) = person.ministry else {
             continue;
@@ -302,6 +278,8 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
         }
         filled_mask |= bit;
         filled += 1;
+        comp_sum += person.competence;
+        loyalty_sum += person.loyalty;
         let comp = (person.competence - 50.0) / 50.0;
         let charm = (person.charisma - 50.0) / 50.0;
         let integ = (person.integrity - 50.0) / 50.0;
@@ -320,6 +298,7 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
                 stability += eff * 3.5;
                 political += eff * 2.2;
                 approval += charm * 2.6;
+                law_vote += eff * 0.07 + charm * 0.04;
             }
             Ministry::Economy => {
                 gdp += eff * 0.45;
@@ -362,6 +341,7 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
             match trait_id {
                 TraitId::IronChancellor => {
                     stability += 2.2;
+                    law_vote += 0.06;
                     political += 1.0;
                 }
                 TraitId::FiscalHawk => {
@@ -395,6 +375,7 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
                     approval += 1.8;
                     spread += 8.0;
                     unrest -= 1.2;
+                    law_vote += 0.04;
                 }
                 TraitId::GreenVisionary => {
                     efficiency += 0.022;
@@ -412,6 +393,7 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
                     revenue += 0.012;
                 }
                 TraitId::BackroomBroker => {
+                    law_vote += 0.1;
                     political += 1.4;
                     scandal -= 0.08;
                 }
@@ -422,12 +404,13 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
                 TraitId::ControversialFigure => {
                     approval -= 1.6;
                     unrest += 1.8;
-                    political += 0.5;
                     scandal -= 0.22;
+                    political += 0.5;
                 }
             }
         }
         if person.in_scandal {
+            active_scandals += 1;
             approval -= 4.2;
             stability -= 3.5;
             unrest += 3.0;
@@ -435,12 +418,14 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
             spread += 8.0;
         }
     }
-    let vacancies = 9 - filled;
+    let total = 9u32;
+    let vacancies = total - filled;
     if vacancies > 0 {
-        stability -= f64::from(vacancies) * 1.4;
-        political -= f64::from(vacancies) * 0.7;
-        gdp -= f64::from(vacancies) * 0.08;
-        unrest += f64::from(vacancies);
+        let vac = f64::from(vacancies);
+        stability -= vac * 1.4;
+        political -= vac * 0.7;
+        gdp -= vac * 0.08;
+        unrest += vac;
         if filled_mask & ministry_bit(Ministry::Economy) == 0 {
             spread += 14.0;
             revenue -= 0.025;
@@ -465,72 +450,1123 @@ fn modifiers(politicians: &[Politician]) -> CabinetMods {
             scandal -= 0.12;
         }
     }
-    CabinetMods {
-        growth: round2(clamp(gdp, -1.2, 1.2)),
-        spread: round1(clamp(spread, -55.0, 80.0)),
-        revenue: round2(clamp(revenue, 0.9, 1.12)),
-        build: round2(clamp(build, -0.25, 0.45)),
-        efficiency: round2(clamp(efficiency, -0.08, 0.12)),
-        stability: round2(clamp(stability, -16.0, 16.0)),
-        unrest: round2(clamp(unrest, -14.0, 18.0)),
-        approval: round2(clamp(approval, -14.0, 12.0)),
-        healthcare: round2(clamp(healthcare, -10.0, 12.0)),
-        military: round2(clamp(military, -10.0, 14.0)),
-        political: round2(clamp(political, -8.0, 8.0)),
-        scandal: round2(clamp(scandal, -0.45, 0.65)),
-        diplomacy: round2(clamp(diplomacy, -0.3, 0.75)),
+    CabinetModifiers {
+        gdp_growth_delta: round2(clamp(gdp, -1.2, 1.2)),
+        spread_delta_bps: round1(clamp(spread, -55.0, 80.0)),
+        revenue_mult: round2(clamp(revenue, 0.9, 1.12)),
+        energy_build_speed_bonus: round2(clamp(build, -0.25, 0.45)),
+        energy_efficiency_bonus: round2(clamp(efficiency, -0.08, 0.12)),
+        stability_delta: round2(clamp(stability, -16.0, 16.0)),
+        unrest_delta: round2(clamp(unrest, -14.0, 18.0)),
+        approval_delta: round2(clamp(approval, -14.0, 12.0)),
+        healthcare_delta: round2(clamp(healthcare, -10.0, 12.0)),
+        military_delta: round2(clamp(military, -10.0, 14.0)),
+        political_capital_delta: round2(clamp(political, -8.0, 8.0)),
+        diplomacy_bonus: round2(clamp(diplomacy, -0.3, 0.75)),
+        law_vote_bonus: round2(clamp(law_vote, -0.18, 0.3)),
+        scandal_risk_reduction: round2(clamp(scandal, -0.45, 0.65)),
+        avg_competence: if filled > 0 {
+            round1(comp_sum / f64::from(filled))
+        } else {
+            0.0
+        },
+        avg_loyalty: if filled > 0 {
+            round1(loyalty_sum / f64::from(filled))
+        } else {
+            0.0
+        },
+        filled_ministries: filled,
+        total_ministries: total,
+        active_scandals,
     }
+}
+
+pub fn compute_modifiers(nation: &NationEconomy) -> CabinetModifiers {
+    if nation.politicians.is_empty() {
+        let mut hydrated = nation.clone();
+        ensure_roster(&mut hydrated);
+        modifiers(&hydrated.politicians)
+    } else {
+        modifiers(&nation.politicians)
+    }
+}
+
+pub fn apply_modifiers(nation: &mut NationEconomy) {
+    ensure_roster(nation);
+    let mods = modifiers(&nation.politicians);
+    nation.cab_growth = mods.gdp_growth_delta;
+    nation.cab_spread_bps = mods.spread_delta_bps;
+    nation.cab_revenue_mult = mods.revenue_mult;
+    nation.cab_energy_build_speed = mods.energy_build_speed_bonus;
+    nation.cab_energy_efficiency = mods.energy_efficiency_bonus;
+    nation.cab_stability = mods.stability_delta;
+    nation.cab_unrest = mods.unrest_delta;
+    nation.cab_approval = mods.approval_delta;
+    nation.cab_healthcare = mods.healthcare_delta;
+    nation.cab_military = mods.military_delta;
+    nation.cab_political_capital = mods.political_capital_delta;
 }
 
 pub(crate) fn diplomacy_bonus(nation: &NationEconomy) -> f64 {
-    if nation.politicians.is_empty() {
-        0.0
+    compute_modifiers(nation).diplomacy_bonus
+}
+
+pub(crate) fn law_vote_bonus(nation: &NationEconomy) -> f64 {
+    compute_modifiers(nation).law_vote_bonus
+}
+
+/// Candidate scoring used by the appointment/replacement modal.
+pub fn replacement_candidate_score(person: &Politician, parties: &[Party]) -> f64 {
+    let party = parties.iter().find(|party| party.id == person.party_id);
+    let fit_bonus = if person.party_id == "independent" {
+        12.0
+    } else if party.is_some_and(|party| party.in_coalition) {
+        18.0
     } else {
-        modifiers(&nation.politicians).diplomacy
+        0.0
+    };
+    let scandal_penalty = if person.in_scandal { -25.0 } else { 0.0 };
+    let already_minister_penalty = if person.ministry.is_some() { -5.0 } else { 0.0 };
+    person.competence + fit_bonus + scandal_penalty + already_minister_penalty
+}
+
+/// Replacement candidates sorted by score descending (web modal order).
+pub fn replacement_candidates<'a>(
+    politicians: &'a [Politician],
+    parties: &[Party],
+    ministry: Ministry,
+) -> Vec<&'a Politician> {
+    let incumbent_id = politicians
+        .iter()
+        .find(|person| person.ministry == Some(ministry))
+        .map(|person| person.id.as_str());
+    let mut candidates: Vec<&Politician> = politicians
+        .iter()
+        .filter(|person| {
+            if Some(person.id.as_str()) == incumbent_id {
+                return false;
+            }
+            if ministry != Ministry::HeadOfGovernment
+                && person.ministry == Some(Ministry::HeadOfGovernment)
+            {
+                return false;
+            }
+            true
+        })
+        .collect();
+    candidates.sort_by(|left, right| {
+        replacement_candidate_score(right, parties)
+            .partial_cmp(&replacement_candidate_score(left, parties))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    candidates
+}
+
+pub fn appoint_cost(politicians: &[Politician], parties: &[Party], ministry: Ministry) -> f64 {
+    let incumbent = politicians
+        .iter()
+        .find(|person| person.ministry == Some(ministry));
+    let dismissing_loyal = incumbent.is_some_and(|incumbent| {
+        parties
+            .iter()
+            .find(|party| party.id == incumbent.party_id)
+            .is_some_and(|party| party.in_coalition)
+            && incumbent.loyalty >= 65.0
+            && !incumbent.in_scandal
+    });
+    if dismissing_loyal {
+        10.0
+    } else {
+        6.0
     }
 }
 
-pub fn settle_month(nation: &mut NationEconomy, day: u32, player: bool) {
-    if nation.politicians.is_empty() {
-        return;
+pub fn appoint(
+    nation: &mut NationEconomy,
+    ministry: Ministry,
+    politician_id: &str,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    if !government {
+        return Err(
+            "Sei all’opposizione: solo il Governo in carica può nominare o sostituire i ministri."
+                .into(),
+        );
     }
-    let mut seats = 0.0;
-    let mut econ = 0.0;
-    let mut social = 0.0;
-    let mut green = 0.0;
-    let mut coalition = Vec::new();
-    for party in &nation.parties {
-        if !party.in_coalition {
+    if ministry == Ministry::HeadOfGovernment {
+        return Err(
+            "Il Capo del Governo non può essere sostituito tramite un normale rimpasto ministeriale: cambia solo attraverso le elezioni politiche."
+                .into(),
+        );
+    }
+    ensure_roster(nation);
+    let Some(candidate) = nation
+        .politicians
+        .iter()
+        .find(|person| person.id == politician_id)
+        .cloned()
+    else {
+        return Err("Candidato non trovato nell’elenco politico nazionale.".into());
+    };
+    if candidate.ministry == Some(Ministry::HeadOfGovernment) {
+        return Err(format!(
+            "{} è il Capo del Governo e non può essere spostato in un altro dicastero.",
+            candidate.full_name()
+        ));
+    }
+    if candidate.ministry == Some(ministry) {
+        return Err(format!(
+            "{} guida già il dicastero {}.",
+            candidate.full_name(),
+            ministry.label()
+        ));
+    }
+    let incumbent = nation
+        .politicians
+        .iter()
+        .find(|person| person.ministry == Some(ministry))
+        .cloned();
+    let incumbent_party = incumbent.as_ref().and_then(|person| {
+        nation
+            .parties
+            .iter()
+            .find(|party| party.id == person.party_id)
+            .cloned()
+    });
+    let dismissing_loyal = incumbent.as_ref().is_some_and(|person| {
+        incumbent_party
+            .as_ref()
+            .is_some_and(|party| party.in_coalition && person.loyalty >= 65.0 && !person.in_scandal)
+    });
+    let cost = if dismissing_loyal { 10.0 } else { 6.0 };
+    if nation.political_capital < cost {
+        return Err(format!(
+            "Capitale Politico insufficiente per la nomina: servono {} punti (disponibili: {}).",
+            currency_text(cost),
+            floor_text(nation.political_capital)
+        ));
+    }
+    let candidate_party_row = nation
+        .parties
+        .iter()
+        .find(|party| party.id == candidate.party_id)
+        .cloned();
+    let bipartisan = candidate_party_row
+        .as_ref()
+        .is_some_and(|party| !party.in_coalition);
+    let coalition_partner = candidate_party_row
+        .as_ref()
+        .is_some_and(|party| party.in_coalition && !party.is_player_party);
+    let incumbent_id = incumbent.as_ref().map(|person| person.id.clone());
+    let incumbent_party_id = incumbent.as_ref().map(|person| person.party_id.clone());
+    let candidate_party_id = candidate.party_id.clone();
+    let reserve_title = incumbent
+        .as_ref()
+        .map(|person| build_reserve_role_title(person, &nation.parties));
+    let candidate_role_title = build_ministry_role_title(ministry, &nation.leader_title);
+    for person in &mut nation.politicians {
+        if incumbent_id.as_deref() == Some(person.id.as_str()) {
+            person.ministry = None;
+            if let Some(title) = &reserve_title {
+                person.role_title = title.clone();
+            }
+            let drop = if person.in_scandal { 6.0 } else { 16.0 };
+            person.loyalty = js_round(clamp(person.loyalty - drop, 5.0, 100.0));
+            person.in_scandal = false;
+            person.scandal_headline = None;
             continue;
         }
-        coalition.push(party.id.clone());
-        let weight = f64::from(party.seats.max(1));
-        seats += weight;
-        econ += party.econ_axis * weight;
-        social += party.social_axis * weight;
-        green += party.green_axis * weight;
+        if person.id == politician_id {
+            person.ministry = Some(ministry);
+            person.role_title = candidate_role_title.clone();
+            person.tenure_days = 0;
+            person.loyalty = js_round(clamp(person.loyalty + 14.0, 15.0, 100.0));
+            continue;
+        }
+        if person.ministry.is_some() && person.ministry != Some(Ministry::HeadOfGovernment) {
+            if dismissing_loyal && incumbent_party_id.as_deref() == Some(person.party_id.as_str()) {
+                person.loyalty = js_round(clamp(person.loyalty - 6.0, 5.0, 100.0));
+            } else if coalition_partner && person.party_id == candidate_party_id {
+                person.loyalty = js_round(clamp(person.loyalty + 4.0, 5.0, 100.0));
+            } else if bipartisan && person.party_id != "independent" {
+                person.loyalty = js_round(clamp(person.loyalty - 3.0, 5.0, 100.0));
+            }
+        }
     }
-    if seats > 0.0 {
-        econ /= seats;
-        social /= seats;
-        green /= seats;
+    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+    let stability = if dismissing_loyal {
+        -2.0
+    } else if bipartisan {
+        -1.0
     } else {
-        econ = 0.0;
-        social = 0.0;
-        green = 0.0;
+        1.0
+    };
+    nation.stability_pct = round2(clamp(nation.stability_pct + stability, 0.0, 100.0));
+    if bipartisan {
+        nation.shift_all_groups(0.0, &[(SocialGroupId::MiddleClass, 1.5)]);
     }
+    let label = ministry.label();
+    let body = if let Some(incumbent) = &incumbent {
+        format!(
+            "{} subentra a {} alla guida del dicastero {label}.{}",
+            candidate.full_name(),
+            incumbent.full_name(),
+            if bipartisan {
+                " L’apertura trasversale sorprende il Parlamento."
+            } else {
+                ""
+            }
+        )
+    } else {
+        format!(
+            "{} giura come nuovo titolare del dicastero {label}, colmando la vacanza nell’esecutivo.",
+            candidate.full_name()
+        )
+    };
+    let draft = NewsDraft {
+        day,
+        category: "politics",
+        severity: "info",
+        title: format!(
+            "Rimpasto a {}: {} nominato a {}",
+            nation.capital,
+            candidate.full_name(),
+            ministry.short_label()
+        ),
+        body,
+        nation_iso: nation.iso_num.clone(),
+    };
+    apply_modifiers(nation);
+    Ok((
+        format!(
+            "{} nominato a {label} (-{} CP).",
+            candidate.full_name(),
+            currency_text(cost)
+        ),
+        vec![draft],
+    ))
+}
+
+pub fn dismiss(
+    nation: &mut NationEconomy,
+    ministry: Ministry,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    if !government {
+        return Err("Sei all’opposizione: non puoi revocare i ministri dell’esecutivo.".into());
+    }
+    if ministry == Ministry::HeadOfGovernment {
+        return Err(
+            "Non puoi revocare il Capo del Governo: la guida dell’esecutivo cambia solo con le elezioni."
+                .into(),
+        );
+    }
+    ensure_roster(nation);
+    let Some(index) = nation
+        .politicians
+        .iter()
+        .position(|person| person.ministry == Some(ministry))
+    else {
+        return Err(format!("Il dicastero {} è già vacante.", ministry.label()));
+    };
+    let incumbent = nation.politicians[index].clone();
+    let coalition = nation
+        .parties
+        .iter()
+        .any(|party| party.id == incumbent.party_id && party.in_coalition);
+    let cost = if incumbent.in_scandal {
+        2.0
+    } else if coalition && incumbent.loyalty >= 65.0 {
+        6.0
+    } else {
+        4.0
+    };
+    if nation.political_capital < cost {
+        return Err(format!(
+            "Capitale Politico insufficiente per la revoca: servono {} punti.",
+            currency_text(cost)
+        ));
+    }
+    let reserve_title = build_reserve_role_title(&incumbent, &nation.parties);
+    let person = &mut nation.politicians[index];
+    person.ministry = None;
+    person.role_title = reserve_title;
+    person.loyalty = js_round(clamp(person.loyalty - 15.0, 5.0, 100.0));
+    person.in_scandal = false;
+    person.scandal_headline = None;
+    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+    let stability = if incumbent.in_scandal { 1.5 } else { -1.5 };
+    nation.stability_pct = round2(clamp(nation.stability_pct + stability, 0.0, 100.0));
+    let draft = NewsDraft {
+        day,
+        category: "politics",
+        severity: "warning",
+        title: format!(
+            "{} lascia il dicastero {}",
+            incumbent.full_name(),
+            ministry.short_label()
+        ),
+        body: format!(
+            "Il Governo di {} revoca la delega a {}. Il ministero resta momentaneamente vacante in attesa di una nuova nomina.",
+            nation.capital,
+            ministry.label()
+        ),
+        nation_iso: nation.iso_num.clone(),
+    };
+    apply_modifiers(nation);
+    Ok((
+        format!(
+            "{} revocato da {} (-{} CP).",
+            incumbent.full_name(),
+            ministry.label(),
+            currency_text(cost)
+        ),
+        vec![draft],
+    ))
+}
+
+pub fn recruit_technocrat(
+    nation: &mut NationEconomy,
+    preferred_ministry: Option<Ministry>,
+    government: bool,
+    day: u32,
+) -> Result<RecruitOutcome, String> {
+    if !government {
+        return Err(
+            "Sei all’opposizione: solo il Governo può reclutare tecnici indipendenti.".into(),
+        );
+    }
+    let cost = 12.0;
+    if nation.political_capital < cost {
+        return Err(format!(
+            "Capitale Politico insufficiente per reclutare un tecnico: servono {} punti (disponibili: {}).",
+            currency_text(cost),
+            floor_text(nation.political_capital)
+        ));
+    }
+    ensure_roster(nation);
+    let roster = nation.politicians.clone();
+    let mut used_names: std::collections::HashSet<String> =
+        roster.iter().map(Politician::full_name).collect();
+    let assignable = preferred_ministry.filter(|ministry| *ministry != Ministry::HeadOfGovernment);
+    let target_vacant = assignable.is_some_and(|ministry| {
+        !roster
+            .iter()
+            .any(|person| person.ministry == Some(ministry))
+    });
+    let direct_ministry = if target_vacant { assignable } else { None };
+    let tech_count = roster
+        .iter()
+        .filter(|person| {
+            person
+                .id
+                .starts_with(&format!("pol_{}_recruited_", nation.iso_num))
+        })
+        .count();
+    let new_id = format!(
+        "pol_{}_recruited_{}_{}",
+        nation.iso_num,
+        day,
+        tech_count + 1
+    );
+    let specialty = assignable.unwrap_or(Ministry::Economy);
+    let mut politician = crate::politicians::generate_procedural_politician(GenerateOptions {
+        id: new_id,
+        iso_num: &nation.iso_num,
+        nation_name: &nation.name,
+        capital: &nation.capital,
+        continent: &nation.continent,
+        leader_title: &nation.leader_title,
+        ministry: direct_ministry,
+        party: None,
+        is_major: nation.is_major,
+        used_names: &mut used_names,
+        salt: 900 + day * 13 + roster.len() as u32 * 41,
+        force_technocrat: true,
+        preferred_ministry_for_bio: Some(specialty),
+    });
+    politician.traits = technocrat_traits(Some(specialty)).to_vec();
+    politician.competence = clamp(politician.competence, 76.0, 92.0);
+    politician.integrity = clamp(politician.integrity, 78.0, 94.0);
+    politician.tenure_days = 0;
+    let full_name = politician.full_name();
+    nation.politicians.push(politician.clone());
+    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+    let (title, body, message) = if let Some(ministry) = direct_ministry {
+        (
+            format!(
+                "Nomina tecnica a {}: {} a {}",
+                nation.capital,
+                full_name,
+                ministry.short_label()
+            ),
+            format!(
+                "Il Governo affida il dicastero vacante {} al tecnico indipendente {full_name} (Competenza {}/100).",
+                ministry.label(),
+                currency_text(politician.competence)
+            ),
+            format!(
+                "Reclutato e nominato {full_name} a {} (Comp. {}, -{} CP).",
+                ministry.label(),
+                currency_text(politician.competence),
+                currency_text(cost)
+            ),
+        )
+    } else {
+        (
+            format!(
+                "Nuovo profilo tecnico indipendente reclutato da {}",
+                nation.capital
+            ),
+            format!(
+                "{full_name} (Competenza {}/100, Integrità {}/100) entra nella riserva tecnica del Governo ed è pronto per un incarico ministeriale.",
+                currency_text(politician.competence),
+                currency_text(politician.integrity)
+            ),
+            format!(
+                "Reclutato il tecnico indipendente {full_name} (Comp. {}, -{} CP).",
+                currency_text(politician.competence),
+                currency_text(cost)
+            ),
+        )
+    };
+    let draft = NewsDraft {
+        day,
+        category: "politics",
+        severity: "info",
+        title,
+        body,
+        nation_iso: nation.iso_num.clone(),
+    };
+    apply_modifiers(nation);
+    Ok(RecruitOutcome {
+        message,
+        news: vec![draft],
+        politician,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_cabinet_directive(
+    nation: &mut NationEconomy,
+    directive: CabinetDirectiveId,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    if !government {
+        return Err("Sei all’opposizione: solo il Governo può emanare direttive esecutive.".into());
+    }
+    let meta = directive.meta();
+    if let Some(last_day) = nation.last_cabinet_action_day.get(directive.key()).copied() {
+        let elapsed = day.saturating_sub(last_day);
+        if elapsed < meta.cooldown_days {
+            let remaining = meta.cooldown_days - elapsed;
+            return Err(format!(
+                "Direttiva \"{}\" in ricarica: disponibile tra {remaining} giorni.",
+                meta.title
+            ));
+        }
+    }
+    if nation.political_capital < meta.political_cost {
+        return Err(format!(
+            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
+            currency_text(meta.political_cost),
+            floor_text(nation.political_capital)
+        ));
+    }
+    if meta.treasury_cost_b > 0.0 && nation.treasury_b - meta.treasury_cost_b < -30.0 {
+        return Err(format!(
+            "Cassa pubblica insufficiente per finanziare \"{}\" (-{}).",
+            meta.title,
+            format_billions(meta.treasury_cost_b)
+        ));
+    }
+    ensure_roster(nation);
+    nation
+        .last_cabinet_action_day
+        .insert(directive.key().to_string(), day);
+    nation.political_capital = round2(clamp(
+        nation.political_capital - meta.political_cost,
+        0.0,
+        100.0,
+    ));
+    nation.treasury_b = round2(nation.treasury_b - meta.treasury_cost_b);
+
+    let mut news_category = "politics";
+    let news_title;
+    let news_body;
+    let result_message;
+    match directive {
+        CabinetDirectiveId::CabinetCouncil => {
+            for person in &mut nation.politicians {
+                if person.ministry.is_some() {
+                    person.loyalty = js_round(clamp(person.loyalty + 10.0, 5.0, 100.0));
+                }
+            }
+            nation.stability_pct = round2(clamp(nation.stability_pct + 4.0, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.5, 0.0, 100.0));
+            let pm_name = head_of_government(&nation.politicians)
+                .map(Politician::full_name)
+                .unwrap_or_else(|| "Il Capo del Governo".into());
+            news_title = format!(
+                "Consiglio dei Ministri straordinario a {}: patto di legislatura rilanciato",
+                nation.capital
+            );
+            news_body = format!(
+                "{pm_name} riunisce tutti i ministri e ricompatta la squadra di governo (+10 Lealtà al Gabinetto, +4 Stabilità)."
+            );
+            result_message = "Consiglio dei Ministri completato: +10 Lealtà ai ministri, +4 Stabilità e tensioni interne ridotte.".to_string();
+        }
+        CabinetDirectiveId::FastTrackEnergy => {
+            let accelerated = nation.accelerate_plants(35);
+            nation.infrastructure_quality =
+                round2(clamp(nation.infrastructure_quality + 1.5, 0.0, 100.0));
+            news_category = "energy";
+            news_title = format!("Decreto Energia Fast-Track approvato a {}", nation.capital);
+            news_body = if accelerated > 0 {
+                format!(
+                    "Procedure accelerate su {accelerated} cantieri energetici (-35 giorni di attesa) e investimenti sulla rete elettrica (+1.5 Infrastrutture)."
+                )
+            } else {
+                "Semplificate le autorizzazioni di rete e rafforzata la capacità trasmissiva (+1.5 Infrastrutture). I prossimi cantieri beneficeranno di iter più rapidi.".into()
+            };
+            result_message = if accelerated > 0 {
+                format!(
+                    "Decreto Energia attuato: {accelerated} centrali in costruzione accelerate di 35 giorni e +1.5 Infrastrutture."
+                )
+            } else {
+                "Decreto Energia attuato: nessun cantiere attivo da accelerare, ma +1.5 Qualità Infrastrutture.".into()
+            };
+        }
+        CabinetDirectiveId::AntiCorruptionAudit => {
+            let recovery = round2(clamp(nation.gdp_b * 0.0011, 1.5, 10.0));
+            for person in &mut nation.politicians {
+                if person.ministry.is_none() {
+                    continue;
+                }
+                let loyalty_shift = if person.integrity < 55.0 { -3.0 } else { 2.0 };
+                person.integrity = js_round(clamp(person.integrity + 8.0, 1.0, 100.0));
+                person.loyalty = js_round(clamp(person.loyalty + loyalty_shift, 5.0, 100.0));
+            }
+            nation.treasury_b = round2(nation.treasury_b + recovery);
+            nation.stability_pct = round2(clamp(nation.stability_pct + 3.0, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct - 1.5, 0.0, 100.0));
+            news_category = "economy";
+            news_title = format!(
+                "Audit Anti-Corruzione: recuperati {} per il bilancio pubblico",
+                format_billions(recovery)
+            );
+            news_body = format!(
+                "I controlli straordinari su appalti e riscossione in {} alzano l’integrità dei dicasteri (+8) e garantiscono un recupero netto immediato alle casse dello Stato.",
+                nation.name
+            );
+            result_message = format!(
+                "Audit completato: +8 Integrità al Governo, +3 Stabilità e +{} recuperati in cassa.",
+                format_billions(recovery)
+            );
+        }
+        CabinetDirectiveId::PublicAddress => {
+            let pm = head_of_government(&nation.politicians).cloned();
+            let charisma = pm.as_ref().map(|person| person.charisma).unwrap_or(62.0);
+            let approval_boost = round2(clamp(2.0 + ((charisma - 40.0) / 60.0) * 4.0, 1.5, 6.2));
+            let unrest_drop = round2(clamp(2.5 + (charisma / 100.0) * 3.5, 2.5, 6.0));
+            nation.shift_all_groups(approval_boost, &[]);
+            nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct - unrest_drop, 0.0, 100.0));
+            let speaker = pm
+                .as_ref()
+                .map(Politician::full_name)
+                .unwrap_or_else(|| nation.leader_title.clone());
+            news_title = format!("Discorso alla Nazione di {speaker}: consenso in crescita");
+            news_body = format!(
+                "L’intervento televisivo da {} convince l’opinione pubblica (+{approval_boost:.1}% consenso medio) e allenta le tensioni sociali (-{unrest_drop:.1}).",
+                nation.capital
+            );
+            result_message = format!(
+                "Discorso alla Nazione riuscito! Consenso +{approval_boost:.1}% (Carisma {}/100) e tensioni -{unrest_drop:.1}.",
+                currency_text(charisma)
+            );
+        }
+    }
+    apply_modifiers(nation);
+    Ok((
+        result_message,
+        vec![NewsDraft {
+            day,
+            category: news_category,
+            severity: "info",
+            title: news_title,
+            body: news_body,
+            nation_iso: nation.iso_num.clone(),
+        }],
+    ))
+}
+
+pub fn resolve_minister_scandal(
+    nation: &mut NationEconomy,
+    politician_id: &str,
+    choice: ScandalChoice,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    if !government {
+        return Err(
+            "Sei all’opposizione: solo il Governo in carica gestisce gli scandali ministeriali."
+                .into(),
+        );
+    }
+    ensure_roster(nation);
+    let Some(target) = nation
+        .politicians
+        .iter()
+        .find(|person| person.id == politician_id)
+        .cloned()
+    else {
+        return Err("Nessuno scandalo attivo trovato per questo esponente.".into());
+    };
+    if !target.in_scandal {
+        return Err("Nessuno scandalo attivo trovato per questo esponente.".into());
+    }
+    let full_name = target.full_name();
+    match choice {
+        ScandalChoice::Dismiss => {
+            if target.ministry == Some(Ministry::HeadOfGovernment) {
+                return Err(
+                    "Il Capo del Governo non può essere rimosso con un decreto ministeriale: avvia un’inchiesta istituzionale o difendi la linea politica."
+                        .into(),
+                );
+            }
+            let cost = 5.0;
+            if nation.political_capital < cost {
+                return Err("Capitale Politico insufficiente (servono 5 punti).".into());
+            }
+            let former_ministry = target.ministry.map(Ministry::label).unwrap_or("Governo");
+            let reserve_title = build_reserve_role_title(&target, &nation.parties);
+            for person in &mut nation.politicians {
+                if person.id == target.id {
+                    person.ministry = None;
+                    person.role_title = reserve_title.clone();
+                    person.loyalty = js_round(clamp(person.loyalty - 20.0, 5.0, 100.0));
+                    person.in_scandal = false;
+                    person.scandal_headline = None;
+                }
+            }
+            nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+            nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.0, 0.0, 100.0));
+            nation.shift_all_groups(-2.0, &[]);
+            let draft = NewsDraft {
+                day,
+                category: "politics",
+                severity: "warning",
+                title: format!(
+                    "Scandalo chiuso con le dimissioni: {full_name} lascia {former_ministry}"
+                ),
+                body: "Il Governo rimuove il ministro travolto dalle polemiche per tutelare la stabilità istituzionale (+2 Stabilità). Il dicastero è ora vacante.".into(),
+                nation_iso: nation.iso_num.clone(),
+            };
+            apply_modifiers(nation);
+            Ok((
+                format!(
+                    "{full_name} rimosso dall’incarico: scandalo chiuso (+2 Stabilità, -2 Consenso, -5 CP)."
+                ),
+                vec![draft],
+            ))
+        }
+        ScandalChoice::Defend => {
+            let cost = 10.0;
+            if nation.political_capital < cost {
+                return Err(
+                    "Capitale Politico insufficiente per fare quadrato (servono 10 punti).".into(),
+                );
+            }
+            for person in &mut nation.politicians {
+                if person.id == target.id {
+                    person.loyalty = js_round(clamp(person.loyalty + 12.0, 5.0, 100.0));
+                    person.integrity = js_round(clamp(person.integrity - 10.0, 15.0, 100.0));
+                    person.in_scandal = false;
+                    person.scandal_headline = None;
+                }
+            }
+            nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+            nation.stability_pct = round2(clamp(nation.stability_pct - 3.0, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct + 3.0, 0.0, 100.0));
+            nation.shift_all_groups(-5.0, &[]);
+            let draft = NewsDraft {
+                day,
+                category: "politics",
+                severity: "warning",
+                title: format!(
+                    "Il Governo fa quadrato su {full_name}: opposizione all’attacco"
+                ),
+                body: "La maggioranza respinge le richieste di dimissioni e blinda il ministro (+12 Lealtà), ma la scelta costa caro in consenso (-5%) e stabilità (-3).".into(),
+                nation_iso: nation.iso_num.clone(),
+            };
+            apply_modifiers(nation);
+            Ok((
+                format!(
+                    "Hai difeso {full_name}: resta in carica (+12 Lealtà), ma -5% Consenso e -3 Stabilità (-10 CP)."
+                ),
+                vec![draft],
+            ))
+        }
+        ScandalChoice::Inquiry => {
+            let cost = 8.0;
+            let treasury_cost_b = 1.5;
+            if nation.political_capital < cost {
+                return Err(
+                    "Capitale Politico insufficiente per la commissione d’inchiesta (servono 8 punti)."
+                        .into(),
+                );
+            }
+            if nation.treasury_b - treasury_cost_b < -30.0 {
+                return Err(format!(
+                    "Fondi in cassa insufficienti per l’audit istituzionale (-{}).",
+                    format_billions(treasury_cost_b)
+                ));
+            }
+            for person in &mut nation.politicians {
+                if person.id == target.id {
+                    person.loyalty = js_round(clamp(person.loyalty - 14.0, 5.0, 100.0));
+                    person.integrity = js_round(clamp(person.integrity + 3.0, 1.0, 100.0));
+                    person.in_scandal = false;
+                    person.scandal_headline = None;
+                } else if person.ministry.is_some() {
+                    person.integrity = js_round(clamp(person.integrity + 2.0, 1.0, 100.0));
+                }
+            }
+            nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+            nation.treasury_b = round2(nation.treasury_b - treasury_cost_b);
+            nation.stability_pct = round2(clamp(nation.stability_pct + 3.0, 0.0, 100.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.0, 0.0, 100.0));
+            let draft = NewsDraft {
+                day,
+                category: "politics",
+                severity: "info",
+                title: format!("Inchiesta istituzionale chiude il caso {full_name}"),
+                body: format!(
+                    "L’audit indipendente ordinato da {} impone nuove regole di trasparenza (+3 Stabilità, +2 Integrità al Gabinetto), ridimensionando le polemiche.",
+                    nation.capital
+                ),
+                nation_iso: nation.iso_num.clone(),
+            };
+            apply_modifiers(nation);
+            Ok((
+                "Inchiesta istituzionale conclusa: scandalo chiuso, +3 Stabilità, +2 Integrità al Governo (-8 CP, -$1.5B).".into(),
+                vec![draft],
+            ))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn send_ministerial_mission(
+    player: &mut NationEconomy,
+    target: &mut NationEconomy,
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    mission: MissionMinistry,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    if !government {
+        return Err(
+            "Sei all’opposizione: solo il Governo può inviare missioni ministeriali ufficiali all’estero."
+                .into(),
+        );
+    }
+    if target.iso_num == player.iso_num {
+        return Err(
+            "Non puoi inviare una missione ministeriale estera nella tua stessa nazione.".into(),
+        );
+    }
+    if wars.at_war(&player.iso_num, &target.iso_num) {
+        return Err(format!(
+            "Impossibile inviare una delegazione ministeriale a {}: sei in guerra con {}.",
+            target.capital, target.name
+        ));
+    }
+    ensure_roster(player);
+    ensure_roster(target);
+    let ministry = mission.ministry();
+    let Some(my_minister) = player
+        .politicians
+        .iter()
+        .find(|person| person.ministry == Some(ministry))
+        .cloned()
+    else {
+        return Err(format!(
+            "Il dicastero {} è vacante: nomina prima un ministro prima di inviare una missione a {}.",
+            ministry.label(),
+            target.capital
+        ));
+    };
+    let cooldown_key = format!("mission_{}", ministry.key());
+    let cooldown_days = 45u32;
+    if let Some(last_day) = player.last_cabinet_action_day.get(&cooldown_key).copied() {
+        let elapsed = day.saturating_sub(last_day);
+        if elapsed < cooldown_days {
+            let remaining = cooldown_days - elapsed;
+            return Err(format!(
+                "La delegazione di {} è rientrata da poco: nuova missione disponibile tra {remaining} giorni.",
+                ministry.short_label()
+            ));
+        }
+    }
+    let cp_cost = 6.0;
+    if player.political_capital < cp_cost {
+        return Err(
+            "Capitale Politico insufficiente per la missione diplomatica (servono 6 punti).".into(),
+        );
+    }
+    let target_roster = target.politicians.clone();
+    let counterpart = target_roster
+        .iter()
+        .find(|person| person.ministry == Some(ministry))
+        .or_else(|| {
+            target_roster
+                .iter()
+                .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+        })
+        .or_else(|| target_roster.first())
+        .cloned();
+    let my_score = (my_minister.competence * 0.6 + my_minister.charisma * 0.4) / 100.0;
+    let cp_score = counterpart
+        .as_ref()
+        .map(|person| (person.competence * 0.6 + person.charisma * 0.4) / 100.0)
+        .unwrap_or(0.65);
+    let mut trait_bonus = 0.0;
+    let has = |trait_id| my_minister.traits.contains(&trait_id);
+    match mission {
+        MissionMinistry::Foreign if has(TraitId::DiplomaticEnvoy) => trait_bonus = 0.14,
+        MissionMinistry::Economy
+            if has(TraitId::PragmaticIndustrialist) || has(TraitId::FiscalHawk) =>
+        {
+            trait_bonus = 0.12;
+        }
+        MissionMinistry::Energy
+            if has(TraitId::EnergyTechnocrat) || has(TraitId::GreenVisionary) =>
+        {
+            trait_bonus = 0.14;
+        }
+        MissionMinistry::Defense if has(TraitId::DefenseArchitect) => trait_bonus = 0.14,
+        _ => {}
+    }
+    let synergy = clamp(0.65 * my_score + 0.35 * cp_score + trait_bonus, 0.35, 1.0);
+    let current_rel = intel.relation(&player.iso_num, &target.iso_num);
+    let shared_alliance = player.shares_alliance(target);
+    let is_sanctioned = intel.sanctions_against(&player.iso_num, &target.iso_num)
+        || intel.sanctions_against(&target.iso_num, &player.iso_num);
+    let player_iso = player.iso_num.clone();
+    let target_iso = target.iso_num.clone();
+    let player_capital = player.capital.clone();
+    let target_capital = target.capital.clone();
+    let player_name = player.name.clone();
+    let target_name = target.name.clone();
+    let my_name = my_minister.full_name();
+    let cp_name = counterpart
+        .as_ref()
+        .map(Politician::full_name)
+        .unwrap_or_else(|| format!("l’omologo di {target_name}"));
+    player.political_capital = round2(clamp(player.political_capital - cp_cost, 0.0, 100.0));
+    player.last_cabinet_action_day.insert(cooldown_key, day);
+    for person in &mut player.politicians {
+        if person.id == my_minister.id {
+            person.loyalty = js_round(clamp(person.loyalty + 3.0, 5.0, 100.0));
+        }
+    }
+
+    let news_category;
+    let rel_gain;
+    let news_title;
+    let news_body;
+    let result_message;
+    match mission {
+        MissionMinistry::Foreign => {
+            rel_gain = js_round(clamp(8.0 + synergy * 7.0, 8.0, 15.0));
+            if current_rel + rel_gain > 10.0 {
+                player.stability_pct = round2(clamp(player.stability_pct + 1.0, 0.0, 100.0));
+            }
+            news_category = "diplomacy";
+            news_title = format!(
+                "Vertice Esteri {player_capital}–{target_capital}: intesa tra {my_name} e {cp_name}"
+            );
+            news_body = format!(
+                "Colloquio bilaterale di alto livello tra {my_name} ({player_name}) e {cp_name} ({target_name}): rafforzato il dialogo politico e la cooperazione internazionale (+{} relazioni).",
+                currency_text(rel_gain)
+            );
+            result_message = format!(
+                "Missione Esteri riuscita con {target_name}: {my_name} e {cp_name} firmano un memorandum d’intesa (+{} relazioni).",
+                currency_text(rel_gain)
+            );
+        }
+        MissionMinistry::Economy => {
+            rel_gain = js_round(clamp(5.0 + synergy * 4.0, 5.0, 9.0));
+            let dividend = round2(clamp(
+                1.5 + (player.gdp_b / 2200.0) * 1.6 * synergy
+                    + if target.gdp_b > 1500.0 { 0.45 } else { 0.0 },
+                1.5,
+                4.0,
+            ));
+            player.treasury_b = round2(player.treasury_b + dividend);
+            player.shift_all_groups(0.0, &[(SocialGroupId::Business, 1.5)]);
+            news_category = "economy";
+            news_title = format!(
+                "Missione economica a {target_capital}: {my_name} e {cp_name} firmano commesse per {}",
+                format_billions(dividend)
+            );
+            news_body = format!(
+                "I titolari dell’Economia di {player_capital} e {target_capital} sbloccano nuovi contratti industriali ed export bilaterali (+{} in cassa, +{} relazioni).",
+                format_billions(dividend),
+                currency_text(rel_gain)
+            );
+            result_message = format!(
+                "Missione Economia completata: {my_name} e {cp_name} sbloccano +{} di dividendo export (+{} relazioni).",
+                format_billions(dividend),
+                currency_text(rel_gain)
+            );
+        }
+        MissionMinistry::Energy => {
+            rel_gain = js_round(clamp(5.0 + synergy * 4.0, 5.0, 9.0));
+            let has_surplus = target.has_energy_surplus();
+            let energy_detail;
+            if has_surplus && !is_sanctioned {
+                let price_relief = round1(clamp(3.0 + synergy * 3.0, 3.0, 6.0));
+                player.electricity_price_idx = round1(clamp(
+                    player.electricity_price_idx - price_relief,
+                    65.0,
+                    420.0,
+                ));
+                player.infrastructure_quality =
+                    round2(clamp(player.infrastructure_quality + 0.8, 0.0, 100.0));
+                if current_rel + rel_gain >= 15.0
+                    && !player
+                        .energy_partner_isos()
+                        .iter()
+                        .any(|iso| iso == &target_iso)
+                {
+                    player.add_energy_partner(&target_iso);
+                    if !target
+                        .energy_partner_isos()
+                        .iter()
+                        .any(|iso| iso == &player_iso)
+                    {
+                        target.add_energy_partner(&player_iso);
+                    }
+                    energy_detail = format!(
+                        " Avviato partenariato energetico diretto e alleggerimento prezzi elettrici (-{price_relief} pt)."
+                    );
+                } else {
+                    energy_detail = format!(
+                        " Contratti spot di fornitura e interconnessioni riducono le tensioni elettriche (-{price_relief} pt)."
+                    );
+                }
+            } else {
+                player.infrastructure_quality =
+                    round2(clamp(player.infrastructure_quality + 0.8, 0.0, 100.0));
+                player.shift_all_groups(
+                    0.0,
+                    &[(SocialGroupId::Greens, 1.5), (SocialGroupId::Business, 1.0)],
+                );
+                energy_detail = " Firmato protocollo congiunto su reti intelligenti e tecnologie rinnovabili (+0.8 Infrastrutture).".into();
+            }
+            news_category = "energy";
+            news_title = format!(
+                "Dossier Energia {player_capital}–{target_capital}: accordo tra {my_name} e {cp_name}"
+            );
+            news_body = format!(
+                "I ministri dell’Energia {my_name} ({player_name}) e {cp_name} ({target_name}) consolidano la sicurezza energetica bilaterale (+{} relazioni).{energy_detail}",
+                currency_text(rel_gain)
+            );
+            result_message = format!(
+                "Missione Energia riuscita a {target_capital}: +{} relazioni.{energy_detail}",
+                currency_text(rel_gain)
+            );
+        }
+        MissionMinistry::Defense => {
+            let friendly = shared_alliance || current_rel >= 10.0;
+            rel_gain = if friendly {
+                js_round(clamp(5.0 + synergy * 5.0, 5.0, 10.0))
+            } else {
+                js_round(clamp(4.0 + synergy * 2.0, 4.0, 6.0))
+            };
+            let mil_gain = if friendly && !is_sanctioned { 1.5 } else { 0.6 };
+            player.military_strength =
+                round2(clamp(player.military_strength + mil_gain, 0.0, 100.0));
+            news_category = "diplomacy";
+            if friendly {
+                news_title = format!(
+                    "Esercitazioni congiunte {player_name}–{target_name}: intesa tra {my_name} e {cp_name}"
+                );
+                news_body = format!(
+                    "I ministri della Difesa di {player_capital} e {target_capital} varano manovre congiunte e cooperazione industriale militare (+{mil_gain} Forza Militare, +{} relazioni).",
+                    currency_text(rel_gain)
+                );
+                result_message = format!(
+                    "Missione Difesa con {target_name}: esercitazioni congiunte approvate da {my_name} e {cp_name} (+{} relazioni, +{mil_gain} Forza Militare).",
+                    currency_text(rel_gain)
+                );
+            } else {
+                news_title = format!(
+                    "Colloqui Difesa {player_capital}–{target_capital} tra {my_name} e {cp_name}"
+                );
+                news_body = format!(
+                    "Aperto un canale tecnico tra gli stati maggiori di {player_name} e {target_name} per prevenire incidenti strategici (+{} relazioni, +{mil_gain} Prontezza).",
+                    currency_text(rel_gain)
+                );
+                result_message = format!(
+                    "Missione Difesa con {target_name}: canale di de-escalation aperto da {my_name} e {cp_name} (+{} relazioni).",
+                    currency_text(rel_gain)
+                );
+            }
+        }
+    }
+    let next_rel = js_round(clamp(current_rel + rel_gain, -100.0, 100.0));
+    intel.set_relation_pair(&player.iso_num, &target.iso_num, next_rel);
+    apply_modifiers(player);
+    let draft = NewsDraft {
+        day,
+        category: news_category,
+        severity: "info",
+        title: news_title,
+        body: news_body,
+        nation_iso: target.iso_num.clone(),
+    };
+    Ok((result_message, vec![draft]))
+}
+
+pub fn settle_month(
+    nation: &mut NationEconomy,
+    day: u32,
+    is_player: bool,
+    player_government: bool,
+) -> Vec<NewsDraft> {
+    ensure_roster(nation);
+    let mut news_items = Vec::new();
+    if nation.politicians.is_empty() {
+        return news_items;
+    }
+    let (center_econ, center_social, center_green, coalition_ids) =
+        coalition_center(&nation.parties);
     let approval_drift = clamp((nation.approval_pct - 48.0) * 0.055, -2.5, 2.0);
-    let mut scandal_active = false;
+    let mut has_active_scandal = false;
+    let parties = nation.parties.clone();
+    let capital = nation.capital.clone();
+    let iso_num = nation.iso_num.clone();
+    let is_major = nation.is_major;
+    let unrest_pct = nation.unrest_pct;
     for person in &mut nation.politicians {
         let Some(ministry) = person.ministry else {
             continue;
         };
         if person.in_scandal {
-            scandal_active = true;
+            has_active_scandal = true;
         }
-        let de = person.econ_axis - econ;
-        let ds = person.social_axis - social;
-        let dg = person.green_axis - green;
+        let de = person.econ_axis - center_econ;
+        let ds = person.social_axis - center_social;
+        let dg = person.green_axis - center_green;
         let distance = (de * de + ds * ds + dg * dg).sqrt();
         let mut loyalty_delta = approval_drift;
         if ministry == Ministry::HeadOfGovernment {
@@ -542,26 +1578,50 @@ pub fn settle_month(nation: &mut NationEconomy, day: u32, player: bool) {
                 loyalty_delta -= 1.3;
             }
             if person.party_id != "independent"
-                && !coalition.iter().any(|id| id == &person.party_id)
+                && !coalition_ids.iter().any(|id| id == &person.party_id)
             {
                 loyalty_delta -= 1.6;
             }
             if person.in_scandal {
                 loyalty_delta -= 3.0;
             }
-            if nation.unrest_pct > 55.0 {
+            if unrest_pct > 55.0 {
                 loyalty_delta -= 0.8;
             }
         }
-        person.loyalty = js_round(clamp(person.loyalty + loyalty_delta, 5.0, 100.0));
-        if ministry != Ministry::HeadOfGovernment && person.loyalty < 18.0 && person.ambition > 78.0
-        {
+        let next_loyalty = js_round(clamp(person.loyalty + loyalty_delta, 5.0, 100.0));
+        let next_tenure = person.tenure_days + 30;
+        if ministry != Ministry::HeadOfGovernment && next_loyalty < 18.0 && person.ambition > 78.0 {
+            if is_player || is_major {
+                let full_name = person.full_name();
+                news_items.push(NewsDraft {
+                    day,
+                    category: "politics",
+                    severity: "warning",
+                    title: format!(
+                        "Dimissioni clamorose a {capital}: {full_name} lascia {}",
+                        ministry.short_label()
+                    ),
+                    body: format!(
+                        "In aperto dissenso con la linea dell’esecutivo, {full_name} rimette il mandato al dicastero {}. Il ministero resta vacante.",
+                        ministry.label()
+                    ),
+                    nation_iso: iso_num.clone(),
+                });
+            }
             person.ministry = None;
+            person.role_title = build_reserve_role_title(person, &parties);
+            person.loyalty = next_loyalty;
+            person.tenure_days = next_tenure;
             person.in_scandal = false;
+            person.scandal_headline = None;
+        } else {
+            person.loyalty = next_loyalty;
+            person.tenure_days = next_tenure;
         }
     }
-    if player && !scandal_active {
-        let risk = modifiers(&nation.politicians).scandal;
+    if is_player && player_government && !has_active_scandal {
+        let risk = modifiers(&nation.politicians).scandal_risk_reduction;
         for person in &mut nation.politicians {
             let Some(ministry) = person.ministry else {
                 continue;
@@ -583,348 +1643,63 @@ pub fn settle_month(nation: &mut NationEconomy, day: u32, player: bool) {
             }
             chance *= clamp(1.0 - risk, 0.35, 1.45);
             chance = clamp(chance, 0.015, 0.16);
-            let roll =
-                deterministic_unit(&format!("scandal:{}:{}:{}", nation.iso_num, day, person.id));
+            let roll = deterministic_unit(&format!("scandal:{}:{}:{}", iso_num, day, person.id));
             if roll < chance {
+                let pool = scandal_headlines(ministry);
+                let headline = pool[hash_string(&format!("{iso_num}:{day}:{}:hl", person.id))
+                    as usize
+                    % pool.len()]
+                .to_string();
+                let full_name = person.full_name();
                 person.in_scandal = true;
+                person.scandal_headline = Some(headline.clone());
+                news_items.push(NewsDraft {
+                    day,
+                    category: "politics",
+                    severity: "warning",
+                    title: format!(
+                        "Bufera sul Governo: caso {full_name} ({})",
+                        ministry.short_label()
+                    ),
+                    body: format!(
+                        "{headline}. Puoi intervenire nel pannello Governo per revocare il ministro, difenderlo o aprire un’inchiesta istituzionale."
+                    ),
+                    nation_iso: iso_num.clone(),
+                });
                 break;
             }
         }
     }
     apply_modifiers(nation);
+    news_items
 }
 
-pub fn realign(nation: &mut NationEconomy) {
-    let mut coalition: Vec<Party> = nation
-        .parties
-        .iter()
-        .filter(|party| party.in_coalition)
-        .cloned()
-        .collect();
-    coalition.sort_by_key(|party| std::cmp::Reverse(party.seats));
-    let lead = coalition
-        .first()
-        .cloned()
-        .or_else(|| nation.parties.first().cloned());
-    let coalition_ids: Vec<String> = coalition.iter().map(|party| party.id.clone()).collect();
-    let current_pm = nation
-        .politicians
-        .iter()
-        .position(|person| person.ministry == Some(Ministry::HeadOfGovernment));
-    let mut new_pm = None;
-    if let (Some(index), Some(lead)) = (current_pm, lead.as_ref()) {
-        if nation.politicians[index].party_id == lead.id {
-            new_pm = Some(index);
-            nation.politicians[index].loyalty = nation.politicians[index].loyalty.max(88.0);
-            nation.politicians[index].in_scandal = false;
-        }
-    }
-    if new_pm.is_none() {
-        if let Some(lead) = lead.as_ref() {
-            let mut candidates: Vec<usize> = nation
-                .politicians
-                .iter()
-                .enumerate()
-                .filter(|(_, person)| person.party_id == lead.id)
-                .map(|(index, _)| index)
-                .collect();
-            candidates.sort_by(|left, right| {
-                leader_score(&nation.politicians[*right])
-                    .partial_cmp(&leader_score(&nation.politicians[*left]))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            if let Some(index) = candidates.first().copied() {
-                new_pm = Some(index);
-            } else {
-                let generated = generate(
-                    nation,
-                    format!(
-                        "pol_{}_elec_pm_{}_{}",
-                        nation.iso_num,
-                        lead.id,
-                        nation.politicians.len()
-                    ),
-                    Some(Ministry::HeadOfGovernment),
-                    Some(lead),
-                    false,
-                    1200 + nation.next_election_day + nation.politicians.len() as u32 * 19,
-                );
-                nation.politicians.push(generated);
-                new_pm = Some(nation.politicians.len() - 1);
-            }
-            if let Some(index) = current_pm {
-                if Some(index) != new_pm {
-                    nation.politicians[index].ministry = None;
-                    nation.politicians[index].in_scandal = false;
-                }
-            }
-            if let Some(index) = new_pm {
-                nation.politicians[index].ministry = Some(Ministry::HeadOfGovernment);
-                nation.politicians[index].loyalty = nation.politicians[index].loyalty.max(90.0);
-                nation.politicians[index].in_scandal = false;
-            }
-        }
-    }
-    let mut filled = Vec::new();
-    if new_pm.is_some() {
-        filled.push(Ministry::HeadOfGovernment);
-    }
-    for person in &mut nation.politicians {
-        let Some(ministry) = person.ministry else {
-            continue;
-        };
-        if ministry == Ministry::HeadOfGovernment {
+fn coalition_center(parties: &[Party]) -> (f64, f64, f64, Vec<String>) {
+    let mut seats_sum = 0.0;
+    let mut econ = 0.0;
+    let mut social = 0.0;
+    let mut green = 0.0;
+    let mut coalition_ids = Vec::new();
+    for party in parties {
+        if !party.in_coalition {
             continue;
         }
-        let eligible = person.party_id == "independent"
-            || coalition_ids.iter().any(|id| id == &person.party_id);
-        if !eligible || filled.contains(&ministry) {
-            person.ministry = None;
-            person.in_scandal = false;
-        } else {
-            filled.push(ministry);
-            person.loyalty = js_round(clamp(person.loyalty + 6.0, 50.0, 96.0));
-        }
+        coalition_ids.push(party.id.clone());
+        let weight = f64::from(party.seats.max(1));
+        seats_sum += weight;
+        econ += party.econ_axis * weight;
+        social += party.social_axis * weight;
+        green += party.green_axis * weight;
     }
-    for (index, ministry) in MINISTRY_ORDER.iter().copied().enumerate() {
-        if filled.contains(&ministry) {
-            continue;
-        }
-        let mut candidates: Vec<usize> = nation
-            .politicians
-            .iter()
-            .enumerate()
-            .filter(|(_, person)| {
-                person.ministry.is_none()
-                    && (person.party_id == "independent"
-                        || coalition_ids.iter().any(|id| id == &person.party_id))
-            })
-            .map(|(slot, _)| slot)
-            .collect();
-        candidates.sort_by(|left, right| {
-            ministry_score(&nation.politicians[*right], ministry)
-                .partial_cmp(&ministry_score(&nation.politicians[*left], ministry))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        if let Some(slot) = candidates.first().copied() {
-            nation.politicians[slot].ministry = Some(ministry);
-            nation.politicians[slot].loyalty = js_round(clamp(
-                nation.politicians[slot].loyalty.max(74.0) + 6.0,
-                60.0,
-                95.0,
-            ));
-            nation.politicians[slot].in_scandal = false;
-            filled.push(ministry);
-        } else {
-            let party = if ministry == Ministry::Intelligence {
-                None
-            } else if !coalition.is_empty() {
-                Some(&coalition[index % coalition.len()])
-            } else {
-                lead.as_ref()
-            };
-            let generated = generate(
-                nation,
-                format!(
-                    "pol_{}_elec_{}_{}_{}",
-                    nation.iso_num,
-                    ministry_key(ministry),
-                    nation.next_election_day,
-                    nation.politicians.len()
-                ),
-                Some(ministry),
-                party,
-                party.is_none(),
-                1500 + index as u32 * 37 + nation.next_election_day,
-            );
-            nation.politicians.push(generated);
-            filled.push(ministry);
-        }
-    }
-    apply_modifiers(nation);
-}
-
-fn generate(
-    nation: &NationEconomy,
-    id: String,
-    ministry: Option<Ministry>,
-    party: Option<&Party>,
-    force_technocrat: bool,
-    salt: u32,
-) -> Politician {
-    let seed = format!("{}:{}:{}", nation.iso_num, id, salt);
-    let party = if force_technocrat { None } else { party };
-    let econ = axis(party.map(|item| item.econ_axis), &seed, 8, 0.14, 0.22);
-    let social = axis(party.map(|item| item.social_axis), &seed, 9, 0.14, 0.20);
-    let green = axis(party.map(|item| item.green_axis), &seed, 10, 0.16, 0.24);
-    let major = if nation.is_major { 6 } else { 0 };
-    let competence = if force_technocrat {
-        seeded_int(&seed, 21, 76, 92) as f64
+    if seats_sum == 0.0 {
+        (0.0, 0.0, 0.0, coalition_ids)
     } else {
-        clamp((seeded_int(&seed, 21, 56, 84) + major) as f64, 45.0, 95.0)
-    };
-    let loyalty = if ministry == Some(Ministry::HeadOfGovernment) {
-        seeded_int(&seed, 22, 90, 98)
-    } else if force_technocrat {
-        seeded_int(&seed, 22, 72, 86)
-    } else {
-        seeded_int(&seed, 22, 58, 88)
-    } as f64;
-    let charisma = if ministry == Some(Ministry::HeadOfGovernment) {
-        seeded_int(&seed, 23, 68, 90)
-    } else if force_technocrat {
-        seeded_int(&seed, 23, 52, 74)
-    } else {
-        seeded_int(&seed, 23, 50, 86)
-    } as f64;
-    let integrity = if force_technocrat {
-        seeded_int(&seed, 24, 78, 94) as f64
-    } else {
-        clamp(
-            (seeded_int(&seed, 24, 52, 86) + if nation.is_major { 3 } else { 0 }) as f64,
-            40.0,
-            95.0,
+        (
+            econ / seats_sum,
+            social / seats_sum,
+            green / seats_sum,
+            coalition_ids,
         )
-    };
-    let ambition = if ministry == Some(Ministry::HeadOfGovernment) {
-        seeded_int(&seed, 25, 76, 94)
-    } else if force_technocrat {
-        seeded_int(&seed, 25, 38, 62)
-    } else {
-        seeded_int(&seed, 25, 48, 88)
-    } as f64;
-    let context = ministry.unwrap_or(Ministry::Economy);
-    let primary = *seeded_pick(&seed, 26, ministry_traits(context));
-    let mut traits = vec![primary];
-    if ministry == Some(Ministry::HeadOfGovernment)
-        || force_technocrat
-        || seeded_float(&seed, 27) < 0.38
-    {
-        let second = if force_technocrat {
-            match context {
-                Ministry::Economy => TraitId::PragmaticIndustrialist,
-                Ministry::Energy => TraitId::GreenVisionary,
-                Ministry::Justice => TraitId::FiscalHawk,
-                Ministry::Health => TraitId::ReformistJurist,
-                _ => TraitId::PragmaticIndustrialist,
-            }
-        } else if green >= 0.55 {
-            TraitId::GreenVisionary
-        } else if econ <= -0.45 {
-            TraitId::WelfareChampion
-        } else if econ >= 0.55 {
-            TraitId::FiscalHawk
-        } else if integrity < 58.0 {
-            TraitId::ControversialFigure
-        } else {
-            *seeded_pick(
-                &seed,
-                28,
-                &[
-                    TraitId::PragmaticIndustrialist,
-                    TraitId::CharismaticOrator,
-                    TraitId::BackroomBroker,
-                    TraitId::DiplomaticEnvoy,
-                ],
-            )
-        };
-        if !traits.contains(&second) {
-            traits.push(second);
-        }
-    }
-    let appointed_loyalty = if ministry == Some(Ministry::HeadOfGovernment) {
-        loyalty
-    } else {
-        js_round(clamp(loyalty.max(74.0) + 6.0, 60.0, 95.0))
-    };
-    Politician {
-        id,
-        party_id: party
-            .map(|item| item.id.clone())
-            .unwrap_or_else(|| "independent".into()),
-        ministry,
-        competence,
-        loyalty: appointed_loyalty,
-        charisma,
-        integrity,
-        ambition,
-        traits,
-        in_scandal: false,
-        econ_axis: econ,
-        social_axis: social,
-        green_axis: green,
-    }
-}
-
-fn axis(base: Option<f64>, seed: &str, salt: u32, party_span: f64, free_span: f64) -> f64 {
-    if let Some(base) = base {
-        clamp(
-            js_round((base + (seeded_float(seed, salt) - 0.5) * party_span) * 100.0) / 100.0,
-            -1.0,
-            1.0,
-        )
-    } else {
-        js_round((seeded_float(seed, salt) - 0.5) * free_span * 100.0) / 100.0
-    }
-}
-
-fn ministry_traits(ministry: Ministry) -> &'static [TraitId] {
-    match ministry {
-        Ministry::HeadOfGovernment => &[
-            TraitId::IronChancellor,
-            TraitId::CharismaticOrator,
-            TraitId::BackroomBroker,
-            TraitId::PopulistTribune,
-        ],
-        Ministry::Economy => &[
-            TraitId::FiscalHawk,
-            TraitId::PragmaticIndustrialist,
-            TraitId::BackroomBroker,
-        ],
-        Ministry::Foreign => &[TraitId::DiplomaticEnvoy, TraitId::CharismaticOrator],
-        Ministry::Defense => &[TraitId::DefenseArchitect, TraitId::IronChancellor],
-        Ministry::Interior => &[
-            TraitId::IronChancellor,
-            TraitId::PopulistTribune,
-            TraitId::ReformistJurist,
-            TraitId::ControversialFigure,
-        ],
-        Ministry::Energy => &[
-            TraitId::EnergyTechnocrat,
-            TraitId::GreenVisionary,
-            TraitId::PragmaticIndustrialist,
-        ],
-        Ministry::Health => &[TraitId::WelfareChampion, TraitId::ReformistJurist],
-        Ministry::Justice => &[TraitId::ReformistJurist, TraitId::BackroomBroker],
-        Ministry::Intelligence => &[TraitId::Spymaster, TraitId::DefenseArchitect],
-    }
-}
-
-fn ministry_key(ministry: Ministry) -> &'static str {
-    match ministry {
-        Ministry::HeadOfGovernment => "head_of_government",
-        Ministry::Economy => "economy",
-        Ministry::Foreign => "foreign",
-        Ministry::Defense => "defense",
-        Ministry::Interior => "interior",
-        Ministry::Energy => "energy",
-        Ministry::Health => "health",
-        Ministry::Justice => "justice",
-        Ministry::Intelligence => "intelligence",
-    }
-}
-
-fn ministry_bit(ministry: Ministry) -> u16 {
-    match ministry {
-        Ministry::HeadOfGovernment => 1 << 0,
-        Ministry::Economy => 1 << 1,
-        Ministry::Foreign => 1 << 2,
-        Ministry::Defense => 1 << 3,
-        Ministry::Interior => 1 << 4,
-        Ministry::Energy => 1 << 5,
-        Ministry::Health => 1 << 6,
-        Ministry::Justice => 1 << 7,
-        Ministry::Intelligence => 1 << 8,
     }
 }
 
@@ -932,7 +1707,7 @@ fn leader_score(person: &Politician) -> f64 {
     person.ambition * 0.4 + person.charisma * 0.35 + person.competence * 0.25
 }
 
-fn ministry_score(person: &Politician, ministry: Ministry) -> f64 {
+pub fn candidate_score_for_ministry(person: &Politician, ministry: Ministry) -> f64 {
     let mut score = person.competence * 0.7 + person.integrity * 0.2 + person.loyalty * 0.1;
     let has = |trait_id| person.traits.contains(&trait_id);
     match ministry {
@@ -955,91 +1730,575 @@ fn ministry_score(person: &Politician, ministry: Ministry) -> f64 {
     score
 }
 
-fn hash_string(input: &str) -> u32 {
-    let mut hash = 2_166_136_261u32;
-    for unit in input.encode_utf16() {
-        hash ^= u32::from(unit);
-        hash = hash.wrapping_mul(16_777_619);
+pub fn realign(nation: &mut NationEconomy) {
+    ensure_roster(nation);
+    let parties_snapshot = nation.parties.clone();
+    let mut coalition: Vec<Party> = parties_snapshot
+        .iter()
+        .filter(|party| party.in_coalition)
+        .cloned()
+        .collect();
+    coalition.sort_by_key(|party| std::cmp::Reverse(party.seats));
+    let lead = coalition
+        .first()
+        .cloned()
+        .or_else(|| parties_snapshot.first().cloned());
+    let coalition_ids: Vec<String> = coalition.iter().map(|party| party.id.clone()).collect();
+    let leader_title = nation.leader_title.clone();
+    let next_election_day = nation.next_election_day;
+    let iso_num = nation.iso_num.clone();
+    let nation_name = nation.name.clone();
+    let capital = nation.capital.clone();
+    let continent = nation.continent.clone();
+    let is_major = nation.is_major;
+    let mut used_names: std::collections::HashSet<String> = nation
+        .politicians
+        .iter()
+        .map(Politician::full_name)
+        .collect();
+    let current_pm = nation
+        .politicians
+        .iter()
+        .position(|person| person.ministry == Some(Ministry::HeadOfGovernment));
+    let mut new_pm = None;
+    if let (Some(index), Some(lead)) = (current_pm, lead.as_ref()) {
+        if nation.politicians[index].party_id == lead.id {
+            new_pm = Some(index);
+            nation.politicians[index].loyalty = nation.politicians[index].loyalty.max(88.0);
+            nation.politicians[index].in_scandal = false;
+            nation.politicians[index].scandal_headline = None;
+        }
     }
-    hash
-}
-
-fn deterministic_unit(seed: &str) -> f64 {
-    f64::from(hash_string(seed) % 100_000) / 100_000.0
-}
-
-fn seeded_float(seed: &str, salt: u32) -> f64 {
-    f64::from(hash_string(&format!("{seed}:{salt}")) % 100_000) / 100_000.0
-}
-
-fn seeded_int(seed: &str, salt: u32, min: i32, max: i32) -> i32 {
-    if max <= min {
-        return min;
+    if new_pm.is_none() {
+        if let Some(lead) = lead.as_ref() {
+            let mut candidates: Vec<usize> = nation
+                .politicians
+                .iter()
+                .enumerate()
+                .filter(|(_, person)| person.party_id == lead.id)
+                .map(|(index, _)| index)
+                .collect();
+            candidates.sort_by(|left, right| {
+                leader_score(&nation.politicians[*right])
+                    .partial_cmp(&leader_score(&nation.politicians[*left]))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            if let Some(index) = candidates.first().copied() {
+                new_pm = Some(index);
+            } else {
+                let generated =
+                    crate::politicians::generate_procedural_politician(GenerateOptions {
+                        id: format!(
+                            "pol_{}_elec_pm_{}_{}",
+                            iso_num,
+                            lead.id,
+                            nation.politicians.len()
+                        ),
+                        iso_num: &iso_num,
+                        nation_name: &nation_name,
+                        capital: &capital,
+                        continent: &continent,
+                        leader_title: &leader_title,
+                        ministry: Some(Ministry::HeadOfGovernment),
+                        party: Some(lead),
+                        is_major,
+                        used_names: &mut used_names,
+                        salt: 1200 + next_election_day + nation.politicians.len() as u32 * 19,
+                        force_technocrat: false,
+                        preferred_ministry_for_bio: None,
+                    });
+                nation.politicians.push(generated);
+                new_pm = Some(nation.politicians.len() - 1);
+            }
+            if let Some(index) = current_pm {
+                if Some(index) != new_pm {
+                    let reserve_title =
+                        build_reserve_role_title(&nation.politicians[index], &parties_snapshot);
+                    nation.politicians[index].ministry = None;
+                    nation.politicians[index].role_title = reserve_title;
+                    nation.politicians[index].tenure_days = 0;
+                    nation.politicians[index].in_scandal = false;
+                    nation.politicians[index].scandal_headline = None;
+                }
+            }
+            if let Some(index) = new_pm {
+                nation.politicians[index].ministry = Some(Ministry::HeadOfGovernment);
+                nation.politicians[index].role_title =
+                    build_ministry_role_title_string(Ministry::HeadOfGovernment, &leader_title);
+                nation.politicians[index].tenure_days = 0;
+                nation.politicians[index].loyalty = nation.politicians[index].loyalty.max(90.0);
+                nation.politicians[index].in_scandal = false;
+                nation.politicians[index].scandal_headline = None;
+            }
+        }
     }
-    min + (hash_string(&format!("{seed}:{salt}")) % (max - min + 1) as u32) as i32
-}
-
-fn seeded_pick<'a, T>(seed: &str, salt: u32, items: &'a [T]) -> &'a T {
-    &items[hash_string(&format!("{seed}:{salt}")) as usize % items.len()]
-}
-
-fn clamp(value: f64, min: f64, max: f64) -> f64 {
-    value.max(min).min(max)
-}
-
-fn round1(value: f64) -> f64 {
-    (value * 10.0 + 0.5).floor() / 10.0
-}
-
-fn round2(value: f64) -> f64 {
-    (value * 100.0 + 0.5).floor() / 100.0
-}
-
-fn js_round(value: f64) -> f64 {
-    (value + 0.5).floor()
+    let mut filled = Vec::new();
+    if new_pm.is_some() {
+        filled.push(Ministry::HeadOfGovernment);
+    }
+    for person in &mut nation.politicians {
+        let Some(ministry) = person.ministry else {
+            continue;
+        };
+        if ministry == Ministry::HeadOfGovernment {
+            continue;
+        }
+        let eligible = person.party_id == "independent"
+            || coalition_ids.iter().any(|id| id == &person.party_id);
+        if !eligible || filled.contains(&ministry) {
+            person.ministry = None;
+            person.role_title = build_reserve_role_title(person, &parties_snapshot);
+            person.in_scandal = false;
+            person.scandal_headline = None;
+        } else {
+            filled.push(ministry);
+            person.loyalty = js_round(clamp(person.loyalty + 6.0, 50.0, 96.0));
+        }
+    }
+    for (index, ministry) in MINISTRY_ORDER.iter().copied().enumerate() {
+        if filled.contains(&ministry) {
+            continue;
+        }
+        let mut candidates: Vec<usize> = nation
+            .politicians
+            .iter()
+            .enumerate()
+            .filter(|(_, person)| {
+                person.ministry.is_none()
+                    && (person.party_id == "independent"
+                        || coalition_ids.iter().any(|id| id == &person.party_id))
+            })
+            .map(|(slot, _)| slot)
+            .collect();
+        candidates.sort_by(|left, right| {
+            candidate_score_for_ministry(&nation.politicians[*right], ministry)
+                .partial_cmp(&candidate_score_for_ministry(
+                    &nation.politicians[*left],
+                    ministry,
+                ))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        if let Some(slot) = candidates.first().copied() {
+            nation.politicians[slot].ministry = Some(ministry);
+            nation.politicians[slot].role_title =
+                build_ministry_role_title_string(ministry, &leader_title);
+            nation.politicians[slot].tenure_days = 0;
+            nation.politicians[slot].loyalty = js_round(clamp(
+                nation.politicians[slot].loyalty.max(74.0) + 6.0,
+                60.0,
+                95.0,
+            ));
+            nation.politicians[slot].in_scandal = false;
+            nation.politicians[slot].scandal_headline = None;
+            filled.push(ministry);
+        } else {
+            let party = if ministry == Ministry::Intelligence {
+                None
+            } else if !coalition.is_empty() {
+                Some(&coalition[index % coalition.len()])
+            } else {
+                lead.as_ref()
+            };
+            let generated = crate::politicians::generate_procedural_politician(GenerateOptions {
+                id: format!(
+                    "pol_{}_elec_{}_{}_{}",
+                    iso_num,
+                    ministry.key(),
+                    next_election_day,
+                    nation.politicians.len()
+                ),
+                iso_num: &iso_num,
+                nation_name: &nation_name,
+                capital: &capital,
+                continent: &continent,
+                leader_title: &leader_title,
+                ministry: Some(ministry),
+                party,
+                is_major,
+                used_names: &mut used_names,
+                salt: 1500 + index as u32 * 37 + next_election_day,
+                force_technocrat: party.is_none(),
+                preferred_ministry_for_bio: None,
+            });
+            let mut fresh = generated;
+            fresh.tenure_days = 0;
+            nation.politicians.push(fresh);
+            filled.push(ministry);
+        }
+    }
+    for person in &mut nation.politicians {
+        if person.ministry.is_none()
+            && !person.role_title.contains("Segretaria")
+            && !person.role_title.contains("Presidente")
+        {
+            person.role_title = build_reserve_role_title(person, &parties_snapshot);
+        }
+    }
+    apply_modifiers(nation);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::economy::{build_player_plant, economy_for, world_isos, ClimateState, GlobalMarket};
+    use crate::war::ActiveWars;
+
+    fn sample_italy() -> NationEconomy {
+        economy_for("380").expect("italy")
+    }
+
+    fn mark_scandal(nation: &mut NationEconomy, id: &str, headline: &str) {
+        for person in &mut nation.politicians {
+            if person.id == id {
+                person.in_scandal = true;
+                person.scandal_headline = Some(headline.to_string());
+            }
+        }
+    }
 
     #[test]
-    fn scandal_and_resignation_follow_the_monthly_rules() {
-        let mut italy = crate::economy::economy_for("380").expect("italy");
-        let justice = italy
+    fn initializes_full_cabinets_and_flagship_italy_identities() {
+        let mut count = 0;
+        for iso in world_isos() {
+            let economy = economy_for(iso).expect(iso);
+            assert!(economy.politicians.len() >= 13, "{iso}");
+            let map = cabinet_map(&economy.politicians);
+            for ministry in MINISTRY_ORDER {
+                assert!(
+                    map[ministry_index(ministry)].is_some(),
+                    "{iso} missing {:?}",
+                    ministry
+                );
+            }
+            let head = head_of_government(&economy.politicians).expect("head");
+            assert_eq!(head.ministry, Some(Ministry::HeadOfGovernment));
+            assert!(!head.first_name.is_empty());
+            assert!(!head.portrait.is_empty());
+            count += 1;
+        }
+        assert_eq!(count, 173);
+        let italy = sample_italy();
+        let map = cabinet_map(&italy.politicians);
+        assert_eq!(map[0].unwrap().portrait_key.as_deref(), Some("it_premier"));
+        assert_eq!(map[0].unwrap().full_name(), "Chiara Bellini");
+        assert_eq!(map[1].unwrap().portrait_key.as_deref(), Some("it_economy"));
+        assert_eq!(map[1].unwrap().full_name(), "Lorenzo Conti");
+        assert_eq!(map[2].unwrap().portrait_key.as_deref(), Some("it_foreign"));
+        assert_eq!(map[3].unwrap().portrait_key.as_deref(), Some("it_defense"));
+        assert_eq!(map[8].unwrap().portrait_key.as_deref(), Some("it_intel"));
+        assert!(italy
             .politicians
-            .iter_mut()
-            .find(|person| person.ministry == Some(Ministry::Justice))
-            .expect("justice");
-        justice.integrity = 40.0;
-        justice.traits = vec![TraitId::ControversialFigure];
-        let mut scandal_day = None;
+            .iter()
+            .any(|person| person.portrait_key.as_deref() == Some("it_opposition")));
+        for (iso, expected_name, expected_key) in [
+            ("840", "Arthur Vance", "us_president"),
+            ("276", "Friedrich Weber", "de_chancellor"),
+            ("250", "Julien Moreau", "fr_president"),
+            ("826", "Graham Mercer", "uk_pm"),
+            ("643", "Viktor Volkov", "ru_president"),
+            ("156", "Chen Wei", "cn_president"),
+        ] {
+            let economy = economy_for(iso).expect(iso);
+            assert!(economy.politicians.len() >= 15);
+            let head = head_of_government(&economy.politicians).expect("global head");
+            assert_eq!(head.full_name(), expected_name, "{iso}");
+            assert_eq!(head.portrait_key.as_deref(), Some(expected_key), "{iso}");
+            assert!(!head.bio.is_empty() && !head.portrait.is_empty(), "{iso}");
+        }
+    }
+
+    #[test]
+    fn appoints_dismisses_and_recruits_with_gates() {
+        let mut italy = sample_italy();
+        let reserve_id = italy
+            .politicians
+            .iter()
+            .find(|person| person.ministry.is_none())
+            .expect("reserve")
+            .id
+            .clone();
+        let blocked = appoint(
+            &mut italy,
+            Ministry::HeadOfGovernment,
+            &reserve_id,
+            true,
+            10,
+        );
+        assert!(blocked.is_err());
+        let before = compute_modifiers(&italy);
+        let (msg, news) = dismiss(&mut italy, Ministry::Economy, true, 10).unwrap();
+        assert!(msg.contains("revocato"));
+        assert_eq!(news.len(), 1);
+        assert_eq!(news[0].category, "politics");
+        assert_eq!(news[0].severity, "warning");
+        assert!(news[0].title.contains("lascia il dicastero"));
+        assert!(cabinet_map(&italy.politicians)[1].is_none());
+        let after = compute_modifiers(&italy);
+        assert_eq!(after.filled_ministries, before.filled_ministries - 1);
+        assert_eq!(after.active_scandals, 0);
+        let outcome = recruit_technocrat(&mut italy, Some(Ministry::Economy), true, 10).unwrap();
+        assert_eq!(outcome.politician.party_id, "independent");
+        assert!(outcome.politician.competence >= 75.0);
+        assert!(outcome.politician.first_name.len() > 1);
+        assert_eq!(outcome.news[0].category, "politics");
+        assert_eq!(outcome.news[0].severity, "info");
+        assert_eq!(
+            cabinet_map(&italy.politicians)[ministry_index(Ministry::Economy)]
+                .unwrap()
+                .id,
+            outcome.politician.id
+        );
+        let (msg, news) = appoint(&mut italy, Ministry::Energy, &reserve_id, true, 12).unwrap();
+        assert!(msg.contains("nominato"));
+        assert_eq!(news[0].severity, "info");
+        assert_eq!(
+            cabinet_map(&italy.politicians)[ministry_index(Ministry::Energy)]
+                .unwrap()
+                .id,
+            reserve_id
+        );
+        assert!(dismiss(&mut italy, Ministry::Energy, false, 12).is_err());
+        assert!(recruit_technocrat(&mut italy, Some(Ministry::Energy), false, 12).is_err());
+    }
+
+    #[test]
+    fn directives_follow_web_costs_cooldowns_and_effects() {
+        let italy = sample_italy();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = crate::diplomacy::DiplomacyState::default();
+        let mut nations = vec![italy.clone()];
+        build_player_plant(&mut nations, &market, &wars, &diplomacy, 0, "solar", true)
+            .expect("solar");
+        let mut italy = nations.remove(0);
+        let before = italy.plant_build_days();
+        assert!(before.contains(&90));
+        let (msg, news) =
+            execute_cabinet_directive(&mut italy, CabinetDirectiveId::FastTrackEnergy, true, 5)
+                .unwrap();
+        assert!(msg.contains("accelerate"));
+        assert_eq!(news[0].category, "energy");
+        assert!(italy.plant_build_days().contains(&55));
+        assert!(execute_cabinet_directive(
+            &mut italy,
+            CabinetDirectiveId::FastTrackEnergy,
+            true,
+            5
+        )
+        .is_err());
+        assert!(execute_cabinet_directive(
+            &mut italy,
+            CabinetDirectiveId::FastTrackEnergy,
+            true,
+            95
+        )
+        .is_ok());
+        let italy = sample_italy();
+        let mut audited = italy.clone();
+        let economy_integrity_before = cabinet_map(&italy.politicians)
+            [ministry_index(Ministry::Economy)]
+        .unwrap()
+        .integrity;
+        let treasury_before = audited.treasury_b;
+        let (_, audit_news) = execute_cabinet_directive(
+            &mut audited,
+            CabinetDirectiveId::AntiCorruptionAudit,
+            true,
+            0,
+        )
+        .unwrap();
+        assert_eq!(audit_news[0].category, "economy");
+        let recovery = round2(clamp(italy.gdp_b * 0.0011, 1.5, 10.0));
+        assert_eq!(audited.treasury_b, round2(treasury_before + recovery - 0.5));
+        let minister = audited
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::Economy))
+            .unwrap();
+        assert_eq!(
+            minister.integrity,
+            js_round(clamp(economy_integrity_before + 8.0, 1.0, 100.0))
+        );
+        let mut council = italy.clone();
+        execute_cabinet_directive(&mut council, CabinetDirectiveId::CabinetCouncil, true, 0)
+            .unwrap();
+        assert_eq!(
+            council.stability_pct,
+            round2(clamp(italy.stability_pct + 4.0, 0.0, 100.0))
+        );
+        assert_eq!(
+            council.unrest_pct,
+            round2(clamp(italy.unrest_pct - 2.5, 0.0, 100.0))
+        );
+        let pm = council
+            .politicians
+            .iter()
+            .find(|person| person.ministry == Some(Ministry::HeadOfGovernment))
+            .unwrap();
+        assert_eq!(pm.loyalty, 100.0);
+        let mut address = italy.clone();
+        let pm_charisma = head_of_government(&italy.politicians).unwrap().charisma;
+        let (_, address_news) =
+            execute_cabinet_directive(&mut address, CabinetDirectiveId::PublicAddress, true, 0)
+                .unwrap();
+        assert_eq!(address_news[0].category, "politics");
+        let boost = round2(clamp(2.0 + ((pm_charisma - 40.0) / 60.0) * 4.0, 1.5, 6.2));
+        let drop = round2(clamp(2.5 + (pm_charisma / 100.0) * 3.5, 2.5, 6.0));
+        assert_eq!(
+            address.stability_pct,
+            round2(clamp(italy.stability_pct + 2.0, 0.0, 100.0))
+        );
+        assert_eq!(
+            address.unrest_pct,
+            round2(clamp(italy.unrest_pct - drop, 0.0, 100.0))
+        );
+        let mut expected = italy.clone();
+        expected.shift_all_groups(boost, &[]);
+        assert_eq!(address.approval_pct, expected.approval_pct);
+        assert!(execute_cabinet_directive(
+            &mut italy.clone(),
+            CabinetDirectiveId::PublicAddress,
+            false,
+            0
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn resolves_minister_scandals_across_three_choices() {
+        let base = sample_italy();
+        let target = cabinet_map(&base.politicians)[ministry_index(Ministry::Interior)]
+            .unwrap()
+            .clone();
+        let mut scandal = base.clone();
+        mark_scandal(&mut scandal, &target.id, "Inchiesta sugli appalti");
+        assert_eq!(compute_modifiers(&scandal).active_scandals, 1);
+
+        let mut dismissed = scandal.clone();
+        let (msg, news) =
+            resolve_minister_scandal(&mut dismissed, &target.id, ScandalChoice::Dismiss, true, 20)
+                .unwrap();
+        assert!(msg.contains("rimosso"));
+        assert_eq!(news[0].severity, "warning");
+        assert_eq!(compute_modifiers(&dismissed).active_scandals, 0);
+        assert!(cabinet_map(&dismissed.politicians)[ministry_index(Ministry::Interior)].is_none());
+        assert_eq!(
+            dismissed.political_capital,
+            round2(clamp(base.political_capital - 5.0, 0.0, 100.0))
+        );
+
+        let mut defended = scandal.clone();
+        let (_, news) =
+            resolve_minister_scandal(&mut defended, &target.id, ScandalChoice::Defend, true, 20)
+                .unwrap();
+        assert_eq!(news[0].severity, "warning");
+        assert_eq!(compute_modifiers(&defended).active_scandals, 0);
+        assert_eq!(
+            cabinet_map(&defended.politicians)[ministry_index(Ministry::Interior)]
+                .unwrap()
+                .id,
+            target.id
+        );
+        let defended_target = defended
+            .politicians
+            .iter()
+            .find(|person| person.id == target.id)
+            .unwrap();
+        assert_eq!(
+            defended_target.loyalty,
+            js_round(clamp(target.loyalty + 12.0, 5.0, 100.0))
+        );
+        assert_eq!(
+            defended_target.integrity,
+            js_round(clamp(target.integrity - 10.0, 15.0, 100.0))
+        );
+
+        let mut inquiry = scandal.clone();
+        let (_, news) =
+            resolve_minister_scandal(&mut inquiry, &target.id, ScandalChoice::Inquiry, true, 20)
+                .unwrap();
+        assert_eq!(news[0].severity, "info");
+        assert_eq!(compute_modifiers(&inquiry).active_scandals, 0);
+        assert_eq!(inquiry.treasury_b, round2(base.treasury_b - 1.5));
+        assert!(resolve_minister_scandal(
+            &mut inquiry,
+            &target.id,
+            ScandalChoice::Inquiry,
+            true,
+            20
+        )
+        .is_err());
+        assert!(resolve_minister_scandal(
+            &mut scandal.clone(),
+            &target.id,
+            ScandalChoice::Dismiss,
+            false,
+            20
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn monthly_scandal_trigger_chooses_headline_and_emits_news() {
+        let mut italy = sample_italy();
+        let justice_id = cabinet_map(&italy.politicians)[ministry_index(Ministry::Justice)]
+            .unwrap()
+            .id
+            .clone();
+        for person in &mut italy.politicians {
+            if person.id == justice_id {
+                person.integrity = 40.0;
+                person.traits = vec![TraitId::ControversialFigure];
+            }
+        }
+        let mut found = None;
         for day in (30..=360).step_by(30) {
-            settle_month(&mut italy, day, true);
-            if italy.politicians.iter().any(|person| person.in_scandal) {
-                scandal_day = Some(day);
+            let news = settle_month(&mut italy, day, true, true);
+            if let Some(person) = italy.politicians.iter().find(|person| person.in_scandal) {
+                let headline = person.scandal_headline.clone().expect("headline");
+                assert!(scandal_headlines(Ministry::Justice).contains(&headline.as_str()));
+                assert_eq!(news.len(), 1);
+                assert_eq!(news[0].category, "politics");
+                assert_eq!(news[0].severity, "warning");
+                assert!(news[0].title.starts_with("Bufera sul Governo: caso "));
+                assert!(news[0].title.contains(&person.full_name()));
+                assert!(news[0].body.contains(&headline));
+                found = Some(day);
                 break;
             }
         }
-        assert!(scandal_day.is_some());
+        assert!(found.is_some());
+    }
 
-        let mut italy = crate::economy::economy_for("380").expect("italy");
-        let health = italy
-            .politicians
-            .iter_mut()
-            .find(|person| person.ministry == Some(Ministry::Health))
-            .expect("health");
-        health.loyalty = 16.0;
-        health.ambition = 90.0;
+    #[test]
+    fn monthly_resignation_and_tenure_follow_web_rules() {
+        let mut italy = sample_italy();
+        let pm_tenure = head_of_government(&italy.politicians).unwrap().tenure_days;
+        let health_id = cabinet_map(&italy.politicians)[ministry_index(Ministry::Health)]
+            .unwrap()
+            .id
+            .clone();
+        let health_tenure_before = cabinet_map(&italy.politicians)
+            [ministry_index(Ministry::Health)]
+        .unwrap()
+        .tenure_days;
+        for person in &mut italy.politicians {
+            if person.id == health_id {
+                person.loyalty = 16.0;
+                person.ambition = 90.0;
+            }
+        }
         italy.approval_pct = 20.0;
         italy.unrest_pct = 10.0;
-        settle_month(&mut italy, 30, false);
+        let news = settle_month(&mut italy, 30, false, false);
         let health = italy
             .politicians
             .iter()
-            .find(|person| person.id == "pol_380_health")
-            .expect("health");
+            .find(|person| person.id == health_id)
+            .unwrap();
         assert_eq!(health.ministry, None);
+        assert_eq!(health.tenure_days, health_tenure_before + 30);
+        assert!(health.role_title.contains("Riserva"));
         assert_eq!(
             italy
                 .politicians
@@ -1048,39 +2307,314 @@ mod tests {
                 .count(),
             8
         );
+        assert_eq!(news.len(), 1);
+        assert_eq!(news[0].category, "politics");
+        assert_eq!(news[0].severity, "warning");
+        assert!(news[0].title.starts_with("Dimissioni clamorose a "));
+        let pm = head_of_government(&italy.politicians).unwrap();
+        assert_eq!(pm.tenure_days, pm_tenure + 30);
     }
 
     #[test]
-    fn italy_cabinet_reshuffle_matches_typescript() {
-        let mut italy = crate::economy::economy_for("380").expect("italy");
-        appoint(&mut italy, Ministry::Energy, "pol_380_opp_pd", true).unwrap();
-        assert_eq!(italy.political_capital, 58.0);
-        assert_eq!(italy.stability_pct, 69.0);
-        assert_eq!(italy.approval_pct, 50.08);
-        assert_eq!(italy.cab_energy_build_speed, 0.25);
-        let seated = italy
-            .politicians
-            .iter()
-            .find(|person| person.id == "pol_380_opp_pd")
-            .expect("pd");
-        assert_eq!(seated.ministry, Some(Ministry::Energy));
-        assert_eq!(seated.loyalty, 88.0);
-        let old = italy
-            .politicians
-            .iter()
-            .find(|person| person.id == "pol_380_energy")
-            .expect("energy");
-        assert_eq!(old.ministry, None);
-        assert_eq!(old.loyalty, 64.0);
+    fn bilateral_missions_enforce_cooldowns_and_apply_branches() {
+        let mut player = sample_italy();
+        let mut target = economy_for("250").expect("france");
+        let mut intel = IntelState::default();
+        let wars = ActiveWars::default();
+        let rel_before = intel.relation("380", "250");
+        let (msg, news) = send_ministerial_mission(
+            &mut player,
+            &mut target,
+            &mut intel,
+            &wars,
+            MissionMinistry::Foreign,
+            true,
+            10,
+        )
+        .unwrap();
+        assert!(msg.contains("Vertice") || msg.contains("Missione Esteri"));
+        let rel_after = intel.relation("380", "250");
+        assert!(rel_after >= rel_before);
+        assert_eq!(intel.relation("250", "380"), rel_after);
+        assert_eq!(news[0].category, "diplomacy");
+        assert_eq!(news[0].severity, "info");
+        assert_eq!(news[0].nation_iso, "250");
+        assert!(news[0].title.contains("Matteo Rinaldi"));
+        assert!(news[0].title.contains("e "));
+        assert!(send_ministerial_mission(
+            &mut player,
+            &mut target,
+            &mut intel,
+            &wars,
+            MissionMinistry::Foreign,
+            true,
+            10
+        )
+        .is_err());
+        let mut target_de = economy_for("276").expect("germany");
+        let (_, econ_news) = send_ministerial_mission(
+            &mut player,
+            &mut target_de,
+            &mut intel,
+            &wars,
+            MissionMinistry::Economy,
+            true,
+            12,
+        )
+        .unwrap();
+        assert_eq!(econ_news[0].category, "economy");
+        assert!(player
+            .last_cabinet_action_day
+            .contains_key("mission_economy"));
 
-        let mut italy = crate::economy::economy_for("380").expect("italy");
-        dismiss(&mut italy, Ministry::Economy, true).unwrap();
-        assert_eq!(italy.political_capital, 64.0);
-        assert_eq!(italy.stability_pct, 69.5);
-        assert!(italy
+        let mut player_energy = sample_italy();
+        let mut target_energy = economy_for("724").expect("spain");
+        target_energy.energy_reserve_ratio = 1.2;
+        let price_before = player_energy.electricity_price_idx;
+        let infra_before = player_energy.infrastructure_quality;
+        let (_, energy_news) = send_ministerial_mission(
+            &mut player_energy,
+            &mut target_energy,
+            &mut intel,
+            &wars,
+            MissionMinistry::Energy,
+            true,
+            15,
+        )
+        .unwrap();
+        assert_eq!(energy_news[0].category, "energy");
+        assert!(player_energy.electricity_price_idx < price_before);
+        assert!(player_energy.infrastructure_quality > infra_before);
+
+        let mut player_defense = sample_italy();
+        let mut target_defense = economy_for("276").expect("germany");
+        let mil_before = player_defense.military_strength;
+        let (_, defense_news) = send_ministerial_mission(
+            &mut player_defense,
+            &mut target_defense,
+            &mut intel,
+            &wars,
+            MissionMinistry::Defense,
+            true,
+            18,
+        )
+        .unwrap();
+        assert_eq!(defense_news[0].category, "diplomacy");
+        assert!(player_defense.military_strength > mil_before);
+
+        let mut self_target = player.clone();
+        assert!(send_ministerial_mission(
+            &mut player,
+            &mut self_target,
+            &mut intel,
+            &wars,
+            MissionMinistry::Foreign,
+            true,
+            100
+        )
+        .is_err());
+        assert!(send_ministerial_mission(
+            &mut player.clone(),
+            &mut target.clone(),
+            &mut intel,
+            &wars,
+            MissionMinistry::Foreign,
+            false,
+            100
+        )
+        .is_err());
+        let mut wars_at_war = ActiveWars::default();
+        wars_at_war.fronts.push(crate::war::WarFront {
+            attacker: "380".into(),
+            defender: "250".into(),
+            start_day: 0,
+            intensity: 65.0,
+            attacker_progress: 0.0,
+            attacker_commit: crate::war::default_commit(),
+            defender_commit: crate::war::default_commit(),
+            attacker_directive: crate::war::CampaignDirective::Limited,
+            defender_directive: crate::war::CampaignDirective::Limited,
+            attacker_priority: crate::war::ReinforcementPriority::Auto,
+            defender_priority: crate::war::ReinforcementPriority::Auto,
+            phase: crate::war::WarPhase::Fighting,
+            capitulated: false,
+            winner: String::new(),
+            loser: String::new(),
+        });
+        assert!(send_ministerial_mission(
+            &mut player,
+            &mut target,
+            &mut intel,
+            &wars_at_war,
+            MissionMinistry::Foreign,
+            true,
+            200
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn realigns_cabinet_and_hydrates_legacy_rosters() {
+        let mut italy = sample_italy();
+        italy.politicians.clear();
+        ensure_roster(&mut italy);
+        assert!(italy.politicians.len() >= 13);
+        assert_eq!(
+            head_of_government(&italy.politicians)
+                .expect("head")
+                .full_name(),
+            "Chiara Bellini"
+        );
+        let mut disaster = italy.clone();
+        disaster.approval_pct = 18.0;
+        disaster.inflation_pct = 11.0;
+        disaster.unemployment_pct = 15.0;
+        disaster.gdp_growth_pct = -3.2;
+        disaster.unrest_pct = 72.0;
+        // Flip coalition membership to simulate opposition taking power, then realign.
+        for (index, party) in disaster.parties.iter_mut().enumerate() {
+            party.in_coalition = index % 2 == 0;
+        }
+        let before_pm = head_of_government(&disaster.politicians)
+            .unwrap()
+            .id
+            .clone();
+        realign(&mut disaster);
+        for ministry in MINISTRY_ORDER {
+            assert!(
+                cabinet_map(&disaster.politicians)[ministry_index(ministry)].is_some(),
+                "missing {ministry:?}"
+            );
+        }
+        let new_pm = head_of_government(&disaster.politicians).unwrap();
+        assert!(!new_pm.first_name.is_empty());
+        let _ = before_pm;
+        for person in &disaster.politicians {
+            assert!(!person.role_title.is_empty());
+        }
+        assert!(disaster
             .politicians
             .iter()
-            .all(|person| person.ministry != Some(Ministry::Economy)));
-        assert_eq!(italy.cab_growth, 0.42);
+            .filter(|person| person.ministry.is_none())
+            .any(|person| person.role_title.contains("Riserva")
+                || person.role_title.contains("Opposizione")));
+    }
+
+    #[test]
+    fn cabinet_modifiers_summary_matches_web_fixtures() {
+        let italy = sample_italy();
+        let mods = compute_modifiers(&italy);
+        assert_eq!(mods.total_ministries, 9);
+        assert_eq!(mods.filled_ministries, 9);
+        assert_eq!(mods.active_scandals, 0);
+        assert!(mods.avg_competence > 70.0);
+        assert!(mods.law_vote_bonus != 0.0);
+        let mut scandal = italy.clone();
+        let target = cabinet_map(&italy.politicians)[ministry_index(Ministry::Economy)]
+            .unwrap()
+            .id
+            .clone();
+        mark_scandal(&mut scandal, &target, "Test");
+        let mods_scandal = compute_modifiers(&scandal);
+        assert_eq!(mods_scandal.active_scandals, 1);
+        assert!(mods_scandal.approval_delta < mods.approval_delta);
+        let mut vacant = italy.clone();
+        let economy_id = target;
+        for person in &mut vacant.politicians {
+            if person.id == economy_id {
+                person.ministry = None;
+            }
+        }
+        let mods_vacant = compute_modifiers(&vacant);
+        assert_eq!(mods_vacant.filled_ministries, 8);
+        assert!(mods_vacant.gdp_growth_delta < mods.gdp_growth_delta);
+    }
+
+    #[test]
+    fn monthly_cabinet_news_propagates_from_advance_world_to_news_log() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let italy = nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "380")
+            .expect("italy");
+        for person in &mut italy.politicians {
+            if person.ministry.is_some() && person.ministry != Some(Ministry::HeadOfGovernment) {
+                person.integrity = 1.0;
+                person.traits = vec![TraitId::ControversialFigure];
+            }
+        }
+        let mut clock = crate::game::GameClock::default();
+        let mut market = GlobalMarket::default();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut intel = IntelState::default();
+        let mut diplomacy = crate::diplomacy::DiplomacyState::default();
+        let mut campaign = crate::campaign::CampaignState::default();
+        let mut events = crate::events::EventState::default();
+        let mut log = crate::news::NewsLog::default();
+        let mut found = false;
+        for _ in 0..120 {
+            let drafts = crate::economy::advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut events,
+                &mut || 0.99,
+            );
+            if drafts
+                .iter()
+                .any(|draft| draft.title.starts_with("Bufera sul Governo"))
+            {
+                found = true;
+            }
+            log.push_drafts(&drafts);
+            if found {
+                break;
+            }
+        }
+        assert!(found);
+        assert!(log
+            .items
+            .iter()
+            .any(|(_, text)| { text.contains("[politics · warning] Bufera sul Governo") }));
+    }
+
+    #[test]
+    fn replacement_candidates_use_web_scoring() {
+        let mut italy = sample_italy();
+        mark_scandal(&mut italy, "pol_380_premier", "Test");
+        let score = replacement_candidate_score(
+            italy
+                .politicians
+                .iter()
+                .find(|person| person.id == "pol_380_premier")
+                .unwrap(),
+            &italy.parties,
+        );
+        let premier = italy
+            .politicians
+            .iter()
+            .find(|person| person.id == "pol_380_premier")
+            .unwrap();
+        // coalition +18, scandal -25, already minister -5
+        assert_eq!(score, premier.competence + 18.0 - 25.0 - 5.0);
+        let candidates =
+            replacement_candidates(&italy.politicians, &italy.parties, Ministry::Energy);
+        assert!(candidates
+            .iter()
+            .all(|person| person.ministry != Some(Ministry::Energy)));
+        assert_eq!(
+            appoint_cost(&italy.politicians, &italy.parties, Ministry::Energy),
+            10.0
+        );
+        assert!(!crate::economy::world_isos().next().is_none());
+        let _ = (ClimateState::default(), italy.politicians.len());
     }
 }

@@ -79,7 +79,6 @@ impl RouteKind {
             Self::War => 0.1,
         }
     }
-
 }
 
 /// Point on the great-circle arc from `from` to `to` at `t` in `0..=1`.

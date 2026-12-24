@@ -2,7 +2,10 @@ use crate::cabinet;
 use crate::diplomacy::DiplomacyState;
 use crate::economy::{player_iso, NationEconomy, SocialGroupId};
 use crate::intel::IntelState;
-use crate::war::{ActiveWars, ForceCommit, WarFront};
+use crate::war::{
+    allocate_player_fronts, ceasefire_refusal, default_commit, ActiveWars, CampaignDirective,
+    ReinforcementPriority, WarFront, WarPhase, PEACE_COST, WAR_DECLARE_COST,
+};
 
 /// Player foreign actions. shortcut: split sanction instruments and the EU federation meter stay out
 #[derive(Clone, Copy)]
@@ -49,6 +52,7 @@ impl ForeignAction {
     ];
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn act(
     action: ForeignAction,
     intel: &mut IntelState,
@@ -57,6 +61,7 @@ pub fn act(
     nations: &mut [NationEconomy],
     target_iso: &str,
     government: bool,
+    day: u32,
 ) -> Result<String, String> {
     let player = player_iso();
     if target_iso == player {
@@ -215,18 +220,38 @@ pub fn act(
             Ok("Aiuti inviati".into())
         }
         ForeignAction::DeclareWar => {
-            if nations[player_index].annexed {
-                return Err("Un territorio annesso non dichiara guerra".into());
+            if nations[player_index].is_annexed() {
+                return Err(format!(
+                    "{} è un territorio annesso: non può dichiarare guerra.",
+                    nations[player_index].name
+                ));
             }
-            if nations[target_index].occupied
-                && nations[target_index].controller_iso != nations[target_index].iso_num
-            {
-                return Err("Dichiara guerra allo Stato occupante".into());
+            if nations[target_index].under_foreign_control() {
+                let holder = nations[target_index].controller_iso.clone();
+                let holder_name = nations
+                    .iter()
+                    .find(|nation| nation.iso_num == holder)
+                    .map(|nation| nation.name.clone())
+                    .unwrap_or(holder);
+                return Err(format!(
+                    "{} è sotto controllo di {}. Dichiara guerra a quello Stato.",
+                    nations[target_index].name, holder_name
+                ));
             }
             if at_war {
-                return Err("Sei gia in guerra".into());
+                return Err(format!(
+                    "Sei già in stato di guerra con {}.",
+                    nations[target_index].name
+                ));
             }
-            spend(nations, player_index, 25.0)?;
+            if nations[player_index].political_capital < WAR_DECLARE_COST {
+                return Err(format!(
+                    "Capitale Politico insufficiente per dichiarare guerra (servono {:.0} punti, ne hai {:.0}).",
+                    WAR_DECLARE_COST, nations[player_index].political_capital
+                ));
+            }
+            nations[player_index].political_capital =
+                round2(nations[player_index].political_capital - WAR_DECLARE_COST);
             cut_links(&mut nations[player_index], target_iso);
             cut_links(&mut nations[target_index], player);
             nations[player_index].stability_pct = round2(clamp(
@@ -236,6 +261,11 @@ pub fn act(
             ));
             nations[player_index].unrest_pct =
                 round2(clamp(nations[player_index].unrest_pct + 8.0, 0.0, 100.0));
+            nations[player_index].shift_groups(&[
+                (SocialGroupId::Greens, -10.0),
+                (SocialGroupId::Youth, -8.0),
+                (SocialGroupId::MiddleClass, -5.0),
+            ]);
             nations[target_index].stability_pct =
                 round2(clamp(nations[target_index].stability_pct - 8.0, 0.0, 100.0));
             nations[player_index].war_count += 1.0;
@@ -244,18 +274,16 @@ pub fn act(
             wars.fronts.push(WarFront {
                 attacker: player.to_string(),
                 defender: target_iso.to_string(),
+                start_day: day as i32,
                 intensity: 65.0,
                 attacker_progress: 0.0,
-                attacker_commit: ForceCommit {
-                    land: 54.0,
-                    air: 41.0,
-                    sea: 27.0,
-                },
-                defender_commit: ForceCommit {
-                    land: 54.0,
-                    air: 41.0,
-                    sea: 27.0,
-                },
+                attacker_commit: default_commit(),
+                defender_commit: default_commit(),
+                attacker_directive: CampaignDirective::Limited,
+                defender_directive: CampaignDirective::Limited,
+                attacker_priority: ReinforcementPriority::Auto,
+                defender_priority: ReinforcementPriority::Auto,
+                phase: WarPhase::Fighting,
                 capitulated: false,
                 winner: String::new(),
                 loser: String::new(),
@@ -268,16 +296,30 @@ pub fn act(
                     treaty.active = false;
                 }
             }
-            Ok("Guerra dichiarata".into())
+            allocate_player_fronts(wars, player);
+            Ok(format!(
+                "Stato di guerra dichiarato contro {}. Costo: {:.0} Capitale Politico. Dirigi la campagna dalla sezione Guerra.",
+                nations[target_index].name, WAR_DECLARE_COST
+            ))
         }
         ForeignAction::ProposePeace => {
             if !at_war {
-                return Err("Non sei in guerra".into());
+                return Err(format!(
+                    "Non sei in guerra con {}.",
+                    nations[target_index].name
+                ));
             }
-            if let Some(refusal) = ceasefire_refusal(wars, nations, target_iso) {
+            if let Some(refusal) = ceasefire_refusal(wars, nations, player, target_iso) {
                 return Err(refusal);
             }
-            spend(nations, player_index, 10.0)?;
+            if nations[player_index].political_capital < PEACE_COST {
+                return Err(format!(
+                    "Capitale Politico insufficiente per negoziare la pace (servono {:.0} punti, ne hai {:.0}).",
+                    PEACE_COST, nations[player_index].political_capital
+                ));
+            }
+            nations[player_index].political_capital =
+                round2(nations[player_index].political_capital - PEACE_COST);
             nations[player_index].war_exhaustion =
                 round2((nations[player_index].war_exhaustion - 20.0).max(0.0));
             nations[target_index].war_exhaustion =
@@ -300,34 +342,48 @@ pub fn act(
                 !((war.attacker == player && war.defender == target_iso)
                     || (war.attacker == target_iso && war.defender == player))
             });
-            Ok("Pace firmata".into())
+            Ok(format!(
+                "Trattato di pace firmato con {}! Le ostilità sono cessate.",
+                nations[target_index].name
+            ))
         }
     }
 }
 
-fn ceasefire_refusal(
-    wars: &ActiveWars,
-    nations: &[NationEconomy],
-    target_iso: &str,
-) -> Option<String> {
-    let player = player_iso();
-    let war = wars.fronts.iter().find(|war| {
-        (war.attacker == player && war.defender == target_iso)
-            || (war.attacker == target_iso && war.defender == player)
-    })?;
-    if war.capitulated {
-        return Some("La guerra e gia decisa".into());
+pub fn declare_war_news(day: u32, player: &str, target_iso: &str) -> crate::news::NewsDraft {
+    let player_name = crate::economy::nation_name(player)
+        .unwrap_or(player)
+        .to_string();
+    let target_name = crate::economy::nation_name(target_iso)
+        .unwrap_or(target_iso)
+        .to_string();
+    crate::news::NewsDraft {
+        day,
+        category: "war",
+        severity: "critical",
+        title: format!("ULTIMA ORA: {player_name} dichiara guerra a {target_name}!"),
+        body: format!(
+            "Le borse crollano e i mercati energetici entrano in tensione dopo l’apertura delle ostilità tra {player_name} e {target_name}."
+        ),
+        nation_iso: String::new(),
     }
-    let progress = if war.attacker == player {
-        war.attacker_progress
-    } else {
-        -war.attacker_progress
-    };
-    let opponent = nations.iter().find(|nation| nation.iso_num == target_iso)?;
-    if progress < -20.0 && opponent.war_exhaustion < 55.0 {
-        return Some("Il rivale rifiuta la pace".into());
+}
+
+pub fn peace_news(day: u32, player: &str, target_iso: &str) -> crate::news::NewsDraft {
+    let player_name = crate::economy::nation_name(player)
+        .unwrap_or(player)
+        .to_string();
+    let target_name = crate::economy::nation_name(target_iso)
+        .unwrap_or(target_iso)
+        .to_string();
+    crate::news::NewsDraft {
+        day,
+        category: "diplomacy",
+        severity: "info",
+        title: format!("PACE FIRMATA tra {player_name} e {target_name}"),
+        body: "Cessate il fuoco immediato e rientro dell’emergenza bellica: sollievo sui mercati e nell’opinione pubblica.".into(),
+        nation_iso: String::new(),
     }
-    None
 }
 
 fn diplomacy_mult(nation: &NationEconomy) -> f64 {
@@ -397,6 +453,7 @@ mod tests {
             &mut nations,
             "756",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(intel.relation("380", "756"), 96.0);
@@ -411,6 +468,7 @@ mod tests {
             &mut nations,
             "643",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(intel.relation("380", "643"), -96.0);
@@ -426,6 +484,7 @@ mod tests {
             &mut nations,
             "804",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(intel.relation("380", "804"), 100.0);
@@ -442,6 +501,7 @@ mod tests {
             &mut nations,
             "100",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(intel.relation("380", "100"), 78.0);
@@ -458,6 +518,7 @@ mod tests {
             &mut nations,
             "100",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(intel.relation("380", "100"), 76.0);
@@ -474,6 +535,7 @@ mod tests {
             &mut nations,
             "100",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(intel.relation("380", "100"), 33.0);
@@ -490,6 +552,7 @@ mod tests {
             &mut nations,
             "040",
             true,
+            0,
         )
         .unwrap();
         assert_eq!(wars.fronts.len(), 2);
@@ -497,5 +560,99 @@ mod tests {
         assert_eq!(intel.relation("380", "040"), -100.0);
         assert_eq!(nation(&nations, "380").stability_pct, 61.0);
         assert_eq!(nation(&nations, "380").unrest_pct, unrest + 8.0);
+    }
+
+    #[test]
+    fn war_and_peace_news_items_match_web_categories() {
+        let war = declare_war_news(7, "380", "040");
+        assert_eq!(war.category, "war");
+        assert_eq!(war.severity, "critical");
+        assert!(war
+            .title
+            .starts_with("ULTIMA ORA: Italia dichiara guerra a Austria!"));
+        assert!(war.body.contains("borse crollano"));
+        let peace = peace_news(8, "380", "040");
+        assert_eq!(peace.category, "diplomacy");
+        assert_eq!(peace.severity, "info");
+        assert_eq!(peace.title, "PACE FIRMATA tra Italia e Austria");
+        assert!(peace.body.contains("Cessate il fuoco immediato"));
+    }
+
+    #[test]
+    fn declare_war_and_peace_costs_match_war_and_diplomacy() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let index = nations
+            .iter()
+            .position(|nation| nation.iso_num == "380")
+            .unwrap();
+        nations[index].political_capital = 10.0;
+        let err = act(
+            ForeignAction::DeclareWar,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "040",
+            true,
+            7,
+        )
+        .expect_err("needs 25 CP");
+        assert!(err.contains("25"));
+        assert!(err.contains("10"));
+        assert_eq!(wars.fronts.len(), 1);
+
+        nations[index].political_capital = 40.0;
+        let message = act(
+            ForeignAction::DeclareWar,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "040",
+            true,
+            7,
+        )
+        .expect("declares war");
+        assert!(message.contains("25"));
+        assert_eq!(nations[index].political_capital, 15.0);
+        let front = wars.fronts.last().expect("new front");
+        assert_eq!(front.start_day, 7);
+        assert_eq!(front.phase, WarPhase::Fighting);
+        assert_eq!(front.attacker_directive, CampaignDirective::Limited);
+        assert_eq!(front.attacker_priority, ReinforcementPriority::Auto);
+        assert_eq!(front.attacker_commit, default_commit());
+
+        nations[index].political_capital = 5.0;
+        let err = act(
+            ForeignAction::ProposePeace,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "040",
+            true,
+            8,
+        )
+        .expect_err("needs 10 CP");
+        assert!(err.contains("10"));
+        assert_eq!(wars.fronts.len(), 2);
+
+        nations[index].political_capital = 20.0;
+        let message = act(
+            ForeignAction::ProposePeace,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "040",
+            true,
+            8,
+        )
+        .expect("signs peace");
+        assert!(message.contains("Trattato di pace firmato"));
+        assert_eq!(nations[index].political_capital, 10.0);
+        assert_eq!(wars.fronts.len(), 1);
+        assert_eq!(intel.relation("380", "040"), -35.0);
+        assert_eq!(intel.relation("040", "380"), -35.0);
     }
 }
