@@ -66,6 +66,23 @@ Gap ordinati: (1) rail+tab+drawer gated, (2) tempo continuo 1/2/4/8x in HUD (man
 - Verifica mia: build ok (21 warning), test 88/88; lancio a 8x → crisi risolta con click → ticker "LIVE Giorno 60 — Sovraccarico… — scelta: Stanzia fondi…" e tab Notizie con la voce (`docs/rust-news-2026-12-24.png`, `docs/rust-sliders-2026-12-24.png`).
 - Fix subagent N + mio: hook esito anche sulla `evaluate` extra in `draw_nation_panel` e dopo "Proponi legge" in `draw_tab_politics` (plumbing `news` aggiunto); rect ticker in `ShellPointerBlock` (`picking.rs`). Build/test finali verdi (88/88). Resta: tooltip non esclude il rect ticker (irrilevante in pratica), persistenza notizie nel save.
 
+## Polish mappa mondo — primo slice (2026-12-24, dopo push c09160d)
+- Dati 50m: `scripts/export-world-countries.mjs` ora converte `world-atlas/countries-50m.json` (fallback NO_ID come la web) filtrando ai 173 ISO sovrani gia' modellati (178 feature mergiate, ~99k punti vs 9,9k). Test loader verde senza cambi al conteggio atteso.
+- Postfx: aggiunti `Tonemapping::TonyMcMapface` esplicito + `Fxaa` (feature `bevy_anti_alias`) e sfera oceano/atmosfera 128×64. Bloom provato e RIMOSSO: lava i colori piatti (verificato a schermo).
+- Verifica mia: build ok (21 warning), test 88/88, screenshot `docs/rust-50m-2026-12-24.png` — coste nettamente piu' fini (Grecia/Italia/ME) a parita' di zoom.
+- Asset esterni valutati (subagent B): nessun crate ecosistema compatibile oltre Bevy integrato (`bevy_atmosphere` fermo a 0.16); `bevy_water` 0.20 esiste ma costo L e da adattare a sfera; texture NASA Blue Marble/Solar System Scope (CC BY) come fase successiva per oceano/specular, non urgenti col tema HOI4 piatto.
+- In corso: subagent P — bordi ribbon triangolati su globo (sostituiscono LineList 1px) + bordi nuovi sulla mappa piatta.
+
+## Bordi ribbon + framing mappa piatta (subagent P + mio fix, verificati a runtime)
+- `ribbon_mesh_from_segments` in `countries.rs` (quad per segmento, cap estesi, riproiettati a `BORDER_RADIUS`, half_width 0.0045) sostituisce la LineList; `map.rs`: `flat_border_segments` + `flat_borders_mesh` (half_width 0.22°, z 0.005, entita' `MapSurface`+`Pickable::IGNORE`). Materiali propri, esclusi dal recolor. Test: 90/90.
+- Verifica mia: screenshot `docs/rust-ribbon-2026-12-24.png` (bordi scuri ~2-3px sul globo) e `docs/rust-ribbon-mappa-2026-12-24.png` (bordi anche sulla piatta).
+- Framing flat: `MAP_HEIGHT` 280→240 in `camera.rs` (provato 210: taglia i bordi laterali; 240 mostra il mondo intero con bande ridotte) — screenshot `docs/rust-mappa-2026-12-24.png`.
+- Prossimi slice consigliati: atmosfera Fresnel custom in `globe.rs` (nessun crate compatibile), label majors via proiezione egui (`Camera::world_to_viewport` + centroidi), graticule ribbon.
+
+## Atmosfera Fresnel (subagent Q + fix embedded, verificata a runtime)
+- Shader WGSL custom (`native/src/shaders/atmosphere.wgsl`, registrato con `embedded_asset!` cosi' l'exe non richiede cartella assets — il primo tentativo via AssetServer falliva con "Path not found" accanto all'exe), materiale `AtmosphereMaterial` con uniform colore, rim `pow(...,3)` picco alpha 0.65, guscio BackSide a `R×1.10`, depth_write off.
+- Verifica mia: build/test verdi (90/90), log senza errori shader, screenshot `docs/rust-fresnel-2026-12-24.png` — alone morbido sul limbo, disco pulito.
+
 ## Tooltip cursore (subagent H, verificato a runtime)
 - `draw_hover_tooltip` in `ui.rs`: Area 220px a pointer+14 (flip/clamp in viewport), non interattiva, solo fuori dai pannelli shell. Dati: nome(iso), PIL, Energia, Debito/PIL, Spread, Blocco, Relazioni (esteri) — tutti gia' letti nel file per altre tab.
 - Verifica mia: build ok (21 warning), test 83/83, hover su Francia → box "France (250), PIL 3210, Energia 122%, Debito/PIL 113.5%, Spread 74, Blocco Occidentale, Relazioni 70" (`docs/rust-tooltip-2026-12-24.png`).

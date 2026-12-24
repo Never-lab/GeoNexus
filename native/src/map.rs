@@ -1,12 +1,14 @@
+use std::collections::BTreeSet;
+
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
-use geo::TriangulateEarcut;
+use geo::{Coord, TriangulateEarcut};
 
 use crate::{
-    countries::{load_countries, nation_color, MapSurface, Nation, NationPaint},
+    countries::{load_countries, nation_color, CountryShape, MapSurface, Nation, NationPaint},
     picking::Ocean,
 };
 
@@ -14,6 +16,12 @@ pub struct MapPlugin;
 
 /// HOI4 `oceanDeep` #182430.
 const SEA_RGB: [u8; 3] = [24, 36, 48];
+
+/// Flat border ribbon: half-width in degrees (full 0.44°), at z just above
+/// the flat nations (z=0; sea -0.02, graticule -0.01, so +0.005 matches the
+/// existing layer step).
+const FLAT_BORDER_HALF_WIDTH: f32 = 0.22;
+const FLAT_BORDER_Z: f32 = 0.005;
 
 fn sea_color() -> Color {
     Color::srgb(
@@ -72,6 +80,9 @@ fn spawn_map(
         error!("Failed to load map countries: {err}");
         Vec::new()
     });
+    // Same shapes as the flat polygons below; borders computed before the
+    // Vec is consumed by the per-nation loop.
+    let border_segments = flat_border_segments(&countries);
     for country in countries {
         let Some(mesh) = flat_mesh(&country.polygons) else {
             continue;
@@ -90,6 +101,26 @@ fn spawn_map(
                 base_color: base,
                 perceptual_roughness: 0.8,
                 unlit: true,
+                ..default()
+            })),
+            Visibility::Hidden,
+        ));
+    }
+
+    if !border_segments.is_empty() {
+        commands.spawn((
+            Name::new("Map CountryBorders"),
+            // No Nation/NationPaint: recolor_nations_by_mode must not touch
+            // this own-material entity.
+            MapSurface,
+            Pickable::IGNORE,
+            Mesh3d(meshes.add(flat_borders_mesh(&border_segments))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                // #13171d at 0.78 alpha, same as the globe borders.
+                base_color: Color::srgba(19.0 / 255.0, 23.0 / 255.0, 29.0 / 255.0, 0.78),
+                metallic: 0.0,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
                 ..default()
             })),
             Visibility::Hidden,
@@ -195,6 +226,80 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
     )
 }
 
+/// Pure: exterior-ring segments in flat (lon/lat, wrapped) coordinates,
+/// undirected duplicates emitted once. Segments jumping the antimeridian
+/// after wrapping are dropped, like `flat_mesh` drops those triangles.
+fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
+    fn key(a: Vec2, b: Vec2) -> ((i64, i64), (i64, i64)) {
+        let quantize = |p: Vec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+        let (a, b) = (quantize(a), quantize(b));
+        if a <= b { (a, b) } else { (b, a) }
+    }
+    let mut seen: BTreeSet<((i64, i64), (i64, i64))> = BTreeSet::new();
+    let mut segments = Vec::new();
+    for country in countries {
+        for polygon in &country.polygons {
+            let ring: &[Coord<f64>] = &polygon.exterior().0;
+            let mut pairs: Vec<(Coord<f64>, Coord<f64>)> =
+                ring.windows(2).map(|w| (w[0], w[1])).collect();
+            if let (Some(first), Some(last)) = (ring.first(), ring.last()) {
+                if first != last {
+                    pairs.push((*last, *first));
+                }
+            }
+            for (a, b) in pairs {
+                if a == b {
+                    continue;
+                }
+                let a = Vec2::new(wrap_lon(a.x as f32), a.y as f32);
+                let b = Vec2::new(wrap_lon(b.x as f32), b.y as f32);
+                if a == b || (a.x - b.x).abs() > 180.0 || !seen.insert(key(a, b)) {
+                    continue;
+                }
+                segments.push((a, b));
+            }
+        }
+    }
+    segments
+}
+
+/// Pure: triangulated ribbon in the XY plane. Per segment: 2D perpendicular
+/// offset ±`FLAT_BORDER_HALF_WIDTH`, endpoints extended by the same amount
+/// along the direction (extended square caps close joins), fixed
+/// `FLAT_BORDER_Z`. Degenerate segments are skipped. Winding faces +Z.
+fn flat_borders_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 4);
+    let mut indices: Vec<u32> = Vec::with_capacity(segments.len() * 6);
+    for (a, b) in segments {
+        let dir = (*b - *a).normalize_or_zero();
+        if dir == Vec2::ZERO {
+            continue;
+        }
+        let perp = Vec2::new(-dir.y, dir.x);
+        let a_ext = *a - dir * FLAT_BORDER_HALF_WIDTH;
+        let b_ext = *b + dir * FLAT_BORDER_HALF_WIDTH;
+        let quad = [
+            a_ext - perp * FLAT_BORDER_HALF_WIDTH,
+            a_ext + perp * FLAT_BORDER_HALF_WIDTH,
+            b_ext + perp * FLAT_BORDER_HALF_WIDTH,
+            b_ext - perp * FLAT_BORDER_HALF_WIDTH,
+        ];
+        let base = positions.len() as u32;
+        for point in quad {
+            positions.push([point.x, point.y, FLAT_BORDER_Z]);
+        }
+        indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +345,57 @@ mod tests {
             ],
             SEA_RGB
         );
+    }
+
+    #[test]
+    fn flat_borders_dedup_shared_edge_and_ribbon_counts() {
+        use geo::{LineString, Polygon};
+        let square = |lon0: f64| {
+            Polygon::new(
+                LineString::new(vec![
+                    Coord { x: lon0, y: 0.0 },
+                    Coord { x: lon0 + 10.0, y: 0.0 },
+                    Coord { x: lon0 + 10.0, y: 10.0 },
+                    Coord { x: lon0, y: 10.0 },
+                    Coord { x: lon0, y: 0.0 },
+                ]),
+                vec![],
+            )
+        };
+        let countries = vec![
+            CountryShape {
+                iso_num: "001".into(),
+                name: "A".into(),
+                polygons: vec![square(0.0)],
+            },
+            CountryShape {
+                iso_num: "002".into(),
+                name: "B".into(),
+                polygons: vec![square(10.0)],
+            },
+        ];
+        let segments = flat_border_segments(&countries);
+        // 4 + 4 edges minus the shared lon=10 edge.
+        assert_eq!(segments.len(), 7);
+        let mesh = flat_borders_mesh(&segments);
+        assert_eq!(mesh.count_vertices(), 28);
+        let indices = match mesh.indices().expect("indices") {
+            Indices::U32(indices) => indices,
+            Indices::U16(_) => panic!("expected U32 indices"),
+        };
+        assert_eq!(indices.len(), 42);
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("float3");
+        // Nations sit at z=0: borders just above, all finite, on the world.
+        assert!(positions
+            .iter()
+            .all(|p| p.iter().all(|c| c.is_finite()) && p[2] == FLAT_BORDER_Z));
+        assert!(positions
+            .iter()
+            .all(|p| (-180.0..=180.0).contains(&p[0]) && (-90.0..=90.0).contains(&p[1])));
     }
 
     #[test]

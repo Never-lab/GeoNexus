@@ -1,8 +1,15 @@
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::PrimitiveTopology,
+    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
+    pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    render::render_resource::Face,
+    reflect::TypePath,
+    render::{
+        render_resource::{
+            AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        },
+    },
+    shader::ShaderRef,
 };
 
 use crate::{
@@ -11,7 +18,9 @@ use crate::{
 };
 
 pub const GLOBE_RADIUS: f32 = 2.0;
-pub const ATMOSPHERE_RADIUS: f32 = GLOBE_RADIUS * 1.025;
+// Wider than the old flat 1.025 shell: the Fresnel falloff needs annulus
+// width outside the ocean limb to read as a halo instead of a 1px rim.
+pub const ATMOSPHERE_RADIUS: f32 = GLOBE_RADIUS * 1.10;
 pub const GRATICULE_RADIUS: f32 = GLOBE_RADIUS + 0.004;
 pub const GRATICULE_MERIDIANS: usize = 24;
 pub const GRATICULE_PARALLELS: [f32; 11] = [
@@ -26,7 +35,52 @@ pub struct GlobePlugin;
 
 impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
+        // Embed the WGSL source in the binary: no assets folder needed at runtime.
+        bevy::asset::embedded_asset!(app, "shaders/atmosphere.wgsl");
+        app.add_plugins(MaterialPlugin::<AtmosphereMaterial>::default());
         app.add_systems(Startup, spawn_globe);
+    }
+}
+
+/// Custom Fresnel atmosphere material (see `assets/shaders/atmosphere.wgsl`).
+/// `color.a` is the peak limb alpha; the rim falloff (`pow(..., 3.0)`) is
+/// hardcoded in the shader — no extra uniform plumbing for one constant.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct AtmosphereMaterial {
+    #[uniform(0)]
+    color: LinearRgba,
+}
+
+impl Material for AtmosphereMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://geonexus_native/shaders/atmosphere.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // BackSide-only halo (far inner shell), no depth writes: the opaque
+        // ocean occludes the shell over the disc, leaving the limb annulus.
+        descriptor.primitive.cull_mode = Some(Face::Front);
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
     }
 }
 
@@ -34,12 +88,13 @@ fn spawn_globe(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut atmosphere_materials: ResMut<Assets<AtmosphereMaterial>>,
 ) {
     commands.spawn((
         Name::new("Ocean"),
         Ocean,
         GlobeSurface,
-        Mesh3d(meshes.add(Sphere::new(GLOBE_RADIUS).mesh().uv(64, 32))),
+        Mesh3d(meshes.add(Sphere::new(GLOBE_RADIUS).mesh().uv(128, 64))),
         MeshMaterial3d(materials.add(StandardMaterial {
             // HOI4 oceanDeep #182430.
             base_color: Color::srgb(24.0 / 255.0, 36.0 / 255.0, 48.0 / 255.0),
@@ -50,21 +105,17 @@ fn spawn_globe(
         })),
     ));
 
-    // BackSide-only halo: culling Front leaves the far inner shell, visible as a rim
-    // beyond the limb and hidden over the disc by the opaque ocean. No depth_write
-    // field exists on StandardMaterial in Bevy 0.20; AlphaMode::Blend is used instead.
+    // Fresnel rim halo (BackSide shell, flipped normals in the shader):
+    // alpha peaks on the limb annulus and fades inward; the opaque ocean
+    // occludes the shell over the disc. Same rgb as the old flat shell;
+    // alpha 0.65 is the peak scale the shader multiplies the rim by.
     commands.spawn((
         Name::new("Atmosphere"),
         GlobeSurface,
         Pickable::IGNORE,
-        Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_RADIUS).mesh().uv(64, 32))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(125.0 / 255.0, 156.0 / 255.0, 181.0 / 255.0, 0.18),
-            metallic: 0.0,
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            cull_mode: Some(Face::Front),
-            ..default()
+        Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_RADIUS).mesh().uv(128, 64))),
+        MeshMaterial3d(atmosphere_materials.add(AtmosphereMaterial {
+            color: Color::srgba(125.0 / 255.0, 156.0 / 255.0, 181.0 / 255.0, 0.65).to_linear(),
         })),
     ));
 

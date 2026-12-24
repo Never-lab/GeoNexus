@@ -6,7 +6,7 @@ publish = false
 rust-version = "1.97.1"
 
 [dependencies]
-bevy = "0.20.1"
+bevy = { version = "0.20.1", features = ["bevy_anti_alias"] }
 bevy_egui = "0.43.2"
 geo = "0.34.0"
 geojson = "1.0.0"

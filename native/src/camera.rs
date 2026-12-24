@@ -1,6 +1,8 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+use bevy::anti_alias::fxaa::Fxaa;
 use bevy::camera::ScalingMode;
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
@@ -28,7 +30,7 @@ const YAW_SPEED: f32 = 0.005;
 const PITCH_SPEED: f32 = 0.005;
 const ZOOM_SPEED: f32 = 0.12;
 const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.05;
-const MAP_HEIGHT: f32 = 280.0;
+const MAP_HEIGHT: f32 = 240.0;
 const MAP_MAX_HEIGHT: f32 = 340.0;
 // shortcut: framing assumes the 1600x900 window and the 390px command panel
 const MAP_PANEL_SHIFT: f32 = 195.0 * MAP_HEIGHT / 900.0;
@@ -93,6 +95,8 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Name::new("OrbitCamera"),
         Camera3d::default(),
+        Tonemapping::TonyMcMapface,
+        Fxaa::default(),
         orbit_transform(&orbit),
         orbit,
         MapCamera {

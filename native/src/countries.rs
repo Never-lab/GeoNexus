@@ -15,6 +15,10 @@ use crate::globe::GLOBE_RADIUS;
 
 const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
 pub(crate) const BORDER_RADIUS: f32 = GLOBE_RADIUS + 0.013;
+/// Half-width of the globe border ribbon. Full width 0.009 world units on
+/// R=2.0 is ~0.26° of arc (~1-2px at typical globe sizes), clearly visible
+/// where a 1px LineList was lost under Fxaa, without swallowing small states.
+const BORDER_HALF_WIDTH: f32 = 0.0045;
 
 #[derive(Component)]
 pub struct GlobeSurface;
@@ -202,7 +206,11 @@ fn spawn_countries(
             Name::new("CountryBorders"),
             GlobeSurface,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(borders_mesh(&border_segments))),
+            Mesh3d(meshes.add(ribbon_mesh_from_segments(
+                &border_segments,
+                BORDER_RADIUS,
+                BORDER_HALF_WIDTH,
+            ))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 // #13171d at 0.78 alpha, same unlit/Blend pattern as the graticule.
                 base_color: Color::srgba(19.0 / 255.0, 23.0 / 255.0, 29.0 / 255.0, 0.78),
@@ -233,7 +241,7 @@ pub(crate) fn load_countries() -> Result<Vec<CountryShape>, String> {
         return Err("expected a FeatureCollection".into());
     };
 
-    // Same 110m rules as loadWorldGeography: skip features without an ISO id and Antarctica.
+    // Same rules as the web loader: skip features without a numeric ISO id and Antarctica.
     let mut by_iso: BTreeMap<String, CountryShape> = BTreeMap::new();
     for feature in collection.features {
         let Some(iso_num) = feature_iso(&feature) else {
@@ -429,22 +437,66 @@ pub(crate) fn border_segments(countries: &[CountryShape]) -> Vec<(Vec3, Vec3)> {
     segments
 }
 
-fn borders_mesh(segments: &[(Vec3, Vec3)]) -> Mesh {
-    // Same construction as globe.rs `segments_mesh` (graticule LineList).
-    let mut positions = Vec::with_capacity(segments.len() * 2);
-    let mut normals = Vec::with_capacity(segments.len() * 2);
+/// Pure: triangulated ribbon for spherical segments (wgpu lines are 1px,
+/// so borders need real geometry). Each segment becomes one quad: endpoints
+/// extended by `half_width` along the tangent direction (extended square
+/// caps close joins between adjacent segments without miter math), sides
+/// offset by ±`half_width` along perp = normalize(cross(radial, dir)).
+/// Every vertex is reprojected onto `radius` so the ribbon hugs the sphere.
+/// Degenerate segments (zero length / dir parallel to radial) are skipped.
+/// Normals are radial; winding faces outward.
+pub(crate) fn ribbon_mesh_from_segments(
+    segments: &[(Vec3, Vec3)],
+    radius: f32,
+    half_width: f32,
+) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 4);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 4);
+    let mut indices: Vec<u32> = Vec::with_capacity(segments.len() * 6);
     for (a, b) in segments {
-        positions.push(a.to_array());
-        positions.push(b.to_array());
-        normals.push(a.normalize_or_zero().to_array());
-        normals.push(b.normalize_or_zero().to_array());
+        let dir = (*b - *a).normalize_or_zero();
+        if dir == Vec3::ZERO {
+            continue;
+        }
+        let mut ok = true;
+        // Per-endpoint perp (radial at that endpoint), extended caps.
+        let ends = [
+            (*a - dir * half_width, a.normalize_or_zero()),
+            (*b + dir * half_width, b.normalize_or_zero()),
+        ];
+        let mut perps = [Vec3::ZERO; 2];
+        for (i, (_, n)) in ends.iter().enumerate() {
+            let perp = n.cross(dir).normalize_or_zero();
+            if perp == Vec3::ZERO {
+                ok = false;
+                break;
+            }
+            perps[i] = perp;
+        }
+        if !ok {
+            continue;
+        }
+        let quad = [
+            ends[0].0 - perps[0] * half_width,
+            ends[0].0 + perps[0] * half_width,
+            ends[1].0 + perps[1] * half_width,
+            ends[1].0 - perps[1] * half_width,
+        ];
+        let base = positions.len() as u32;
+        for point in quad {
+            let projected = point.normalize_or_zero() * radius;
+            positions.push(projected.to_array());
+            normals.push(projected.normalize_or_zero().to_array());
+        }
+        indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
     }
     Mesh::new(
-        PrimitiveTopology::LineList,
+        PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 pub fn lat_lon_to_vec3(lat: f32, lon: f32, radius: f32) -> Vec3 {
@@ -727,6 +779,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ribbon_mesh_counts_radius_and_no_nan() {
+        let segments = vec![
+            (
+                lat_lon_to_vec3(0.0, 0.0, BORDER_RADIUS),
+                lat_lon_to_vec3(0.0, 10.0, BORDER_RADIUS),
+            ),
+            (
+                lat_lon_to_vec3(0.0, 10.0, BORDER_RADIUS),
+                lat_lon_to_vec3(10.0, 10.0, BORDER_RADIUS),
+            ),
+            (
+                lat_lon_to_vec3(80.0, -40.0, BORDER_RADIUS),
+                lat_lon_to_vec3(70.0, -30.0, BORDER_RADIUS),
+            ),
+            // Degenerate: skipped.
+            (
+                lat_lon_to_vec3(5.0, 5.0, BORDER_RADIUS),
+                lat_lon_to_vec3(5.0, 5.0, BORDER_RADIUS),
+            ),
+        ];
+        let mesh = ribbon_mesh_from_segments(&segments, BORDER_RADIUS, BORDER_HALF_WIDTH);
+        // 3 valid segments: 4 verts / 6 indices each.
+        assert_eq!(mesh.count_vertices(), 12);
+        let indices = match mesh.indices().expect("indices") {
+            Indices::U32(indices) => indices,
+            Indices::U16(_) => panic!("expected U32 indices"),
+        };
+        assert_eq!(indices.len(), 18);
+        assert!(indices.iter().all(|&i| (i as usize) < 12));
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("float3");
+        for point in positions {
+            assert!(point.iter().all(|c| c.is_finite()), "NaN in {point:?}");
+            let len = Vec3::from_array(*point).length();
+            assert!(
+                (len - BORDER_RADIUS).abs() < 1e-4,
+                "point {point:?} off radius {BORDER_RADIUS}: {len}"
+            );
+        }
+        // Empty input stays a valid empty TriangleList mesh.
+        let empty = ribbon_mesh_from_segments(&[], BORDER_RADIUS, BORDER_HALF_WIDTH);
+        assert_eq!(empty.count_vertices(), 0);
     }
 
     fn assert_color(color: Color, expected: [u8; 3]) {
