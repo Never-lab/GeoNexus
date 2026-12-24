@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -6,6 +7,7 @@ use bevy::{
     prelude::*,
 };
 use geo::{Coord, TriangulateEarcut};
+use serde::Deserialize;
 
 use crate::{
     countries::{load_countries, nation_color, CountryShape, MapSurface, Nation, NationPaint},
@@ -14,21 +16,44 @@ use crate::{
 
 pub struct MapPlugin;
 
-/// HOI4 `oceanDeep` #182430.
-const SEA_RGB: [u8; 3] = [24, 36, 48];
-
 /// Flat border ribbon: half-width in degrees (full 0.44°), at z just above
 /// the flat nations (z=0; sea -0.02, graticule -0.01, so +0.005 matches the
 /// existing layer step).
 const FLAT_BORDER_HALF_WIDTH: f32 = 0.22;
 const FLAT_BORDER_Z: f32 = 0.005;
+/// Regional (admin-1 province) border ribbon: half-width in degrees (full
+/// 0.06°, web `getRegionalBordersCanvas` 0.72px at 4096px/360°), below the
+/// country border layer.
+const REGION_BORDER_HALF_WIDTH: f32 = 0.03;
+const REGION_BORDER_Z: f32 = 0.0025;
 
-fn sea_color() -> Color {
-    Color::srgb(
-        SEA_RGB[0] as f32 / 255.0,
-        SEA_RGB[1] as f32 / 255.0,
-        SEA_RGB[2] as f32 / 255.0,
-    )
+/// Miller cylindrical projection, parity with the web HOI4 map
+/// (`millerRawY` in WorldMapHOI4.tsx, lat clamped to ±84°): x = lon in
+/// [-180, 180], y = miller(lat) scaled to degree-equivalents (the raw
+/// formula is already in radian-equivalents, derivative 1 at the equator).
+pub(crate) fn flat_project(lon: f64, lat: f64) -> Vec2 {
+    Vec2::new(lon as f32, miller_y(lat) as f32)
+}
+
+fn miller_y(lat: f64) -> f64 {
+    let clamped = lat.clamp(-84.0, 84.0);
+    1.25 * (std::f64::consts::FRAC_PI_4 + 0.4 * clamped.to_radians()).tan().ln()
+        * 180.0
+        / std::f64::consts::PI
+}
+
+/// Projected y-range of the flat world (sea rectangle): miller(±84°)
+/// ≈ ±114.68 degree-equivalents.
+pub(crate) fn flat_y_range() -> (f32, f32) {
+    (miller_y(-84.0) as f32, miller_y(84.0) as f32)
+}
+
+/// Label anchors for admin-1 regions (name, lat, lon, area deg²), drawn by
+/// the UI when zoomed into the flat map. Loaded from the same HOI4 asset
+/// the web map uses (`src/data/admin1.json`, copied to `native/assets/`).
+#[derive(Resource, Default)]
+pub(crate) struct ProvinceLabels {
+    pub anchors: Vec<(String, f32, f32, f64)>,
 }
 
 /// Web graticule `rgba(170,190,206,0.08)`.
@@ -46,14 +71,23 @@ fn spawn_map(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
+    // Countries load first: the terrain texture is rasterized from them.
+    let countries = load_countries().unwrap_or_else(|err| {
+        error!("Failed to load map countries: {err}");
+        Vec::new()
+    });
+    let terrain_image = generate_terrain_image(&countries);
+
     commands.spawn((
         Name::new("MapSea"),
         Ocean,
         MapSurface,
         Mesh3d(meshes.add(sea_mesh())),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: sea_color(),
+            base_color: Color::WHITE,
+            base_color_texture: Some(images.add(terrain_image)),
             perceptual_roughness: 0.9,
             unlit: true,
             ..default()
@@ -76,10 +110,6 @@ fn spawn_map(
         Visibility::Hidden,
     ));
 
-    let countries = load_countries().unwrap_or_else(|err| {
-        error!("Failed to load map countries: {err}");
-        Vec::new()
-    });
     // Same shapes as the flat polygons below; borders computed before the
     // Vec is consumed by the per-nation loop.
     let border_segments = flat_border_segments(&countries);
@@ -87,7 +117,13 @@ fn spawn_map(
         let Some(mesh) = flat_mesh(&country.polygons) else {
             continue;
         };
-        let base = nation_color(&country.iso_num);
+        // Translucent HOI4 political wash (web alpha 0.46 in Politica) over
+        // the terrain texture; recolor keeps the alpha per surface/mode.
+        let base = crate::countries::with_paint_alpha(
+            nation_color(&country.iso_num),
+            crate::game::MapMode::Politica,
+            true,
+        );
         commands.spawn((
             Name::new(format!("Map {}", country.name)),
             Nation {
@@ -99,8 +135,41 @@ fn spawn_map(
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: base,
+                alpha_mode: AlphaMode::Blend,
                 perceptual_roughness: 0.8,
                 unlit: true,
+                ..default()
+            })),
+            Visibility::Hidden,
+        ));
+    }
+
+    // Admin-1 regions of the existing HOI4 web map (admin1.json): faint
+    // regional borders inside countries + label anchors for the UI.
+    let provinces = load_provinces().unwrap_or_else(|err| {
+        error!("Failed to load map provinces: {err}");
+        Vec::new()
+    });
+    commands.insert_resource(ProvinceLabels {
+        anchors: provinces.iter().map(province_anchor).collect(),
+    });
+    let region_segments = province_border_segments(&provinces);
+    if !region_segments.is_empty() {
+        commands.spawn((
+            Name::new("Map RegionBorders"),
+            MapSurface,
+            Pickable::IGNORE,
+            Mesh3d(meshes.add(flat_borders_mesh_w(
+                &region_segments,
+                REGION_BORDER_Z,
+                REGION_BORDER_HALF_WIDTH,
+            ))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                // Web `getRegionalBordersCanvas`: rgba(16, 20, 26, 0.54).
+                base_color: Color::srgba(16.0 / 255.0, 20.0 / 255.0, 26.0 / 255.0, 0.54),
+                metallic: 0.0,
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
                 ..default()
             })),
             Visibility::Hidden,
@@ -114,7 +183,7 @@ fn spawn_map(
             // this own-material entity.
             MapSurface,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh(&border_segments))),
+            Mesh3d(meshes.add(flat_borders_mesh(&border_segments, FLAT_BORDER_Z))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 // #13171d at 0.78 alpha, same as the globe borders.
                 base_color: Color::srgba(19.0 / 255.0, 23.0 / 255.0, 29.0 / 255.0, 0.78),
@@ -129,6 +198,7 @@ fn spawn_map(
 }
 
 fn sea_mesh() -> Mesh {
+    let (y_min, y_max) = flat_y_range();
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -136,29 +206,38 @@ fn sea_mesh() -> Mesh {
     .with_inserted_attribute(
         Mesh::ATTRIBUTE_POSITION,
         vec![
-            [-180.0, -90.0, 0.0],
-            [180.0, -90.0, 0.0],
-            [180.0, 90.0, 0.0],
-            [-180.0, 90.0, 0.0],
+            [-180.0, y_min, 0.0],
+            [180.0, y_min, 0.0],
+            [180.0, y_max, 0.0],
+            [-180.0, y_max, 0.0],
         ],
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
+    // UVs span the whole terrain texture: u = (lon+180)/360, v=0 at the
+    // north edge (y_max, image row 0), v=1 at the south edge.
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+    )
     .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
 }
 
 /// Flat graticule at z=-0.01 (above sea at -0.02, below nations at 0):
 /// verticals every 15° of longitude (-180..=180), horizontals every 15°
-/// of latitude (-75..=75).
+/// of latitude (-75..=75), both through the Miller projection.
 fn graticule_segments() -> Vec<[[f32; 3]; 2]> {
     const Z: f32 = -0.01;
+    let y_lo = miller_y(-75.0) as f32;
+    let y_hi = miller_y(75.0) as f32;
     let mut segments = Vec::new();
     for i in 0..=24 {
         let lon = -180.0 + 15.0 * i as f32;
-        segments.push([[lon, -75.0, Z], [lon, 75.0, Z]]);
+        segments.push([[lon, y_lo, Z], [lon, y_hi, Z]]);
     }
     for i in 0..=10 {
         let lat = -75.0 + 15.0 * i as f32;
-        segments.push([[-180.0, lat, Z], [180.0, lat, Z]]);
+        let y = miller_y(lat as f64) as f32;
+        segments.push([[-180.0, y, Z], [180.0, y, Z]]);
     }
     segments
 }
@@ -179,8 +258,71 @@ fn graticule_mesh() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
-fn wrap_lon(lon: f32) -> f32 {
-    (lon + 180.0).rem_euclid(360.0) - 180.0
+/// Longitude strips for antimeridian handling: (lo, hi, offset applied to
+/// x after clipping). Loader-unwrapped lons may exceed ±180 (Russia,
+/// Fiji, USA); clipping each primitive to these strips and shifting the
+/// outer ones back folds seam-crossing geometry onto both map edges,
+/// instead of dropping the triangles that jump the dateline.
+const LON_STRIPS: [(f64, f64, f64); 3] = [
+    (-180.0, 180.0, 0.0),
+    (180.0, 540.0, -360.0),
+    (-540.0, -180.0, 360.0),
+];
+
+/// Sutherland–Hodgman clip of a convex (lon, lat) polygon to x ∈ [lo, hi].
+fn clip_polygon_x(poly: &[(f64, f64)], lo: f64, hi: f64) -> Vec<(f64, f64)> {
+    fn clip(input: &[(f64, f64)], keep_le: bool, bound: f64) -> Vec<(f64, f64)> {
+        let inside = |p: &(f64, f64)| {
+            if keep_le {
+                p.0 <= bound
+            } else {
+                p.0 >= bound
+            }
+        };
+        let mut clipped: Vec<(f64, f64)> = Vec::new();
+        for i in 0..input.len() {
+            let cur = input[i];
+            let prev = input[(i + input.len() - 1) % input.len()];
+            let (cur_in, prev_in) = (inside(&cur), inside(&prev));
+            if cur_in != prev_in {
+                let t = (bound - prev.0) / (cur.0 - prev.0);
+                clipped.push((bound, prev.1 + t * (cur.1 - prev.1)));
+            }
+            if cur_in {
+                clipped.push(cur);
+            }
+        }
+        clipped
+    }
+    clip(&clip(poly, false, lo), true, hi)
+}
+
+/// Clip an unwrapped (lon, lat) segment to each strip; returns projected
+/// pieces as (offset_lon_a, lat_a, offset_lon_b, lat_b) in flat coords.
+fn clipped_segment_pieces(a: (f64, f64), b: (f64, f64)) -> Vec<(Vec2, Vec2)> {
+    let mut pieces = Vec::new();
+    for &(lo, hi, offset) in &LON_STRIPS {
+        let (mut ta, mut tb) = (0.0f64, 1.0f64);
+        let dx = b.0 - a.0;
+        if dx.abs() < f64::EPSILON {
+            if a.0 < lo || a.0 > hi {
+                continue;
+            }
+        } else {
+            let t_lo = (lo - a.0) / dx;
+            let t_hi = (hi - a.0) / dx;
+            let (t_min, t_max) = (t_lo.min(t_hi), t_lo.max(t_hi));
+            ta = ta.max(t_min);
+            tb = tb.min(t_max);
+            if ta > tb {
+                continue;
+            }
+        }
+        let at = |t: f64| (a.0 + t * dx + offset, a.1 + t * (b.1 - a.1));
+        let (pa, pb) = (at(ta), at(tb));
+        pieces.push((flat_project(pa.0, pa.1), flat_project(pb.0, pb.1)));
+    }
+    pieces
 }
 
 fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
@@ -190,24 +332,31 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
 
     for polygon in polygons {
         let triangulation = polygon.earcut_triangulation();
-        let base = positions.len() as u32;
-        for vertex in &triangulation.vertices {
-            positions.push([wrap_lon(vertex[0] as f32), vertex[1] as f32, 0.0]);
-            normals.push([0.0, 0.0, 1.0]);
-        }
+        let vertex = |i: usize| {
+            let v = &triangulation.vertices[i];
+            (v[0], v[1])
+        };
         for tri in triangulation.triangle_indices.as_chunks::<3>().0 {
-            let a = positions[(base + tri[0] as u32) as usize][0];
-            let b = positions[(base + tri[1] as u32) as usize][0];
-            let c = positions[(base + tri[2] as u32) as usize][0];
-            // shortcut: drop triangles that jump the dateline instead of splitting the ring
-            if (a - b).abs() > 180.0 || (b - c).abs() > 180.0 || (c - a).abs() > 180.0 {
-                continue;
+            let triangle = [
+                vertex(tri[0] as usize),
+                vertex(tri[1] as usize),
+                vertex(tri[2] as usize),
+            ];
+            for &(lo, hi, offset) in &LON_STRIPS {
+                let clipped = clip_polygon_x(&triangle, lo, hi);
+                if clipped.len() < 3 {
+                    continue;
+                }
+                let base = positions.len() as u32;
+                for &(lon, lat) in &clipped {
+                    let p = flat_project(lon + offset, lat);
+                    positions.push([p.x, p.y, 0.0]);
+                    normals.push([0.0, 0.0, 1.0]);
+                }
+                for i in 1..clipped.len() - 1 {
+                    indices.extend([base, base + i as u32, base + i as u32 + 1]);
+                }
             }
-            indices.extend([
-                base + tri[0] as u32,
-                base + tri[1] as u32,
-                base + tri[2] as u32,
-            ]);
         }
     }
 
@@ -226,19 +375,20 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
     )
 }
 
-/// Pure: exterior-ring segments in flat (lon/lat, wrapped) coordinates,
-/// undirected duplicates emitted once. Segments jumping the antimeridian
-/// after wrapping are dropped, like `flat_mesh` drops those triangles.
-fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
-    fn key(a: Vec2, b: Vec2) -> ((i64, i64), (i64, i64)) {
-        let quantize = |p: Vec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
-        let (a, b) = (quantize(a), quantize(b));
-        if a <= b {
-            (a, b)
-        } else {
-            (b, a)
-        }
+/// Undirected projected-segment dedup key (shared borders emitted once).
+fn segment_key(a: Vec2, b: Vec2) -> ((i64, i64), (i64, i64)) {
+    let quantize = |p: Vec2| ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+    let (a, b) = (quantize(a), quantize(b));
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
     }
+}
+
+/// Pure: exterior-ring segments projected through Miller, split at the
+/// antimeridian via `clipped_segment_pieces`, duplicates emitted once.
+fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
     let mut seen: BTreeSet<((i64, i64), (i64, i64))> = BTreeSet::new();
     let mut segments = Vec::new();
     for country in countries {
@@ -255,12 +405,11 @@ fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
                 if a == b {
                     continue;
                 }
-                let a = Vec2::new(wrap_lon(a.x as f32), a.y as f32);
-                let b = Vec2::new(wrap_lon(b.x as f32), b.y as f32);
-                if a == b || (a.x - b.x).abs() > 180.0 || !seen.insert(key(a, b)) {
-                    continue;
+                for (pa, pb) in clipped_segment_pieces((a.x, a.y), (b.x, b.y)) {
+                    if pa != pb && seen.insert(segment_key(pa, pb)) {
+                        segments.push((pa, pb));
+                    }
                 }
-                segments.push((a, b));
             }
         }
     }
@@ -268,10 +417,14 @@ fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
 }
 
 /// Pure: triangulated ribbon in the XY plane. Per segment: 2D perpendicular
-/// offset ±`FLAT_BORDER_HALF_WIDTH`, endpoints extended by the same amount
-/// along the direction (extended square caps close joins), fixed
-/// `FLAT_BORDER_Z`. Degenerate segments are skipped. Winding faces +Z.
-fn flat_borders_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
+/// offset ±`half_width`, endpoints extended by the same amount along the
+/// direction (extended square caps close joins), fixed `z`. Degenerate
+/// segments are skipped. Winding faces +Z.
+fn flat_borders_mesh(segments: &[(Vec2, Vec2)], z: f32) -> Mesh {
+    flat_borders_mesh_w(segments, z, FLAT_BORDER_HALF_WIDTH)
+}
+
+fn flat_borders_mesh_w(segments: &[(Vec2, Vec2)], z: f32, half_width: f32) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 4);
     let mut indices: Vec<u32> = Vec::with_capacity(segments.len() * 6);
     for (a, b) in segments {
@@ -280,17 +433,17 @@ fn flat_borders_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
             continue;
         }
         let perp = Vec2::new(-dir.y, dir.x);
-        let a_ext = *a - dir * FLAT_BORDER_HALF_WIDTH;
-        let b_ext = *b + dir * FLAT_BORDER_HALF_WIDTH;
+        let a_ext = *a - dir * half_width;
+        let b_ext = *b + dir * half_width;
         let quad = [
-            a_ext - perp * FLAT_BORDER_HALF_WIDTH,
-            a_ext + perp * FLAT_BORDER_HALF_WIDTH,
-            b_ext + perp * FLAT_BORDER_HALF_WIDTH,
-            b_ext - perp * FLAT_BORDER_HALF_WIDTH,
+            a_ext - perp * half_width,
+            a_ext + perp * half_width,
+            b_ext + perp * half_width,
+            b_ext - perp * half_width,
         ];
         let base = positions.len() as u32;
         for point in quad {
-            positions.push([point.x, point.y, FLAT_BORDER_Z]);
+            positions.push([point.x, point.y, z]);
         }
         indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
     }
@@ -302,6 +455,625 @@ fn flat_borders_mesh(segments: &[(Vec2, Vec2)]) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_indices(Indices::U32(indices))
+}
+
+/// One admin-1 region from `admin1.json` (HOI4 web asset): rings already
+/// unwrapped sequentially in longitude, like the country loader.
+pub(crate) struct ProvinceShape {
+    pub(crate) name: String,
+    pub(crate) rings: Vec<Vec<(f64, f64)>>,
+}
+
+#[derive(Deserialize)]
+struct Admin1File {
+    provinces: Vec<Admin1Province>,
+}
+
+#[derive(Deserialize)]
+struct Admin1Province {
+    name: String,
+    #[serde(default)]
+    rings: Vec<Vec<[f64; 2]>>,
+}
+
+/// Load the HOI4 admin-1 regions. Asset: copy of `src/data/admin1.json`
+/// (source of truth: `scripts/build-admin1.mjs`); keep the two in sync by
+/// re-copying after regeneration.
+pub(crate) fn load_provinces() -> Result<Vec<ProvinceShape>, String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/admin1.json");
+    let text =
+        std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let file: Admin1File =
+        serde_json::from_str(&text).map_err(|err| format!("admin1 parse: {err}"))?;
+    let mut provinces = Vec::with_capacity(file.provinces.len());
+    for raw in file.provinces {
+        let rings: Vec<Vec<(f64, f64)>> = raw
+            .rings
+            .iter()
+            .filter_map(|ring| {
+                let pts: Vec<(f64, f64)> =
+                    ring.iter().map(|p| (p[0], p[1])).collect();
+                let unwrapped = unwrap_ring(&pts);
+                (unwrapped.len() >= 3).then_some(unwrapped)
+            })
+            .collect();
+        if !rings.is_empty() {
+            provinces.push(ProvinceShape {
+                name: raw.name,
+                rings,
+            });
+        }
+    }
+    Ok(provinces)
+}
+
+/// Sequential longitude unwrap (same rule as `countries.rs::unwrapped_ring`).
+fn unwrap_ring(ring: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(ring.len());
+    let mut prev = ring.first().map_or(0.0, |p| p.0);
+    for &(lon, lat) in ring {
+        let mut lon = lon;
+        while lon - prev > 180.0 {
+            lon -= 360.0;
+        }
+        while lon - prev < -180.0 {
+            lon += 360.0;
+        }
+        out.push((lon, lat));
+        prev = lon;
+    }
+    out
+}
+
+fn point_in_ring(lon: f64, lat: f64, ring: &[(f64, f64)]) -> bool {
+    let mut inside = false;
+    for i in 0..ring.len() {
+        let (x1, y1) = ring[i];
+        let (x2, y2) = ring[(i + ring.len() - 1) % ring.len()];
+        if (y1 > lat) != (y2 > lat)
+            && lon < (x2 - x1) * (lat - y1) / (y2 - y1 + 1e-12) + x1
+        {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// Label anchor (name, lat, lon wrapped to [-180,180], area deg²): shoelace
+/// centroid of the largest ring, falling back to the midpoint of the
+/// longest horizontal chord near the centroid latitude when the centroid
+/// lands outside a concave ring (web `computeVisualAnchor` parity).
+pub(crate) fn province_anchor(p: &ProvinceShape) -> (String, f32, f32, f64) {
+    let mut best: Option<(f64, (f64, f64))> = None;
+    for ring in &p.rings {
+        let (mut twice_area, mut cx, mut cy) = (0.0f64, 0.0f64, 0.0f64);
+        for w in ring.windows(2) {
+            let cross = w[0].0 * w[1].1 - w[1].0 * w[0].1;
+            twice_area += cross;
+            cx += (w[0].0 + w[1].0) * cross;
+            cy += (w[0].1 + w[1].1) * cross;
+        }
+        if twice_area.abs() < 1e-12 {
+            continue;
+        }
+        let area = twice_area.abs() * 0.5;
+        if best.is_none_or(|(a, _)| area > a) {
+            best = Some((
+                area,
+                (cx / (3.0 * twice_area), cy / (3.0 * twice_area)),
+            ));
+        }
+    }
+    let (area, (lon, lat)) = best.unwrap_or((0.0, (0.0, 0.0)));
+    let anchor = if let Some(ring) = p.rings.iter().max_by_key(|r| r.len()) {
+        if point_in_ring(lon, lat, ring) {
+            (lon, lat)
+        } else {
+            // Longest interior chord at the centroid latitude.
+            let mut best_span = -1.0f64;
+            let mut best_pt = (lon, lat);
+            // collect crossings sorted, take widest interior pair
+            let mut xs: Vec<f64> = Vec::new();
+            for i in 0..ring.len() {
+                let (x1, y1) = ring[i];
+                let (x2, y2) = ring[(i + ring.len() - 1) % ring.len()];
+                if (y1 > lat) != (y2 > lat) && (y2 - y1).abs() >= 1e-12 {
+                    xs.push(x1 + (lat - y1) * (x2 - x1) / (y2 - y1));
+                }
+            }
+            xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            for pair in xs.chunks(2) {
+                if pair.len() == 2 && pair[1] - pair[0] > best_span {
+                    best_span = pair[1] - pair[0];
+                    best_pt = ((pair[0] + pair[1]) * 0.5, lat);
+                }
+            }
+            best_pt
+        }
+    } else {
+        (lon, lat)
+    };
+    let wrapped = (anchor.0 + 180.0).rem_euclid(360.0) - 180.0;
+    (p.name.clone(), anchor.1 as f32, wrapped as f32, area)
+}
+
+/// Pure: every admin-1 ring segment projected through Miller and split at
+/// the antimeridian, undirected duplicates emitted once.
+pub(crate) fn province_border_segments(provinces: &[ProvinceShape]) -> Vec<(Vec2, Vec2)> {
+    let mut seen: BTreeSet<((i64, i64), (i64, i64))> = BTreeSet::new();
+    let mut segments = Vec::new();
+    for province in provinces {
+        for ring in &province.rings {
+            for w in ring.windows(2) {
+                if w[0] == w[1] {
+                    continue;
+                }
+                for (pa, pb) in clipped_segment_pieces(w[0], w[1]) {
+                    if pa != pb && seen.insert(segment_key(pa, pb)) {
+                        segments.push((pa, pb));
+                    }
+                }
+            }
+        }
+    }
+    segments
+}
+
+// ============================================================================
+// PROCEDURAL TERRAIN TEXTURE — port of the web HOI4 generator
+// (`generateTerrainTextures` in WorldMapHOI4.tsx): same hash/noise, same
+// mountain belts & biome patches, same ocean/biome/hillshade formulas and
+// coastal bathymetry shelves. Web compositing (biome -> political wash ->
+// soft-light hillshade) is baked into one texture: hillshade is soft-light
+// blended over the biome color here, then the translucent country wash
+// (alpha per mode) goes over it in the 3D scene.
+// ============================================================================
+
+const TERRAIN_TW: u32 = 1024;
+const TERRAIN_TH: u32 = 482;
+
+fn hash2i(ix: i32, iy: i32) -> f64 {
+    let mut n = (ix as u32).wrapping_mul(374_761_393).wrapping_add((iy as u32).wrapping_mul(668_265_263));
+    n ^= n >> 13;
+    n = n.wrapping_mul(1_274_126_177);
+    ((n ^ (n >> 16)) as f64) / 4_294_967_295.0
+}
+
+fn smoothstep(t: f64) -> f64 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Seamless horizontal-wrapping value noise (web `valueNoiseWrap`).
+fn value_noise_wrap(x: f64, y: f64, period_x: i32) -> f64 {
+    let x0 = x.floor() as i32;
+    let y0 = y.floor() as i32;
+    let fx = smoothstep(x - x0 as f64);
+    let fy = smoothstep(y - y0 as f64);
+    let ix0 = (x0 % period_x + period_x) % period_x;
+    let ix1 = (ix0 + 1) % period_x;
+    let v00 = hash2i(ix0, y0);
+    let v10 = hash2i(ix1, y0);
+    let v01 = hash2i(ix0, y0 + 1);
+    let v11 = hash2i(ix1, y0 + 1);
+    let top = v00 + (v10 - v00) * fx;
+    let bot = v01 + (v11 - v01) * fx;
+    top + (bot - top) * fy
+}
+
+fn fbm_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32, octaves: u32) -> f64 {
+    let (mut sum, mut amp, mut norm) = (0.0, 0.5, 0.0);
+    let (mut fx, mut fy) = (base_freq_x, base_freq_y);
+    for _ in 0..octaves {
+        sum += value_noise_wrap(u * fx as f64, v * fy as f64, fx) * amp;
+        norm += amp;
+        amp *= 0.5;
+        fx *= 2;
+        fy *= 2;
+    }
+    sum / norm
+}
+
+fn ridged_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32) -> f64 {
+    let (mut sum, mut amp, mut norm) = (0.0, 0.55, 0.0);
+    let (mut fx, mut fy) = (base_freq_x, base_freq_y);
+    for _ in 0..3 {
+        let n = value_noise_wrap(u * fx as f64, v * fy as f64, fx);
+        let r = 1.0 - (n * 2.0 - 1.0).abs();
+        sum += r * r * amp;
+        norm += amp;
+        amp *= 0.48;
+        fx *= 2;
+        fy *= 2;
+    }
+    sum / norm
+}
+
+/// (lat, lon, rLat, rLon, angleDeg, height) — web `MOUNTAIN_BELTS`.
+const MOUNTAIN_BELTS: [(f64, f64, f64, f64, f64, f64); 30] = [
+    (46.3, 10.5, 1.8, 5.5, 14.0, 0.95),   // Alps
+    (42.7, 0.7, 1.0, 3.0, -10.0, 0.72),   // Pyrenees
+    (42.3, 13.4, 3.2, 1.2, -32.0, 0.56),  // Apennines
+    (47.4, 23.2, 2.8, 4.5, -22.0, 0.62),  // Carpathians
+    (43.2, 19.8, 2.4, 3.6, -28.0, 0.58),  // Dinaric & Balkans
+    (64.5, 13.5, 6.5, 2.8, 28.0, 0.65),   // Scandinavian Mts
+    (42.5, 44.5, 1.6, 5.2, -18.0, 0.92),  // Caucasus
+    (59.5, 59.8, 8.5, 1.8, 5.0, 0.52),    // Urals
+    (38.6, 35.5, 2.5, 7.5, -6.0, 0.66),   // Anatolian / Taurus
+    (33.2, 49.5, 4.5, 4.2, -38.0, 0.72),  // Zagros
+    (35.2, 71.0, 3.2, 7.0, 16.0, 1.0),    // Hindu Kush & Pamir
+    (30.8, 84.5, 4.2, 13.0, -16.0, 1.2),  // Himalayas & Tibet
+    (34.5, 91.0, 4.8, 12.5, -4.0, 0.92),  // Tibetan Plateau
+    (42.2, 82.0, 2.2, 10.5, 8.0, 0.85),   // Tian Shan
+    (49.0, 89.0, 3.2, 8.5, -24.0, 0.74),  // Altai
+    (56.0, 118.0, 5.0, 16.0, 14.0, 0.55), // East Siberian Highlands
+    (36.6, 138.2, 2.6, 1.4, 24.0, 0.66),  // Japanese Alps
+    (33.5, -1.5, 1.9, 8.2, 18.0, 0.68),   // Atlas Mts
+    (9.2, 38.8, 4.5, 3.5, 12.0, 0.76),    // Ethiopian Highlands
+    (-4.0, 34.5, 7.5, 3.2, 8.0, 0.58),    // East African Rift
+    (-29.0, 28.0, 3.2, 3.5, 25.0, 0.55),  // Drakensberg
+    (53.0, -122.0, 10.5, 4.8, -34.0, 0.88), // Canadian Rockies
+    (40.5, -110.5, 8.2, 5.5, -16.0, 0.86),  // US Rockies & Sierra
+    (22.5, -102.5, 6.5, 3.2, -30.0, 0.66),  // Sierra Madre
+    (38.8, -78.5, 5.5, 2.4, 32.0, 0.44),    // Appalachians
+    (-1.0, -77.5, 8.5, 2.4, 12.0, 0.96),    // Northern Andes
+    (-19.0, -68.5, 10.5, 3.2, -12.0, 1.08), // Central Andes / Altiplano
+    (-38.5, -70.8, 12.0, 2.0, -4.0, 0.92),  // Southern Andes
+    (-28.0, 149.0, 9.5, 2.4, 14.0, 0.48),   // Great Dividing Range
+    (-43.2, 170.5, 3.2, 1.4, 34.0, 0.72),   // Southern Alps NZ
+];
+
+/// (lat, lon, rLat, rLon, kind, strength) — web `BIOME_PATCHES`.
+/// kind: 0 = desert, 1 = forest, 2 = tundra.
+const BIOME_PATCHES: [(f64, f64, f64, f64, u8, f64); 15] = [
+    (23.5, 13.0, 8.5, 24.0, 0, 1.0),    // Sahara
+    (24.0, 46.0, 7.5, 10.5, 0, 0.95),   // Arabia
+    (32.0, 58.0, 6.5, 9.5, 0, 0.72),    // Iran / Karakum
+    (42.0, 64.0, 6.0, 11.0, 0, 0.65),   // Central Asia
+    (41.5, 96.0, 5.5, 14.0, 0, 0.78),   // Gobi / Taklamakan
+    (-24.5, 132.0, 7.5, 14.5, 0, 0.88), // Outback
+    (31.5, -110.0, 6.5, 8.0, 0, 0.72),  // SW US / Sonora
+    (-23.0, 17.5, 5.5, 5.0, 0, 0.7),    // Namib / Kalahari
+    (-4.0, -61.0, 9.5, 14.0, 1, 0.92),  // Amazon
+    (0.0, 21.0, 6.5, 9.0, 1, 0.88),     // Congo
+    (59.0, 92.0, 8.5, 48.0, 1, 0.78),   // Siberian Taiga
+    (55.5, -102.0, 7.5, 26.0, 1, 0.76), // Canadian Boreal
+    (52.0, 14.0, 8.0, 16.0, 1, 0.62),   // Central/Northern Europe
+    (4.0, 108.0, 11.0, 16.0, 1, 0.82),  // SE Asia
+    (73.0, -42.0, 10.5, 22.0, 2, 1.0),  // Greenland
+];
+
+/// Inverse of `miller_y` (web `mapYToLat` formula, degree-equivalents).
+fn miller_inverse_y(y: f64) -> f64 {
+    let raw = y * std::f64::consts::PI / 180.0;
+    (2.5 * (0.8 * raw).exp().atan() - 0.625 * std::f64::consts::PI)
+        / std::f64::consts::PI
+        * 180.0
+}
+
+/// Scanline even-odd land mask at texture resolution, from all country
+/// rings (exteriors + holes). Row 0 = north (lat ~84) like the image.
+fn rasterize_land(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool> {
+    let (y_min, y_max) = flat_y_range();
+    let (y_min, y_max) = (y_min as f64, y_max as f64);
+    let row_lat = |py: usize| miller_inverse_y(y_max - (py as f64 + 0.5) / th as f64 * (y_max - y_min));
+    let row_of_y = |y: f64| ((y_max - y) / (y_max - y_min) * th as f64 - 0.5).round() as i64;
+
+    // Bucket edges by covered rows.
+    let mut row_edges: Vec<Vec<(f64, f64, f64, f64)>> = vec![Vec::new(); th];
+    let push_ring = |ring: &[(f64, f64)], row_edges: &mut Vec<Vec<(f64, f64, f64, f64)>>| {
+        for w in ring.windows(2) {
+            let ((x1, lat1), (x2, lat2)) = (w[0], w[1]);
+            if (lat2 - lat1).abs() < 1e-12 {
+                continue;
+            }
+            let (r1, r2) = (row_of_y(miller_y(lat1)), row_of_y(miller_y(lat2)));
+            let (lo, hi) = (r1.min(r2).max(0), r2.max(r1).min(th as i64 - 1));
+            for r in lo..=hi {
+                row_edges[r as usize].push((x1, lat1, x2, lat2));
+            }
+        }
+    };
+    for country in countries {
+        for polygon in &country.polygons {
+            push_ring(&polygon.exterior().0.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), &mut row_edges);
+            for interior in polygon.interiors() {
+                push_ring(&interior.0.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>(), &mut row_edges);
+            }
+        }
+    }
+
+    let mut land = vec![false; tw * th];
+    for (py, edges) in row_edges.iter().enumerate() {
+        if edges.is_empty() {
+            continue;
+        }
+        let lat = row_lat(py);
+        let mut xs: Vec<f64> = Vec::with_capacity(edges.len());
+        for &(x1, lat1, x2, lat2) in edges {
+            if (lat2 - lat1).abs() < 1e-12 {
+                continue;
+            }
+            let t = (lat - lat1) / (lat2 - lat1);
+            if (0.0..=1.0).contains(&t) {
+                xs.push(x1 + t * (x2 - x1));
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for span in xs.chunks_exact(2) {
+            for shift in [-360.0, 0.0, 360.0] {
+                let a = (span[0] + shift).max(-180.0);
+                let b = (span[1] + shift).min(180.0);
+                if b <= a {
+                    continue;
+                }
+                let px0 = ((a + 180.0) / 360.0 * tw as f64 - 0.5).ceil().max(0.0) as i64;
+                let px1 = ((b + 180.0) / 360.0 * tw as f64 - 0.5).floor().min((tw - 1) as f64) as i64;
+                for px in px0..=px1 {
+                    land[py * tw + px as usize] = true;
+                }
+            }
+        }
+    }
+    land
+}
+
+/// Soft-light blend approximation (Pegtop), channels in 0..=1.
+fn soft_light(backdrop: f64, source: f64) -> f64 {
+    if source < 0.5 {
+        backdrop - (1.0 - 2.0 * source) * backdrop * (1.0 - backdrop)
+    } else {
+        backdrop + (2.0 * source - 1.0) * (backdrop.sqrt() - backdrop)
+    }
+}
+
+fn clamp_u8(v: f64) -> u8 {
+    v.clamp(0.0, 255.0) as u8
+}
+
+/// Generate the flat-map terrain texture (ocean + biomes + hillshade +
+/// bathymetry shelves), 1024x482 RGBA, north-up rows.
+fn generate_terrain_image(countries: &[CountryShape]) -> Image {
+    let (tw, th) = (TERRAIN_TW as usize, TERRAIN_TH as usize);
+    let land = rasterize_land(countries, tw, th);
+
+    // Distance-to-land for ocean pixels (bathymetry rings), capped at 4
+    // dilation passes; 0 = land.
+    let mut dist = vec![0u8; tw * th];
+    let mut frontier: Vec<usize> = land
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &is_land)| is_land.then_some(i))
+        .collect();
+    for d in 1..=4u8 {
+        let mut next = Vec::new();
+        for &i in &frontier {
+            let (x, y) = (i % tw, i / tw);
+            for (nx, ny) in [
+                (x.wrapping_add(1) % tw, y),
+                ((x + tw - 1) % tw, y),
+                (x, y.saturating_sub(1)),
+                (x, (y + 1).min(th - 1)),
+            ] {
+                let j = ny * tw + nx;
+                if dist[j] == 0 && !land[j] {
+                    dist[j] = d;
+                    next.push(j);
+                }
+            }
+        }
+        frontier = next;
+        if frontier.is_empty() {
+            break;
+        }
+    }
+    let coastal_land: Vec<bool> = (0..tw * th)
+        .map(|i| {
+            if !land[i] {
+                return false;
+            }
+            let (x, y) = (i % tw, i / tw);
+            [(x.wrapping_add(1) % tw, y), ((x + tw - 1) % tw, y), (x, y.saturating_sub(1)), (x, (y + 1).min(th - 1))]
+                .iter()
+                .any(|&(nx, ny)| !land[ny * tw + nx])
+        })
+        .collect();
+
+    let (y_min, y_max) = flat_y_range();
+    let (y_min, y_max) = (y_min as f64, y_max as f64);
+    let y78 = miller_y(78.0);
+    let y_span_web = y78 - miller_y(-58.0);
+    let belts_x: Vec<(f64, f64, f64, f64, f64, f64, f64)> = MOUNTAIN_BELTS
+        .iter()
+        .map(|&(lat, lon, r_lat, r_lon, angle, height)| {
+            let rad = angle.to_radians();
+            (lat, lon, r_lat, r_lon, rad.cos(), rad.sin(), height)
+        })
+        .collect();
+
+    let mut elev = vec![0f64; tw * th];
+    let mut data = vec![0u8; tw * th * 4];
+
+    for py in 0..th {
+        let lat = miller_inverse_y(y_max - (py as f64 + 0.5) / th as f64 * (y_max - y_min));
+        let abs_lat = lat.abs();
+        let v_web = ((y78 - miller_y(lat)) / y_span_web).clamp(0.0, 1.0);
+        for px in 0..tw {
+            let u = px as f64 / tw as f64;
+            let lon = u * 360.0 - 180.0;
+            let idx = py * tw + px;
+
+            let macro_n = fbm_wrap(u, v_web, 10, 5, 4);
+            let ridge = ridged_wrap(u, v_web, 26, 13);
+            let grain = hash2i((px * 3 + 7) as i32, (py * 3 + 13) as i32) - 0.5;
+
+            let mut mtn = 0f64;
+            for &(blat, blon, r_lat, r_lon, cos_a, sin_a, height) in &belts_x {
+                let mut dlon = lon - blon;
+                if dlon > 180.0 {
+                    dlon -= 360.0;
+                }
+                if dlon < -180.0 {
+                    dlon += 360.0;
+                }
+                let dlat = lat - blat;
+                if dlat.abs() > r_lat * 2.6 || dlon.abs() > r_lon * 2.6 {
+                    continue;
+                }
+                let rx = dlon * cos_a + dlat * sin_a;
+                let ry = -dlon * sin_a + dlat * cos_a;
+                let dist2 = rx * rx / (r_lon * r_lon) + ry * ry / (r_lat * r_lat);
+                if dist2 < 4.5 {
+                    let g = (-dist2 * 1.15).exp() * height;
+                    if g > mtn {
+                        mtn = g;
+                    }
+                }
+            }
+            let e = macro_n * 0.32 + mtn * (0.48 + 0.65 * ridge) + ridge * 0.14;
+            elev[idx] = e;
+
+            let p4 = idx * 4;
+            if land[idx] {
+                // Biome base color (web pass 1 formulas).
+                let (mut r, mut g, mut b) = (104f64, 107f64, 88f64);
+                let polar = ((abs_lat - 57.0) / 17.0).clamp(0.0, 1.0);
+                let subtrop = (1.0 - (abs_lat - 25.0).abs() / 14.0).max(0.0) * 0.28;
+                r += subtrop * 22.0;
+                g += subtrop * 14.0;
+                b -= subtrop * 4.0;
+                let (mut desert_w, mut forest_w) = (0f64, 0f64);
+                let mut tundra_w = polar * 0.72;
+                for &(plat, plon, r_lat, r_lon, kind, strength) in &BIOME_PATCHES {
+                    let mut dlon = lon - plon;
+                    if dlon > 180.0 {
+                        dlon -= 360.0;
+                    }
+                    if dlon < -180.0 {
+                        dlon += 360.0;
+                    }
+                    let dlat = lat - plat;
+                    if dlat.abs() > r_lat * 2.2 || dlon.abs() > r_lon * 2.2 {
+                        continue;
+                    }
+                    let d2 = dlon * dlon / (r_lon * r_lon) + dlat * dlat / (r_lat * r_lat);
+                    if d2 < 3.5 {
+                        let w = (-d2 * 0.95).exp() * strength;
+                        match kind {
+                            0 => desert_w = desert_w.max(w),
+                            1 => forest_w = forest_w.max(w),
+                            _ => tundra_w = tundra_w.max(w),
+                        }
+                    }
+                }
+                if forest_w > 0.0 {
+                    let k = forest_w.min(0.85);
+                    r += (72.0 - r) * k;
+                    g += (85.0 - g) * k;
+                    b += (69.0 - b) * k;
+                }
+                if desert_w > 0.0 {
+                    let k = desert_w.min(0.88);
+                    r += (142.0 - r) * k;
+                    g += (131.0 - g) * k;
+                    b += (107.0 - b) * k;
+                }
+                if tundra_w > 0.0 {
+                    let k = tundra_w.min(0.85);
+                    r += (122.0 - r) * k;
+                    g += (129.0 - g) * k;
+                    b += (130.0 - b) * k;
+                }
+                if e > 0.62 {
+                    let k = ((e - 0.62) * 1.45).min(0.75);
+                    r += (134.0 - r) * k;
+                    g += (132.0 - g) * k;
+                    b += (125.0 - b) * k;
+                }
+                if e > 0.98 {
+                    let k = ((e - 0.98) * 1.6).min(0.55);
+                    r += (178.0 - r) * k;
+                    g += (182.0 - g) * k;
+                    b += (184.0 - b) * k;
+                }
+                let parchment = (macro_n - 0.5) * 18.0 + grain * 7.0;
+                data[p4] = clamp_u8(r + parchment);
+                data[p4 + 1] = clamp_u8(g + parchment);
+                data[p4 + 2] = clamp_u8(b + parchment);
+            } else {
+                // Ocean noise (web pass 1) + bathymetry shelf rings.
+                let sea_noise = fbm_wrap(u + 0.37, v_web + 0.21, 14, 7, 3);
+                let sea_shade = 1.0 - (abs_lat / 85.0).min(1.0) * 0.22;
+                let wave = (sea_noise - 0.5) * 15.0 + grain * 5.0;
+                let (mut r, mut g, mut b) = (
+                    (28.0 * sea_shade + wave * 0.65).clamp(16.0, 54.0),
+                    (43.0 * sea_shade + wave * 0.85).clamp(26.0, 72.0),
+                    (58.0 * sea_shade + wave).clamp(36.0, 90.0),
+                );
+                let shelf: Option<((f64, f64, f64), f64)> = match dist[idx] {
+                    1 => Some(((86.0, 124.0, 144.0), 0.5)),
+                    2 => Some(((64.0, 98.0, 120.0), 0.38)),
+                    3 => Some(((48.0, 76.0, 96.0), 0.28)),
+                    4 => Some(((48.0, 76.0, 96.0), 0.18)),
+                    _ => None,
+                };
+                if let Some(((sr, sg, sb), a)) = shelf {
+                    r += (sr - r) * a;
+                    g += (sg - g) * a;
+                    b += (sb - b) * a;
+                }
+                data[p4] = clamp_u8(r);
+                data[p4 + 1] = clamp_u8(g);
+                data[p4 + 2] = clamp_u8(b);
+            }
+            data[p4 + 3] = 255;
+        }
+    }
+
+    // Hillshade pass (web NW light), soft-light + multiply baked over the
+    // land biome colors; coastal land ring darkened like the web shoreline.
+    let (lx, ly, lz) = (-0.64f64, -0.6f64, 0.48f64);
+    for py in 0..th {
+        let py_up = py.saturating_sub(1);
+        let py_dn = (py + 1).min(th - 1);
+        for px in 0..tw {
+            let idx = py * tw + px;
+            if !land[idx] {
+                continue;
+            }
+            let px_l = (px + tw - 1) % tw;
+            let px_r = (px + 1) % tw;
+            let dzdx = (elev[py * tw + px_r] - elev[py * tw + px_l]) * 5.2;
+            let dzdy = (elev[py_dn * tw + px] - elev[py_up * tw + px]) * 5.2;
+            let inv_len = 1.0 / (dzdx * dzdx + dzdy * dzdy + 1.0).sqrt();
+            let dot = (-dzdx * inv_len) * lx + (-dzdy * inv_len) * ly + inv_len * lz;
+            let shade = (128.0 + (dot - 0.48) * 195.0).clamp(24.0, 238.0) / 255.0;
+            let p4 = idx * 4;
+            for c in 0..3 {
+                let backdrop = data[p4 + c] as f64 / 255.0;
+                let soft = soft_light(backdrop, shade);
+                let blended = backdrop + (soft - backdrop) * 0.72;
+                let multiplied = blended + (blended * shade - blended) * 0.24;
+                data[p4 + c] = clamp_u8(multiplied * 255.0);
+            }
+            if coastal_land[idx] {
+                data[p4] = clamp_u8(data[p4] as f64 * 0.65 + 7.0 * 0.35);
+                data[p4 + 1] = clamp_u8(data[p4 + 1] as f64 * 0.65 + 11.0 * 0.35);
+                data[p4 + 2] = clamp_u8(data[p4 + 2] as f64 * 0.65 + 16.0 * 0.35);
+            }
+        }
+    }
+
+    Image::new(
+        bevy::render::render_resource::Extent3d {
+            width: TERRAIN_TW,
+            height: TERRAIN_TH,
+            depth_or_array_layers: 1,
+        },
+        bevy::render::render_resource::TextureDimension::D2,
+        data,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 #[cfg(test)]
@@ -338,17 +1110,48 @@ mod tests {
     }
 
     #[test]
-    fn sea_color_is_ocean_deep_182430() {
-        assert_eq!(SEA_RGB, [0x18, 0x24, 0x30]);
-        let c = sea_color().to_srgba();
-        assert_eq!(
-            [
-                (c.red * 255.0).round() as u8,
-                (c.green * 255.0).round() as u8,
-                (c.blue * 255.0).round() as u8,
-            ],
-            SEA_RGB
-        );
+    fn terrain_noise_is_seamless_and_bounded() {
+        // Horizontal wrap: value noise at u=0 and u=1 (one full period) match.
+        assert!((fbm_wrap(0.0, 0.37, 10, 5, 4) - fbm_wrap(1.0, 0.37, 10, 5, 4)).abs() < 1e-9);
+        for v in [0.0, 0.25, 0.61, 1.0] {
+            let n = fbm_wrap(0.37, v, 10, 5, 4);
+            assert!((0.0..=1.0).contains(&n), "fbm {n}");
+            let r = ridged_wrap(0.73, v, 26, 13);
+            assert!((0.0..=1.0).contains(&r), "ridged {r}");
+        }
+        assert!((0..100).all(|i| (0.0..=1.0).contains(&hash2i(i * 7 - 50, i * 13 - 20))));
+    }
+
+    #[test]
+    fn terrain_texture_classifies_land_and_ocean() {
+        let countries = load_countries().expect("world geojson");
+        let (tw, th) = (TERRAIN_TW as usize, TERRAIN_TH as usize);
+        let land = rasterize_land(&countries, tw, th);
+        let at = |lon: f64, lat: f64| {
+            let px = (((lon + 180.0) / 360.0) * tw as f64) as usize;
+            let (y_min, y_max) = flat_y_range();
+            let py = (((y_max as f64 - miller_y(lat)) / (y_max as f64 - y_min as f64)) * th as f64) as usize;
+            land[py.min(th - 1) * tw + px.min(tw - 1)]
+        };
+        assert!(at(12.5, 42.0), "Italy pixel must be land");
+        assert!(at(-100.0, 40.0), "USA pixel must be land");
+        assert!(at(55.0, 60.0), "Russia pixel must be land");
+        assert!(!at(-30.0, 30.0), "mid-Atlantic pixel must be ocean");
+        assert!(!at(0.0, -5.0), "Gulf of Guinea pixel must be ocean");
+
+        let image = generate_terrain_image(&countries);
+        assert_eq!(image.texture_descriptor.size.width, TERRAIN_TW);
+        assert_eq!(image.texture_descriptor.size.height, TERRAIN_TH);
+        let data = image.data.expect("rgba data");
+        assert_eq!(data.len(), tw * th * 4);
+        assert!(data.chunks_exact(4).all(|p| p[3] == 255));
+        // Italy land pixel is a biome color (not dark ocean blue).
+        let px = (((12.5 + 180.0) / 360.0) * tw as f64) as usize;
+        let (y_min, y_max) = flat_y_range();
+        let py = (((y_max as f64 - miller_y(42.0)) / (y_max as f64 - y_min as f64)) * th as f64) as usize;
+        let i = (py * tw + px) * 4;
+        let (r, g, b) = (data[i] as i32, data[i + 1] as i32, data[i + 2] as i32);
+        assert!(r > 45 && g > 45, "Italy biome too dark: {r},{g},{b}");
     }
 
     #[test]
@@ -387,7 +1190,7 @@ mod tests {
         let segments = flat_border_segments(&countries);
         // 4 + 4 edges minus the shared lon=10 edge.
         assert_eq!(segments.len(), 7);
-        let mesh = flat_borders_mesh(&segments);
+        let mesh = flat_borders_mesh(&segments, FLAT_BORDER_Z);
         assert_eq!(mesh.count_vertices(), 28);
         let indices = match mesh.indices().expect("indices") {
             Indices::U32(indices) => indices,
@@ -403,9 +1206,74 @@ mod tests {
         assert!(positions
             .iter()
             .all(|p| p.iter().all(|c| c.is_finite()) && p[2] == FLAT_BORDER_Z));
-        assert!(positions
+        let (y_min, y_max) = flat_y_range();
+        assert!(positions.iter().all(|p| {
+            (-180.0..=180.0).contains(&p[0]) && (y_min - 1.0..=y_max + 1.0).contains(&p[1])
+        }));
+    }
+
+    #[test]
+    fn miller_projection_matches_web_hoi4() {
+        // Web millerRawY scaled to degree-equivalents: equator fixed,
+        // 45° -> ~48.3, 78° -> ~100.6 (web LAT_MAX), clamped at ±84°.
+        assert!(flat_project(10.0, 0.0).y.abs() < 1e-5);
+        assert!((flat_project(0.0, 45.0).y - 48.29).abs() < 0.05);
+        assert!((flat_project(0.0, 78.0).y - 100.55).abs() < 0.05);
+        assert_eq!(flat_project(0.0, 90.0), flat_project(0.0, 84.0));
+        assert_eq!(flat_project(-33.0, 12.0).x, -33.0);
+        let (lo, hi) = flat_y_range();
+        assert!((hi - 114.68).abs() < 0.05 && (lo + 114.68).abs() < 0.05);
+    }
+
+    #[test]
+    fn antimeridian_countries_reach_both_map_edges() {
+        // Seam-crossing geometry is clipped and folded to both edges
+        // instead of dropping the triangles that jump the dateline.
+        let countries = load_countries().expect("world geojson");
+        for iso in ["643", "242"] {
+            // Russia, Fiji
+            let country = countries
+                .iter()
+                .find(|c| c.iso_num == iso)
+                .unwrap_or_else(|| panic!("country {iso}"));
+            let mesh = flat_mesh(&country.polygons).expect("flat mesh");
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .expect("positions")
+                .as_float3()
+                .expect("float3");
+            assert!(
+                positions.iter().any(|p| p[0] > 179.0),
+                "{iso}: nothing near +180 edge"
+            );
+            assert!(
+                positions.iter().any(|p| p[0] < -179.0),
+                "{iso}: nothing near -180 edge"
+            );
+        }
+    }
+
+    #[test]
+    fn loads_admin1_provinces_with_italian_regions() {
+        let provinces = load_provinces().expect("admin1.json");
+        assert!(provinces.len() > 3000, "got {}", provinces.len());
+        let piemonte = provinces
             .iter()
-            .all(|p| (-180.0..=180.0).contains(&p[0]) && (-90.0..=90.0).contains(&p[1])));
+            .find(|p| p.name == "Piemonte")
+            .expect("Piemonte region");
+        let (_name, lat, lon, area) = province_anchor(piemonte);
+        assert!((43.0..46.5).contains(&lat) && (6.0..9.0).contains(&lon), "{lat},{lon}");
+        assert!(area > 1.0, "area {area}"); // deg², Piemonte ≈ 2.9
+
+        let segments = province_border_segments(&provinces);
+        assert!(segments.len() > 50_000, "got {}", segments.len());
+        let (y_min, y_max) = flat_y_range();
+        assert!(segments.iter().all(|(a, b)| {
+            (-180.0..=180.0).contains(&a.x)
+                && (-180.0..=180.0).contains(&b.x)
+                && (y_min..=y_max).contains(&a.y)
+                && (y_min..=y_max).contains(&b.y)
+        }));
     }
 
     #[test]

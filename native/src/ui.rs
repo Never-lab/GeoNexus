@@ -150,6 +150,7 @@ fn draw_nation_panel(
     mut tab: ResMut<UiTab>,
     mut inspector_tab: ResMut<InspectorTab>,
     mut news: ResMut<NewsLog>,
+    provinces: Option<Res<crate::map::ProvinceLabels>>,
 ) -> Result {
     // §4: apply egui style each frame before panels
     let ctx = contexts.ctx_mut()?;
@@ -522,6 +523,7 @@ fn draw_nation_panel(
                 selected_iso.as_deref(),
                 hovered_iso.as_deref(),
                 &block,
+                provinces.as_deref(),
             ),
         }
     }
@@ -644,19 +646,22 @@ fn label_box_accepted(
 /// MAP_HEIGHT 240 (camera.rs), so the default framing keeps font 11; cap 15
 /// is reached below height 176 (regional zoom), floor 8 above 330 (max 340).
 /// Any failed/degenerate projection falls back to the old fixed 11.
-fn map_label_font_size(camera: &Camera, cam_transform: &GlobalTransform, rect: &egui::Rect) -> f32 {
+/// (font_size, ortho_height): ortho_height is the visible world height,
+/// used as the zoom gate for regional labels (web HOI4 shows region names
+/// only when zoomed in).
+fn map_label_metrics(camera: &Camera, cam_transform: &GlobalTransform, rect: &egui::Rect) -> (f32, f32) {
     let (Ok(p0), Ok(p1)) = (
         camera.world_to_viewport(cam_transform, Vec3::new(0.0, 0.0, 0.01)),
         camera.world_to_viewport(cam_transform, Vec3::new(0.0, 1.0, 0.01)),
     ) else {
-        return 11.0;
+        return (11.0, f32::MAX);
     };
     let px_per_unit = (p1 - p0).length();
     if px_per_unit <= 0.0 || rect.height() <= 0.0 {
-        return 11.0;
+        return (11.0, f32::MAX);
     }
     let ortho_height = rect.height() / px_per_unit;
-    (2640.0 / ortho_height).clamp(8.0, 15.0)
+    ((2640.0 / ortho_height).clamp(8.0, 15.0), ortho_height)
 }
 
 /// Shared label paint: 1px shadow offset, then TEXT_PRIMARY, font scaled
@@ -736,12 +741,14 @@ fn draw_globe_labels(
 }
 
 /// Flat-map labels: same candidates/gating/style as the globe, no hemisphere
-/// culling. World point from map.rs flat meshes: x=lon (wrapped to
-/// [-180,180]), y=lat (positive north), nations at z=0, borders at z=0.005
-/// (sea -0.02, graticule -0.01), so z=0.01 sits just above the countries.
-/// Centroids come from the existing `NationCentroid` components (globe
-/// entities carry them; map entities do not, and visibility does not remove
-/// components). Same top-left `world_to_viewport` -> egui conversion as globe.
+/// culling. World point through the Miller projection of map.rs
+/// (`flat_project`: x=lon, y=miller(lat)), nations at z=0, borders at
+/// z=0.005 (sea -0.02, graticule -0.01), so z=0.01 sits just above the
+/// countries. Centroids come from the existing `NationCentroid` components
+/// (globe entities carry them; map entities do not, and visibility does not
+/// remove components). Same top-left `world_to_viewport` -> egui conversion
+/// as globe. When zoomed in (ortho height < 120 world units), admin-1
+/// region labels from `ProvinceLabels` are drawn too (web HOI4 parity).
 #[allow(clippy::too_many_arguments)]
 fn draw_map_labels(
     ctx: &egui::Context,
@@ -752,6 +759,7 @@ fn draw_map_labels(
     selected: Option<&str>,
     hovered: Option<&str>,
     block: &ShellPointerBlock,
+    provinces: Option<&crate::map::ProvinceLabels>,
 ) {
     const MAP_LABEL_Z: f32 = 0.01;
 
@@ -765,13 +773,14 @@ fn draw_map_labels(
         egui::Order::Foreground,
         egui::Id::new("map-labels"),
     ));
-    let font_size = map_label_font_size(camera, cam_transform, &rect);
+    let (font_size, ortho_height) = map_label_metrics(camera, cam_transform, &rect);
     let mut accepted: Vec<egui::Rect> = Vec::new();
     for iso in &wanted {
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
         };
-        let world = Vec3::new(*lon, *lat, MAP_LABEL_Z);
+        let projected = crate::map::flat_project(*lon as f64, *lat as f64);
+        let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
             continue;
         };
@@ -783,6 +792,27 @@ fn draw_map_labels(
             continue;
         }
         paint_nation_label(&painter, name, pos, font_size);
+    }
+
+    // Regional labels (admin-1), gated to regional zoom like the web map.
+    if ortho_height < 120.0 {
+        let Some(provinces) = provinces else { return };
+        let region_font = (font_size * 0.8).max(7.0);
+        for (name, lat, lon, _area) in &provinces.anchors {
+            let projected = crate::map::flat_project(*lon as f64, *lat as f64);
+            let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
+            let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+                continue;
+            };
+            let pos = egui::pos2(viewport.x, viewport.y);
+            if !label_pos_visible(&rect, block, pos) {
+                continue;
+            }
+            if !label_box_accepted(&mut accepted, pos, name, region_font) {
+                continue;
+            }
+            paint_nation_label(&painter, name, pos, region_font);
+        }
     }
 }
 

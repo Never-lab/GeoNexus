@@ -133,6 +133,24 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
     }
 }
 
+/// Alpha of a nation fill: opaque on the globe; on the flat HOI4 map the
+/// political wash is translucent so the terrain texture breathes through
+/// (web alphas: 0.46 in political mode, 0.6 in the other modes).
+pub(crate) fn paint_alpha(mode: MapMode, is_map: bool) -> f32 {
+    if !is_map {
+        1.0
+    } else if mode == MapMode::Politica {
+        0.46
+    } else {
+        0.6
+    }
+}
+
+pub(crate) fn with_paint_alpha(color: Color, mode: MapMode, is_map: bool) -> Color {
+    let c = color.to_srgba();
+    Color::srgba(c.red, c.green, c.blue, paint_alpha(mode, is_map))
+}
+
 /// Recolora solo quando il modo cambia: mappa iso->metriche dalle entita'
 /// con `NationEconomy` (solo superficie Globo), applicata a ogni entita'
 /// con `NationPaint` (entrambe le superfici, materiale dedicato esistente:
@@ -140,7 +158,12 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
 fn recolor_nations_by_mode(
     mode: Res<MapMode>,
     economies: Query<(&Nation, &NationEconomy)>,
-    mut paints: Query<(&Nation, &mut NationPaint, &MeshMaterial3d<StandardMaterial>)>,
+    mut paints: Query<(
+        &Nation,
+        &mut NationPaint,
+        &MeshMaterial3d<StandardMaterial>,
+        Option<&MapSurface>,
+    )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     if !mode.is_changed() {
@@ -159,11 +182,15 @@ fn recolor_nations_by_mode(
             ))
         })
         .collect();
-    for (nation, mut paint, material) in &mut paints {
-        let color = paint_color(
+    for (nation, mut paint, material, map_surface) in &mut paints {
+        let color = with_paint_alpha(
+            paint_color(
+                *mode,
+                &nation.iso_num,
+                metrics.get(&nation.iso_num).copied(),
+            ),
             *mode,
-            &nation.iso_num,
-            metrics.get(&nation.iso_num).copied(),
+            map_surface.is_some(),
         );
         paint.base = color;
         if let Some(mut asset) = materials.get_mut(&material.0) {
@@ -428,33 +455,136 @@ fn unwrap_lon(prev: f64, lon: f64) -> f64 {
     lon
 }
 
+/// Adaptive-subdivision limits, parity with web Globe3D
+/// (`MAX_ARC_DEG`/`MAX_SUBDIV_DEPTH`): edges longer than 6° of arc are split
+/// (in lon/lat space, before projection) up to depth 5.
+const MAX_ARC_DEG: f64 = 6.0;
+const MAX_SUBDIV_DEPTH: u32 = 5;
+
+/// Approximate great-circle arc length in degrees (web `approxArcDeg`).
+fn approx_arc_deg(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
+    let cos_lat = (((lat1 + lat2) * 0.5).to_radians().cos()).max(0.12);
+    ((lon2 - lon1) * cos_lat).hypot(lat2 - lat1)
+}
+
+/// Emit one spherical triangle, projected at `COUNTRY_RADIUS`, flipped to
+/// face outward when needed (web `emitSphericalTriangle` parity).
+fn emit_spherical_triangle(
+    a: (f64, f64),
+    b: (f64, f64),
+    c: (f64, f64),
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+) {
+    let pa = lat_lon_to_vec3(a.1 as f32, a.0 as f32, COUNTRY_RADIUS);
+    let mut pb = lat_lon_to_vec3(b.1 as f32, b.0 as f32, COUNTRY_RADIUS);
+    let mut pc = lat_lon_to_vec3(c.1 as f32, c.0 as f32, COUNTRY_RADIUS);
+    if !faces_outward(pa.to_array(), pb.to_array(), pc.to_array()) {
+        std::mem::swap(&mut pb, &mut pc);
+    }
+    for point in [pa, pb, pc] {
+        positions.push(point.to_array());
+        normals.push(point.normalize_or_zero().to_array());
+    }
+}
+
+/// Crack-free edge-length-based adaptive subdivision in (lon, lat) space
+/// before spherical projection (web `subdivideAndProjectTriangle` parity).
+/// Without this, large earcut triangles are flat chords whose interiors sag
+/// below the ocean sphere (R=2.0 < country radius 2.009), leaving hollow
+/// interiors in large countries (Brazil, Russia, Canada, USA).
+#[allow(clippy::too_many_arguments)]
+fn subdivide_and_project_triangle(
+    a: (f64, f64),
+    b: (f64, f64),
+    c: (f64, f64),
+    depth: u32,
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+) {
+    let split = |p: (f64, f64), q: (f64, f64)| {
+        depth < MAX_SUBDIV_DEPTH && approx_arc_deg(p.0, p.1, q.0, q.1) > MAX_ARC_DEG
+    };
+    let (split_ab, split_bc, split_ca) = (split(a, b), split(b, c), split(c, a));
+    let count = split_ab as u32 + split_bc as u32 + split_ca as u32;
+    if count == 0 {
+        emit_spherical_triangle(a, b, c, positions, normals);
+        return;
+    }
+    let mid = |p: (f64, f64), q: (f64, f64)| ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
+    let (m_ab, m_bc, m_ca) = (mid(a, b), mid(b, c), mid(c, a));
+    let next = depth + 1;
+    let sub = |p: (f64, f64),
+               q: (f64, f64),
+               r: (f64, f64),
+               positions: &mut Vec<[f32; 3]>,
+               normals: &mut Vec<[f32; 3]>| {
+        subdivide_and_project_triangle(p, q, r, next, positions, normals);
+    };
+    match count {
+        3 => {
+            sub(a, m_ab, m_ca, positions, normals);
+            sub(m_ab, b, m_bc, positions, normals);
+            sub(m_ca, m_bc, c, positions, normals);
+            sub(m_ab, m_bc, m_ca, positions, normals);
+        }
+        2 if !split_ca => {
+            sub(m_ab, b, m_bc, positions, normals);
+            sub(a, m_ab, m_bc, positions, normals);
+            sub(a, m_bc, c, positions, normals);
+        }
+        2 if !split_ab => {
+            sub(m_bc, c, m_ca, positions, normals);
+            sub(b, m_bc, m_ca, positions, normals);
+            sub(b, m_ca, a, positions, normals);
+        }
+        2 => {
+            sub(m_ca, a, m_ab, positions, normals);
+            sub(c, m_ca, m_ab, positions, normals);
+            sub(c, m_ab, b, positions, normals);
+        }
+        _ if split_ab => {
+            sub(a, m_ab, c, positions, normals);
+            sub(m_ab, b, c, positions, normals);
+        }
+        _ if split_bc => {
+            sub(b, m_bc, a, positions, normals);
+            sub(m_bc, c, a, positions, normals);
+        }
+        _ => {
+            sub(c, m_ca, b, positions, normals);
+            sub(m_ca, a, b, positions, normals);
+        }
+    }
+}
+
 fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
+    // Non-indexed soup: subdivision emits fresh vertices per subtriangle.
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
 
     for polygon in polygons {
         let triangulation = polygon.earcut_triangulation();
-        let base = positions.len() as u32;
-        for vertex in &triangulation.vertices {
-            let point = lat_lon_to_vec3(vertex[1] as f32, vertex[0] as f32, COUNTRY_RADIUS);
-            positions.push(point.to_array());
-            normals.push(point.normalize_or_zero().to_array());
-        }
         for tri in triangulation.triangle_indices.as_chunks::<3>().0 {
-            let i0 = base + tri[0] as u32;
-            let mut i1 = base + tri[1] as u32;
-            let mut i2 = base + tri[2] as u32;
-            if !faces_outward(
-                positions[i0 as usize],
-                positions[i1 as usize],
-                positions[i2 as usize],
-            ) {
-                std::mem::swap(&mut i1, &mut i2);
-            }
-            indices.extend([i0, i1, i2]);
+            let vertex = |i: usize| {
+                let v = &triangulation.vertices[i];
+                (v[0], v[1])
+            };
+            subdivide_and_project_triangle(
+                vertex(tri[0] as usize),
+                vertex(tri[1] as usize),
+                vertex(tri[2] as usize),
+                0,
+                &mut positions,
+                &mut normals,
+            );
         }
     }
+
+    if positions.is_empty() {
+        return None;
+    }
+    let indices: Vec<u32> = (0..positions.len() as u32).collect();
 
     if positions.is_empty() || indices.is_empty() {
         return None;
@@ -1015,6 +1145,45 @@ mod tests {
             lon.abs() > 179.99,
             "lon {lon} not renormalized to antimeridian"
         );
+    }
+
+    #[test]
+    fn large_country_triangles_do_not_sink_below_ocean() {
+        // Regression: earcut triangles of large countries span tens of
+        // degrees; as flat chords their interiors sagged below the ocean
+        // sphere (R=GLOBE_RADIUS), leaving hollow interiors on the globe.
+        // With subdivision (max arc 6°) every face stays above the ocean.
+        let countries = load_countries().expect("world geojson");
+        for iso in ["076", "643", "124", "840"] {
+            // Brasile, Russia, Canada, USA
+            let country = countries
+                .iter()
+                .find(|c| c.iso_num == iso)
+                .unwrap_or_else(|| panic!("country {iso}"));
+            let mesh = country_mesh(&country.polygons).expect("mesh");
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .expect("positions")
+                .as_float3()
+                .expect("float3");
+            assert!(
+                positions
+                    .iter()
+                    .all(|p| { (Vec3::from_array(*p).length() - COUNTRY_RADIUS).abs() < 1e-4 }),
+                "{iso}: vertex off country radius"
+            );
+            for tri in positions.as_chunks::<3>().0 {
+                let centroid = (Vec3::from_array(tri[0])
+                    + Vec3::from_array(tri[1])
+                    + Vec3::from_array(tri[2]))
+                    / 3.0;
+                assert!(
+                    centroid.length() > GLOBE_RADIUS,
+                    "{iso}: triangle centroid sinks below ocean: {} at {centroid:?}",
+                    centroid.length()
+                );
+            }
+        }
     }
 
     #[test]
