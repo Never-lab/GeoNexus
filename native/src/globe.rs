@@ -1,6 +1,6 @@
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
+    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
     pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use crate::{
-    countries::{lat_lon_to_vec3, GlobeSurface},
+    countries::{lat_lon_to_vec3, ribbon_mesh_from_segments, GlobeSurface},
     picking::Ocean,
 };
 
@@ -27,6 +27,14 @@ pub const GRATICULE_PARALLELS: [f32; 11] = [
     -75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0,
 ];
 pub const GRATICULE_STEPS_PER_CIRCLE: usize = 72;
+// Half-width of the triangulated graticule ribbon (same construction as the
+// country borders): total width ~0.0032 on R=2, vs. the old 1px LineList.
+pub const GRATICULE_HALF_WIDTH: f32 = 0.0016;
+// Ocean latitude gradient (sRGB anchors): lighter at the equator, HOI4
+// oceanDeep #182430 at mid-latitudes, darker at the poles.
+const OCEAN_EQUATOR: (u8, u8, u8) = (29, 47, 63); // #1d2f3f
+const OCEAN_BASE: (u8, u8, u8) = (24, 36, 48); // #182430
+const OCEAN_POLE: (u8, u8, u8) = (18, 28, 38); // #121c26
 pub const STAR_COUNT: usize = 600;
 pub const STAR_RADIUS: f32 = 40.0;
 pub const STAR_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -94,10 +102,14 @@ fn spawn_globe(
         Name::new("Ocean"),
         Ocean,
         GlobeSurface,
-        Mesh3d(meshes.add(Sphere::new(GLOBE_RADIUS).mesh().uv(128, 64))),
+        Mesh3d(meshes.add(ocean_mesh())),
         MeshMaterial3d(materials.add(StandardMaterial {
-            // HOI4 oceanDeep #182430.
-            base_color: Color::srgb(24.0 / 255.0, 36.0 / 255.0, 48.0 / 255.0),
+            // Bevy 0.20.1 has no `vertex_color_blend_factor`: the PBR shader
+            // multiplies the vertex COLOR by `base_color`, so white here
+            // leaves the (linear) vertex gradient as the final color — no
+            // double darkening. The actual #182430-based gradient lives in
+            // the mesh COLOR attribute (see `ocean_color_at_abs_latitude`).
+            base_color: Color::WHITE,
             perceptual_roughness: 0.85,
             metallic: 0.0,
             unlit: true,
@@ -123,7 +135,11 @@ fn spawn_globe(
         Name::new("Graticule"),
         GlobeSurface,
         Pickable::IGNORE,
-        Mesh3d(meshes.add(segments_mesh(&graticule_segments()))),
+        Mesh3d(meshes.add(ribbon_mesh_from_segments(
+            &graticule_segments(),
+            GRATICULE_RADIUS,
+            GRATICULE_HALF_WIDTH,
+        ))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgba(170.0 / 255.0, 190.0 / 255.0, 206.0 / 255.0, 0.10),
             metallic: 0.0,
@@ -198,6 +214,44 @@ fn parallel_segments() -> Vec<(Vec3, Vec3)> {
     segments
 }
 
+/// Linear RGBA for the ocean gradient at `abs_lat_deg` (0 = equator,
+/// 45 = HOI4 oceanDeep anchor, 90 = pole). Vertices are fed linear values:
+/// the PBR shader treats COLOR as linear base_color, so sRGB anchors are
+/// converted with `to_linear()` before interpolation reaches the GPU.
+fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
+    let lat = abs_lat_deg.clamp(0.0, 90.0);
+    let (from, to, t) = if lat <= 45.0 {
+        (OCEAN_EQUATOR, OCEAN_BASE, lat / 45.0)
+    } else {
+        (OCEAN_BASE, OCEAN_POLE, (lat - 45.0) / 45.0)
+    };
+    let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) / 255.0;
+    let c = Color::srgb(
+        channel(from.0, to.0),
+        channel(from.1, to.1),
+        channel(from.2, to.2),
+    )
+    .to_linear();
+    [c.red, c.green, c.blue, 1.0]
+}
+
+fn ocean_mesh() -> Mesh {
+    let mut mesh = Sphere::new(GLOBE_RADIUS).mesh().uv(128, 64);
+    let positions: Vec<[f32; 3]> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
+        _ => Vec::new(),
+    };
+    let colors: Vec<[f32; 4]> = positions
+        .iter()
+        .map(|[_, y, _]| {
+            let lat = ((y / GLOBE_RADIUS).clamp(-1.0, 1.0).asin()).to_degrees().abs();
+            ocean_color_at_abs_latitude(lat)
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
 pub fn graticule_segments() -> Vec<(Vec3, Vec3)> {
     let mut segments = meridian_segments();
     segments.extend(parallel_segments());
@@ -230,23 +284,6 @@ pub fn star_points() -> Vec<Vec3> {
         .collect()
 }
 
-fn segments_mesh(segments: &[(Vec3, Vec3)]) -> Mesh {
-    let mut positions = Vec::with_capacity(segments.len() * 2);
-    let mut normals = Vec::with_capacity(segments.len() * 2);
-    for (a, b) in segments {
-        positions.push(a.to_array());
-        positions.push(b.to_array());
-        normals.push(a.normalize_or_zero().to_array());
-        normals.push(b.normalize_or_zero().to_array());
-    }
-    Mesh::new(
-        PrimitiveTopology::LineList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-}
-
 fn points_mesh(points: &[Vec3]) -> Mesh {
     let positions: Vec<[f32; 3]> = points.iter().map(|p| p.to_array()).collect();
     let normals: Vec<[f32; 3]> = points
@@ -263,6 +300,8 @@ fn points_mesh(points: &[Vec3]) -> Mesh {
 
 #[cfg(test)]
 mod tests {
+    use bevy::mesh::Indices;
+
     use super::*;
 
     #[test]
@@ -294,6 +333,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn graticule_ribbon_counts_and_radius() {
+        let segments = graticule_segments();
+        let mesh = ribbon_mesh_from_segments(
+            &segments,
+            GRATICULE_RADIUS,
+            GRATICULE_HALF_WIDTH,
+        );
+        assert_eq!(mesh.count_vertices(), segments.len() * 4);
+        let indices = match mesh.indices().expect("indices") {
+            Indices::U32(indices) => indices,
+            Indices::U16(_) => panic!("expected U32 indices"),
+        };
+        assert_eq!(indices.len(), segments.len() * 6);
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("float3");
+        for point in positions {
+            let len = Vec3::from_array(*point).length();
+            assert!(
+                (len - GRATICULE_RADIUS).abs() < 1e-4,
+                "point {point:?} off radius {GRATICULE_RADIUS}: {len}"
+            );
+        }
+    }
+
+    #[test]
+    fn ocean_gradient_anchors_and_darkens_toward_poles() {
+        let anchor = |rgb: (u8, u8, u8)| {
+            let c = Color::srgb(
+                rgb.0 as f32 / 255.0,
+                rgb.1 as f32 / 255.0,
+                rgb.2 as f32 / 255.0,
+            )
+            .to_linear();
+            [c.red, c.green, c.blue, 1.0]
+        };
+        assert_eq!(ocean_color_at_abs_latitude(0.0), anchor(OCEAN_EQUATOR));
+        assert_eq!(ocean_color_at_abs_latitude(45.0), anchor(OCEAN_BASE));
+        assert_eq!(ocean_color_at_abs_latitude(90.0), anchor(OCEAN_POLE));
+        assert_eq!(ocean_color_at_abs_latitude(120.0), anchor(OCEAN_POLE));
+        let greens: Vec<f32> = [0.0, 30.0, 45.0, 60.0, 90.0]
+            .iter()
+            .map(|lat| ocean_color_at_abs_latitude(*lat)[1])
+            .collect();
+        assert!(greens.windows(2).all(|w| w[0] > w[1]), "{greens:?}");
     }
 
     #[test]

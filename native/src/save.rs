@@ -12,6 +12,7 @@ use crate::{
     game::GameClock,
     intel::IntelState,
     mandate::MandateState,
+    news::NewsLog,
     war::ActiveWars,
 };
 
@@ -43,6 +44,8 @@ pub struct NativeSave {
     pub mandate: MandateState,
     #[serde(default = "default_player_iso")]
     pub player_iso: String,
+    #[serde(default)]
+    pub news: Vec<(u32, String)>,
     pub nations: Vec<NationEconomy>,
 }
 
@@ -69,6 +72,7 @@ impl NativeSave {
         campaign: &CampaignState,
         events: &EventState,
         mandate: &MandateState,
+        news_log: &NewsLog,
         nations: &Query<(&Nation, &mut NationEconomy)>,
     ) -> Self {
         let mut saved: Vec<NationEconomy> =
@@ -89,6 +93,7 @@ impl NativeSave {
             events: events.clone(),
             mandate: mandate.clone(),
             player_iso: crate::economy::player_iso().to_string(),
+            news: news_log.to_save_items(),
             nations: saved,
         }
     }
@@ -105,6 +110,7 @@ impl NativeSave {
         campaign: &mut CampaignState,
         events: &mut EventState,
         mandate: &mut MandateState,
+        news_log: &mut NewsLog,
         nations: &mut Query<(&Nation, &mut NationEconomy)>,
     ) -> Result<(), String> {
         self.validate()?;
@@ -127,6 +133,7 @@ impl NativeSave {
         *campaign = self.campaign.clone();
         *events = self.events.clone();
         *mandate = self.mandate.clone();
+        *news_log = NewsLog::from_save_items(self.news.clone());
         for (nation, mut economy) in nations.iter_mut() {
             let Some(saved) = self
                 .nations
@@ -263,6 +270,7 @@ mod tests {
             events: EventState::default(),
             mandate: MandateState::default(),
             player_iso: "380".into(),
+            news: Vec::new(),
             nations: world_isos()
                 .map(|iso| economy_for(iso).expect(iso))
                 .collect(),
@@ -290,6 +298,38 @@ mod tests {
             .expect("Brazil");
         assert_eq!(brazil.gdp_b, 2344.02);
         assert_eq!(brazil.treasury_b, 26.65);
+    }
+
+    #[test]
+    fn save_roundtrip_keeps_news_items() {
+        let mut save = sample_save();
+        save.news = NewsLog::from_save_items(
+            (0..105).map(|day| (day, format!("news {day}"))).collect(),
+        )
+        .to_save_items();
+        let text = serde_json::to_string(&save).expect("encode");
+        let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
+        loaded.validate().expect("valid save");
+        assert_eq!(loaded.news.len(), 100);
+        assert_eq!(loaded.news, save.news);
+        assert_eq!(
+            NewsLog::from_save_items(loaded.news.clone()).items,
+            save.news
+        );
+    }
+
+    #[test]
+    fn old_save_without_news_loads_with_empty_log() {
+        let mut value = serde_json::to_value(sample_save()).expect("encode");
+        value
+            .as_object_mut()
+            .expect("object")
+            .remove("news")
+            .expect("news field present in current format");
+        let loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
+        loaded.validate().expect("valid save");
+        assert!(loaded.news.is_empty());
+        assert!(NewsLog::from_save_items(loaded.news.clone()).items.is_empty());
     }
 
     #[test]

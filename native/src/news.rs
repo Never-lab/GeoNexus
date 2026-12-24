@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 /// In-memory news feed: (day, text) entries, oldest first.
-/// shortcut: not persisted in saves yet.
+/// Persisted in saves as `Vec<(u32, String)>` via `to_save_items`/`from_save_items`.
 #[derive(Resource, Default)]
 pub struct NewsLog {
     pub items: Vec<(u32, String)>,
@@ -15,6 +15,18 @@ impl NewsLog {
         while self.items.len() > Self::MAX_ITEMS {
             self.items.remove(0);
         }
+    }
+
+    pub fn to_save_items(&self) -> Vec<(u32, String)> {
+        self.items.clone()
+    }
+
+    pub fn from_save_items(items: Vec<(u32, String)>) -> Self {
+        let mut log = Self::default();
+        for (day, text) in items {
+            log.push(day, text);
+        }
+        log
     }
 }
 

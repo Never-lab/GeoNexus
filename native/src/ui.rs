@@ -235,6 +235,7 @@ fn draw_nation_panel(
             &mut world,
             &mut economies,
             &mut notice,
+            &mut news,
         );
         return Ok(());
     }
@@ -521,30 +522,38 @@ fn draw_nation_panel(
 /// usa il rettangolo viewport con origine top-left (docs `Viewport`) e
 /// l'esempio ufficiale mappa x->left, y->top degli UI node: stesso sistema
 /// top-left/y-giù di egui, quindi conversione diretta a `egui::pos2`.
-/// Font fisso 11 (niente scaling su distanza: senza taratura a schermo).
-/// Shared label candidates (globe + flat map): top 40 by GDP + player +
-/// selected/hovered, deduplicated by iso (BTreeSet).
+/// Font scalato allo zoom (globo: in draw_globe_labels; piatta: sotto).
+/// Shared label candidates (globe + flat map): same set as before (top 40 by
+/// GDP + player + selected/hovered, deduplicated by iso) but returned in
+/// declutter priority order: player, selected, hovered first, then the top
+/// 40 by gdp_b desc. Greedy declutter walks this order, so priority labels
+/// always win their box over higher-GDP ones behind them.
 fn label_candidates(
     economies: &Query<(&Nation, &mut NationEconomy)>,
     player: &str,
     selected: Option<&str>,
     hovered: Option<&str>,
-) -> std::collections::BTreeSet<String> {
-    use std::collections::BTreeSet;
-
+) -> Vec<String> {
     let mut ranked: Vec<(String, f64)> = economies
         .iter()
         .map(|(nation, economy)| (nation.iso_num.clone(), economy.gdp_b))
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let mut wanted: BTreeSet<String> =
-        ranked.iter().take(40).map(|(iso, _)| iso.clone()).collect();
-    wanted.insert(player.to_string());
+    let mut wanted: Vec<String> = Vec::new();
+    let push = |iso: &str, wanted: &mut Vec<String>| {
+        if !wanted.iter().any(|w| w == iso) {
+            wanted.push(iso.to_string());
+        }
+    };
+    push(player, &mut wanted);
     if let Some(iso) = selected {
-        wanted.insert(iso.to_string());
+        push(iso, &mut wanted);
     }
     if let Some(iso) = hovered {
-        wanted.insert(iso.to_string());
+        push(iso, &mut wanted);
+    }
+    for (iso, _) in ranked.iter().take(40) {
+        push(iso, &mut wanted);
     }
     wanted
 }
@@ -591,10 +600,62 @@ fn label_pos_visible(
     .any(|shell_rect| shell_rect.contains(point))
 }
 
-/// Shared label paint: 1px shadow offset, then TEXT_PRIMARY, fixed font 11
-/// (no distance scaling; on the flat map it stays small when zoomed in).
-fn paint_nation_label(painter: &egui::Painter, name: &str, pos: egui::Pos2) {
-    let font = egui::FontId::proportional(11.0);
+/// Estimated label box for decluttering: centred on the projected point,
+/// width ~0.62 * font_size * chars (average glyph advance estimate, no text
+/// layout pass), height = font_size.
+fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
+    let width = 0.62 * font_size * name.chars().count() as f32;
+    egui::Rect::from_center_size(pos, egui::vec2(width, font_size))
+}
+
+/// Greedy declutter: accept the label only if its estimated box, inflated
+/// by a 2px padding, intersects none of the already-accepted boxes.
+fn label_box_accepted(
+    accepted: &mut Vec<egui::Rect>,
+    pos: egui::Pos2,
+    name: &str,
+    font_size: f32,
+) -> bool {
+    let candidate = label_box(pos, name, font_size).expand(2.0);
+    if accepted.iter().any(|b| candidate.intersects(*b)) {
+        return false;
+    }
+    accepted.push(label_box(pos, name, font_size));
+    true
+}
+
+/// Flat-map font from the ortho height, reusing only the camera/transform
+/// already read for projection (no new system parameter): px-per-world-unit
+/// is measured as the viewport delta of a 1-unit vertical segment, so
+/// ortho_height ~= viewport_rect height / px_per_unit (FixedVertical mode:
+/// viewport_height is exactly the world height on screen).
+/// size = clamp(2640 / ortho_height, 8, 15): 2640 = 11px at the default
+/// MAP_HEIGHT 240 (camera.rs), so the default framing keeps font 11; cap 15
+/// is reached below height 176 (regional zoom), floor 8 above 330 (max 340).
+/// Any failed/degenerate projection falls back to the old fixed 11.
+fn map_label_font_size(
+    camera: &Camera,
+    cam_transform: &GlobalTransform,
+    rect: &egui::Rect,
+) -> f32 {
+    let (Ok(p0), Ok(p1)) = (
+        camera.world_to_viewport(cam_transform, Vec3::new(0.0, 0.0, 0.01)),
+        camera.world_to_viewport(cam_transform, Vec3::new(0.0, 1.0, 0.01)),
+    ) else {
+        return 11.0;
+    };
+    let px_per_unit = (p1 - p0).length();
+    if px_per_unit <= 0.0 || rect.height() <= 0.0 {
+        return 11.0;
+    }
+    let ortho_height = rect.height() / px_per_unit;
+    (2640.0 / ortho_height).clamp(8.0, 15.0)
+}
+
+/// Shared label paint: 1px shadow offset, then TEXT_PRIMARY, font scaled
+/// to the current zoom by the caller (see globe/flat formulas).
+fn paint_nation_label(painter: &egui::Painter, name: &str, pos: egui::Pos2, font_size: f32) {
+    let font = egui::FontId::proportional(font_size);
     let shadow = egui::Color32::from_black_alpha(140); // ~0.55 alpha
     painter.text(
         pos + egui::vec2(1.0, 1.0),
@@ -631,6 +692,11 @@ fn draw_globe_labels(
         return;
     }
     let cam_dir = cam_pos.normalize();
+    // Globe font: size = clamp(66 / dist, 8, 15), dist = camera->origin.
+    // 66 anchors the old fixed 11px at dist 6.0 (world framing/start in
+    // camera.rs); cap 15 from dist <= 4.4 (focus/regional framing ~3.65),
+    // floor 8 would need dist > 8.25 (past the 7.0 max, kept as a guard).
+    let font_size = (66.0 / cam_pos.length()).clamp(8.0, 15.0);
 
     let wanted = label_candidates(economies, player, selected, hovered);
     let by_iso = labels_by_iso(centroids);
@@ -639,6 +705,7 @@ fn draw_globe_labels(
         egui::Order::Foreground,
         egui::Id::new("globe-labels"),
     ));
+    let mut accepted: Vec<egui::Rect> = Vec::new();
     for iso in &wanted {
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
@@ -654,7 +721,10 @@ fn draw_globe_labels(
         if !label_pos_visible(&rect, block, pos) {
             continue;
         }
-        paint_nation_label(&painter, name, pos);
+        if !label_box_accepted(&mut accepted, pos, name, font_size) {
+            continue;
+        }
+        paint_nation_label(&painter, name, pos, font_size);
     }
 }
 
@@ -688,6 +758,8 @@ fn draw_map_labels(
         egui::Order::Foreground,
         egui::Id::new("map-labels"),
     ));
+    let font_size = map_label_font_size(camera, cam_transform, &rect);
+    let mut accepted: Vec<egui::Rect> = Vec::new();
     for iso in &wanted {
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
@@ -700,7 +772,10 @@ fn draw_map_labels(
         if !label_pos_visible(&rect, block, pos) {
             continue;
         }
-        paint_nation_label(&painter, name, pos);
+        if !label_box_accepted(&mut accepted, pos, name, font_size) {
+            continue;
+        }
+        paint_nation_label(&painter, name, pos, font_size);
     }
 }
 
@@ -1759,7 +1834,7 @@ fn draw_drawer_footer(
         if ui.button("Salva").clicked() {
             let snapshot = NativeSave::capture(
                 &clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5,
-                &world.6, &world.7, &economies,
+                &world.6, &world.7, news, &economies,
             );
             notice.message = match write_save(&save_path(), &snapshot) {
                 Ok(()) => "Salvato".into(),
@@ -1779,6 +1854,7 @@ fn draw_drawer_footer(
                         &mut world.5,
                         &mut world.6,
                         &mut world.7,
+                        news,
                         &mut economies,
                     ) {
                         Ok(()) => "Caricato".into(),
@@ -1926,6 +2002,7 @@ fn draw_menu(
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
+    news: &mut NewsLog,
 ) {
     egui::Window::new("Nuova partita")
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1979,6 +2056,7 @@ fn draw_menu(
                         &mut world.5,
                         &mut world.6,
                         &mut world.7,
+                        news,
                         economies,
                     ) {
                         Ok(()) => {
