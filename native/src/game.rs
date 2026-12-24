@@ -130,6 +130,56 @@ impl ClockSpeed {
 /// Logica pura di accumulo: giorni interi maturati da `delta_secs` piu'
 /// il residuo `carry_secs`, e il nuovo residuo. In pausa (o con delta
 /// non valido) nessun giorno e il residuo resta invariato.
+/// Continuous simulation time in days: whole days elapsed plus the
+/// fraction of the current day accumulated in `ClockSpeed::carry_secs`.
+/// In pause the fraction is frozen (the world does not advance), so
+/// anything driven by this clock — trade ships/planes — stays still
+/// exactly when the simulation does, and speeds up with 2x/4x/8x.
+/// Manual day steps move it by whole days via `GameClock::day`.
+pub fn sim_days(clock: &GameClock, speed: &ClockSpeed) -> f64 {
+    let frac = match speed.speed.secs_per_day() {
+        Some(interval) if interval > 0.0 => (speed.carry_secs / interval) as f64,
+        _ => 0.0,
+    };
+    clock.day as f64 + frac.clamp(0.0, 1.0)
+}
+
+/// How many *vehicle* days a span of `sim_delta_days` simulation days is
+/// worth to the decorative ship/plane icons. They follow the simulation
+/// flow (frozen in pause/gates, full days on manual steps) but not
+/// linearly: at 8x the world runs 11.3x faster than 1x and a ship would
+/// cross the screen like a Formula 1 car. Above 2.5x the 1x rate the
+/// icons stop accelerating, so 4x and 8x look the same on the map while
+/// the simulation itself keeps its own pace.
+pub fn vehicle_days_delta(sim_delta_days: f64, speed: GameSpeed) -> f64 {
+    let delta = sim_delta_days.max(0.0);
+    let Some(interval) = speed.secs_per_day() else {
+        // Paused: continuous time is frozen, but a manual day step still
+        // counts in full.
+        return delta;
+    };
+    let rate_ratio = SECS_PER_DAY_X1 / interval; // 1x=1, 2x≈2, 4x≈4.6, 8x≈11.3
+    delta * (2.5 / rate_ratio as f64).min(1.0)
+}
+
+/// Per-system accumulator turning `sim_days` into icon time. Kept in a
+/// Bevy `Local` by each move system (ships, planes) so no shared resource
+/// or system ordering is needed; it advances every frame even with no
+/// icons alive, so spawns never jump.
+#[derive(Default)]
+pub struct IconTempo {
+    last_sim: f64,
+    days: f64,
+}
+
+impl IconTempo {
+    pub fn advance(&mut self, now_sim_days: f64, speed: GameSpeed) -> f64 {
+        self.days += vehicle_days_delta(now_sim_days - self.last_sim, speed);
+        self.last_sim = now_sim_days;
+        self.days
+    }
+}
+
 pub fn days_due(delta_secs: f32, speed: GameSpeed, carry_secs: f32) -> (u32, f32) {
     let Some(interval) = speed.secs_per_day() else {
         return (0, carry_secs);
@@ -239,6 +289,39 @@ mod tests {
         assert!((carry - 0.3).abs() < 1e-5);
         assert_eq!(GameSpeed::X8.secs_per_day(), Some(SECS_PER_DAY_X8));
         assert_eq!(GameSpeed::Paused.secs_per_day(), None);
+    }
+
+    #[test]
+    fn sim_days_freezes_in_pause_and_flows_at_speed() {
+        let clock = GameClock { day: 10 };
+        // Paused: frozen at the whole day, carry ignored.
+        let paused = ClockSpeed {
+            speed: GameSpeed::Paused,
+            carry_secs: 0.4,
+        };
+        assert_eq!(sim_days(&clock, &paused), 10.0);
+        // X1 with half a day accumulated in the carry.
+        let x1 = ClockSpeed {
+            speed: GameSpeed::X1,
+            carry_secs: SECS_PER_DAY_X1 * 0.5,
+        };
+        assert!((sim_days(&clock, &x1) - 10.5).abs() < 1e-6);
+        // Manual step: whole days move it even while paused.
+        assert_eq!(sim_days(&GameClock { day: 11 }, &paused), 11.0);
+    }
+
+    #[test]
+    fn vehicle_days_delta_caps_the_8x_rush_but_not_1x_or_steps() {
+        // 1x: icons advance in lockstep with the simulation.
+        assert!((vehicle_days_delta(3.0, GameSpeed::X1) - 3.0).abs() < 1e-9);
+        // 8x the sim rate is 11.3x; icons take only 2.5x the 1x pace, so
+        // per real second they move 2.5/11.3 of the sim delta.
+        let at_x8 = vehicle_days_delta(11.3, GameSpeed::X8);
+        assert!(at_x8 > 2.4 && at_x8 < 2.6, "x8 vehicle days: {at_x8}");
+        // Paused manual step still counts a full day.
+        assert_eq!(vehicle_days_delta(1.0, GameSpeed::Paused), 1.0);
+        // Clock resets (new game) never run the icons backwards.
+        assert_eq!(vehicle_days_delta(-5.0, GameSpeed::X1), 0.0);
     }
 
     #[test]

@@ -1,28 +1,32 @@
-use std::f32::consts::PI;
+use std::sync::Arc;
 
 use bevy::prelude::*;
 
 use crate::{
     countries::{GlobeSurface, Nation},
     economy::{player_iso, NationEconomy},
-    game::PlayPhase,
+    game::{sim_days, ClockSpeed, GameClock, IconTempo, PlayPhase},
     globe::GLOBE_RADIUS,
+    icon_mesh::prism_mesh,
+    sea::{sea_path, SeaPath},
 };
 
-/// Base skim height above the ocean, and extra lift at mid-arc.
-/// Total mid-arc quota is GLOBE_RADIUS + 0.04: a ship, not an aircraft.
+/// Constant skim height above the ocean along the whole sea path: a ship
+/// sails flat on the surface, it does not climb on an arc.
 const SHIP_ALTITUDE: f32 = 0.02;
-const SHIP_LIFT: f32 = 0.02;
 
-/// Fallback root scale when no camera is reachable (historical value).
-const FALLBACK_SCALE: f32 = 0.4;
+/// Fallback root scale when no camera is reachable.
+const FALLBACK_SCALE: f32 = 0.15;
 
-/// Root scale vs camera distance from the world centre: keeps the hull
-/// icon-sized at regional zoom without vanishing at world zoom.
-/// At 2.6 (MIN_DISTANCE) -> ~0.21, 3.65 (regional focus) -> ~0.30,
-/// 7.0 (MAX_DISTANCE) -> 0.5 (cap).
+/// Root scale vs camera distance from the world centre. Sized against the
+/// map, not the screen: the hull local length is 0.175 world units, so at
+/// regional focus (3.65) scale 0.146 gives a 0.026-unit hull — about 1/8
+/// of Italy's length on the globe instead of the old 1/4 (the previous
+/// 0.082 factor, shared with planes, made ships dwarf coastal states).
+/// At 2.6 (MIN_DISTANCE) -> 0.104, 3.65 (regional) -> 0.146,
+/// 7.0 (MAX_DISTANCE) -> 0.22 (cap, still legible on the whole globe).
 pub(crate) fn zoom_scale(distance: f32) -> f32 {
-    (distance * 0.082).clamp(0.18, 0.5)
+    (distance * 0.04).clamp(0.08, 0.22)
 }
 
 pub struct ShipsPlugin;
@@ -41,10 +45,29 @@ pub(crate) struct ShipRoutes {
 
 #[derive(Component)]
 pub(crate) struct TradeShip {
-    from: Vec3,
-    to: Vec3,
+    /// Ocean waypoints (unit dirs) from player to partner, shared with the
+    /// return leg which just traverses it backwards.
+    path: Arc<SeaPath>,
+    reversed: bool,
     phase: f32,
+    /// Laps per *vehicle day* over this path: a base angular pace per
+    /// day normalised by path length, recomputed per route at spawn.
+    /// Driven by `IconTempo` (game.rs): simulation flow, but capped so
+    /// 8x does not turn ships into race cars.
     speed: f32,
+}
+
+/// Pose on a sea path at travelled distance `dist` (radians from the
+/// path start, in the direction of travel): (position, ahead, up).
+fn pose_on_path(path: &SeaPath, reversed: bool, dist: f32) -> (Vec3, Vec3, Vec3) {
+    let total = path.total_angle();
+    let (dir, ahead, up) = if reversed {
+        let (dir, ahead, up) = path.point_at(total - dist);
+        (dir, -ahead, up)
+    } else {
+        path.point_at(dist)
+    };
+    (dir * (GLOBE_RADIUS + SHIP_ALTITUDE), ahead, up)
 }
 
 // Bevy system: the 8 parameters are ECS-injected, not a callable API.
@@ -94,8 +117,24 @@ pub(crate) fn sync_trade_ships(
 
     // Created once per route rebuild and cloned into every ship (and child).
     // Local axes: -Z is forward (Transform::look_to), +Y is the radial up.
-    let hull_mesh = meshes.add(Cuboid::new(0.07, 0.032, 0.12));
-    let bow_mesh = meshes.add(Cuboid::new(0.045, 0.03, 0.06));
+    // Hull silhouette: pointed bow, parallel mid-body, squared stern —
+    // a prism extruded from the plan outline, not a box with a rotated
+    // box stuck on the front.
+    let hull_mesh = meshes.add(prism_mesh(
+        &[
+            (0.0, -0.09),
+            (0.03, -0.045),
+            (0.038, 0.0),
+            (0.038, 0.055),
+            (0.028, 0.085),
+            (-0.028, 0.085),
+            (-0.038, 0.055),
+            (-0.038, 0.0),
+            (-0.03, -0.045),
+        ],
+        -0.01,
+        0.02,
+    ));
     let tower_mesh = meshes.add(Cuboid::new(0.035, 0.045, 0.035));
     let container_mesh = meshes.add(Cuboid::new(0.052, 0.026, 0.026));
     let hull_mat = materials.add(unlit(Color::srgb(0.267, 0.345, 0.416))); // #44586a steel
@@ -115,15 +154,25 @@ pub(crate) fn sync_trade_ships(
             continue;
         };
         let to = lat_lon_dir(partner.lat as f32, partner.lon as f32);
+        // Sea route only: the path follows ocean cells (see sea.rs), so a
+        // ship Italy -> Germany sails round Gibraltar and up the Atlantic
+        // instead of cutting across France. Landlocked partners (or
+        // sealed basins) get no ship; long-haul trade still gets a plane.
+        let Some(path) = sea_path(from, to) else {
+            continue;
+        };
         let phase = (index as f32 * 0.17) % 1.0;
-        let speed = 0.035 + (index % 3) as f32 * 0.008;
-        // Outbound plus return on the same route, phase-shifted by half a
-        // cycle so the traffic is two-way at all times.
-        for (leg_from, leg_to, leg_phase, label) in [
-            (from, to, phase, ""),
-            (to, from, (phase + 0.5) % 1.0, " return"),
-        ] {
-            let (pos, ahead, up) = ship_pose(leg_from, leg_to, leg_phase);
+        // ~0.07 rad/day ≈ 450 km/day: slow enough to read at 1x, and the
+        // IconTempo cap keeps 8x from turning it into a race car.
+        let pace = 0.07 + (index % 3) as f32 * 0.015; // rad per vehicle-day along the path
+        let speed = pace / path.total_angle().max(0.01);
+        // Outbound plus return on the same sea path, phase-shifted by half
+        // a cycle so the traffic is two-way at all times.
+        for (reversed, leg_phase, label) in
+            [(false, phase, ""), (true, (phase + 0.5) % 1.0, " return")]
+        {
+            let dist = leg_phase * path.total_angle();
+            let (pos, ahead, up) = pose_on_path(&path, reversed, dist);
             let mut transform = Transform::from_translation(pos);
             if ahead.length_squared() > 1e-8 {
                 transform.look_to(ahead, up);
@@ -135,8 +184,8 @@ pub(crate) fn sync_trade_ships(
                 .spawn((
                     Name::new(format!("Trade {partner_iso}{label}")),
                     TradeShip {
-                        from: leg_from,
-                        to: leg_to,
+                        path: path.clone(),
+                        reversed,
                         phase: leg_phase,
                         speed,
                     },
@@ -148,14 +197,7 @@ pub(crate) fn sync_trade_ships(
                         Name::new("Hull"),
                         Mesh3d(hull_mesh.clone()),
                         MeshMaterial3d(hull_mat.clone()),
-                        Transform::from_translation(Vec3::new(0.0, 0.0, 0.02)),
-                    ));
-                    parent.spawn((
-                        Name::new("Bow"),
-                        Mesh3d(bow_mesh.clone()),
-                        MeshMaterial3d(hull_mat.clone()),
-                        Transform::from_translation(Vec3::new(0.0, 0.0, -0.055))
-                            .with_rotation(Quat::from_rotation_y(PI / 4.0)),
+                        Transform::default(),
                     ));
                     for (i, mat) in container_mats.iter().enumerate() {
                         parent.spawn((
@@ -164,7 +206,7 @@ pub(crate) fn sync_trade_ships(
                             MeshMaterial3d(mat.clone()),
                             Transform::from_translation(Vec3::new(
                                 0.0,
-                                0.029,
+                                0.033,
                                 -0.028 + i as f32 * 0.03,
                             )),
                         ));
@@ -173,7 +215,7 @@ pub(crate) fn sync_trade_ships(
                         Name::new("Tower"),
                         Mesh3d(tower_mesh.clone()),
                         MeshMaterial3d(tower_mat.clone()),
-                        Transform::from_translation(Vec3::new(0.0, 0.038, 0.062)),
+                        Transform::from_translation(Vec3::new(0.0, 0.042, 0.062)),
                     ));
                 });
         }
@@ -181,17 +223,22 @@ pub(crate) fn sync_trade_ships(
 }
 
 fn move_ships(
-    time: Res<Time>,
+    clock: Res<GameClock>,
+    time_speed: Res<ClockSpeed>,
+    mut tempo: Local<IconTempo>,
     camera: Query<&Transform, (With<Camera3d>, Without<TradeShip>)>,
     mut ships: Query<(&TradeShip, &mut Transform)>,
 ) {
+    // Simulation-driven icon time (frozen in pause/gates, capped at 8x):
+    // paused world = still ships, see `vehicle_days_delta` in game.rs.
+    let now = tempo.advance(sim_days(&clock, &time_speed), time_speed.speed) as f32;
     let scale = camera
         .iter()
         .next()
         .map_or(FALLBACK_SCALE, |t| zoom_scale(t.translation.length()));
     for (ship, mut transform) in &mut ships {
-        let t = (time.elapsed_secs() * ship.speed + ship.phase).fract();
-        let (pos, ahead, up) = ship_pose(ship.from, ship.to, t);
+        let t = (now * ship.speed + ship.phase).fract();
+        let (pos, ahead, up) = pose_on_path(&ship.path, ship.reversed, t * ship.path.total_angle());
         transform.translation = pos;
         if ahead.length_squared() > 1e-8 {
             transform.look_to(ahead, up);
@@ -199,33 +246,6 @@ fn move_ships(
         // look_to preserves scale; assign explicitly anyway.
         transform.scale = Vec3::splat(scale);
     }
-}
-
-/// Pure pose for a ship travelling the great circle `from` -> `to`.
-/// Returns (position, ahead, up): `up` is the radial normal and `ahead` the
-/// unit tangent in the direction of travel, so the bow stays flat on the
-/// surface. Equivalent to slerp at (almost) constant radius: the arc never
-/// cuts through the globe, whatever the route length.
-pub(crate) fn ship_pose(from: Vec3, to: Vec3, t: f32) -> (Vec3, Vec3, Vec3) {
-    let t = t.clamp(0.0, 1.0);
-    let start = from.normalize_or_zero();
-    let end = to.normalize_or_zero();
-    if start.length_squared() < 1e-8 || end.length_squared() < 1e-8 {
-        return (Vec3::Y * (GLOBE_RADIUS + SHIP_ALTITUDE), Vec3::X, Vec3::Y);
-    }
-    let dot = start.dot(end).clamp(-1.0, 1.0);
-    let tangent = end - start * dot;
-    let tangent = if tangent.length_squared() > 1e-8 {
-        tangent.normalize()
-    } else {
-        start.any_orthonormal_vector()
-    };
-    let angle = t * dot.acos();
-    let (sin, cos) = angle.sin_cos();
-    let radial = start * cos + tangent * sin;
-    let ahead = tangent * cos - start * sin;
-    let height = GLOBE_RADIUS + SHIP_ALTITUDE + (t * PI).sin() * SHIP_LIFT;
-    (radial * height, ahead, radial)
 }
 
 fn unlit(base_color: Color) -> StandardMaterial {
@@ -248,60 +268,62 @@ mod tests {
     #[test]
     fn zoom_scale_hits_min_mid_max_and_clamps() {
         assert!(
-            (zoom_scale(2.6) - 0.2132).abs() < 1e-4,
+            (zoom_scale(2.6) - 0.104).abs() < 1e-4,
             "min: {}",
             zoom_scale(2.6)
         );
         assert!(
-            (zoom_scale(3.65) - 0.2993).abs() < 1e-4,
+            (zoom_scale(3.65) - 0.146).abs() < 1e-4,
             "mid: {}",
             zoom_scale(3.65)
         );
-        assert_eq!(zoom_scale(7.0), 0.5);
-        assert_eq!(zoom_scale(0.0), 0.18);
-        assert_eq!(zoom_scale(100.0), 0.5);
+        assert_eq!(zoom_scale(7.0), 0.22);
+        assert_eq!(zoom_scale(0.0), 0.08);
+        assert_eq!(zoom_scale(100.0), 0.22);
         assert!(zoom_scale(3.65) > zoom_scale(2.6));
         assert!(zoom_scale(7.0) > zoom_scale(3.65));
+        // Hull (local length 0.175) at regional focus stays small against
+        // the map: ~0.026 world units, not the old ~0.052.
+        let hull = 0.175 * zoom_scale(3.65);
+        assert!(hull > 0.02 && hull < 0.035, "regional hull: {hull}");
     }
 
     #[test]
-    fn trade_arc_stays_above_the_ocean() {
-        let from = lat_lon_dir(41.9, 12.5);
-        let to = lat_lon_dir(52.5, 13.4);
-        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let (pos, _, _) = ship_pose(from, to, t);
-            assert!(pos.length() > GLOBE_RADIUS, "t={t} under the ocean");
+    fn ship_pose_skim_the_globe_flat_along_the_sea_path() {
+        let path = sea_path(lat_lon_dir(41.9, 12.5), lat_lon_dir(52.5, 13.4)).unwrap();
+        let skim = GLOBE_RADIUS + SHIP_ALTITUDE;
+        for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let (pos, _, _) = pose_on_path(&path, false, frac * path.total_angle());
             assert!(
-                pos.length() <= GLOBE_RADIUS + 0.06,
-                "t={t} quota aerea: {}",
+                (pos.length() - skim).abs() < 1e-4,
+                "frac={frac}: {}",
                 pos.length()
             );
+            assert!(
+                !crate::sea::is_land_dir(pos),
+                "frac={frac} over land at {pos}"
+            );
         }
-        let (mid, _, _) = ship_pose(from, to, 0.5);
-        assert!(mid.length() <= GLOBE_RADIUS + 0.06);
     }
 
     #[test]
-    fn ship_pose_endpoints_skim_the_globe() {
-        let from = lat_lon_dir(41.9, 12.5);
-        let to = lat_lon_dir(52.5, 13.4);
-        let skim = GLOBE_RADIUS + SHIP_ALTITUDE;
-        let (pos0, _, _) = ship_pose(from, to, 0.0);
-        let (pos1, _, _) = ship_pose(from, to, 1.0);
-        assert!((pos0 - from * skim).length() < 1e-3, "t=0: {pos0}");
-        assert!((pos1 - to * skim).length() < 1e-3, "t=1: {pos1}");
-        assert!((pos0.length() - skim).abs() < 1e-4);
-        assert!((pos1.length() - skim).abs() < 1e-4);
-    }
-
-    #[test]
-    fn ship_bow_is_tangent_to_the_surface() {
-        let from = lat_lon_dir(41.9, 12.5);
-        let to = lat_lon_dir(-33.9, 18.4);
-        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let (_, ahead, up) = ship_pose(from, to, t);
-            assert!(ahead.dot(up).abs() < 1e-4, "t={t} dot={}", ahead.dot(up));
-            assert!((ahead.length() - 1.0).abs() < 1e-4, "t={t}");
+    fn ship_bow_is_tangent_and_return_leg_is_reversed() {
+        let path = sea_path(lat_lon_dir(41.9, 12.5), lat_lon_dir(-33.9, 18.4)).unwrap();
+        for frac in [0.1, 0.5, 0.9] {
+            let dist = frac * path.total_angle();
+            let (_, ahead, up) = pose_on_path(&path, false, dist);
+            assert!(
+                ahead.dot(up).abs() < 1e-4,
+                "frac={frac} dot={}",
+                ahead.dot(up)
+            );
+            assert!((ahead.length() - 1.0).abs() < 1e-4, "frac={frac}");
+            // Same travelled distance on the return leg: same point on the
+            // path mirrored, opposite heading.
+            let (fwd_pos, fwd_ahead, _) = pose_on_path(&path, false, dist);
+            let (ret_pos, ret_ahead, _) = pose_on_path(&path, true, path.total_angle() - dist);
+            assert!((fwd_pos - ret_pos).length() < 1e-4);
+            assert!((fwd_ahead + ret_ahead).length() < 1e-3);
         }
     }
 }

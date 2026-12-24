@@ -7,6 +7,7 @@ use crate::{
     economy::{player_iso, NationEconomy},
     game::PlayPhase,
     globe::GLOBE_RADIUS,
+    sea::{sea_path, SeaPath},
     war::ActiveWars,
 };
 
@@ -14,8 +15,12 @@ pub struct RoutesPlugin;
 
 impl Plugin for RoutesPlugin {
     fn build(&self, app: &mut App) {
+        // Lines only: motion on a route is carried by the trade ships and
+        // planes themselves (ships.rs/planes.rs, on simulation time).
+        // The old travelling sphere markers (blue/gold/red dots) duplicated
+        // them and read as unexplained blobs on the map.
         app.init_resource::<RouteSync>()
-            .add_systems(Update, (sync_routes, move_route_markers).chain());
+            .add_systems(Update, sync_routes);
     }
 }
 
@@ -30,7 +35,6 @@ const ROUTE_SURFACE_RADIUS: f32 = GLOBE_RADIUS + 0.015;
 const LINE_ALPHA: f32 = 0.55;
 /// Web samples each curve with `getPoints(36)` (`Globe3D.tsx:1656`).
 const ARC_SEGMENTS: usize = 36;
-const MARKER_RADIUS: f32 = 0.012;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RouteKind {
@@ -76,24 +80,6 @@ impl RouteKind {
         }
     }
 
-    /// Travelling-dot speeds in laps per second, as on the web
-    /// (`Globe3D.tsx:1665`, `:1695`, `:1746`); `u = (time * speed + offset) % 1`
-    /// (`:1428`).
-    fn speed(self, index: usize) -> f32 {
-        match self {
-            Self::Trade => 0.18 + (index % 3) as f32 * 0.03,
-            Self::Energy => 0.28 + (index % 3) as f32 * 0.05,
-            Self::War => 0.42,
-        }
-    }
-
-    fn phase(self, index: usize) -> f32 {
-        match self {
-            Self::Trade => (index as f32 * 0.27) % 1.0,
-            Self::Energy => (index as f32 * 0.31 + 0.5) % 1.0,
-            Self::War => (index as f32 * 0.37) % 1.0,
-        }
-    }
 }
 
 /// Point on the great-circle arc from `from` to `to` at `t` in `0..=1`.
@@ -178,33 +164,21 @@ fn lat_lon_dir(lat: f32, lon: f32) -> Vec3 {
     lat_lon_to_vec3(lat, lon, 1.0)
 }
 
-/// Sync key plus shared assets: the six per-kind materials and the marker
-/// mesh are created once and reused by every route, never per frame.
+/// Sync key plus shared assets: the three per-kind line materials are
+/// created once and reused by every route, never per frame.
 #[derive(Resource, Default)]
 pub(crate) struct RouteSync {
     key: String,
     line_materials: [Option<Handle<StandardMaterial>>; 3],
-    marker_materials: [Option<Handle<StandardMaterial>>; 3],
-    marker_mesh: Option<Handle<Mesh>>,
 }
 
-/// On both the arc-line entity and its travelling marker, so a key change
-/// (or leaving `Running`) despawns the whole route with one query.
+/// On the arc-line entity, so a key change (or leaving `Running`)
+/// despawns the whole route with one query.
 #[derive(Component)]
 pub(crate) struct RouteVisual;
 
 #[derive(Component)]
 pub(crate) struct RouteArc;
-
-#[derive(Component)]
-pub(crate) struct RouteMarker {
-    from: Vec3,
-    to: Vec3,
-    surface_radius: f32,
-    altitude_bonus: f32,
-    phase: f32,
-    speed: f32,
-}
 
 fn line_material(
     kind: RouteKind,
@@ -223,34 +197,56 @@ fn line_material(
     slot.clone().expect("line material just inserted")
 }
 
-fn marker_material(
-    kind: RouteKind,
-    sync: &mut RouteSync,
-    materials: &mut Assets<StandardMaterial>,
-) -> Handle<StandardMaterial> {
-    let slot = &mut sync.marker_materials[kind.index()];
-    if slot.is_none() {
-        *slot = Some(materials.add(StandardMaterial {
-            base_color: hex_color(kind.hex()),
-            unlit: true,
-            ..default()
-        }));
+/// Sea line: the ocean waypoints resampled along their great-circle
+/// segments so the line hugs the sphere, led in from the origin capital
+/// and back out to the destination capital (the short overland legs to
+/// the coast are the conventional map endpoint, the sailing itself is
+/// all ocean — same path the trade ships use).
+fn sea_line_points(from: Vec3, to: Vec3, path: &SeaPath, surface_radius: f32) -> Vec<Vec3> {
+    const STEP: f32 = 0.02; // radians along-track between samples
+    let mut points = vec![from.normalize_or_zero() * surface_radius];
+    let pts = path.points();
+    for pair in pts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let steps = ((a.angle_between(b) / STEP).ceil() as usize).max(1);
+        for i in 1..=steps {
+            let dir = a.slerp(b, i as f32 / steps as f32).normalize_or_zero();
+            points.push(dir * surface_radius);
+        }
     }
-    slot.clone().expect("marker material just inserted")
+    if pts.len() == 1 {
+        points.push(pts[0] * surface_radius);
+    }
+    points.push(to.normalize_or_zero() * surface_radius);
+    points
 }
 
 /// Sampled arc as a `LineStrip` ribbon of points in world space (identity
 /// transform on the entity). `PrimitiveTopology::LineStrip` exists in
-/// Bevy 0.20.1 (`bevy_mesh`), so no triangle strip is needed.
-fn arc_line_mesh(from: Vec3, to: Vec3, surface_radius: f32, altitude_bonus: f32) -> Mesh {
-    let mut positions = Vec::with_capacity(ARC_SEGMENTS + 1);
-    let mut normals = Vec::with_capacity(ARC_SEGMENTS + 1);
-    for step in 0..=ARC_SEGMENTS {
-        let t = step as f32 / ARC_SEGMENTS as f32;
-        let point = arc_point(from, to, t, surface_radius, altitude_bonus);
-        positions.push(point.to_array());
-        normals.push(point.normalize_or_zero().to_array());
-    }
+/// Bevy 0.20.1 (`bevy_mesh`), so no triangle strip is needed. With a sea
+/// path the samples follow the ocean waypoints at surface radius instead
+/// of the lifted great-circle arc.
+fn arc_line_mesh(
+    from: Vec3,
+    to: Vec3,
+    surface_radius: f32,
+    altitude_bonus: f32,
+    sea: Option<&SeaPath>,
+) -> Mesh {
+    let sampled: Vec<Vec3> = match sea {
+        Some(path) => sea_line_points(from, to, path, surface_radius),
+        None => (0..=ARC_SEGMENTS)
+            .map(|step| {
+                let t = step as f32 / ARC_SEGMENTS as f32;
+                arc_point(from, to, t, surface_radius, altitude_bonus)
+            })
+            .collect(),
+    };
+    let positions: Vec<[f32; 3]> = sampled.iter().map(|p| p.to_array()).collect();
+    let normals: Vec<[f32; 3]> = sampled
+        .iter()
+        .map(|p| p.normalize_or_zero().to_array())
+        .collect();
     Mesh::new(PrimitiveTopology::LineStrip, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
@@ -341,71 +337,40 @@ fn sync_routes(
         }
     }
 
-    let marker_mesh = {
-        let slot = &mut sync.marker_mesh;
-        if slot.is_none() {
-            *slot = Some(meshes.add(Sphere::new(MARKER_RADIUS).mesh().uv(8, 8)));
-        }
-        slot.clone().expect("marker mesh just inserted")
-    };
-    let mut shared: Vec<(
-        RouteKind,
-        Handle<StandardMaterial>,
-        Handle<StandardMaterial>,
-    )> = Vec::with_capacity(RouteKind::ALL.len());
+    let mut shared: Vec<(RouteKind, Handle<StandardMaterial>)> =
+        Vec::with_capacity(RouteKind::ALL.len());
     for kind in RouteKind::ALL {
         let line = line_material(kind, &mut sync, &mut materials);
-        let marker = marker_material(kind, &mut sync, &mut materials);
-        shared.push((kind, line, marker));
+        shared.push((kind, line));
     }
 
     for (kind, from, to, index) in routes {
+        // Trade sails: reuse the ships' ocean path when one exists.
+        // Energy/war (and trade to landlocked partners) keep the air arc.
+        let sea = (kind == RouteKind::Trade)
+            .then(|| sea_path(from, to))
+            .flatten();
         let bonus = kind.altitude_bonus();
-        let (line_paint, marker_paint) = shared
+        let line_paint = shared
             .iter()
-            .find(|(shared_kind, _, _)| *shared_kind == kind)
-            .map(|(_, line, marker)| (line.clone(), marker.clone()))
+            .find(|(shared_kind, _)| *shared_kind == kind)
+            .map(|(_, line)| line.clone())
             .expect("shared materials for every kind");
         commands.spawn((
             Name::new(format!("Route {} {}", kind.label(), index)),
             RouteVisual,
             RouteArc,
             GlobeSurface,
-            Mesh3d(meshes.add(arc_line_mesh(from, to, ROUTE_SURFACE_RADIUS, bonus))),
+            Mesh3d(meshes.add(arc_line_mesh(
+                from,
+                to,
+                ROUTE_SURFACE_RADIUS,
+                bonus,
+                sea.as_deref(),
+            ))),
             MeshMaterial3d(line_paint),
             Transform::default(),
         ));
-        let marker = RouteMarker {
-            from,
-            to,
-            surface_radius: ROUTE_SURFACE_RADIUS,
-            altitude_bonus: bonus,
-            phase: kind.phase(index),
-            speed: kind.speed(index),
-        };
-        let start = arc_point(from, to, marker.phase, ROUTE_SURFACE_RADIUS, bonus);
-        commands.spawn((
-            Name::new(format!("RouteMarker {} {}", kind.label(), index)),
-            RouteVisual,
-            marker,
-            GlobeSurface,
-            Mesh3d(marker_mesh.clone()),
-            MeshMaterial3d(marker_paint),
-            Transform::from_translation(start),
-        ));
-    }
-}
-
-fn move_route_markers(time: Res<Time>, mut markers: Query<(&RouteMarker, &mut Transform)>) {
-    for (marker, mut transform) in &mut markers {
-        let t = (time.elapsed_secs() * marker.speed + marker.phase).fract();
-        transform.translation = arc_point(
-            marker.from,
-            marker.to,
-            t,
-            marker.surface_radius,
-            marker.altitude_bonus,
-        );
     }
 }
 
@@ -438,6 +403,36 @@ mod tests {
         let short_mid = arc_point(Vec3::X, dir(0.0, 9.0), 0.5, GLOBE_RADIUS, 0.0);
         let long_mid = arc_point(Vec3::X, dir(0.0, 90.0), 0.5, GLOBE_RADIUS, 0.0);
         assert!(long_mid.length() > short_mid.length());
+    }
+
+    #[test]
+    fn sea_line_sails_ocean_between_the_capital_legs() {
+        // Italy -> Germany: the middle of the line must be ocean (the old
+        // great-circle arc cut across France); only the short first/last
+        // legs from each capital to its coast may be over land.
+        let from = dir(41.9, 12.5);
+        let to = dir(52.5, 13.4);
+        let path = sea_path(from, to).expect("sea path");
+        let points = sea_line_points(from, to, &path, GLOBE_RADIUS);
+        assert!(points.len() > 10);
+        assert!((points[0] - from * GLOBE_RADIUS).length() < 1e-4);
+        assert!((points[points.len() - 1] - to * GLOBE_RADIUS).length() < 1e-4);
+        for (i, point) in points[1..points.len() - 1].iter().enumerate() {
+            assert!(
+                !crate::sea::is_land_dir(*point),
+                "sea line over land at idx={} {:?} latlon={:?}",
+                i + 1,
+                point,
+                crate::sea::dir_to_latlon(*point)
+            );
+        }
+        // The great-circle trade arc, by contrast, lifts over land —
+        // asserting the contrast is the point of the fix.
+        let arc_mid = arc_point(from, to, 0.5, GLOBE_RADIUS, 0.0);
+        assert!(
+            crate::sea::is_land_dir(arc_mid),
+            "arc mid should be over land"
+        );
     }
 
     #[test]
