@@ -128,9 +128,11 @@ pub(crate) fn label_box_visible(
 /// width ~0.62 * font_size * chars (average glyph advance estimate, no text
 /// layout pass), height = font_size.
 pub(crate) const NATION_LABEL_PADDING: f32 = 2.0;
-pub(crate) const PROVINCE_LABEL_PADDING: f32 = 6.0;
+pub(crate) const PROVINCE_LABEL_PADDING: f32 = 10.0;
 /// Flat-map ortho height below which admin-1 province labels are shown.
 pub(crate) const PROVINCE_ZOOM_GATE: f32 = 120.0;
+/// Only provinces with area (deg²) above this threshold are shown as major labels.
+pub(crate) const MAJOR_PROVINCE_AREA_THRESHOLD: f64 = 5000.0;
 /// Close-zoom fade of non-priority nation labels: full opacity at the
 /// regional gate, fading linearly down to `NATION_LABEL_MIN_FADE` at max
 /// zoom (height 40) so dense areas like Switzerland/Balkans do not become a
@@ -435,7 +437,11 @@ pub(crate) fn draw_map_labels(
     };
     let region_font = province_label_font(font_size);
     let region_fade = province_label_fade(ortho_height);
-    for (name, lat, lon, _area) in &provinces.anchors {
+    for (name, lat, lon, area) in &provinces.anchors {
+        // Show only major provinces (above area threshold) to avoid crowding.
+        if area < &MAJOR_PROVINCE_AREA_THRESHOLD {
+            continue;
+        }
         let projected = crate::map::flat_project(*lon as f64, *lat as f64);
         let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
