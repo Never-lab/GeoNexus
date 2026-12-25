@@ -15,9 +15,10 @@ use crate::{
         TreatyKind, TREATY_ORDER,
     },
     economy::{
-        advance_world, format_billions, format_signed_billions, laffer_rate, world_isos,
+        advance_world, confirm_tax_maneuver, estimated_tax_revenue_b, format_billions,
+        format_signed_billions, laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos,
         ClimateState, GlobalMarket, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns,
-        LAFFER_PEAKS,
+        TaxManeuverDraft, LAFFER_PEAKS,
     },
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
@@ -47,7 +48,8 @@ use crate::{
     settings::{FpsMeter, GameSettings},
     theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton},
     war::{
-        self, ActiveWars, CampaignDirective, ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
+        self, ActiveWars, AidKind, CampaignDirective, DefensePosture, DefensePriority,
+        ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
     },
 };
 
@@ -152,6 +154,9 @@ pub struct GovernmentUiState {
     pub candidate_search: String,
     pub dossier_ministry: Ministry,
     pub reserve_ministry: Ministry,
+    /// Last active scandal ids seen by the Government panel (drives the
+    /// one-shot Scandal stinger when a new scandal breaks).
+    pub last_scandal_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -417,6 +422,7 @@ pub enum EconomySubTab {
 #[derive(Resource, Default)]
 pub struct EconomyUiState {
     pub sub_tab: EconomySubTab,
+    pub draft: TaxManeuverDraft,
 }
 
 impl Default for GovernmentUiState {
@@ -431,6 +437,7 @@ impl Default for GovernmentUiState {
             candidate_search: String::new(),
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
+            last_scandal_ids: Vec::new(),
         }
     }
 }
@@ -947,6 +954,7 @@ fn draw_nation_panel(
                 &mut inspector_tab,
                 &mut notice,
                 &mut shell.start_menu,
+                &mut shell.economy_ui,
                 &mut app_exit,
             );
         }
@@ -1450,6 +1458,7 @@ fn draw_nation_panel(
                                                 &mut notice,
                                                 &mut news,
                                                 &mut shell.gov_ui,
+                                                sfx,
                                             ),
                                             UiTab::Economy => draw_tab_economy(
                                                 ui,
@@ -1480,6 +1489,7 @@ fn draw_nation_panel(
                                                 &mut notice,
                                                 &mut news,
                                                 &mut shell.politics_ui,
+                                                sfx,
                                             ),
                                             UiTab::World => draw_tab_world(
                                                 ui,
@@ -1502,6 +1512,7 @@ fn draw_nation_panel(
                                                 &mut economies,
                                                 &mut notice,
                                                 &mut news,
+                                                sfx,
                                             ),
                                             UiTab::Intelligence => draw_tab_intelligence(
                                                 ui,
@@ -1731,6 +1742,7 @@ fn draw_nation_panel(
             &mut inspector_tab,
             &mut notice,
             &mut shell.start_menu,
+            &mut shell.economy_ui,
             &mut app_exit,
         );
     }
@@ -3403,7 +3415,9 @@ fn draw_treaty_negotiator(
             news,
         );
         notice.message = message;
-        if !accepted {
+        if accepted {
+            sfx.play(SfxKind::TreatySigned);
+        } else {
             sfx.play(SfxKind::Alert);
         }
     }
@@ -6373,6 +6387,7 @@ fn draw_tab_government(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     gov_ui: &mut GovernmentUiState,
+    sfx: &mut SfxRequests,
 ) {
     let Some(player) = player_nation(economies) else {
         ui.label("Economia del giocatore non ancora pronta");
@@ -6387,6 +6402,14 @@ fn draw_tab_government(
         .filter(|person| person.ministry.is_some() && person.in_scandal)
         .cloned()
         .collect();
+    let active_scandal_ids: Vec<String> = active_scandals
+        .iter()
+        .map(|person| person.id.clone())
+        .collect();
+    if !active_scandal_ids.is_empty() && active_scandal_ids != gov_ui.last_scandal_ids {
+        sfx.play(SfxKind::Scandal);
+    }
+    gov_ui.last_scandal_ids = active_scandal_ids;
     let vacant_count = mods.total_ministries.saturating_sub(mods.filled_ministries);
     let cabinet_count = mods.filled_ministries;
     let mut pending: Option<GovAction> = None;
@@ -8233,6 +8256,8 @@ fn laffer_row_metrics(value: f64, min: f64, max: f64, peak: Option<f64>) -> Laff
     }
 }
 
+type SliderPreview<'a> = &'a mut dyn FnMut(&mut egui::Ui, f64);
+
 #[allow(clippy::too_many_arguments)]
 fn economy_slider_row(
     ui: &mut egui::Ui,
@@ -8245,6 +8270,7 @@ fn economy_slider_row(
     value_text: String,
     value_color: egui::Color32,
     laffer_peak: Option<f64>,
+    preview: Option<SliderPreview<'_>>,
 ) -> Option<f64> {
     let metrics = laffer_row_metrics(value, min, max, laffer_peak);
     let mut next = value;
@@ -8324,6 +8350,9 @@ fn economy_slider_row(
                 .step_by(0.5)
                 .show_value(false),
         );
+        if let Some(preview) = preview {
+            preview(ui, next);
+        }
         if let Some(peak_pct) = metrics.peak_pct {
             let width = ui.available_width().max(1.0);
             let (track_rect, bar_response) =
@@ -8668,36 +8697,173 @@ fn draw_tab_economy(
             ];
             for (label, hint, current, min, max, field, _) in rows {
                 let laffer_peak = LAFFER_PEAKS.for_key(field);
-                let over = laffer_row_metrics(current, min, max, laffer_peak).over_laffer;
-                if let Some(next) = economy_slider_row(
+                let shown = economy_ui
+                    .draft
+                    .target(field)
+                    .map(|value| value.clamp(min, max))
+                    .unwrap_or(current);
+                let over = laffer_row_metrics(shown, min, max, laffer_peak).over_laffer;
+                let value_text = if (shown - current).abs() > 0.005 {
+                    format!("{shown:.1}% (bozza)")
+                } else {
+                    format!("{current:.1}%")
+                };
+                let mut draft = economy_ui.draft.clone();
+                let mut preview_cb = |ui: &mut egui::Ui, candidate: f64| {
+                    if !read_only {
+                        draft.set(field, candidate);
+                    }
+                    let line = preview_tax_change(economy, field, candidate)
+                        .map(|preview| {
+                            format!(
+                                "Gettito stimato: {} | Saldo {:+.2} mld $/mese | Consenso {:+.1} pt | Inflazione {:+.2} pt{}",
+                                format_billions(preview.revenue_b),
+                                preview.balance_delta_b,
+                                preview.approval_delta_pt,
+                                preview.inflation_delta_pt,
+                                if preview.over_laffer {
+                                    " | oltre soglia Laffer"
+                                } else {
+                                    ""
+                                }
+                            )
+                        })
+                        .or_else(|| {
+                            estimated_tax_revenue_b(economy, field).map(|revenue| {
+                                format!("Gettito stimato: {}", format_billions(revenue))
+                            })
+                        });
+                    if let Some(line) = line {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .size(10.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        );
+                    }
+                };
+                let _ = economy_slider_row(
                     ui,
                     label,
                     hint,
-                    current,
+                    shown,
                     min,
                     max,
                     !read_only,
-                    format!("{current:.1}%"),
+                    value_text,
                     if over {
                         crate::theme::LAFFER_OVER_VALUE
                     } else {
                         crate::theme::LAFFER_OK_VALUE
                     },
                     laffer_peak,
-                ) {
-                    notice.message = run_fiscal(
-                        &world.0,
-                        &world.2,
-                        &world.4,
-                        &world.5,
-                        clock,
-                        economies,
-                        field,
-                        next - current,
-                        true,
-                    );
-                    evaluate_mandate_after_fiscal(world, economies, clock, news);
+                    Some(&mut preview_cb),
+                );
+                if !read_only {
+                    economy_ui.draft = draft;
                 }
+            }
+            let changes = if economy_ui.draft.is_empty() {
+                Vec::new()
+            } else {
+                economy_ui.draft.changes(economy)
+            };
+            if !changes.is_empty() {
+                let cp_cost = maneuver_cp_cost(changes.len());
+                let total_balance: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.balance_delta_b)
+                    .sum();
+                let total_approval: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.approval_delta_pt)
+                    .sum();
+                let total_inflation: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.inflation_delta_pt)
+                    .sum();
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Bozza Manovra Economica")
+                                .size(12.0)
+                                .strong()
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        for change in &changes {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{}: {:.1}% -> {:.1}% · Gettito {} · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt",
+                                    change.label,
+                                    change.from,
+                                    change.to,
+                                    format_billions(change.preview.revenue_b),
+                                    change.preview.balance_delta_b,
+                                    change.preview.approval_delta_pt,
+                                    change.preview.inflation_delta_pt
+                                ))
+                                .size(10.5)
+                                .color(crate::theme::TEXT_SECONDARY),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
+                                total_balance, total_approval, total_inflation, cp_cost
+                            ))
+                            .size(11.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        let can_confirm = !read_only && economy.political_capital >= cp_cost;
+                        ui.horizontal(|ui| {
+                            if theme::button_enabled(
+                                ui,
+                                "Conferma Manovra",
+                                ButtonVariant::Primary,
+                                ButtonSize::Small,
+                                can_confirm,
+                            )
+                            .clicked()
+                                && can_confirm
+                            {
+                                let mut nations = nation_slice(economies);
+                                match confirm_tax_maneuver(
+                                    &mut nations,
+                                    &world.0,
+                                    &world.2,
+                                    &world.4,
+                                    clock.day,
+                                    &economy_ui.draft,
+                                    !read_only,
+                                ) {
+                                    Ok(outcome) => {
+                                        news.push_draft(&outcome.news);
+                                        write_back(economies, &nations);
+                                        economy_ui.draft.clear();
+                                        notice.message = outcome.message;
+                                        evaluate_mandate_after_fiscal(
+                                            world, economies, clock, news,
+                                        );
+                                    }
+                                    Err(message) => notice.message = message,
+                                }
+                            }
+                            if theme::button(
+                                ui,
+                                "Annulla bozza",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
+                                economy_ui.draft.clear();
+                                notice.message = "Bozza della Manovra annullata.".into();
+                            }
+                        });
+                    });
             }
         }
         EconomySubTab::Spend => {
@@ -8775,6 +8941,7 @@ fn draw_tab_economy(
                     !read_only,
                     value_text,
                     crate::theme::ACCENT_EMERALD,
+                    None,
                     None,
                 ) {
                     notice.message = run_fiscal(
@@ -10292,6 +10459,7 @@ fn draw_tab_politics(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     politics_ui: &mut PoliticsUiState,
+    sfx: &mut SfxRequests,
 ) {
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
     if !is_player {
@@ -10740,6 +10908,11 @@ fn draw_tab_politics(
                                 );
                                 match result {
                                     Ok(outcome) => {
+                                        if outcome.passed {
+                                            sfx.play(SfxKind::LawPassed);
+                                        } else {
+                                            sfx.play(SfxKind::LawRejected);
+                                        }
                                         let verdict = if outcome.passed {
                                             "APPROVATA"
                                         } else {
@@ -11765,6 +11938,9 @@ enum WarUiAction {
     Directive(usize, CampaignDirective),
     Priority(usize, ReinforcementPriority),
     Treaty(usize, TreatyTerm),
+    Posture(DefensePosture),
+    Modernization(DefensePriority),
+    Aid(String, AidKind),
 }
 
 fn war_choice_button(ui: &mut egui::Ui, label: &str, active: bool, enabled: bool) -> bool {
@@ -11866,6 +12042,7 @@ fn draw_tab_war(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
     news: &mut NewsLog,
+    sfx: &mut SfxRequests,
 ) {
     let player = player_iso();
     let government = world.5.player_government;
@@ -11920,6 +12097,109 @@ fn draw_tab_war(
                 .size(11.0)
                 .color(crate::theme::TEXT_MUTED),
             );
+        }
+    });
+
+    war_frame(ui, |ui| {
+        ui.label(
+            egui::RichText::new("Difesa in pace")
+                .size(12.5)
+                .strong()
+                .color(crate::theme::TEXT_PRIMARY),
+        );
+        if !government {
+            ui.label(
+                egui::RichText::new(
+                    "Sei all'opposizione: solo il Governo imposta postura, modernizzazione e aiuti.",
+                )
+                .size(11.0)
+                .color(crate::theme::ACCENT_AMBER),
+            );
+        }
+        if let Some(economy) = &player_economy {
+            let profile = war::defense_profile(economy);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Deterrenza {:.0} · Prontezza {:.0} · Forze {:.0}/{:.0}/{:.0}",
+                    profile.deterrence,
+                    profile.readiness,
+                    economy.forces.land,
+                    economy.forces.air,
+                    economy.forces.sea
+                ))
+                .size(11.5)
+                .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                egui::RichText::new("Postura")
+                    .size(11.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for item in DefensePosture::ALL {
+                    if war_choice_button(
+                        ui,
+                        item.label(),
+                        item == economy.defense_posture,
+                        government,
+                    ) {
+                        action = Some(WarUiAction::Posture(item));
+                    }
+                }
+            });
+            ui.label(
+                egui::RichText::new(economy.defense_posture.hint())
+                    .size(10.0)
+                    .color(crate::theme::TEXT_MUTED),
+            );
+            ui.label(
+                egui::RichText::new("Priorità modernizzazione")
+                    .size(11.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for item in DefensePriority::ALL {
+                    if war_choice_button(
+                        ui,
+                        item.label(),
+                        item == economy.defense_priority,
+                        government,
+                    ) {
+                        action = Some(WarUiAction::Modernization(item));
+                    }
+                }
+            });
+            ui.label(
+                egui::RichText::new(
+                    "Aiuti a una nazione in conflitto: militari ($2.5B, forze al destinatario) o finanziari ($4.0B, cassa al destinatario); +relazioni.",
+                )
+                .size(10.5)
+                .color(crate::theme::TEXT_MUTED),
+            );
+            let targets = war::aid_targets(&wars_snapshot, &nations, player);
+            if targets.is_empty() {
+                ui.label(
+                    egui::RichText::new("Nessuna nazione in conflitto disponibile per gli aiuti.")
+                        .size(11.0)
+                        .color(crate::theme::TEXT_MUTED),
+                );
+            }
+            for target in targets {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} · {}", target.name, target.role))
+                            .size(11.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                    );
+                    for kind in AidKind::ALL {
+                        let affordable = economy.treasury_b >= kind.cost_b();
+                        let label = format!("{} ({:.1}B $)", kind.label(), kind.cost_b());
+                        if war_choice_button(ui, &label, false, government && affordable) {
+                            action = Some(WarUiAction::Aid(target.iso_num.clone(), kind));
+                        }
+                    }
+                });
+            }
         }
     });
 
@@ -12232,8 +12512,31 @@ fn draw_tab_war(
                 clock.day,
             ) {
                 Ok(item) => {
+                    sfx.play(SfxKind::TreatySigned);
                     news.push(item.day, item.text());
                     Ok(item.body)
+                }
+                Err(message) => Err(message),
+            },
+            WarUiAction::Posture(posture) => {
+                war::set_defense_posture(&mut nations, player, government, posture)
+            }
+            WarUiAction::Modernization(priority) => {
+                war::set_defense_priority(&mut nations, player, government, priority)
+            }
+            WarUiAction::Aid(target, kind) => match war::send_aid(
+                &mut nations,
+                &world.2,
+                &mut world.3,
+                player,
+                &target,
+                kind,
+                government,
+                clock.day,
+            ) {
+                Ok(report) => {
+                    news.push_draft(&report.news);
+                    Ok(report.message)
                 }
                 Err(message) => Err(message),
             },
@@ -15810,6 +16113,7 @@ fn process_save_outcome(
     inspector_tab: &mut InspectorTab,
     notice: &mut SaveNotice,
     menu: &mut StartMenuState,
+    economy_ui: &mut EconomyUiState,
     app_exit: &mut MessageWriter<AppExit>,
 ) {
     match outcome {
@@ -15853,6 +16157,7 @@ fn process_save_outcome(
                     economies,
                 ) {
                     Ok(()) => {
+                        economy_ui.draft.clear();
                         enter_loaded_world(overlay, time_speed);
                         *phase = PlayPhase::Running;
                         focus.hovered = None;
@@ -15992,6 +16297,7 @@ fn begin_run(
     politics_ui.last_vote = None;
     politics_ui.inspected_party = None;
     economy_ui.sub_tab = EconomySubTab::Taxes;
+    economy_ui.draft.clear();
     world_ui.search.clear();
     world_ui.filter = WorldFilter::Major;
     world_ui.world_limit = WORLD_PAGE;

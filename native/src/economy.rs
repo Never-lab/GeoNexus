@@ -9,8 +9,8 @@ use crate::{
     game::GameClock,
     intel::{self, IntelState},
     war::{
-        advance_wars, recover_forces, ActiveWars, CampaignDirective, Forces, OccupationKind,
-        ReinforcementPriority, WarPhase,
+        advance_wars, recover_forces, ActiveWars, CampaignDirective, DefensePosture,
+        DefensePriority, Forces, OccupationKind, ReinforcementPriority, WarPhase,
     },
 };
 
@@ -153,6 +153,10 @@ pub struct NationEconomy {
     pub(crate) cab_approval: f64,
     pub(crate) cab_military: f64,
     pub(crate) cab_political_capital: f64,
+    #[serde(default)]
+    pub(crate) defense_posture: DefensePosture,
+    #[serde(default)]
+    pub(crate) defense_priority: DefensePriority,
     resources: [ResourceBalance; 8],
     pub(crate) social_groups: Vec<SocialGroup>,
     plants: Vec<PlantSeed>,
@@ -3072,6 +3076,8 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         cab_approval: seed.cab_approval,
         cab_military: seed.cab_military,
         cab_political_capital: seed.cab_political_capital,
+        defense_posture: DefensePosture::default(),
+        defense_priority: DefensePriority::default(),
         resources,
         social_groups: seed.social_groups.clone(),
         plants,
@@ -4645,6 +4651,334 @@ pub fn nudge_player_budget(
     );
     refresh_nation(nations, player, market, wars, diplomacy, day);
     Ok(())
+}
+
+pub const TAX_FIELDS: [&str; 6] = ["income", "corporate", "vat", "excise", "tariffs", "wealth"];
+
+fn tax_field_index(field: &str) -> Option<usize> {
+    TAX_FIELDS.iter().position(|key| *key == field)
+}
+
+pub fn tax_field_label(field: &str) -> &'static str {
+    match field {
+        "income" => "IRPEF / Redditi",
+        "corporate" => "Imposte Imprese",
+        "vat" => "IVA / Consumi",
+        "excise" => "Accise Energia",
+        "tariffs" => "Dazi Doganali",
+        "wealth" => "Patrimoniale Grandi Capitali",
+        _ => "Imposta",
+    }
+}
+
+pub fn tax_rate_of(nation: &NationEconomy, field: &str) -> Option<f64> {
+    match field {
+        "income" => Some(nation.income_tax),
+        "corporate" => Some(nation.corporate_tax),
+        "vat" => Some(nation.vat_tax),
+        "excise" => Some(nation.energy_excise),
+        "tariffs" => Some(nation.tariffs),
+        "wealth" => Some(nation.wealth_tax),
+        _ => None,
+    }
+}
+
+pub fn tax_bounds_of(field: &str) -> Option<(f64, f64)> {
+    match field {
+        "income" => Some((10.0, 55.0)),
+        "corporate" => Some((8.0, 45.0)),
+        "vat" => Some((5.0, 30.0)),
+        "excise" => Some((0.0, 45.0)),
+        "tariffs" => Some((0.0, 40.0)),
+        "wealth" => Some((0.0, 15.0)),
+        _ => None,
+    }
+}
+
+fn tax_component(field: &str, rate: f64) -> f64 {
+    match field {
+        "income" => laffer_rate(rate, LAFFER_PEAKS.income) * 0.0042,
+        "corporate" => laffer_rate(rate, LAFFER_PEAKS.corporate) * 0.0028,
+        "vat" => laffer_rate(rate, LAFFER_PEAKS.vat) * 0.0052,
+        "excise" => rate * 0.0012,
+        "tariffs" => laffer_rate(rate, LAFFER_PEAKS.tariffs) * 0.001,
+        "wealth" => laffer_rate(rate, LAFFER_PEAKS.wealth) * 0.0022,
+        _ => 0.0,
+    }
+}
+
+fn tax_revenue_at(nation: &NationEconomy, field: &str, rate: f64) -> f64 {
+    let monthly_gdp = (nation.gdp_b / 12.0).max(0.1);
+    let compliance = 0.88 + (nation.stability_pct / 100.0) * 0.16;
+    let cab_mult = clamp(nation.cab_revenue_mult, 0.9, 1.12);
+    let law_mult = if nation.has_law("anti_corruption_digital") {
+        1.045
+    } else {
+        1.0
+    };
+    let strike_factor = 1.0 - (nation.strike_intensity() * 0.07).min(0.12);
+    round2(
+        (monthly_gdp
+            * tax_component(field, rate)
+            * compliance
+            * cab_mult
+            * law_mult
+            * strike_factor)
+            .max(0.0),
+    )
+}
+
+/// Estimated monthly revenue of a single tax instrument at its current rate.
+pub fn estimated_tax_revenue_b(nation: &NationEconomy, field: &str) -> Option<f64> {
+    let rate = tax_rate_of(nation, field)?;
+    Some(tax_revenue_at(nation, field, rate))
+}
+
+fn tax_approval_per_pp(field: &str) -> f64 {
+    match field {
+        "income" => -0.4,
+        "corporate" => -0.2,
+        "vat" => -0.5,
+        "excise" => -0.25,
+        "tariffs" => -0.15,
+        "wealth" => 0.12,
+        _ => 0.0,
+    }
+}
+
+fn tax_inflation_per_pp(field: &str) -> f64 {
+    match field {
+        "vat" => 0.07,
+        "excise" => 0.03,
+        "tariffs" => 0.05,
+        _ => 0.0,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TaxChangePreview {
+    pub revenue_b: f64,
+    pub balance_delta_b: f64,
+    pub approval_delta_pt: f64,
+    pub inflation_delta_pt: f64,
+    pub over_laffer: bool,
+}
+
+/// Pure preview for moving one tax slider from its current rate to
+/// `new_rate`: per-tax estimated revenue, monthly balance delta, expected
+/// approval and inflation reaction. Values are clamped to the slider range.
+pub fn preview_tax_change(
+    nation: &NationEconomy,
+    field: &str,
+    new_rate: f64,
+) -> Option<TaxChangePreview> {
+    let current = tax_rate_of(nation, field)?;
+    let (min, max) = tax_bounds_of(field)?;
+    let next = round2(clamp(new_rate, min, max));
+    let revenue_b = tax_revenue_at(nation, field, next);
+    let current_revenue = tax_revenue_at(nation, field, current);
+    let delta = next - current;
+    let over_laffer = LAFFER_PEAKS.for_key(field).is_some_and(|peak| next > peak);
+    Some(TaxChangePreview {
+        revenue_b,
+        balance_delta_b: round2(revenue_b - current_revenue),
+        approval_delta_pt: round2(delta * tax_approval_per_pp(field)),
+        inflation_delta_pt: round2(delta * tax_inflation_per_pp(field)),
+        over_laffer,
+    })
+}
+
+/// Pending tax-slider draft for the Economic Maneuver (UI state only, not
+/// persisted: canceling simply drops it).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TaxManeuverDraft {
+    targets: [Option<f64>; 6],
+}
+
+impl TaxManeuverDraft {
+    pub fn set(&mut self, field: &str, rate: f64) {
+        if let Some(index) = tax_field_index(field) {
+            self.targets[index] = Some(rate);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.targets = [None; 6];
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.targets.iter().all(Option::is_none)
+    }
+
+    pub fn target(&self, field: &str) -> Option<f64> {
+        let index = tax_field_index(field)?;
+        self.targets[index]
+    }
+
+    pub fn changes(&self, nation: &NationEconomy) -> Vec<TaxManeuverChange> {
+        let mut changes = Vec::new();
+        for (index, field) in TAX_FIELDS.into_iter().enumerate() {
+            let Some(value) = self.targets[index] else {
+                continue;
+            };
+            let Some(current) = tax_rate_of(nation, field) else {
+                continue;
+            };
+            let Some((min, max)) = tax_bounds_of(field) else {
+                continue;
+            };
+            let next = round2(clamp(value, min, max));
+            if (next - current).abs() < 0.005 {
+                continue;
+            }
+            let Some(preview) = preview_tax_change(nation, field, next) else {
+                continue;
+            };
+            changes.push(TaxManeuverChange {
+                field,
+                label: tax_field_label(field),
+                from: current,
+                to: next,
+                preview,
+            });
+        }
+        changes
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaxManeuverChange {
+    pub field: &'static str,
+    pub label: &'static str,
+    pub from: f64,
+    pub to: f64,
+    pub preview: TaxChangePreview,
+}
+
+/// CP cost of a confirmed maneuver: 4 CP for one measure, +2 for each
+/// additional measure, capped at 14 CP.
+pub fn maneuver_cp_cost(change_count: usize) -> f64 {
+    if change_count == 0 {
+        0.0
+    } else {
+        (4.0 + 2.0 * (change_count - 1) as f64).min(14.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManeuverOutcome {
+    pub message: String,
+    pub news: crate::news::NewsDraft,
+    pub cp_cost: f64,
+    pub changes: Vec<TaxManeuverChange>,
+    pub balance_delta_b: f64,
+    pub approval_delta_pt: f64,
+    pub inflation_delta_pt: f64,
+}
+
+fn apply_tax_rate(nation: &mut NationEconomy, field: &str, rate: f64) -> bool {
+    let Some((min, max)) = tax_bounds_of(field) else {
+        return false;
+    };
+    let next = round2(clamp(rate, min, max));
+    match field {
+        "income" => nation.income_tax = next,
+        "corporate" => nation.corporate_tax = next,
+        "vat" => nation.vat_tax = next,
+        "excise" => nation.energy_excise = next,
+        "tariffs" => nation.tariffs = next,
+        "wealth" => nation.wealth_tax = next,
+        _ => return false,
+    }
+    true
+}
+
+/// Confirm a drafted tax maneuver: charges CP, applies all tax changes at
+/// once through the existing rate bounds, shifts approval by the summed
+/// parliamentary reaction and refreshes the nation books.
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_tax_maneuver(
+    nations: &mut [NationEconomy],
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    day: u32,
+    draft: &TaxManeuverDraft,
+    government: bool,
+) -> Result<ManeuverOutcome, String> {
+    if !government {
+        return Err("Solo il Governo può varare la Manovra economica.".into());
+    }
+    let player = player_iso().to_string();
+    let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
+        return Err("Nazione giocatore assente".into());
+    };
+    let changes = draft.changes(&nations[index]);
+    if changes.is_empty() {
+        return Err("Nessuna modifica fiscale in bozza.".into());
+    }
+    let cp_cost = maneuver_cp_cost(changes.len());
+    if nations[index].political_capital < cp_cost {
+        return Err(format!(
+            "Capitale Politico insufficiente: la Manovra costa {cp_cost:.0} CP."
+        ));
+    }
+    let balance_delta_b = round2(
+        changes
+            .iter()
+            .map(|change| change.preview.balance_delta_b)
+            .sum(),
+    );
+    let inflation_delta_pt = round2(
+        changes
+            .iter()
+            .map(|change| change.preview.inflation_delta_pt)
+            .sum(),
+    );
+    let raw_approval: f64 = changes
+        .iter()
+        .map(|change| change.preview.approval_delta_pt)
+        .sum();
+    let approval_delta_pt = round2(raw_approval.clamp(-5.0, 5.0));
+    for change in &changes {
+        apply_tax_rate(&mut nations[index], change.field, change.to);
+    }
+    nations[index].political_capital =
+        round2((nations[index].political_capital - cp_cost).max(0.0));
+    nations[index].approval_pct =
+        round2((nations[index].approval_pct + approval_delta_pt).clamp(0.0, 100.0));
+    refresh_nation(nations, &player, market, wars, diplomacy, day);
+    let summary = changes
+        .iter()
+        .map(|change| format!("{} {:.1}% -> {:.1}%", change.label, change.from, change.to))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let reaction = if approval_delta_pt >= 0.0 {
+        format!("Reazione parlamentare favorevole: consenso {approval_delta_pt:+.1} pt.")
+    } else {
+        format!("Reazione parlamentare ostile: consenso {approval_delta_pt:+.1} pt.")
+    };
+    let message = format!(
+        "Manovra economica varata ({cp_cost:.0} CP): {summary}. Saldo atteso {:+.2} mld $/mese, inflazione {:+.2} pt. {reaction}",
+        balance_delta_b, inflation_delta_pt
+    );
+    let news = crate::news::NewsDraft {
+        day,
+        category: "politics",
+        severity: "info",
+        title: "Manovra Economica varata in Parlamento".into(),
+        body: message.clone(),
+        nation_iso: player,
+    };
+    Ok(ManeuverOutcome {
+        message,
+        news,
+        cp_cost,
+        changes,
+        balance_delta_b,
+        approval_delta_pt,
+        inflation_delta_pt,
+    })
 }
 
 pub fn opening_fronts() -> Vec<crate::war::WarFront> {
@@ -6518,5 +6852,151 @@ mod b3_soak_tests {
         assert!(italy.gdp_b.is_finite());
         assert!(italy.spread_bps.is_finite());
         assert!(italy.debt_to_gdp_pct.is_finite());
+    }
+}
+
+#[cfg(test)]
+mod issue32_economy_tests {
+    use super::*;
+
+    fn player_nations() -> Vec<NationEconomy> {
+        world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect()
+    }
+
+    #[test]
+    fn every_tax_slider_has_revenue_and_expected_effects() {
+        let italy = economy_for("380").expect("Italy");
+        for field in TAX_FIELDS {
+            let current = tax_rate_of(&italy, field).expect("rate");
+            let revenue = estimated_tax_revenue_b(&italy, field).expect("revenue");
+            assert!(revenue > 0.0 && revenue.is_finite(), "{field}: {revenue}");
+            let flat = preview_tax_change(&italy, field, current).expect("preview");
+            assert_eq!(flat.revenue_b, revenue, "{field}");
+            assert_eq!(flat.balance_delta_b, 0.0, "{field}");
+            assert_eq!(flat.approval_delta_pt, 0.0, "{field}");
+            assert_eq!(flat.inflation_delta_pt, 0.0, "{field}");
+
+            let raised = preview_tax_change(&italy, field, current + 1.0).expect("raised");
+            assert!(raised.revenue_b.is_finite(), "{field}");
+            assert!(raised.balance_delta_b > 0.0, "{field} balance");
+            assert!(raised.approval_delta_pt.is_finite(), "{field}");
+            assert!(raised.inflation_delta_pt.is_finite(), "{field}");
+        }
+        let income_up = preview_tax_change(&italy, "income", italy.income_tax + 1.0).unwrap();
+        assert!(income_up.approval_delta_pt < 0.0);
+        let vat_up = preview_tax_change(&italy, "vat", italy.vat_tax + 1.0).unwrap();
+        assert!(vat_up.inflation_delta_pt > 0.0);
+        assert!(vat_up.approval_delta_pt < 0.0);
+        let wealth_up = preview_tax_change(&italy, "wealth", italy.wealth_tax + 1.0).unwrap();
+        assert!(wealth_up.approval_delta_pt > 0.0);
+        let clamped = preview_tax_change(&italy, "income", 999.0).unwrap();
+        let at_max = preview_tax_change(&italy, "income", 55.0).unwrap();
+        assert_eq!(clamped, at_max);
+    }
+
+    #[test]
+    fn maneuver_draft_preview_confirm_and_cancel() {
+        let mut nations = player_nations();
+        let italy_before = nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy")
+            .clone();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+
+        let mut draft = TaxManeuverDraft::default();
+        assert!(draft.is_empty());
+        let income_target = italy_before.income_tax() + 2.0;
+        let vat_target = italy_before.vat_tax() + 1.0;
+        draft.set("income", income_target);
+        draft.set("vat", vat_target);
+        let changes = draft.changes(&italy_before);
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].field, "income");
+        assert_eq!(changes[0].to, round2(income_target));
+        assert_eq!(changes[1].field, "vat");
+        assert!(changes[0].preview.balance_delta_b > 0.0);
+        assert!(changes[0].preview.approval_delta_pt < 0.0);
+        assert!(changes[1].preview.inflation_delta_pt > 0.0);
+
+        // Cancel: clearing the draft drops every pending change, rates untouched.
+        let mut cancelled = draft.clone();
+        cancelled.clear();
+        assert!(cancelled.is_empty());
+        assert!(cancelled.changes(&italy_before).is_empty());
+        assert_eq!(
+            nations
+                .iter()
+                .find(|nation| nation.iso_num == "380")
+                .unwrap()
+                .income_tax(),
+            italy_before.income_tax()
+        );
+
+        // Opposition cannot confirm the maneuver.
+        let blocked =
+            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, false)
+                .expect_err("opposition blocked");
+        assert!(blocked.contains("Governo"));
+
+        // Confirm as Government: CP cost, tax rates, approval, balance and news.
+        let outcome =
+            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, true)
+                .expect("maneuver confirmed");
+        assert_eq!(outcome.cp_cost, 6.0);
+        assert_eq!(outcome.changes.len(), 2);
+        assert!(outcome.balance_delta_b > 0.0);
+        assert!(outcome.approval_delta_pt < 0.0);
+        assert!(outcome.inflation_delta_pt > 0.0);
+        assert!(outcome.message.contains("Manovra"));
+        assert_eq!(outcome.news.title, "Manovra Economica varata in Parlamento");
+        let italy_after = nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(italy_after.income_tax, round2(income_target));
+        assert_eq!(italy_after.vat_tax, round2(vat_target));
+        assert_eq!(
+            italy_after.political_capital,
+            round2(italy_before.political_capital - 6.0)
+        );
+        assert_eq!(
+            italy_after.approval_pct,
+            round2(italy_before.approval_pct + outcome.approval_delta_pt)
+        );
+        assert_ne!(
+            italy_after.monthly_balance_b,
+            italy_before.monthly_balance_b
+        );
+        assert_eq!(maneuver_cp_cost(0), 0.0);
+        assert_eq!(maneuver_cp_cost(1), 4.0);
+        assert_eq!(maneuver_cp_cost(2), 6.0);
+        assert_eq!(maneuver_cp_cost(6), 14.0);
+    }
+
+    #[test]
+    fn maneuver_requires_changes_and_capital() {
+        let mut nations = vec![economy_for("380").expect("Italy")];
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        let empty = TaxManeuverDraft::default();
+        assert!(
+            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &empty, true)
+                .is_err()
+        );
+
+        nations[0].political_capital = 2.0;
+        let before_income = nations[0].income_tax;
+        let mut draft = TaxManeuverDraft::default();
+        draft.set("income", before_income + 1.0);
+        let err = confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, true)
+            .expect_err("insufficient CP");
+        assert!(err.contains("Capitale Politico"));
+        assert_eq!(nations[0].income_tax, before_income);
     }
 }
