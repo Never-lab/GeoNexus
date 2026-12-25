@@ -38,6 +38,35 @@ Per validare skill e regole agenti:
 python scripts/validate-agent-assets.py
 ```
 
+### Build più veloci in locale (opzionale)
+
+Già attivo senza configurare nulla:
+
+- alias da `.cargo/config.toml` in radice: `cargo check-fast` (check senza
+  codegen/link) e `cargo run-dev` / `cargo build-dev` (dynamic linking Bevy:
+  le modifiche al crate proprio non ri-linkano tutto Bevy);
+- profili dev in `native/Cargo.toml`: opt-level 1 per il crate, 3 per le
+  dipendenze;
+- `target/` su SSD; se i rebuild sono lenti, escludi `native/target` dalle
+  scansioni in tempo reale di Defender.
+
+Acceleratori opzionali, solo nel tuo `~/.cargo/config.toml` utente (mai in repo:
+romperebbero la build di chi non ha i tool installati):
+
+```toml
+[build]
+rustc-wrapper = "sccache"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "linker=lld-link"]  # richiede LLVM con lld-link.exe in PATH
+```
+
+Installazione: `cargo install sccache --locked`; per LLVM usa il pacchetto
+Windows ufficiale e aggiungi `C:\Program Files\LLVM\bin` al PATH.
+
+Per misurare i colli reali prima di ottimizzare: `cargo build --timings` da
+`native/` genera `native/target/cargo-timing.html`.
+
 ## Eseguibile e file scrivibili
 
 - `cargo build --release --locked` produce `native/target/release/geonexus-native.exe`.
@@ -53,21 +82,35 @@ python scripts/validate-agent-assets.py
 ### `.github/workflows/native.yml` — Native Rust
 
 Trigger: push su `main` e pull request sui path `native/**`, toolchain, `deny.toml`,
-workflow, manifest agenti e skill/regole; più `workflow_dispatch`.
+workflow (inclusa `native-release.yml`), manifest agenti e skill/regole; più
+`workflow_dispatch`. Un nuovo push sullo stesso ref annulla il run precedente
+(`concurrency`, `cancel-in-progress: true`).
+
+La toolchain CI è pinnata a `1.99.1` in entrambi i workflow
+(`dtolnay/rust-toolchain@master` + `toolchain: 1.99.1`, componenti `rustfmt`/`clippy`
+dove servono), allineata a `rust-toolchain.toml`: mai `@stable`, che installerebbe
+l'ultima stable invece della versione fissata. Se aggiorni `rust-toolchain.toml`,
+aggiorna anche i due workflow. Nei job Rust, `sccache`
+(`mozilla-actions/sccache-action`, cache GitHub) riusa gli artefatti compilati tra
+run e job; `lld-link` viene usato solo se presente nel runner (LLVM di serie
+nell'immagine `windows-latest`), altrimenti si ricade su `link.exe` MSVC.
 
 | Job | Runner | Cosa fa |
 |---|---|---|
 | `native` | windows-latest | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build --release --locked` |
-| `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`): advisories, bans, licenses, sources |
+| `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`, nessun `--all-features` come in `deny.toml`): advisories, bans, licenses, sources |
 | `agent-assets` | ubuntu-latest | `python3 scripts/validate-agent-assets.py`: manifest `.agents/*.json`, frontmatter `SKILL.md` e regole |
 
 ### `.github/workflows/native-release.yml` — Native Release
 
-Trigger: tag `v*` e `workflow_dispatch`.
+Trigger: tag `v*` e `workflow_dispatch`. Run mai annullati a metà
+(`concurrency`, `cancel-in-progress: false`).
 
-1. Builda `native/target/release/geonexus-native.exe` con `--locked` e lo carica come
+1. Gate a blocco (`gate` su windows-latest: fmt, clippy, test; `deny` su ubuntu-latest):
+   se un gate è rosso, build e publish non partono.
+2. Builda `native/target/release/geonexus-native.exe` con `--locked` e lo carica come
    artefatto `geonexus-native-windows-x64` (conservazione 14 giorni).
-2. Su tag: verifica che il tag sia `v<versione di native/Cargo.toml>` e pubblica
+3. Su tag: verifica che il tag sia `v<versione di native/Cargo.toml>` e pubblica
    l'asset `GeoNexus-2026-<versione>-native-windows-x64.exe` nella GitHub Release
    (la crea se manca, altrimenti aggiorna l'asset).
 

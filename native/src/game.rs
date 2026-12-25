@@ -83,6 +83,195 @@ impl MapMode {
             Self::Blocco => "Blocco: occidentale / orientale / non allineato",
         }
     }
+
+    /// Modello puro della legenda dock: campioni discreti per Politica/Blocco,
+    /// barra gradiente con gli stop reali di `countries::paint_color` per le
+    /// viste tematiche. Etichette allineate con `legend()`.
+    pub fn legend_model(self) -> MapLegendModel {
+        const POLITICAL_SAMPLE_ISOS: [&str; 4] = ["380", "840", "156", "643"];
+        match self {
+            Self::Politica => discrete_legend(
+                POLITICAL_SAMPLE_ISOS
+                    .into_iter()
+                    .map(|iso| (crate::countries::nation_rgb(iso), ""))
+                    .collect(),
+            ),
+            Self::PilProCapite => gradient_legend(
+                (0.0, 60.0),
+                crate::countries::GDP_PER_CAPITA_THRESHOLDS,
+                crate::countries::GDP_PER_CAPITA_COLORS,
+                ["<10k", "10-30k", ">30k $"],
+            ),
+            Self::Energia => gradient_legend(
+                (0.9, 1.1),
+                crate::countries::ENERGY_THRESHOLDS,
+                crate::countries::ENERGY_COLORS,
+                ["<97%", "97-100%", ">=100%"],
+            ),
+            Self::Debito => gradient_legend(
+                (0.0, 150.0),
+                crate::countries::DEBT_THRESHOLDS,
+                crate::countries::DEBT_COLORS,
+                ["<60%", "60-100%", ">100%"],
+            ),
+            Self::Clima => gradient_legend(
+                (0.0, 1.0),
+                crate::countries::DROUGHT_THRESHOLDS,
+                crate::countries::DROUGHT_COLORS,
+                ["<0.2", "0.2-0.5", ">0.5"],
+            ),
+            Self::Blocco => discrete_legend(vec![
+                (
+                    crate::countries::bloc_rgb(crate::blocs::BlocId::Western),
+                    crate::blocs::BlocId::Western.label(),
+                ),
+                (
+                    crate::countries::bloc_rgb(crate::blocs::BlocId::Eastern),
+                    crate::blocs::BlocId::Eastern.label(),
+                ),
+                (
+                    crate::countries::bloc_rgb(crate::blocs::BlocId::Nonaligned),
+                    crate::blocs::BlocId::Nonaligned.label(),
+                ),
+                (crate::countries::NO_DATA_COLOR, "N/D"),
+            ]),
+        }
+    }
+}
+
+/// Tipo di legenda mostrata nel dock per il modo attivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapLegendKind {
+    /// Campioni colorati discreti (Politica, Blocco).
+    Discrete,
+    /// Barra gradiente costruita sugli stop reali delle fasce.
+    Gradient,
+}
+
+/// Singolo campione/stop della legenda: colore reale + etichetta fascia.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapLegendStop {
+    /// Posizione normalizzata 0..=1 sulla barra (ordine per i campioni).
+    pub position: f32,
+    /// Colore RGB reale della fascia (stessa fonte di `countries::paint_color`).
+    pub color: [u8; 3],
+    /// Etichetta breve della fascia; vuota per i campioni senza etichetta.
+    pub label: &'static str,
+}
+
+/// Modello puro della legenda per il modo attivo (testabile senza UI).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapLegendModel {
+    pub kind: MapLegendKind,
+    pub stops: Vec<MapLegendStop>,
+}
+
+/// Costruisce gli stop di una legenda a gradiente dalle soglie e dai colori
+/// reali delle tre fasce. Ogni stop e' al centro della propria fascia nel
+/// range di visualizzazione `range = (min, max)`.
+fn gradient_legend(
+    range: (f64, f64),
+    thresholds: [f64; 2],
+    colors: [[u8; 3]; 3],
+    labels: [&'static str; 3],
+) -> MapLegendModel {
+    let (lo, hi) = range;
+    let span = (hi - lo).max(f64::EPSILON);
+    let centers = [
+        (lo + thresholds[0]) * 0.5,
+        (thresholds[0] + thresholds[1]) * 0.5,
+        (thresholds[1] + hi) * 0.5,
+    ];
+    let stops = centers
+        .into_iter()
+        .zip(colors)
+        .zip(labels)
+        .map(|((center, color), label)| MapLegendStop {
+            position: ((center - lo) / span).clamp(0.0, 1.0) as f32,
+            color,
+            label,
+        })
+        .collect();
+    MapLegendModel {
+        kind: MapLegendKind::Gradient,
+        stops,
+    }
+}
+
+/// Costruisce una legenda a campioni discreti con posizioni equidistanti.
+fn discrete_legend(stops: Vec<([u8; 3], &'static str)>) -> MapLegendModel {
+    let last = stops.len().saturating_sub(1).max(1) as f32;
+    let stops = stops
+        .into_iter()
+        .enumerate()
+        .map(|(index, (color, label))| MapLegendStop {
+            position: index as f32 / last,
+            color,
+            label,
+        })
+        .collect();
+    MapLegendModel {
+        kind: MapLegendKind::Discrete,
+        stops,
+    }
+}
+
+/// Colore interpolato lungo gli stop ordinati della legenda (`t` in 0..=1).
+pub fn legend_gradient_color(stops: &[MapLegendStop], t: f32) -> [u8; 3] {
+    let Some(first) = stops.first() else {
+        return crate::countries::NO_DATA_COLOR;
+    };
+    let t = t.clamp(0.0, 1.0);
+    if t <= first.position {
+        return first.color;
+    }
+    for pair in stops.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if t <= b.position {
+            let span = (b.position - a.position).max(f32::EPSILON);
+            let mix = ((t - a.position) / span).clamp(0.0, 1.0);
+            return [
+                lerp_u8(a.color[0], b.color[0], mix),
+                lerp_u8(a.color[1], b.color[1], mix),
+                lerp_u8(a.color[2], b.color[2], mix),
+            ];
+        }
+    }
+    stops.last().map_or(first.color, |stop| stop.color)
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
+/// Contextual dock legend: names the active view (globe vs flat map), keeps
+/// the color-mode explanation and, on the globe, the plant marker layer state.
+/// `hovered_name` is appended when the pointer is over a nation.
+pub fn view_legend_detail(
+    view: MapView,
+    mode: MapMode,
+    markers_visible: bool,
+    hovered_name: Option<&str>,
+) -> String {
+    let mut text = match view {
+        MapView::Map => format!("Mappa 2D · {}", mode.legend()),
+        MapView::Globe => format!(
+            "Globo 3D · rilievi e confini · {} · centrali {}",
+            mode.legend(),
+            if markers_visible {
+                "visibili"
+            } else {
+                "nascoste"
+            }
+        ),
+    };
+    if let Some(name) = hovered_name {
+        text.push_str(" · ");
+        text.push_str(name);
+    }
+    text
 }
 
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -103,11 +292,20 @@ pub enum GameSpeed {
     X8,
 }
 
-/// Secondi reali per giorno a ciascuna velocita' (come `SPEED_INTERVALS` web).
-pub const SECS_PER_DAY_X1: f32 = 0.85;
-pub const SECS_PER_DAY_X2: f32 = 0.42;
-pub const SECS_PER_DAY_X4: f32 = 0.185;
-pub const SECS_PER_DAY_X8: f32 = 0.075;
+/// Ore per giorno nella barra temporale HUD (00:00..23:00 → nuovo giorno).
+pub const HOURS_PER_DAY: u32 = 24;
+/// Secondi reali per ora a ciascuna velocità (ritmo stile Hearts of Iron IV:
+/// 1x = 0.30s/ora = 7.2s/giorno; 2x = 0.15s/ora = 3.6s/giorno;
+/// 4x = 0.075s/ora = 1.8s/giorno; 8x = 0.035s/ora = 0.84s/giorno).
+pub const SECS_PER_HOUR_X1: f32 = 0.30;
+pub const SECS_PER_HOUR_X2: f32 = 0.15;
+pub const SECS_PER_HOUR_X4: f32 = 0.075;
+pub const SECS_PER_HOUR_X8: f32 = 0.035;
+/// Secondi reali per giorno intero (24 ore) a ciascuna velocità.
+pub const SECS_PER_DAY_X1: f32 = SECS_PER_HOUR_X1 * HOURS_PER_DAY as f32;
+pub const SECS_PER_DAY_X2: f32 = SECS_PER_HOUR_X2 * HOURS_PER_DAY as f32;
+pub const SECS_PER_DAY_X4: f32 = SECS_PER_HOUR_X4 * HOURS_PER_DAY as f32;
+pub const SECS_PER_DAY_X8: f32 = SECS_PER_HOUR_X8 * HOURS_PER_DAY as f32;
 /// Tetto al delta accumulato per frame: un padre lungo (sospensione,
 /// hitch) non deve scaricare decine di giorni in un colpo solo.
 pub const MAX_FRAME_SECS: f32 = 1.0;
@@ -125,7 +323,18 @@ impl GameSpeed {
         }
     }
 
-    /// Secondi per giorno, `None` in pausa.
+    /// Secondi reali per ogni ora (00..23), `None` in pausa.
+    pub fn secs_per_hour(self) -> Option<f32> {
+        match self {
+            Self::Paused => None,
+            Self::X1 => Some(SECS_PER_HOUR_X1),
+            Self::X2 => Some(SECS_PER_HOUR_X2),
+            Self::X4 => Some(SECS_PER_HOUR_X4),
+            Self::X8 => Some(SECS_PER_HOUR_X8),
+        }
+    }
+
+    /// Secondi per giorno (24 ore), `None` in pausa.
     pub fn secs_per_day(self) -> Option<f32> {
         match self {
             Self::Paused => None,
@@ -137,38 +346,43 @@ impl GameSpeed {
     }
 }
 
-/// Stato del tempo continuo: velocita' scelta in HUD + residuo accumulato.
+/// Stato del tempo continuo: velocità scelta in HUD, ora corrente (0..=23) e
+/// residuo accumulato verso l'ora successiva.
 /// Default `Paused` = comportamento storico (solo step manuali da footer).
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClockSpeed {
     pub speed: GameSpeed,
+    pub hour: u8,
     pub carry_secs: f32,
 }
 
 impl ClockSpeed {
     pub fn set_speed(&mut self, speed: GameSpeed) {
-        // Cambio velocita' azzera il residuo: niente giorno immediato
-        // dal resto accumulato col vecchio intervallo.
+        // Cambio velocità azzera il residuo sub-orario mantenendo l'ora corrente
+        // così cambiare tra 1x e 2x o mettere pausa alle 14:00 non riporta a 00:00.
         self.speed = speed;
+        self.carry_secs = 0.0;
+    }
+
+    /// Azzera velocità, ora (00:00) e residuo (nuova partita / reset / load).
+    pub fn reset_clock(&mut self) {
+        self.speed = GameSpeed::Paused;
+        self.hour = 0;
         self.carry_secs = 0.0;
     }
 }
 
-/// Logica pura di accumulo: giorni interi maturati da `delta_secs` piu'
-/// il residuo `carry_secs`, e il nuovo residuo. In pausa (o con delta
-/// non valido) nessun giorno e il residuo resta invariato.
-/// Continuous simulation time in days: whole days elapsed plus the
-/// fraction of the current day accumulated in `ClockSpeed::carry_secs`.
-/// In pause the fraction is frozen (the world does not advance), so
-/// anything driven by this clock — trade ships/planes — stays still
-/// exactly when the simulation does, and speeds up with 2x/4x/8x.
-/// Manual day steps move it by whole days via `GameClock::day`.
+/// Continuous simulation time in days: whole days elapsed plus the current
+/// hour (`0..=23`) and sub-hour fraction in `ClockSpeed::carry_secs`.
+/// In pause the sub-hour fraction is frozen; manual day steps advance whole days.
 pub fn sim_days(clock: &GameClock, speed: &ClockSpeed) -> f64 {
-    let frac = match speed.speed.secs_per_day() {
-        Some(interval) if interval > 0.0 => (speed.carry_secs / interval) as f64,
+    let sub_hour = match speed.speed.secs_per_hour() {
+        Some(interval) if interval > 0.0 => (speed.carry_secs / interval).clamp(0.0, 1.0) as f64,
         _ => 0.0,
     };
-    clock.day as f64 + frac.clamp(0.0, 1.0)
+    let day_frac =
+        ((f64::from(speed.hour.min(23)) + sub_hour) / HOURS_PER_DAY as f64).clamp(0.0, 1.0);
+    clock.day as f64 + day_frac
 }
 
 /// How many *vehicle* days a span of `sim_delta_days` simulation days is
@@ -219,6 +433,31 @@ impl IconTempo {
     }
 }
 
+/// Avanza l'orologio orario (00:00..23:00 → nuovo giorno) in base a `delta_secs`
+/// e alla velocità attiva. Ritorna `(giorni_completati, prossima_ora, nuovo_residuo)`.
+pub fn advance_clock_hours(
+    delta_secs: f32,
+    speed: GameSpeed,
+    current_hour: u8,
+    carry_secs: f32,
+) -> (u32, u8, f32) {
+    let clamped_hour = current_hour.min((HOURS_PER_DAY - 1) as u8);
+    let Some(hour_interval) = speed.secs_per_hour() else {
+        return (0, clamped_hour, carry_secs);
+    };
+    if !delta_secs.is_finite() || delta_secs <= 0.0 {
+        return (0, clamped_hour, carry_secs);
+    }
+    let total = carry_secs.max(0.0) + delta_secs;
+    let whole_hours = (total / hour_interval).floor() as u32;
+    let next_carry = total - whole_hours as f32 * hour_interval;
+    let total_hours = u32::from(clamped_hour) + whole_hours;
+    let days = total_hours / HOURS_PER_DAY;
+    let next_hour = (total_hours % HOURS_PER_DAY) as u8;
+    (days, next_hour, next_carry)
+}
+
+#[allow(dead_code)]
 pub fn days_due(delta_secs: f32, speed: GameSpeed, carry_secs: f32) -> (u32, f32) {
     let Some(interval) = speed.secs_per_day() else {
         return (0, carry_secs);
@@ -322,36 +561,67 @@ mod tests {
 
     #[test]
     fn carry_accumulates_across_frames_until_a_full_day() {
-        let (days, carry) = days_due(0.02, GameSpeed::X8, 0.0);
+        let (days, carry) = days_due(0.2, GameSpeed::X8, 0.0);
         assert_eq!(days, 0);
-        assert!((carry - 0.02).abs() < 1e-6);
-        let (days, carry) = days_due(0.2, GameSpeed::X8, carry);
-        assert_eq!(days, 2); // 0.22s / 0.075s = 2 giorni, residuo 0.07s
-        assert!((carry - 0.07).abs() < 1e-5);
+        assert!((carry - 0.2).abs() < 1e-6);
+        let (days, carry) = days_due(1.6, GameSpeed::X8, carry);
+        assert_eq!(days, 2); // 1.8s / 0.84s = 2 giorni, residuo 0.12s
+        assert!((carry - 0.12).abs() < 1e-4);
     }
 
     #[test]
-    fn x1_interval_matches_web_speed_table() {
-        let (days, carry) = days_due(2.0, GameSpeed::X1, 0.0);
-        assert_eq!(days, 2); // 2.0s / 0.85s
-        assert!((carry - 0.3).abs() < 1e-5);
+    fn x1_interval_matches_hourly_speed_table() {
+        let (days, carry) = days_due(15.0, GameSpeed::X1, 0.0);
+        assert_eq!(days, 2); // 15.0s / 7.2s = 2 giorni, residuo 0.6s
+        assert!((carry - 0.6).abs() < 1e-4);
         assert_eq!(GameSpeed::X8.secs_per_day(), Some(SECS_PER_DAY_X8));
         assert_eq!(GameSpeed::Paused.secs_per_day(), None);
+        assert_eq!(GameSpeed::X1.secs_per_hour(), Some(SECS_PER_HOUR_X1));
+        assert!(GameSpeed::X2.secs_per_hour().unwrap() < GameSpeed::X1.secs_per_hour().unwrap());
+        assert!(GameSpeed::X4.secs_per_hour().unwrap() < GameSpeed::X2.secs_per_hour().unwrap());
+        assert!(GameSpeed::X8.secs_per_hour().unwrap() < GameSpeed::X4.secs_per_hour().unwrap());
+    }
+
+    #[test]
+    fn hourly_clock_ticks_0_to_23_and_rolls_over_day_faster_at_x2() {
+        // Paused never advances hours or days.
+        assert_eq!(
+            advance_clock_hours(10.0, GameSpeed::Paused, 7, 0.1),
+            (0, 7, 0.1)
+        );
+
+        // At 1x (0.30s/hour): 0.91s advances 3 hours (0 -> 3), 0 days.
+        let (days, hour, carry) = advance_clock_hours(0.91, GameSpeed::X1, 0, 0.0);
+        assert_eq!(days, 0);
+        assert_eq!(hour, 3);
+        assert!((carry - 0.01).abs() < 1e-4);
+
+        // At 2x (0.15s/hour): same 0.91s advances 6 hours (0 -> 6), twice as fast.
+        let (days2, hour2, _) = advance_clock_hours(0.91, GameSpeed::X2, 0, 0.0);
+        assert_eq!(days2, 0);
+        assert_eq!(hour2, 6);
+
+        // Crossing 23:00 -> rolls over to day +1 at 01:00.
+        let (days_roll, hour_roll, _) = advance_clock_hours(0.61, GameSpeed::X1, 23, 0.0);
+        assert_eq!(days_roll, 1);
+        assert_eq!(hour_roll, 1);
     }
 
     #[test]
     fn sim_days_freezes_in_pause_and_flows_at_speed() {
         let clock = GameClock { day: 10 };
-        // Paused: frozen at the whole day, carry ignored.
+        // Paused at hour 0: frozen at the whole day, carry ignored.
         let paused = ClockSpeed {
             speed: GameSpeed::Paused,
-            carry_secs: 0.4,
+            hour: 0,
+            carry_secs: 0.2,
         };
         assert_eq!(sim_days(&clock, &paused), 10.0);
-        // X1 with half a day accumulated in the carry.
+        // X1 at 12:00 with 0 sub-hour carry = exact half day (10.5).
         let x1 = ClockSpeed {
             speed: GameSpeed::X1,
-            carry_secs: SECS_PER_DAY_X1 * 0.5,
+            hour: 12,
+            carry_secs: 0.0,
         };
         assert!((sim_days(&clock, &x1) - 10.5).abs() < 1e-6);
         // Manual step: whole days move it even while paused.
@@ -362,9 +632,9 @@ mod tests {
     fn vehicle_days_delta_caps_the_8x_rush_but_not_1x_or_steps() {
         // 1x: icons advance in lockstep with the simulation.
         assert!((vehicle_days_delta(3.0, GameSpeed::X1) - 3.0).abs() < 1e-9);
-        // 8x the sim rate is 11.3x; icons take only 2.5x the 1x pace, so
-        // per real second they move 2.5/11.3 of the sim delta.
-        let at_x8 = vehicle_days_delta(11.3, GameSpeed::X8);
+        // 8x the sim rate is ~8.57x; icons take only 2.5x the 1x pace.
+        let ratio = (SECS_PER_DAY_X1 / SECS_PER_DAY_X8) as f64;
+        let at_x8 = vehicle_days_delta(ratio, GameSpeed::X8);
         assert!(at_x8 > 2.4 && at_x8 < 2.6, "x8 vehicle days: {at_x8}");
         // Paused manual step still counts a full day.
         assert_eq!(vehicle_days_delta(1.0, GameSpeed::Paused), 1.0);
@@ -393,5 +663,155 @@ mod tests {
         // Resuming after the freeze only counts the delta since freeze.
         let resumed = tempo.advance(6.0, GameSpeed::X1);
         assert!((resumed - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn map_legend_models_cover_all_six_modes() {
+        for mode in MapMode::ALL {
+            let model = mode.legend_model();
+            assert!(!model.stops.is_empty(), "{mode:?} needs legend stops");
+            match mode {
+                MapMode::Politica | MapMode::Blocco => {
+                    assert_eq!(model.kind, MapLegendKind::Discrete, "{mode:?}");
+                    for (index, stop) in model.stops.iter().enumerate() {
+                        assert!(
+                            (0.0..=1.0).contains(&stop.position),
+                            "{mode:?} stop {index} position {}",
+                            stop.position
+                        );
+                    }
+                }
+                _ => {
+                    assert_eq!(model.kind, MapLegendKind::Gradient, "{mode:?}");
+                    assert_eq!(model.stops.len(), 3, "{mode:?}");
+                    for pair in model.stops.windows(2) {
+                        assert!(
+                            pair[0].position < pair[1].position,
+                            "{mode:?} stops not sorted: {:?}",
+                            model.stops
+                        );
+                    }
+                    for stop in &model.stops {
+                        assert!(!stop.label.is_empty(), "{mode:?} empty band label");
+                        assert!(
+                            mode.legend().contains(stop.label),
+                            "{mode:?} legend {:?} misses band label {:?}",
+                            mode.legend(),
+                            stop.label
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn block_legend_has_all_three_blocs_with_real_colors() {
+        use crate::blocs::BlocId;
+        let model = MapMode::Blocco.legend_model();
+        assert_eq!(model.kind, MapLegendKind::Discrete);
+        assert!(model.stops.len() >= 3);
+        for bloc in [BlocId::Western, BlocId::Eastern, BlocId::Nonaligned] {
+            let stop = model
+                .stops
+                .iter()
+                .find(|stop| stop.label == bloc.label())
+                .unwrap_or_else(|| panic!("missing bloc swatch {}", bloc.label()));
+            assert_eq!(stop.color, crate::countries::bloc_rgb(bloc));
+            assert!(
+                MapMode::Blocco
+                    .legend()
+                    .to_lowercase()
+                    .contains(&bloc.label().to_lowercase()),
+                "legend text misses {}",
+                bloc.label()
+            );
+        }
+    }
+
+    #[test]
+    fn political_legend_samples_use_real_hoi4_palette() {
+        let model = MapMode::Politica.legend_model();
+        assert_eq!(model.kind, MapLegendKind::Discrete);
+        let isos = ["380", "840", "156", "643"];
+        assert_eq!(model.stops.len(), isos.len());
+        for (stop, iso) in model.stops.iter().zip(isos) {
+            assert_eq!(stop.color, crate::countries::nation_rgb(iso));
+            assert!(stop.label.is_empty());
+        }
+    }
+
+    #[test]
+    fn gradient_legend_positions_follow_thresholds_and_colors() {
+        let model = gradient_legend(
+            (0.0, 100.0),
+            [20.0, 60.0],
+            [[255, 0, 0], [0, 255, 0], [0, 0, 255]],
+            ["bassa", "media", "alta"],
+        );
+        assert_eq!(model.kind, MapLegendKind::Gradient);
+        assert_eq!(model.stops.len(), 3);
+        assert!((model.stops[0].position - 0.10).abs() < 1e-6);
+        assert!((model.stops[1].position - 0.40).abs() < 1e-6);
+        assert!((model.stops[2].position - 0.80).abs() < 1e-6);
+        assert_eq!(model.stops[0].color, [255, 0, 0]);
+        assert_eq!(model.stops[1].label, "media");
+        assert_eq!(model.stops[2].color, [0, 0, 255]);
+    }
+
+    #[test]
+    fn gradient_sampling_clamps_ends_and_interpolates_stops() {
+        let stops = [
+            MapLegendStop {
+                position: 0.0,
+                color: [0, 0, 0],
+                label: "",
+            },
+            MapLegendStop {
+                position: 1.0,
+                color: [200, 100, 0],
+                label: "",
+            },
+        ];
+        assert_eq!(legend_gradient_color(&stops, -1.0), [0, 0, 0]);
+        assert_eq!(legend_gradient_color(&stops, 0.5), [100, 50, 0]);
+        assert_eq!(legend_gradient_color(&stops, 2.0), [200, 100, 0]);
+        for mode in [
+            MapMode::PilProCapite,
+            MapMode::Energia,
+            MapMode::Debito,
+            MapMode::Clima,
+        ] {
+            let model = mode.legend_model();
+            let first = model.stops.first().expect("first stop").color;
+            let last = model.stops.last().expect("last stop").color;
+            assert_eq!(legend_gradient_color(&model.stops, 0.0), first, "{mode:?}");
+            assert_eq!(legend_gradient_color(&model.stops, 1.0), last, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn view_legend_is_contextual_and_describes_visible_layers() {
+        let globe_on = view_legend_detail(MapView::Globe, MapMode::Politica, true, None);
+        assert!(globe_on.contains("Globo 3D"), "{globe_on}");
+        assert!(globe_on.contains("rilievi e confini"), "{globe_on}");
+        assert!(globe_on.contains(MapMode::Politica.legend()), "{globe_on}");
+        assert!(globe_on.contains("centrali visibili"), "{globe_on}");
+
+        let globe_off =
+            view_legend_detail(MapView::Globe, MapMode::PilProCapite, false, Some("Italia"));
+        assert!(
+            globe_off.contains(MapMode::PilProCapite.legend()),
+            "{globe_off}"
+        );
+        assert!(globe_off.contains("centrali nascoste"), "{globe_off}");
+        assert!(globe_off.ends_with(" · Italia"), "{globe_off}");
+
+        let map = view_legend_detail(MapView::Map, MapMode::Politica, true, None);
+        assert!(map.contains("Mappa 2D"), "{map}");
+        assert!(map.contains(MapMode::Politica.legend()), "{map}");
+        assert!(!map.contains("Globo"), "{map}");
+        assert!(!map.contains("centrali"), "{map}");
+        assert_ne!(globe_on, map);
     }
 }

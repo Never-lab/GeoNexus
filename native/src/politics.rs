@@ -237,6 +237,70 @@ fn run_election(
     }
 }
 
+/// Transition government control to an opposition-led coalition after a
+/// parliamentary no-confidence fall (Issue #38): the player's party moves to
+/// opposition, the largest non-player opposition party anchors the new
+/// executive, and the cabinet realigns accordingly.
+pub fn form_caretaker_opposition_government(nation: &mut NationEconomy) {
+    if nation.parties.is_empty() {
+        return;
+    }
+    let majority = nation.total_seats / 2 + 1;
+    let mut rivals: Vec<usize> = nation
+        .parties
+        .iter()
+        .enumerate()
+        .filter(|(_, party)| !party.is_player_party && !party.in_coalition)
+        .map(|(index, _)| index)
+        .collect();
+    if rivals.is_empty() {
+        rivals = nation
+            .parties
+            .iter()
+            .enumerate()
+            .filter(|(_, party)| !party.is_player_party)
+            .map(|(index, _)| index)
+            .collect();
+    }
+    if rivals.is_empty() {
+        return;
+    }
+    rivals.sort_by(|left, right| {
+        nation.parties[*right]
+            .seats
+            .cmp(&nation.parties[*left].seats)
+    });
+    let anchor = rivals[0];
+    let anchor_party = nation.parties[anchor].clone();
+    let mut chosen = vec![anchor_party.id.clone()];
+    let mut seats = anchor_party.seats;
+    let mut candidates: Vec<usize> = nation
+        .parties
+        .iter()
+        .enumerate()
+        .filter(|(index, party)| *index != anchor && !party.is_player_party)
+        .map(|(index, _)| index)
+        .collect();
+    candidates.sort_by(|left, right| {
+        let left_dist = ideology(&anchor_party, &nation.parties[*left]);
+        let right_dist = ideology(&anchor_party, &nation.parties[*right]);
+        left_dist
+            .partial_cmp(&right_dist)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for index in candidates {
+        if seats >= majority {
+            break;
+        }
+        chosen.push(nation.parties[index].id.clone());
+        seats += nation.parties[index].seats;
+    }
+    for party in &mut nation.parties {
+        party.in_coalition = chosen.iter().any(|id| id == &party.id);
+    }
+    cabinet::realign(nation);
+}
+
 /// shortcut: career politician id is not stored yet; default starts use pol_{iso}_premier
 fn promote_career_premier(nation: &mut NationEconomy) {
     let career_id = format!("pol_{}_premier", nation.iso_num);

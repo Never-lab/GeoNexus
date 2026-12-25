@@ -5,6 +5,7 @@ use crate::audio::{SfxKind, SfxRequests};
 use crate::camera::MapCamera;
 use crate::countries::{Nation, NationPaint};
 use crate::game::{MapView, PlayPhase};
+use crate::globe::{PlantMarker, PlantMarkerInfo};
 use crate::map::{find_province, inverse_miller_y, wrap_lon, ProvinceIndex};
 
 /// Web `cam.zoom >= 1.35` mapped to the native orthographic height
@@ -26,11 +27,13 @@ impl Plugin for PickingPlugin {
         app.init_resource::<NationFocus>()
             .init_resource::<DragDistance>()
             .init_resource::<ShellPointerBlock>()
+            .init_resource::<HoveredPlantMarker>()
             .add_systems(
                 Update,
                 (
                     track_drag_distance,
                     attach_nation_picking,
+                    attach_plant_marker_picking,
                     clear_hover_over_ui,
                     update_hovered_province,
                     refresh_nation_look,
@@ -39,6 +42,20 @@ impl Plugin for PickingPlugin {
                     .chain(),
             )
             .add_observer(clear_selection_on_ocean_click);
+    }
+}
+
+/// Hovered globe power-plant marker (tooltip type + GW).
+#[derive(Resource, Default)]
+pub struct HoveredPlantMarker {
+    pub entity: Option<Entity>,
+    pub info: Option<PlantMarkerInfo>,
+}
+
+impl HoveredPlantMarker {
+    pub fn clear(&mut self) {
+        self.entity = None;
+        self.info = None;
     }
 }
 
@@ -123,10 +140,12 @@ fn track_drag_distance(
     mouse_motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
     mut drag: ResMut<DragDistance>,
     mut focus: ResMut<NationFocus>,
+    mut hovered_plant: ResMut<HoveredPlantMarker>,
 ) {
     if mouse_buttons.just_pressed(MouseButton::Left) {
         drag.pixels = 0.0;
         clear_map_hover(&mut focus);
+        hovered_plant.clear();
     }
     if mouse_buttons.pressed(MouseButton::Left) {
         drag.pixels += mouse_motion.delta.length();
@@ -140,6 +159,39 @@ fn attach_nation_picking(mut commands: Commands, nations: Query<Entity, Added<Na
             .observe(on_nation_over)
             .observe(on_nation_out)
             .observe(on_nation_click);
+    }
+}
+
+fn attach_plant_marker_picking(mut commands: Commands, markers: Query<Entity, Added<PlantMarker>>) {
+    for entity in &markers {
+        commands
+            .entity(entity)
+            .observe(on_plant_marker_over)
+            .observe(on_plant_marker_out);
+    }
+}
+
+fn on_plant_marker_over(
+    over: On<PointerOver>,
+    markers: Query<&PlantMarker>,
+    egui: Res<EguiWantsInput>,
+    block: Res<ShellPointerBlock>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut hovered: ResMut<HoveredPlantMarker>,
+) {
+    if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
+        return;
+    }
+    let Ok(marker) = markers.get(over.entity) else {
+        return;
+    };
+    hovered.entity = Some(over.entity);
+    hovered.info = Some(marker.info.clone());
+}
+
+fn on_plant_marker_out(out: On<PointerOut>, mut hovered: ResMut<HoveredPlantMarker>) {
+    if hovered.entity == Some(out.entity) {
+        hovered.clear();
     }
 }
 
@@ -167,9 +219,11 @@ fn clear_hover_over_ui(
     block: Res<ShellPointerBlock>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<NationFocus>,
+    mut hovered_plant: ResMut<HoveredPlantMarker>,
 ) {
     if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
         clear_map_hover(&mut focus);
+        hovered_plant.clear();
     }
 }
 

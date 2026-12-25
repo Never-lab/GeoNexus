@@ -286,6 +286,7 @@ mod tests {
     fn running_x4() -> ClockSpeed {
         ClockSpeed {
             speed: GameSpeed::X4,
+            hour: 0,
             carry_secs: 0.12,
         }
     }
@@ -332,6 +333,7 @@ mod tests {
         let mut overlay = UiOverlayState::default();
         let mut clock = ClockSpeed {
             speed: GameSpeed::Paused,
+            hour: 0,
             carry_secs: 0.3,
         };
         let mut focus = NationFocus::default();
@@ -376,6 +378,7 @@ mod tests {
         let mut overlay = UiOverlayState::default();
         let mut clock = ClockSpeed {
             speed: GameSpeed::Paused,
+            hour: 0,
             carry_secs: 0.25,
         };
         let mut sfx = SfxRequests::default();

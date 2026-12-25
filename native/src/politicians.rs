@@ -335,6 +335,7 @@ pub struct DirectiveMeta {
     pub treasury_cost_b: f64,
     pub cooldown_days: u32,
     pub effects_summary: &'static str,
+    pub tradeoff_summary: &'static str,
 }
 
 pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
@@ -346,7 +347,8 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 8.0,
         treasury_cost_b: 0.0,
         cooldown_days: 60,
-        effects_summary: "+10 Lealtà a tutti i ministri • +4 Stabilità • -2.5 Tensioni sociali",
+        effects_summary: "+10 Lealtà a tutti i ministri • +4 Stabilità • -2.5 Tensioni • +6 Coesione",
+        tradeoff_summary: "Compromesso: percezione spartizione poltrone (-2.0 Consenso Ceto Medio e Giovani)",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::FastTrackEnergy,
@@ -357,6 +359,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         treasury_cost_b: 1.5,
         cooldown_days: 90,
         effects_summary: "-35 giorni ai cantieri energetici attivi • +1.5 Qualità Infrastrutture",
+        tradeoff_summary: "Compromesso: deroghe ambientali contestate (-5.5 Ambientalisti, -3.0 Agricoltori, +2.0 Tensioni)",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::AntiCorruptionAudit,
@@ -367,6 +370,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         treasury_cost_b: 0.5,
         cooldown_days: 120,
         effects_summary: "+8 Integrità al Governo • +3 Stabilità • Recupero fiscale (+$1.5B–$10B)",
+        tradeoff_summary: "Rischio interno: -6 Lealtà ai ministri con integrità < 72; se un ministro è < 55 esplode uno scandalo interno",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::PublicAddress,
@@ -376,7 +380,8 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 8.0,
         treasury_cost_b: 0.0,
         cooldown_days: 60,
-        effects_summary: "Consenso +2/+6% (in base al Carisma del Premier) • +2 Stabilità • -4 Tensioni",
+        effects_summary: "Se Consenso >= 45% e 0 scandali: Consenso +2/+6% • +2 Stabilità • -4 Tensioni",
+        tradeoff_summary: "Rischio boomerang: se Consenso < 45% o scandalo aperto, il discorso fallisce (-2.5% Consenso, +3.0 Tensioni)",
     },
 ];
 
@@ -555,6 +560,7 @@ pub enum CultureKey {
     Japan,
     SouthAsia,
     SubsaharanAfrica,
+    Romania,
 }
 
 pub fn culture_pool(culture: CultureKey) -> &'static CulturePool {
@@ -576,12 +582,16 @@ pub fn culture_pool(culture: CultureKey) -> &'static CulturePool {
         CultureKey::Japan => &JAPAN,
         CultureKey::SouthAsia => &SOUTH_ASIA,
         CultureKey::SubsaharanAfrica => &SUBSAHARAN_AFRICA,
+        CultureKey::Romania => &ROMANIA,
     }
 }
 
 pub fn resolve_culture(iso_num: &str, continent: &str) -> CultureKey {
     if iso_num == "380" {
         return CultureKey::Italy;
+    }
+    if iso_num == "642" {
+        return CultureKey::Romania;
     }
     if iso_num == "392" {
         return CultureKey::Japan;
@@ -1743,7 +1753,9 @@ mod tests {
             CultureKey::Japan,
             CultureKey::SouthAsia,
             CultureKey::SubsaharanAfrica,
+            CultureKey::Romania,
         ];
+        assert_eq!(cultures.len(), 17);
         for culture in cultures {
             let pool = culture_pool(culture);
             assert!(!pool.male_first.is_empty());
@@ -1753,6 +1765,7 @@ mod tests {
             assert!(!pool.skin_tones.is_empty());
         }
         assert_eq!(resolve_culture("380", "Europa"), CultureKey::Italy);
+        assert_eq!(resolve_culture("642", "Europa"), CultureKey::Romania);
         assert_eq!(resolve_culture("392", "Asia"), CultureKey::Japan);
         assert_eq!(resolve_culture("376", "Asia"), CultureKey::Israel);
         assert_eq!(resolve_culture("792", "Asia"), CultureKey::Turkey);
@@ -2022,5 +2035,91 @@ mod tests {
             .politicians
             .iter()
             .all(|person| !person.first_name.is_empty() && !person.portrait.is_empty()));
+    }
+
+    #[test]
+    fn issue_22_romania_uses_dedicated_pool_and_seed_roster_has_romanian_names() {
+        assert_eq!(resolve_culture("642", "Europa"), CultureKey::Romania);
+        let pool = culture_pool(CultureKey::Romania);
+
+        // Generated Romanian politician uses the dedicated Romanian pool.
+        let mut used = HashSet::new();
+        let generated = generate_procedural_politician(GenerateOptions {
+            id: "pol_642_test_1".into(),
+            iso_num: "642",
+            nation_name: "Romania",
+            capital: "Bucarest",
+            continent: "Europa",
+            leader_title: "Primo Ministro",
+            ministry: Some(Ministry::Economy),
+            party: None,
+            is_major: false,
+            used_names: &mut used,
+            salt: 42,
+            force_technocrat: false,
+            preferred_ministry_for_bio: None,
+        });
+        assert!(
+            pool.male_first.contains(&generated.first_name.as_str())
+                || pool.female_first.contains(&generated.first_name.as_str()),
+            "unexpected Romanian first name: {}",
+            generated.first_name
+        );
+        assert!(
+            pool.last_names.contains(&generated.last_name.as_str()),
+            "unexpected Romanian last name: {}",
+            generated.last_name
+        );
+        assert!(
+            pool.cities.contains(&generated.birthplace.as_str()),
+            "unexpected Romanian birthplace: {}",
+            generated.birthplace
+        );
+
+        // World seed roster for Romania (642) has authentic Romanian names and zero Russian/Polish/Ukrainian names.
+        let romania = crate::economy::economy_for("642").expect("Romania");
+        assert!(!romania.politicians.is_empty());
+        let forbidden = [
+            "Wozniak",
+            "Zielinski",
+            "Shevchuk",
+            "Bondarenko",
+            "Lebedev",
+            "Morozov",
+            "Savchenko",
+            "Nowakowski",
+            "Orlov",
+            "Gromov",
+            "Mazur",
+            "Krzysztof",
+            "Maksym",
+            "Piotr",
+            "Alexei",
+            "Marek",
+            "Pavel",
+            "Ivan",
+        ];
+        for p in &romania.politicians {
+            assert!(
+                pool.male_first.contains(&p.first_name.as_str())
+                    || pool.female_first.contains(&p.first_name.as_str()),
+                "Romania seed first_name not in Romanian pool: {} {}",
+                p.first_name,
+                p.last_name
+            );
+            assert!(
+                pool.last_names.contains(&p.last_name.as_str()),
+                "Romania seed last_name not in Romanian pool: {} {}",
+                p.first_name,
+                p.last_name
+            );
+            assert!(
+                pool.cities.contains(&p.birthplace.as_str()),
+                "Romania seed birthplace not in Romanian pool: {}",
+                p.birthplace
+            );
+            assert!(!forbidden.contains(&p.first_name.as_str()));
+            assert!(!forbidden.contains(&p.last_name.as_str()));
+        }
     }
 }

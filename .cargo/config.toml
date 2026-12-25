@@ -1,0 +1,12 @@
+# Shared Cargo defaults for GeoNexus (found automatically from native/).
+# Everything in this file must work on a stock Windows setup: no LLVM and no
+# sccache required. Optional user-level accelerators (sccache, lld-link) are
+# documented in docs/BUILD.md under "Build più veloci in locale (opzionale)".
+
+[alias]
+# Fast iteration loop without codegen/link step.
+check-fast = "check --all-targets"
+# Run/build with Bevy dynamic linking: own-crate edits rebuild in seconds
+# instead of re-linking all of Bevy (see [features] dev in native/Cargo.toml).
+run-dev = "run --features dev"
+build-dev = "build --features dev"

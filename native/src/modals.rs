@@ -1407,6 +1407,44 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
             });
         });
     });
+    // Quarterly Briefing toggle (Issue #38)
+    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let total = ui.available_width();
+            let control_w = 112.0;
+            let text_w = (total - control_w - 12.0).max(120.0);
+            card_text_column(
+                ui,
+                text_w,
+                "Rapporto Trimestrale (90 giorni)",
+                "Mostra un riepilogo di PIL, debito, spread, promesse ed eventi ogni trimestre.",
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let active = settings.show_quarterly_briefing;
+                let variant = if active {
+                    ButtonVariant::Emerald
+                } else {
+                    ButtonVariant::Secondary
+                };
+                if theme::button_sized_surface(
+                    ui,
+                    if active { "Attivo" } else { "Disattivo" },
+                    variant,
+                    ButtonSize::Medium,
+                    egui::vec2(112.0, 32.0),
+                    ButtonSurface::Standard,
+                    true,
+                )
+                .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    settings.show_quarterly_briefing = !active;
+                }
+            });
+        });
+    });
 }
 
 fn three_cards(ui: &mut egui::Ui, mut draw: impl FnMut(&mut egui::Ui, usize, f32)) {

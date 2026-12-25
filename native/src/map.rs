@@ -767,7 +767,7 @@ pub(crate) fn province_border_segments(provinces: &[ProvinceShape]) -> Vec<(Vec2
 const TERRAIN_TW: u32 = 1024;
 const TERRAIN_TH: u32 = 482;
 
-fn hash2i(ix: i32, iy: i32) -> f64 {
+pub(crate) fn hash2i(ix: i32, iy: i32) -> f64 {
     let mut n = (ix as u32)
         .wrapping_mul(374_761_393)
         .wrapping_add((iy as u32).wrapping_mul(668_265_263));
@@ -797,7 +797,7 @@ fn value_noise_wrap(x: f64, y: f64, period_x: i32) -> f64 {
     top + (bot - top) * fy
 }
 
-fn fbm_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32, octaves: u32) -> f64 {
+pub(crate) fn fbm_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32, octaves: u32) -> f64 {
     let (mut sum, mut amp, mut norm) = (0.0, 0.5, 0.0);
     let (mut fx, mut fy) = (base_freq_x, base_freq_y);
     for _ in 0..octaves {
@@ -810,7 +810,7 @@ fn fbm_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32, octaves: u32) ->
     sum / norm
 }
 
-fn ridged_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32) -> f64 {
+pub(crate) fn ridged_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32) -> f64 {
     let (mut sum, mut amp, mut norm) = (0.0, 0.55, 0.0);
     let (mut fx, mut fy) = (base_freq_x, base_freq_y);
     for _ in 0..3 {
@@ -826,7 +826,7 @@ fn ridged_wrap(u: f64, v: f64, base_freq_x: i32, base_freq_y: i32) -> f64 {
 }
 
 /// (lat, lon, rLat, rLon, angleDeg, height) — web `MOUNTAIN_BELTS`.
-const MOUNTAIN_BELTS: [(f64, f64, f64, f64, f64, f64); 30] = [
+pub(crate) const MOUNTAIN_BELTS: [(f64, f64, f64, f64, f64, f64); 30] = [
     (46.3, 10.5, 1.8, 5.5, 14.0, 0.95),     // Alps
     (42.7, 0.7, 1.0, 3.0, -10.0, 0.72),     // Pyrenees
     (42.3, 13.4, 3.2, 1.2, -32.0, 0.56),    // Apennines
@@ -861,7 +861,7 @@ const MOUNTAIN_BELTS: [(f64, f64, f64, f64, f64, f64); 30] = [
 
 /// (lat, lon, rLat, rLon, kind, strength) — web `BIOME_PATCHES`.
 /// kind: 0 = desert, 1 = forest, 2 = tundra.
-const BIOME_PATCHES: [(f64, f64, f64, f64, u8, f64); 15] = [
+pub(crate) const BIOME_PATCHES: [(f64, f64, f64, f64, u8, f64); 15] = [
     (23.5, 13.0, 8.5, 24.0, 0, 1.0),    // Sahara
     (24.0, 46.0, 7.5, 10.5, 0, 0.95),   // Arabia
     (32.0, 58.0, 6.5, 9.5, 0, 0.72),    // Iran / Karakum

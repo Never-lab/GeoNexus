@@ -290,6 +290,8 @@ pub const BORDER_GLASS: Color32 = Color32::from_rgba_unmultiplied_const(170, 180
 pub const HUD_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(196, 174, 118, 66);
 /// Map legend label #d8d2c3 (`.map-legend` inline label).
 pub const MAP_LEGEND_LABEL: Color32 = Color32::from_rgb(0xd8, 0xd2, 0xc3);
+/// Province labels: attenuated secondary text, visually below nation labels.
+pub const MAP_LABEL_PROVINCE: Color32 = Color32::from_rgba_unmultiplied_const(180, 191, 203, 168);
 /// Drawer header surface rgba(25,31,39,0.85) (`.drawer-header`).
 pub const DRAWER_HEADER_BG: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 217);
 /// Drawer header divider rgba(200,174,116,0.22) (`.drawer-header`).
@@ -2072,6 +2074,7 @@ mod tests {
         approx_rgba(BORDER_GLASS, [170, 180, 192, 61]);
         approx_rgba(HUD_BORDER, [196, 174, 118, 66]);
         assert_eq!(MAP_LEGEND_LABEL, Color32::from_rgb(0xd8, 0xd2, 0xc3));
+        approx_rgba(MAP_LABEL_PROVINCE, [180, 191, 203, 168]);
         approx_rgba(DRAWER_HEADER_BG, [25, 31, 39, 217]);
         approx_rgba(DRAWER_HEADER_BORDER, [200, 174, 116, 56]);
         approx_rgba(DRAWER_FOOTER_BG, [7, 12, 24, 199]);

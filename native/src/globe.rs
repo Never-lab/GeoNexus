@@ -1,25 +1,33 @@
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
+    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
     render::render_resource::{
-        AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        TextureDimension, TextureFormat,
     },
     shader::ShaderRef,
 };
+use geo::Coord;
 
 use crate::{
-    countries::{lat_lon_to_vec3, ribbon_mesh_from_segments, GlobeSurface, MapSurface},
-    game::GlobePresentation,
-    picking::Ocean,
+    countries::{
+        lat_lon_to_vec3, load_countries, ribbon_mesh_from_segments, CountryShape, GlobeSurface,
+    },
+    economy::{player_iso, NationEconomy, PlantInfo, PlantKind},
+    game::{MapView, PlayPhase},
+    map::{fbm_wrap, hash2i, ridged_wrap, BIOME_PATCHES, MOUNTAIN_BELTS},
+    picking::{HoveredPlantMarker, Ocean},
 };
 
 pub const GLOBE_RADIUS: f32 = 2.0;
 // Wider than the old flat 1.025 shell: the Fresnel falloff needs annulus
 // width outside the ocean limb to read as a halo instead of a 1px rim.
 pub const ATMOSPHERE_RADIUS: f32 = GLOBE_RADIUS * 1.10;
+// Thin warm inner rim (war-room brass) just outside the ocean limb.
+pub const ATMOSPHERE_INNER_RADIUS: f32 = GLOBE_RADIUS * 1.035;
 pub const GRATICULE_RADIUS: f32 = GLOBE_RADIUS + 0.004;
 pub const GRATICULE_MERIDIANS: usize = 24;
 pub const GRATICULE_PARALLELS: [f32; 11] = [
@@ -29,6 +37,9 @@ pub const GRATICULE_STEPS_PER_CIRCLE: usize = 72;
 // Half-width of the triangulated graticule ribbon (same construction as the
 // country borders): total width ~0.0032 on R=2, vs. the old 1px LineList.
 pub const GRATICULE_HALF_WIDTH: f32 = 0.0016;
+// Equirectangular globe textures (ocean cartography + neutral land relief).
+pub const GLOBE_TEXTURE_W: u32 = 1024;
+pub const GLOBE_TEXTURE_H: u32 = 512;
 // Ocean latitude gradient (sRGB anchors): lighter at the equator, HOI4
 // oceanDeep #182430 at mid-latitudes, darker at the poles.
 const OCEAN_EQUATOR: (u8, u8, u8) = (29, 47, 63); // #1d2f3f
@@ -40,6 +51,15 @@ pub const STAR_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 const BLUE_MARBLE_URI: &str =
     "embedded://geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png";
 
+// Plant markers: shared meshes/materials built once, deterministic ring
+// offsets around each nation's capital (no per-plant coordinates exist in
+// the simulation data).
+pub const PLANT_MARKER_RADIUS: f32 = GLOBE_RADIUS + 0.065;
+const PLANTS_PER_RING: usize = 8;
+const PLANT_MARKER_BASE_RADIUS_DEG: f32 = 2.2;
+const PLANT_MARKER_RING_STEP_DEG: f32 = 1.7;
+const PLANT_MARKER_MAX_LAT: f32 = 80.0;
+
 pub struct GlobePlugin;
 
 /// Decorative globe surfaces toggled by the graphics quality profile
@@ -50,12 +70,13 @@ pub(crate) struct AtmosphereSurface;
 #[derive(Component)]
 pub(crate) struct StarsSurface;
 
+/// Shared equirectangular textures generated once at startup. `relief` is
+/// multiplied over every nation's political base color; `ocean` carries the
+/// cartographic ocean gradient, bathymetry shelves and subtle sea noise.
 #[derive(Resource)]
-struct GlobePresentationAssets {
-    political_mesh: Handle<Mesh>,
-    political_material: Handle<StandardMaterial>,
-    geographic_mesh: Handle<Mesh>,
-    geographic_material: Handle<StandardMaterial>,
+pub(crate) struct GlobeTextures {
+    pub(crate) ocean: Handle<Image>,
+    pub(crate) relief: Handle<Image>,
 }
 
 impl Plugin for GlobePlugin {
@@ -64,9 +85,12 @@ impl Plugin for GlobePlugin {
         bevy::asset::embedded_asset!(app, "shaders/atmosphere.wgsl");
         bevy::asset::embedded_asset!(app, "assets/earth/world.topo.bathy.200401.3x5400x2700.png");
         app.add_plugins(MaterialPlugin::<AtmosphereMaterial>::default());
-        app.init_resource::<GlobePresentation>()
-            .add_systems(Startup, spawn_globe)
-            .add_systems(Update, sync_globe_presentation);
+        app.init_resource::<PlantMarkerLayer>();
+        app.add_systems(
+            Startup,
+            (setup_globe_textures, spawn_globe, setup_plant_marker_assets).chain(),
+        )
+        .add_systems(Update, sync_plant_markers);
     }
 }
 
@@ -112,8 +136,28 @@ impl Material for AtmosphereMaterial {
     }
 }
 
+/// Loads the country shapes once and bakes both equirectangular globe
+/// textures before the globe/country startup systems consume the handles.
+pub(crate) fn setup_globe_textures(world: &mut World) {
+    let countries = load_countries().unwrap_or_else(|err| {
+        error!("Failed to load globe countries: {err}");
+        Vec::new()
+    });
+    let (ocean, relief) = generate_globe_textures(
+        &countries,
+        GLOBE_TEXTURE_W as usize,
+        GLOBE_TEXTURE_H as usize,
+    );
+    let (ocean, relief) = {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        (images.add(ocean), images.add(relief))
+    };
+    world.insert_resource(GlobeTextures { ocean, relief });
+}
+
 fn spawn_globe(
     mut commands: Commands,
+    textures: Res<GlobeTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut atmosphere_materials: ResMut<Assets<AtmosphereMaterial>>,
@@ -150,8 +194,18 @@ fn spawn_globe(
         Name::new("Ocean"),
         Ocean,
         GlobeSurface,
-        Mesh3d(political_mesh),
-        MeshMaterial3d(political_material),
+        Mesh3d(meshes.add(ocean_mesh())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            // White base color leaves the equirectangular ocean texture
+            // (gradient, coastal shelves, sea noise) untouched; unlit keeps
+            // the war-room palette stable from every camera angle.
+            base_color: Color::WHITE,
+            base_color_texture: Some(textures.ocean.clone()),
+            perceptual_roughness: 0.85,
+            metallic: 0.0,
+            unlit: true,
+            ..default()
+        })),
     ));
 
     // Fresnel rim halo (BackSide shell, flipped normals in the shader):
@@ -166,6 +220,18 @@ fn spawn_globe(
         Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_RADIUS).mesh().uv(128, 64))),
         MeshMaterial3d(atmosphere_materials.add(AtmosphereMaterial {
             color: Color::srgba(125.0 / 255.0, 156.0 / 255.0, 181.0 / 255.0, 0.65).to_linear(),
+        })),
+    ));
+
+    // Thin warm limb glow matching the brass accent of the war-room shell.
+    commands.spawn((
+        Name::new("AtmosphereBrass"),
+        AtmosphereSurface,
+        GlobeSurface,
+        Pickable::IGNORE,
+        Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_INNER_RADIUS).mesh().uv(128, 64))),
+        MeshMaterial3d(atmosphere_materials.add(AtmosphereMaterial {
+            color: Color::srgba(200.0 / 255.0, 174.0 / 255.0, 116.0 / 255.0, 0.16).to_linear(),
         })),
     ));
 
@@ -276,11 +342,9 @@ fn parallel_segments() -> Vec<(Vec3, Vec3)> {
     segments
 }
 
-/// Linear RGBA for the ocean gradient at `abs_lat_deg` (0 = equator,
-/// 45 = HOI4 oceanDeep anchor, 90 = pole). Vertices are fed linear values:
-/// the PBR shader treats COLOR as linear base_color, so sRGB anchors are
-/// converted with `to_linear()` before interpolation reaches the GPU.
-fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
+/// sRGB ocean gradient at `abs_lat_deg` (0 = equator, 45 = HOI4 oceanDeep
+/// anchor, 90 = pole).
+fn ocean_srgb_at_abs_latitude(abs_lat_deg: f32) -> [f32; 3] {
     let lat = abs_lat_deg.clamp(0.0, 90.0);
     let (from, to, t) = if lat <= 45.0 {
         (OCEAN_EQUATOR, OCEAN_BASE, lat / 45.0)
@@ -288,32 +352,72 @@ fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
         (OCEAN_BASE, OCEAN_POLE, (lat - 45.0) / 45.0)
     };
     let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) / 255.0;
-    let c = Color::srgb(
+    [
         channel(from.0, to.0),
         channel(from.1, to.1),
         channel(from.2, to.2),
+    ]
+}
+
+/// Linear RGBA for the ocean gradient at `abs_lat_deg` (kept as a pure
+/// anchor helper for the ocean-gradient test; the baked texture consumes the
+/// sRGB helper above).
+#[cfg(test)]
+fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
+    let c = ocean_srgb_at_abs_latitude(abs_lat_deg);
+    let linear = Color::srgb(c[0], c[1], c[2]).to_linear();
+    [linear.red, linear.green, linear.blue, 1.0]
+}
+
+/// Custom UV sphere aligned with `lat_lon_to_vec3` and the equirectangular
+/// textures: u = (lon + 180) / 360, v = (90 - lat) / 180, seam at the
+/// antimeridian (duplicate columns). Faces outward.
+fn uv_sphere_mesh(radius: f32, lon_segments: u32, lat_segments: u32) -> Mesh {
+    let lon_segments = lon_segments.max(3);
+    let lat_segments = lat_segments.max(2);
+    let cols = lon_segments as usize + 1;
+    let rows = lat_segments as usize + 1;
+    let mut positions = Vec::with_capacity(cols * rows);
+    let mut normals = Vec::with_capacity(cols * rows);
+    let mut uvs = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        let v = row as f32 / lat_segments as f32;
+        let lat = 90.0 - 180.0 * v;
+        for col in 0..cols {
+            let u = col as f32 / lon_segments as f32;
+            let lon = -180.0 + 360.0 * u;
+            let point = lat_lon_to_vec3(lat, lon, radius);
+            positions.push(point.to_array());
+            normals.push(point.normalize_or_zero().to_array());
+            uvs.push([u, v]);
+        }
+    }
+    let mut indices: Vec<u32> =
+        Vec::with_capacity(lon_segments as usize * lat_segments as usize * 6);
+    for row in 0..lat_segments as usize {
+        for col in 0..lon_segments as usize {
+            let k1 = (row * cols + col) as u32;
+            let k2 = ((row + 1) * cols + col) as u32;
+            if row != 0 {
+                indices.extend([k1, k2, k1 + 1]);
+            }
+            if row + 1 != lat_segments as usize {
+                indices.extend([k1 + 1, k2, k2 + 1]);
+            }
+        }
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     )
-    .to_linear();
-    [c.red, c.green, c.blue, 1.0]
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
 fn ocean_mesh() -> Mesh {
-    let mut mesh = Sphere::new(GLOBE_RADIUS).mesh().uv(128, 64);
-    let positions: Vec<[f32; 3]> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
-        Some(VertexAttributeValues::Float32x3(p)) => p.clone(),
-        _ => Vec::new(),
-    };
-    let colors: Vec<[f32; 4]> = positions
-        .iter()
-        .map(|[_, y, _]| {
-            let lat = ((y / GLOBE_RADIUS).clamp(-1.0, 1.0).asin())
-                .to_degrees()
-                .abs();
-            ocean_color_at_abs_latitude(lat)
-        })
-        .collect();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh
+    uv_sphere_mesh(GLOBE_RADIUS, 128, 64)
 }
 
 /// Remap the UV sphere onto the game's +Y/equirectangular convention:
@@ -345,6 +449,316 @@ pub fn graticule_segments() -> Vec<(Vec3, Vec3)> {
     let mut segments = meridian_segments();
     segments.extend(parallel_segments());
     segments
+}
+
+// ============================================================================
+// PROCEDURAL GLOBE TEXTURES — equirectangular companion to `map.rs` terrain:
+// same mountain belts / biome patches / noise, baked into two 1024x512 maps:
+// - ocean: latitude gradient + bathymetry shelves + subtle sea noise;
+// - relief: neutral grayscale hillshade multiplied over nation political fills
+//   so shading/relief reads without washing out political hues.
+// ============================================================================
+
+/// Scanline even-odd land mask at equirectangular resolution, from all
+/// country rings (exteriors + holes). Row 0 = north, column 0 = lon -180.
+fn rasterize_land_equirect(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool> {
+    let row_of_lat = |lat: f64| (((90.0 - lat) / 180.0) * th as f64 - 0.5).round() as i64;
+    let mut row_edges: Vec<Vec<(f64, f64, f64, f64)>> = vec![Vec::new(); th];
+    let mut push_ring = |ring: &[Coord<f64>]| {
+        if ring.len() < 3 {
+            return;
+        }
+        let mut pairs: Vec<(Coord<f64>, Coord<f64>)> =
+            ring.windows(2).map(|w| (w[0], w[1])).collect();
+        if let (Some(first), Some(last)) = (ring.first(), ring.last()) {
+            if first != last {
+                pairs.push((*last, *first));
+            }
+        }
+        for (a, b) in pairs {
+            if (b.y - a.y).abs() < 1e-12 {
+                continue;
+            }
+            let (r1, r2) = (row_of_lat(a.y), row_of_lat(b.y));
+            let lo = r1.min(r2).max(0);
+            let hi = r2.max(r1).min(th as i64 - 1);
+            for row in lo..=hi {
+                row_edges[row as usize].push((a.x, a.y, b.x, b.y));
+            }
+        }
+    };
+    for country in countries {
+        for polygon in &country.polygons {
+            push_ring(&polygon.exterior().0);
+            for interior in polygon.interiors() {
+                push_ring(&interior.0);
+            }
+        }
+    }
+
+    let mut land = vec![false; tw * th];
+    for (py, edges) in row_edges.iter().enumerate() {
+        if edges.is_empty() {
+            continue;
+        }
+        let lat = 90.0 - (py as f64 + 0.5) / th as f64 * 180.0;
+        let mut xs: Vec<f64> = Vec::with_capacity(edges.len());
+        for &(x1, lat1, x2, lat2) in edges {
+            if (lat2 - lat1).abs() < 1e-12 {
+                continue;
+            }
+            let t = (lat - lat1) / (lat2 - lat1);
+            if (0.0..=1.0).contains(&t) {
+                xs.push(x1 + t * (x2 - x1));
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for span in xs.as_chunks::<2>().0 {
+            for shift in [-360.0, 0.0, 360.0] {
+                let a = (span[0] + shift).max(-180.0);
+                let b = (span[1] + shift).min(180.0);
+                if b <= a {
+                    continue;
+                }
+                let px0 = (((a + 180.0) / 360.0 * tw as f64) - 0.5).ceil().max(0.0) as i64;
+                let px1 = (((b + 180.0) / 360.0 * tw as f64) - 0.5)
+                    .floor()
+                    .min((tw - 1) as f64) as i64;
+                for px in px0..=px1 {
+                    land[py * tw + px as usize] = true;
+                }
+            }
+        }
+    }
+    land
+}
+
+fn image_from_rgba(data: Vec<u8>, width: u32, height: u32, format: TextureFormat) -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        format,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    // Longitudes are wrapped in the texture: repeat in U keeps antimeridian
+    // country triangles (unwrapped lon > 180 or < -180) seamless.
+    image.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+        address_mode_u: bevy::image::ImageAddressMode::Repeat,
+        ..default()
+    });
+    image
+}
+
+/// Generates the ocean and relief equirectangular textures. `tw`/`th` are
+/// parameters so tests can bake a smaller map with the same code path.
+pub(crate) fn generate_globe_textures(
+    countries: &[CountryShape],
+    tw: usize,
+    th: usize,
+) -> (Image, Image) {
+    let tw = tw.max(4);
+    let th = th.max(2);
+    let land = rasterize_land_equirect(countries, tw, th);
+
+    // Distance-to-land for ocean bathymetry shelves, capped at 4 passes.
+    let mut dist = vec![0u8; tw * th];
+    let mut frontier: Vec<usize> = land
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &is_land)| is_land.then_some(i))
+        .collect();
+    for d in 1..=4u8 {
+        let mut next = Vec::new();
+        for &i in &frontier {
+            let (x, y) = (i % tw, i / tw);
+            for (nx, ny) in [
+                (x.wrapping_add(1) % tw, y),
+                ((x + tw - 1) % tw, y),
+                (x, y.saturating_sub(1)),
+                (x, (y + 1).min(th - 1)),
+            ] {
+                let j = ny * tw + nx;
+                if dist[j] == 0 && !land[j] {
+                    dist[j] = d;
+                    next.push(j);
+                }
+            }
+        }
+        frontier = next;
+        if frontier.is_empty() {
+            break;
+        }
+    }
+
+    let belts: Vec<(f64, f64, f64, f64, f64, f64, f64)> = MOUNTAIN_BELTS
+        .iter()
+        .map(|&(lat, lon, r_lat, r_lon, angle, height)| {
+            let rad = angle.to_radians();
+            (lat, lon, r_lat, r_lon, rad.cos(), rad.sin(), height)
+        })
+        .collect();
+
+    let mut elev = vec![0f64; tw * th];
+    let mut biome_delta = vec![0f32; tw * th];
+    let mut ocean_data = vec![0u8; tw * th * 4];
+    let mut relief_data = vec![255u8; tw * th * 4];
+
+    for py in 0..th {
+        let v = (py as f64 + 0.5) / th as f64;
+        let lat = 90.0 - v * 180.0;
+        let abs_lat = lat.abs();
+        for px in 0..tw {
+            let u = (px as f64 + 0.5) / tw as f64;
+            let lon = -180.0 + u * 360.0;
+            let idx = py * tw + px;
+            let p4 = idx * 4;
+
+            let macro_n = fbm_wrap(u, v, 10, 5, 4);
+            let ridge = ridged_wrap(u, v, 26, 13);
+            let grain = hash2i((px * 3 + 7) as i32, (py * 3 + 13) as i32) - 0.5;
+
+            let mut mtn = 0f64;
+            for &(blat, blon, r_lat, r_lon, cos_a, sin_a, height) in &belts {
+                let mut dlon = lon - blon;
+                if dlon > 180.0 {
+                    dlon -= 360.0;
+                }
+                if dlon < -180.0 {
+                    dlon += 360.0;
+                }
+                let dlat = lat - blat;
+                if dlat.abs() > r_lat * 2.6 || dlon.abs() > r_lon * 2.6 {
+                    continue;
+                }
+                let rx = dlon * cos_a + dlat * sin_a;
+                let ry = -dlon * sin_a + dlat * cos_a;
+                let dist2 = rx * rx / (r_lon * r_lon) + ry * ry / (r_lat * r_lat);
+                if dist2 < 4.5 {
+                    let g = (-dist2 * 1.15).exp() * height;
+                    if g > mtn {
+                        mtn = g;
+                    }
+                }
+            }
+            let e = macro_n * 0.32 + mtn * (0.48 + 0.65 * ridge) + ridge * 0.14;
+            elev[idx] = e;
+
+            if land[idx] {
+                // Ocean texture under land: shallow shelf tone so coastal
+                // bilinear samples never pull a dark fringe.
+                ocean_data[p4] = 72;
+                ocean_data[p4 + 1] = 105;
+                ocean_data[p4 + 2] = 124;
+                ocean_data[p4 + 3] = 255;
+
+                let (mut desert_w, mut forest_w) = (0f64, 0f64);
+                let mut tundra_w = ((abs_lat - 57.0) / 17.0).clamp(0.0, 1.0) * 0.72;
+                for &(plat, plon, r_lat, r_lon, kind, strength) in &BIOME_PATCHES {
+                    let mut dlon = lon - plon;
+                    if dlon > 180.0 {
+                        dlon -= 360.0;
+                    }
+                    if dlon < -180.0 {
+                        dlon += 360.0;
+                    }
+                    let dlat = lat - plat;
+                    if dlat.abs() > r_lat * 2.2 || dlon.abs() > r_lon * 2.2 {
+                        continue;
+                    }
+                    let d2 = dlon * dlon / (r_lon * r_lon) + dlat * dlat / (r_lat * r_lat);
+                    if d2 < 3.5 {
+                        let w = (-d2 * 0.95).exp() * strength;
+                        match kind {
+                            0 => desert_w = desert_w.max(w),
+                            1 => forest_w = forest_w.max(w),
+                            _ => tundra_w = tundra_w.max(w),
+                        }
+                    }
+                }
+                biome_delta[idx] = (desert_w.min(0.88) * 0.025 - forest_w.min(0.85) * 0.030
+                    + tundra_w.min(0.85) * 0.010) as f32;
+            } else {
+                let base = ocean_srgb_at_abs_latitude(abs_lat as f32);
+                let sea_noise = fbm_wrap(u + 0.37, v + 0.21, 14, 7, 3);
+                let wave = (sea_noise - 0.5) * 15.0 + grain * 5.0;
+                let mut r = (base[0] as f64 * 255.0 + wave * 0.65).clamp(12.0, 70.0);
+                let mut g = (base[1] as f64 * 255.0 + wave * 0.85).clamp(20.0, 84.0);
+                let mut b = (base[2] as f64 * 255.0 + wave).clamp(28.0, 100.0);
+                let shelf: Option<((f64, f64, f64), f64)> = match dist[idx] {
+                    1 => Some(((86.0, 124.0, 144.0), 0.50)),
+                    2 => Some(((64.0, 98.0, 120.0), 0.38)),
+                    3 => Some(((48.0, 76.0, 96.0), 0.26)),
+                    4 => Some(((48.0, 76.0, 96.0), 0.16)),
+                    _ => None,
+                };
+                if let Some(((sr, sg, sb), a)) = shelf {
+                    r += (sr - r) * a;
+                    g += (sg - g) * a;
+                    b += (sb - b) * a;
+                }
+                ocean_data[p4] = r.round().clamp(0.0, 255.0) as u8;
+                ocean_data[p4 + 1] = g.round().clamp(0.0, 255.0) as u8;
+                ocean_data[p4 + 2] = b.round().clamp(0.0, 255.0) as u8;
+                ocean_data[p4 + 3] = 255;
+            }
+        }
+    }
+
+    // Relief pass: neutral grayscale hillshade (NW light, same direction as
+    // the flat map terrain) around a bright mean so political colors keep
+    // their hue and readability while mountain belts/coasts gain depth.
+    let (lx, ly, lz) = (-0.64f64, -0.60f64, 0.48f64);
+    let slope_scale = 5.2 * (tw as f64 / 1024.0);
+    for py in 0..th {
+        let py_up = py.saturating_sub(1);
+        let py_dn = (py + 1).min(th - 1);
+        for px in 0..tw {
+            let idx = py * tw + px;
+            let p4 = idx * 4;
+            if !land[idx] {
+                relief_data[p4] = 255;
+                relief_data[p4 + 1] = 255;
+                relief_data[p4 + 2] = 255;
+                relief_data[p4 + 3] = 255;
+                continue;
+            }
+            let px_l = (px + tw - 1) % tw;
+            let px_r = (px + 1) % tw;
+            let dzdx = (elev[py * tw + px_r] - elev[py * tw + px_l]) * slope_scale;
+            let dzdy = (elev[py_dn * tw + px] - elev[py_up * tw + px]) * slope_scale;
+            let inv_len = 1.0 / (dzdx * dzdx + dzdy * dzdy + 1.0).sqrt();
+            let dot = (-dzdx * inv_len) * lx + (-dzdy * inv_len) * ly + inv_len * lz;
+            let shade = (128.0 + (dot - 0.48) * 195.0).clamp(24.0, 238.0) / 255.0;
+            let centered = (shade - 0.5) * 2.0;
+            let mut lum = 0.94 + centered * 0.095 + biome_delta[idx] as f64;
+            let e = elev[idx];
+            if e > 0.98 {
+                lum += ((e - 0.98) * 0.16).min(0.03);
+            }
+            let v = (lum.clamp(0.78, 1.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+            relief_data[p4] = v;
+            relief_data[p4 + 1] = v;
+            relief_data[p4 + 2] = v;
+            relief_data[p4 + 3] = 255;
+        }
+    }
+
+    (
+        // Ocean is a color map (sRGB); relief is a linear multiplicative mask
+        // so 1.0 leaves the political base color untouched.
+        image_from_rgba(
+            ocean_data,
+            tw as u32,
+            th as u32,
+            TextureFormat::Rgba8UnormSrgb,
+        ),
+        image_from_rgba(relief_data, tw as u32, th as u32, TextureFormat::Rgba8Unorm),
+    )
 }
 
 struct XorShift64Star(u64);
@@ -385,6 +799,201 @@ fn points_mesh(points: &[Vec3]) -> Mesh {
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+}
+
+// ============================================================================
+// PLANT MARKERS — shared meshes/materials created once at startup; marker
+// entities are rebuilt only when the player/selected plant list changes.
+// ============================================================================
+
+/// Toggle for the globe plant marker layer (dock chip in `ui.rs`).
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlantMarkerLayer {
+    pub(crate) visible: bool,
+}
+
+impl Default for PlantMarkerLayer {
+    fn default() -> Self {
+        Self { visible: true }
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct PlantMarkerAssets {
+    meshes: [Handle<Mesh>; 6],
+    materials: [Handle<StandardMaterial>; 6],
+}
+
+#[derive(Component, Clone, Debug)]
+pub(crate) struct PlantMarker {
+    pub(crate) info: PlantMarkerInfo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlantMarkerInfo {
+    pub(crate) iso_num: String,
+    pub(crate) nation_name: String,
+    pub(crate) kind: PlantKind,
+    pub(crate) capacity_gw: f64,
+    pub(crate) build_days_left: u32,
+}
+
+impl PlantMarkerInfo {
+    pub(crate) fn from_plant(iso_num: &str, nation_name: &str, plant: PlantInfo) -> Self {
+        Self {
+            iso_num: iso_num.to_string(),
+            nation_name: nation_name.to_string(),
+            kind: plant.kind,
+            capacity_gw: plant.capacity_gw,
+            build_days_left: plant.build_days_left,
+        }
+    }
+}
+
+/// Tooltip text: plant type and GW (plus construction state when relevant).
+pub(crate) fn plant_marker_tooltip(info: &PlantMarkerInfo) -> String {
+    let mut text = format!("{} · {:.1} GW", info.kind.label_it(), info.capacity_gw);
+    if info.build_days_left > 0 {
+        text.push_str(&format!(" · in costruzione ({} gg)", info.build_days_left));
+    }
+    text
+}
+
+/// Deterministic marker offset around a nation's capital (no per-plant
+/// coordinates exist in the data): rings of 8 slots, rotated per ring.
+pub(crate) fn plant_marker_lat_lon(capital_lat: f32, capital_lon: f32, index: usize) -> (f32, f32) {
+    let ring = index / PLANTS_PER_RING;
+    let slot = index % PLANTS_PER_RING;
+    let angle = std::f32::consts::TAU * slot as f32 / PLANTS_PER_RING as f32 + ring as f32 * 0.42;
+    let radius = PLANT_MARKER_BASE_RADIUS_DEG + ring as f32 * PLANT_MARKER_RING_STEP_DEG;
+    let lat =
+        (capital_lat + radius * angle.cos()).clamp(-PLANT_MARKER_MAX_LAT, PLANT_MARKER_MAX_LAT);
+    let cos_lat = capital_lat.to_radians().cos().abs().max(0.3);
+    let lon = capital_lon + radius * angle.sin() / cos_lat;
+    let lon = (lon + 180.0).rem_euclid(360.0) - 180.0;
+    (lat, lon)
+}
+
+/// World transform for a marker on the shell: +Y aligned with the outward
+/// radial direction, base hovering above borders/graticule.
+pub(crate) fn plant_marker_transform(lat: f32, lon: f32) -> Transform {
+    let radial = lat_lon_to_vec3(lat, lon, 1.0).normalize_or_zero();
+    let rotation = Quat::from_rotation_arc(Vec3::Y, radial);
+    Transform::from_translation(lat_lon_to_vec3(lat, lon, PLANT_MARKER_RADIUS))
+        .with_rotation(rotation)
+}
+
+fn setup_plant_marker_assets(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let meshes = PlantKind::ALL.map(|kind| {
+        let mesh: Mesh = match kind {
+            PlantKind::Gas => Cylinder::new(0.014, 0.076).into(),
+            PlantKind::Coal => Cuboid::new(0.052, 0.050, 0.052).into(),
+            PlantKind::Solar => Cuboid::new(0.072, 0.016, 0.044).into(),
+            PlantKind::Wind => Cylinder::new(0.009, 0.090).into(),
+            PlantKind::Hydro => Cuboid::new(0.066, 0.034, 0.032).into(),
+            PlantKind::Nuclear => Cylinder::new(0.030, 0.060).into(),
+        };
+        meshes.add(mesh)
+    });
+    let materials = PlantKind::ALL.map(|kind| {
+        materials.add(StandardMaterial {
+            base_color: kind.marker_color(),
+            metallic: 0.0,
+            unlit: true,
+            ..default()
+        })
+    });
+    commands.insert_resource(PlantMarkerAssets { meshes, materials });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_plant_markers(
+    mut commands: Commands,
+    phase: Res<PlayPhase>,
+    view: Res<MapView>,
+    focus: Res<crate::picking::NationFocus>,
+    layer: Res<PlantMarkerLayer>,
+    assets: Option<Res<PlantMarkerAssets>>,
+    economies: Query<(&crate::countries::Nation, &NationEconomy)>,
+    markers: Query<Entity, With<PlantMarker>>,
+    mut hovered: ResMut<HoveredPlantMarker>,
+    mut last_signature: Local<Option<String>>,
+) {
+    let active = *phase == PlayPhase::Running && *view == MapView::Globe && layer.visible;
+    if !active {
+        if last_signature.take().is_some() || !markers.is_empty() {
+            for entity in &markers {
+                commands.entity(entity).despawn();
+            }
+        }
+        if hovered.entity.is_some() {
+            hovered.clear();
+        }
+        return;
+    }
+    let Some(assets) = assets else {
+        return;
+    };
+
+    let mut wanted_isos: Vec<String> = vec![player_iso().to_string()];
+    if let Some(selected) = focus.selected.as_ref() {
+        if selected != player_iso() {
+            wanted_isos.push(selected.clone());
+        }
+    }
+
+    let mut desired: Vec<(PlantMarkerInfo, f32, f32)> = Vec::new();
+    for iso in &wanted_isos {
+        let Some((nation, economy)) = economies.iter().find(|(nation, _)| nation.iso_num == *iso)
+        else {
+            continue;
+        };
+        for (index, plant) in economy.plant_infos().into_iter().enumerate() {
+            let (lat, lon) = plant_marker_lat_lon(economy.lat as f32, economy.lon as f32, index);
+            desired.push((
+                PlantMarkerInfo::from_plant(&nation.iso_num, &nation.name, plant),
+                lat,
+                lon,
+            ));
+        }
+    }
+
+    let signature = desired
+        .iter()
+        .map(|(info, lat, lon)| {
+            format!(
+                "{}|{}|{:.2}|{}|{lat:.3}|{lon:.3};",
+                info.iso_num,
+                info.kind.key(),
+                info.capacity_gw,
+                info.build_days_left
+            )
+        })
+        .collect::<String>();
+    if last_signature.as_deref() == Some(signature.as_str()) {
+        return;
+    }
+    for entity in &markers {
+        commands.entity(entity).despawn();
+    }
+    if hovered.entity.is_some() {
+        hovered.clear();
+    }
+    for (info, lat, lon) in &desired {
+        let index = info.kind.index();
+        commands.spawn((
+            Name::new(format!("PlantMarker {}", info.kind.key())),
+            PlantMarker { info: info.clone() },
+            Mesh3d(assets.meshes[index].clone()),
+            MeshMaterial3d(assets.materials[index].clone()),
+            plant_marker_transform(*lat, *lon),
+        ));
+    }
+    *last_signature = Some(signature);
 }
 
 #[cfg(test)]
@@ -532,5 +1141,176 @@ mod tests {
                 "star {point} off radius {STAR_RADIUS}"
             );
         }
+    }
+
+    #[test]
+    fn ocean_sphere_uv_matches_lat_lon_and_faces_outward() {
+        let mesh = uv_sphere_mesh(GLOBE_RADIUS, 16, 8);
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("float3");
+        let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0).expect("uvs") {
+            bevy::mesh::VertexAttributeValues::Float32x2(uvs) => uvs.clone(),
+            _ => panic!("expected Float32x2 UVs"),
+        };
+        assert!(positions.iter().all(|p| {
+            let len = Vec3::from_array(*p).length();
+            (len - GLOBE_RADIUS).abs() < 1e-4
+        }));
+        assert!(uvs
+            .iter()
+            .all(|[u, v]| (0.0..=1.0).contains(u) && (0.0..=1.0).contains(v)));
+        // Row 0 = north pole, last row = south pole; column 0/u=0 = -180.
+        assert!(positions[0][1] > GLOBE_RADIUS - 1e-4);
+        let last = positions.len() - 1;
+        assert!(positions[last][1] < -GLOBE_RADIUS + 1e-4);
+        assert!(uvs[0][0].abs() < 1e-6 && uvs[last][0] - 1.0 < 1e-6);
+        let indices = match mesh.indices().expect("indices") {
+            Indices::U32(indices) => indices,
+            Indices::U16(_) => panic!("expected U32 indices"),
+        };
+        for tri in indices.as_chunks::<3>().0 {
+            let a = Vec3::from_array(positions[tri[0] as usize]);
+            let b = Vec3::from_array(positions[tri[1] as usize]);
+            let c = Vec3::from_array(positions[tri[2] as usize]);
+            let normal = (b - a).cross(c - a);
+            let centroid = (a + b + c) / 3.0;
+            assert!(
+                normal.dot(centroid) > 0.0,
+                "triangle {tri:?} faces inward (normal {normal:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn globe_textures_are_equirect_and_preserve_political_hue() {
+        let countries = load_countries().expect("world geojson");
+        let (tw, th) = (180usize, 90usize);
+        let (ocean, relief) = generate_globe_textures(&countries, tw, th);
+        assert_eq!(ocean.texture_descriptor.size.width, tw as u32);
+        assert_eq!(ocean.texture_descriptor.size.height, th as u32);
+        assert_eq!(relief.texture_descriptor.size.width, tw as u32);
+        assert_eq!(relief.texture_descriptor.size.height, th as u32);
+        let ocean = ocean.data.expect("ocean rgba");
+        let relief = relief.data.expect("relief rgba");
+        assert_eq!(ocean.len(), tw * th * 4);
+        assert_eq!(relief.len(), tw * th * 4);
+        assert!(ocean.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        assert!(relief.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+
+        let pixel = |lon: f64, lat: f64| {
+            let px = (((lon + 180.0) / 360.0) * tw as f64) as usize;
+            let py = (((90.0 - lat) / 180.0) * th as f64) as usize;
+            py.min(th - 1) * tw + px.min(tw - 1)
+        };
+        // Italy: neutral bright relief (equal RGB channels) so the
+        // political base color only gets modulated, never hue-shifted.
+        let i = pixel(12.5, 42.0) * 4;
+        let (r, g, b) = (relief[i], relief[i + 1], relief[i + 2]);
+        assert_eq!((r, g, b), (r, r, r));
+        assert!(r >= 190, "relief too dark over Italy: {r}");
+        // Mid-Atlantic: dark blue ocean with bathymetry shelves.
+        let i = pixel(-30.0, 30.0) * 4;
+        let (r, g, b) = (ocean[i], ocean[i + 1], ocean[i + 2]);
+        assert!(b > g && g > r, "ocean should stay blue: {r},{g},{b}");
+        assert!(r < 80, "ocean too bright: {r},{g},{b}");
+        // Coastal shelf near Italy is brighter than deep mid-Atlantic.
+        let i = pixel(9.0, 42.0) * 4;
+        let shelf = ocean[i] as i32 + ocean[i + 1] as i32 + ocean[i + 2] as i32;
+        let i = pixel(-30.0, 30.0) * 4;
+        let deep = ocean[i] as i32 + ocean[i + 1] as i32 + ocean[i + 2] as i32;
+        assert!(
+            shelf > deep,
+            "coastal shelf {shelf} not brighter than {deep}"
+        );
+        // Political color modulation stays subtle (mean relief is high).
+        let land_pixels: Vec<u8> = relief
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] != 255 || p[1] != 255 || p[2] != 255)
+            .map(|p| p[0])
+            .collect();
+        assert!(!land_pixels.is_empty());
+        let mean = land_pixels.iter().map(|&v| v as f64).sum::<f64>() / land_pixels.len() as f64;
+        assert!(mean > 215.0, "relief mean {mean} too dark");
+    }
+
+    #[test]
+    fn plant_marker_offsets_are_deterministic_and_around_capital() {
+        let (lat0, lon0) = (41.9, 12.5);
+        for index in 0..12 {
+            assert_eq!(
+                plant_marker_lat_lon(lat0, lon0, index),
+                plant_marker_lat_lon(lat0, lon0, index)
+            );
+        }
+        let mut positions = Vec::new();
+        for index in 0..12 {
+            let (lat, lon) = plant_marker_lat_lon(lat0, lon0, index);
+            assert!((-80.0..=80.0).contains(&lat));
+            assert!((-180.0..=180.0).contains(&lon));
+            assert!((lat - lat0).abs() < 6.0, "lat offset {lat}");
+            assert!((lon - lon0).abs() < 10.0, "lon offset {lon}");
+            assert!(
+                !positions.contains(&(lat.to_bits(), lon.to_bits())),
+                "duplicate marker position at {index}"
+            );
+            positions.push((lat.to_bits(), lon.to_bits()));
+        }
+        // Polar capitals stay clamped inside the globe's label/visible band.
+        let (polar_lat, _) = plant_marker_lat_lon(80.0, 10.0, 3);
+        assert!(polar_lat <= 80.0);
+    }
+
+    #[test]
+    fn plant_marker_transform_sits_on_outer_shell_and_faces_outward() {
+        for (lat, lon) in [(41.9, 12.5), (0.0, -60.0), (-33.9, 151.2), (64.1, -21.9)] {
+            let transform = plant_marker_transform(lat, lon);
+            let radial = transform.translation.normalize();
+            assert!(
+                (transform.translation.length() - PLANT_MARKER_RADIUS).abs() < 1e-4,
+                "marker off shell"
+            );
+            let up = transform.rotation * Vec3::Y;
+            assert!(up.dot(radial) > 0.999, "marker not oriented outward");
+            assert!(transform.translation.length() > GLOBE_RADIUS);
+        }
+    }
+
+    #[test]
+    fn plant_marker_colors_and_tooltips_are_recognizable() {
+        let mut colors = Vec::new();
+        for kind in PlantKind::ALL {
+            let c = kind.marker_color().to_srgba();
+            assert!(c.red + c.green + c.blue > 0.3, "{kind:?} too dark");
+            assert!(kind.key().chars().all(|c| c.is_ascii_lowercase()));
+            assert!(kind.label_it().len() >= 3);
+            colors.push((c.red, c.green, c.blue));
+        }
+        for i in 0..colors.len() {
+            for j in (i + 1)..colors.len() {
+                assert_ne!(colors[i], colors[j], "duplicate marker colors");
+            }
+        }
+        let info = PlantMarkerInfo {
+            iso_num: "380".into(),
+            nation_name: "Italia".into(),
+            kind: PlantKind::Nuclear,
+            capacity_gw: 3.2,
+            build_days_left: 0,
+        };
+        let tooltip = plant_marker_tooltip(&info);
+        assert!(tooltip.contains("Nucleare"), "{tooltip}");
+        assert!(tooltip.contains("3.2 GW"), "{tooltip}");
+        let building = PlantMarkerInfo {
+            build_days_left: 120,
+            ..info
+        };
+        let tooltip = plant_marker_tooltip(&building);
+        assert!(tooltip.contains("in costruzione"), "{tooltip}");
+        assert!(tooltip.contains("120 gg"), "{tooltip}");
     }
 }

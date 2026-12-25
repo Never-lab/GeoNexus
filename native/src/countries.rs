@@ -10,8 +10,8 @@ use geojson::{GeoJson, Geometry, GeometryValue};
 
 use crate::blocs::BlocId;
 use crate::economy::{player_iso, NationEconomy};
-use crate::game::{GlobePresentation, MapMode};
-use crate::globe::GLOBE_RADIUS;
+use crate::game::MapMode;
+use crate::globe::{setup_globe_textures, GlobeTextures, GLOBE_RADIUS};
 use crate::picking::{nation_look, NationFocus};
 
 const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
@@ -31,7 +31,7 @@ pub struct CountriesPlugin;
 
 impl Plugin for CountriesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_countries)
+        app.add_systems(Startup, spawn_countries.after(setup_globe_textures))
             .add_systems(Update, recolor_nations_by_mode);
     }
 }
@@ -68,7 +68,7 @@ struct NationMetrics {
 
 /// Fallback per nazioni senza economia (o con valori non finiti) nei modi
 /// non-Politica: grigio neutro #6a7078.
-const NO_DATA_COLOR: [u8; 3] = [0x6a, 0x70, 0x78];
+pub(crate) const NO_DATA_COLOR: [u8; 3] = [0x6a, 0x70, 0x78];
 
 fn srgb(rgb: [u8; 3]) -> Color {
     Color::srgb(
@@ -78,37 +78,61 @@ fn srgb(rgb: [u8; 3]) -> Color {
     )
 }
 
+/// Soglie e colori reali delle fasce tematiche: unica fonte per
+/// `paint_color` e per la legenda del dock (`game::MapMode::legend_model`).
+pub(crate) const GDP_PER_CAPITA_THRESHOLDS: [f64; 2] = [10.0, 30.0];
+pub(crate) const GDP_PER_CAPITA_COLORS: [[u8; 3]; 3] = [
+    [0x8a, 0x4a, 0x3a], // <10k #8a4a3a
+    [0xb0, 0x8d, 0x4f], // 10-30k #b08d4f
+    [0x4f, 0x7d, 0x8a], // >=30k #4f7d8a
+];
+pub(crate) const ENERGY_THRESHOLDS: [f64; 2] = [0.97, 1.0];
+pub(crate) const ENERGY_COLORS: [[u8; 3]; 3] = [
+    [0x9c, 0x3d, 0x34], // <0.97 #9c3d34
+    [0xc1, 0x9a, 0x3f], // 0.97-1.0 #c19a3f
+    [0x4f, 0x7d, 0x5a], // >=1.0 #4f7d5a
+];
+pub(crate) const DEBT_THRESHOLDS: [f64; 2] = [60.0, 100.0];
+pub(crate) const DEBT_COLORS: [[u8; 3]; 3] = [
+    [0x4f, 0x7d, 0x8a], // <60 #4f7d8a
+    [0xc1, 0x9a, 0x3f], // 60-100 #c19a3f
+    [0x9c, 0x3d, 0x34], // >100 #9c3d34
+];
+pub(crate) const DROUGHT_THRESHOLDS: [f64; 2] = [0.2, 0.5];
+pub(crate) const DROUGHT_COLORS: [[u8; 3]; 3] = [
+    [0x4f, 0x7d, 0x5a], // <0.2 #4f7d5a
+    [0xc1, 0x9a, 0x3f], // 0.2-0.5 #c19a3f
+    [0x9c, 0x3d, 0x34], // >0.5 #9c3d34
+];
+pub(crate) const BLOC_WESTERN_COLOR: [u8; 3] = [0x3a, 0x6e, 0xa5];
+pub(crate) const BLOC_EASTERN_COLOR: [u8; 3] = [0xa5, 0x3a, 0x3a];
+pub(crate) const BLOC_NONALIGNED_COLOR: [u8; 3] = [0x8a, 0x8f, 0x98];
+
+/// Fascia 0 (< soglia bassa), 1 (tra le soglie), 2 (oltre la soglia alta).
+/// `upper_inclusive` replica i confini chiusi di debito e siccita' (<= soglia).
+fn band_index(value: f64, thresholds: [f64; 2], upper_inclusive: bool) -> usize {
+    if value < thresholds[0] {
+        0
+    } else if value < thresholds[1] || (upper_inclusive && value <= thresholds[1]) {
+        1
+    } else {
+        2
+    }
+}
+
 /// Bande PIL pro capite ($k): <10, 10-30, >=30.
 fn gdp_per_capita_color(k: f64) -> Color {
-    if k < 10.0 {
-        srgb([0x8a, 0x4a, 0x3a]) // #8a4a3a
-    } else if k < 30.0 {
-        srgb([0xb0, 0x8d, 0x4f]) // #b08d4f
-    } else {
-        srgb([0x4f, 0x7d, 0x8a]) // #4f7d8a
-    }
+    srgb(GDP_PER_CAPITA_COLORS[band_index(k, GDP_PER_CAPITA_THRESHOLDS, false)])
 }
 
 /// Bande riserva energia (ratio): <0.97, 0.97-1.0, >=1.0.
 fn energy_color(ratio: f64) -> Color {
-    if ratio < 0.97 {
-        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
-    } else if ratio < 1.0 {
-        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
-    } else {
-        srgb([0x4f, 0x7d, 0x5a]) // #4f7d5a
-    }
+    srgb(ENERGY_COLORS[band_index(ratio, ENERGY_THRESHOLDS, false)])
 }
 
 /// Bande debito/PIL (%): <60, 60-100, >100.
 fn debt_color(pct: f64) -> Color {
-    if pct < 60.0 {
-        srgb([0x4f, 0x7d, 0x8a]) // #4f7d8a
-    } else if pct <= 100.0 {
-        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
-    } else {
-        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
-    }
+    srgb(DEBT_COLORS[band_index(pct, DEBT_THRESHOLDS, true)])
 }
 
 /// Colore di una nazione nel modo dato. In `Politica` ignora le metriche e
@@ -147,21 +171,31 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
 
 /// Bands for drought severity (0..1): <0.2 normal, 0.2-0.5 dry, >0.5 severe.
 fn drought_color(severity: f64) -> Color {
-    if severity < 0.2 {
-        srgb([0x4f, 0x7d, 0x5a]) // #4f7d5a
-    } else if severity <= 0.5 {
-        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
-    } else {
-        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
+    srgb(DROUGHT_COLORS[band_index(severity, DROUGHT_THRESHOLDS, true)])
+}
+
+/// RGB reale del blocco (condiviso con la legenda in `game.rs`).
+pub(crate) fn bloc_rgb(bloc: BlocId) -> [u8; 3] {
+    match bloc {
+        BlocId::Western => BLOC_WESTERN_COLOR,
+        BlocId::Eastern => BLOC_EASTERN_COLOR,
+        BlocId::Nonaligned => BLOC_NONALIGNED_COLOR,
     }
 }
 
 fn bloc_color(bloc: BlocId) -> Color {
-    match bloc {
-        BlocId::Western => srgb([0x3a, 0x6e, 0xa5]), // #3a6ea5
-        BlocId::Eastern => srgb([0xa5, 0x3a, 0x3a]), // #a53a3a
-        BlocId::Nonaligned => srgb([0x8a, 0x8f, 0x98]), // #8a8f98
-    }
+    srgb(bloc_rgb(bloc))
+}
+
+/// RGB reale del colore politico HOI4 di una nazione, per i campioni della
+/// legenda `Politica` (stessa palette di `paint_color`).
+pub(crate) fn nation_rgb(iso_num: &str) -> [u8; 3] {
+    let c = nation_color(iso_num).to_srgba();
+    [
+        (c.red * 255.0).round() as u8,
+        (c.green * 255.0).round() as u8,
+        (c.blue * 255.0).round() as u8,
+    ]
 }
 
 /// Country that supplies the political color: its controller when occupied
@@ -381,6 +415,7 @@ fn recolor_nations_by_mode(
 
 fn spawn_countries(
     mut commands: Commands,
+    textures: Res<GlobeTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -412,6 +447,10 @@ fn spawn_countries(
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: base,
+                // Neutral grayscale relief (mountains/coasts) multiplied over
+                // the political base color; hue stays readable, unlit keeps
+                // all camera angles consistent.
+                base_color_texture: Some(textures.relief.clone()),
                 perceptual_roughness: 0.7,
                 metallic: 0.0,
                 unlit: true,
@@ -645,25 +684,42 @@ fn approx_arc_deg(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
     ((lon2 - lon1) * cos_lat).hypot(lat2 - lat1)
 }
 
+/// UV into the equirectangular globe textures for a nation surface vertex:
+/// u = (lon + 180) / 360 (unwrapped longitudes stay continuous and rely on
+/// the repeat sampler at the antimeridian), v = (90 - lat) / 180.
+pub(crate) fn globe_uv(lon: f64, lat: f64) -> [f32; 2] {
+    [
+        ((lon + 180.0) / 360.0) as f32,
+        ((90.0 - lat) / 180.0).clamp(0.0, 1.0) as f32,
+    ]
+}
+
 /// Emit one spherical triangle, projected at `COUNTRY_RADIUS`, flipped to
 /// face outward when needed (web `emitSphericalTriangle` parity).
+#[allow(clippy::too_many_arguments)]
 fn emit_spherical_triangle(
     a: (f64, f64),
     b: (f64, f64),
     c: (f64, f64),
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
+    uvs: &mut Vec<[f32; 2]>,
 ) {
     let pa = lat_lon_to_vec3(a.1 as f32, a.0 as f32, COUNTRY_RADIUS);
     let mut pb = lat_lon_to_vec3(b.1 as f32, b.0 as f32, COUNTRY_RADIUS);
     let mut pc = lat_lon_to_vec3(c.1 as f32, c.0 as f32, COUNTRY_RADIUS);
+    let mut uv_b = globe_uv(b.0, b.1);
+    let mut uv_c = globe_uv(c.0, c.1);
     if !faces_outward(pa.to_array(), pb.to_array(), pc.to_array()) {
         std::mem::swap(&mut pb, &mut pc);
+        std::mem::swap(&mut uv_b, &mut uv_c);
     }
+    let uv_a = globe_uv(a.0, a.1);
     for point in [pa, pb, pc] {
         positions.push(point.to_array());
         normals.push(point.normalize_or_zero().to_array());
     }
+    uvs.extend([uv_a, uv_b, uv_c]);
 }
 
 /// Crack-free edge-length-based adaptive subdivision in (lon, lat) space
@@ -679,6 +735,7 @@ fn subdivide_and_project_triangle(
     depth: u32,
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
+    uvs: &mut Vec<[f32; 2]>,
 ) {
     let split = |p: (f64, f64), q: (f64, f64)| {
         depth < MAX_SUBDIV_DEPTH && approx_arc_deg(p.0, p.1, q.0, q.1) > MAX_ARC_DEG
@@ -686,7 +743,7 @@ fn subdivide_and_project_triangle(
     let (split_ab, split_bc, split_ca) = (split(a, b), split(b, c), split(c, a));
     let count = split_ab as u32 + split_bc as u32 + split_ca as u32;
     if count == 0 {
-        emit_spherical_triangle(a, b, c, positions, normals);
+        emit_spherical_triangle(a, b, c, positions, normals, uvs);
         return;
     }
     let mid = |p: (f64, f64), q: (f64, f64)| ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
@@ -696,42 +753,43 @@ fn subdivide_and_project_triangle(
                q: (f64, f64),
                r: (f64, f64),
                positions: &mut Vec<[f32; 3]>,
-               normals: &mut Vec<[f32; 3]>| {
-        subdivide_and_project_triangle(p, q, r, next, positions, normals);
+               normals: &mut Vec<[f32; 3]>,
+               uvs: &mut Vec<[f32; 2]>| {
+        subdivide_and_project_triangle(p, q, r, next, positions, normals, uvs);
     };
     match count {
         3 => {
-            sub(a, m_ab, m_ca, positions, normals);
-            sub(m_ab, b, m_bc, positions, normals);
-            sub(m_ca, m_bc, c, positions, normals);
-            sub(m_ab, m_bc, m_ca, positions, normals);
+            sub(a, m_ab, m_ca, positions, normals, uvs);
+            sub(m_ab, b, m_bc, positions, normals, uvs);
+            sub(m_ca, m_bc, c, positions, normals, uvs);
+            sub(m_ab, m_bc, m_ca, positions, normals, uvs);
         }
         2 if !split_ca => {
-            sub(m_ab, b, m_bc, positions, normals);
-            sub(a, m_ab, m_bc, positions, normals);
-            sub(a, m_bc, c, positions, normals);
+            sub(m_ab, b, m_bc, positions, normals, uvs);
+            sub(a, m_ab, m_bc, positions, normals, uvs);
+            sub(a, m_bc, c, positions, normals, uvs);
         }
         2 if !split_ab => {
-            sub(m_bc, c, m_ca, positions, normals);
-            sub(b, m_bc, m_ca, positions, normals);
-            sub(b, m_ca, a, positions, normals);
+            sub(m_bc, c, m_ca, positions, normals, uvs);
+            sub(b, m_bc, m_ca, positions, normals, uvs);
+            sub(b, m_ca, a, positions, normals, uvs);
         }
         2 => {
-            sub(m_ca, a, m_ab, positions, normals);
-            sub(c, m_ca, m_ab, positions, normals);
-            sub(c, m_ab, b, positions, normals);
+            sub(m_ca, a, m_ab, positions, normals, uvs);
+            sub(c, m_ca, m_ab, positions, normals, uvs);
+            sub(c, m_ab, b, positions, normals, uvs);
         }
         _ if split_ab => {
-            sub(a, m_ab, c, positions, normals);
-            sub(m_ab, b, c, positions, normals);
+            sub(a, m_ab, c, positions, normals, uvs);
+            sub(m_ab, b, c, positions, normals, uvs);
         }
         _ if split_bc => {
-            sub(b, m_bc, a, positions, normals);
-            sub(m_bc, c, a, positions, normals);
+            sub(b, m_bc, a, positions, normals, uvs);
+            sub(m_bc, c, a, positions, normals, uvs);
         }
         _ => {
-            sub(c, m_ca, b, positions, normals);
-            sub(m_ca, a, b, positions, normals);
+            sub(c, m_ca, b, positions, normals, uvs);
+            sub(m_ca, a, b, positions, normals, uvs);
         }
     }
 }
@@ -740,6 +798,7 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
     // Non-indexed soup: subdivision emits fresh vertices per subtriangle.
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
 
     for polygon in polygons {
         let triangulation = polygon.earcut_triangulation();
@@ -755,6 +814,7 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
                 0,
                 &mut positions,
                 &mut normals,
+                &mut uvs,
             );
         }
     }
@@ -775,6 +835,7 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_indices(Indices::U32(indices)),
     )
 }
@@ -1362,6 +1423,72 @@ mod tests {
     }
 
     #[test]
+    fn legend_stops_match_real_paint_colors() {
+        let metrics = |gdp, energy, debt, drought, bloc| NationMetrics {
+            gdp_per_capita_k: gdp,
+            energy_reserve_ratio: energy,
+            debt_to_gdp_pct: debt,
+            drought_severity: drought,
+            bloc,
+        };
+        let assert_stops = |mode: MapMode, samples: &[NationMetrics]| {
+            let model = mode.legend_model();
+            assert_eq!(model.stops.len(), samples.len(), "{mode:?}");
+            for (stop, metrics) in model.stops.iter().zip(samples) {
+                assert_color(paint_color(mode, "380", Some(*metrics)), stop.color);
+            }
+        };
+        assert_stops(
+            MapMode::PilProCapite,
+            &[
+                metrics(5.0, 1.0, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(40.0, 1.0, 10.0, 0.0, Some(BlocId::Western)),
+            ],
+        );
+        assert_stops(
+            MapMode::Energia,
+            &[
+                metrics(20.0, 0.9, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 0.985, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.05, 10.0, 0.0, Some(BlocId::Western)),
+            ],
+        );
+        assert_stops(
+            MapMode::Debito,
+            &[
+                metrics(20.0, 1.0, 30.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 80.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 120.0, 0.0, Some(BlocId::Western)),
+            ],
+        );
+        assert_stops(
+            MapMode::Clima,
+            &[
+                metrics(20.0, 1.0, 10.0, 0.1, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 10.0, 0.35, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 10.0, 0.8, Some(BlocId::Western)),
+            ],
+        );
+        let bloc_legend = MapMode::Blocco.legend_model();
+        for bloc in [BlocId::Western, BlocId::Eastern, BlocId::Nonaligned] {
+            let stop = bloc_legend
+                .stops
+                .iter()
+                .find(|stop| stop.label == bloc.label())
+                .expect("bloc stop");
+            let m = metrics(20.0, 1.0, 10.0, 0.0, Some(bloc));
+            assert_color(paint_color(MapMode::Blocco, "380", Some(m)), stop.color);
+        }
+        let missing = bloc_legend
+            .stops
+            .iter()
+            .find(|stop| stop.label == "N/D")
+            .expect("no-data stop");
+        assert_color(paint_color(MapMode::Blocco, "380", None), missing.color);
+    }
+
+    #[test]
     fn non_politica_without_metrics_is_neutral_grey() {
         for mode in [
             MapMode::PilProCapite,
@@ -1542,5 +1669,35 @@ mod tests {
                 country.iso_num
             );
         }
+    }
+
+    #[test]
+    fn country_mesh_carries_globe_uvs_for_relief_texture() {
+        let countries = load_countries().expect("world geojson");
+        let italy = countries
+            .iter()
+            .find(|country| country.iso_num == "380")
+            .expect("Italy");
+        let mesh = country_mesh(&italy.polygons).expect("Italy mesh");
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("float3");
+        let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0).expect("uvs") {
+            bevy::mesh::VertexAttributeValues::Float32x2(uvs) => uvs,
+            _ => panic!("expected Float32x2 UVs"),
+        };
+        assert_eq!(positions.len(), uvs.len());
+        assert!(uvs.iter().all(|[u, v]| u.is_finite() && v.is_finite()));
+        // Italy sits around lon 8..18, lat 38..47 in the equirectangular map.
+        let min_u = uvs.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
+        let max_u = uvs.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
+        let min_v = uvs.iter().map(|uv| uv[1]).fold(f32::MAX, f32::min);
+        let max_v = uvs.iter().map(|uv| uv[1]).fold(f32::MIN, f32::max);
+        assert!(
+            min_u >= 0.5 && max_u <= 0.58 && min_v >= 0.22 && max_v <= 0.31,
+            "Italy UV bounds u {min_u}..{max_u} v {min_v}..{max_v}"
+        );
     }
 }
