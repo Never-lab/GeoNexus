@@ -1,0 +1,733 @@
+use bevy::prelude::*;
+use bevy_egui::input::EguiWantsInput;
+use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+
+use crate::{
+    audio::{SfxKind, SfxRequests},
+    cabinet::{self, CabinetDirectiveId, Ministry, MissionMinistry, ScandalChoice},
+    camera::CameraFocus,
+    campaign::CampaignState,
+    countries::{lat_lon_to_vec3, Nation, NationCentroid},
+    diplomacy::{
+        evaluate_treaty_acceptance, format_italian_date, hold_summit, propose_detailed_treaty,
+        renew_treaty, revoke_treaty, summit_cooldown_remaining, summit_official, treaty_kind_label,
+        treaty_meta, DiplomacyState, ExchangeRecord, SummitTrack, Treaty, TreatyEvaluation,
+        TreatyKind, TREATY_ORDER,
+    },
+    economy::{
+        advance_world, confirm_tax_maneuver, estimated_tax_revenue_b, format_billions,
+        format_signed_billions, laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos,
+        ClimateState, GlobalMarket, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns,
+        TaxManeuverDraft, LAFFER_PEAKS,
+    },
+    economy::{player_iso, set_player_iso},
+    events::{resolve_choice, EventState},
+    game::{
+        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
+        MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
+    },
+    globe::{plant_marker_tooltip, GLOBE_RADIUS},
+    icons::Icon,
+    intel::IntelState,
+    mandate::{self, MandateState},
+    modals::{
+        backdrop, draw_fps_badge, draw_pause_modal, draw_save_load_modal, draw_settings_modal,
+        modal_frame, PauseInfo, PauseOutcome, SaveOutcome, TEST_NOTICE_SUCCESS,
+    },
+    news::{NewsItem, NewsLog},
+    overlay::{
+        next_fullscreen_mode, speed_for_digit, tab_index_for_alt_digit, SettingsTab,
+        TreatyNegotiatorTab, UiOverlayState,
+    },
+    picking::{HoveredPlantMarker, NationFocus, ShellPointerBlock, UiRect},
+    politicians::{ministry_meta, trait_meta},
+    save::{
+        delete_save_slot, read_save_entry, sanitize_slot, save_dir, save_path_for, write_save_slot,
+        NativeSave, SaveNotice,
+    },
+    settings::{FpsMeter, GameSettings},
+    theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton},
+    war::{
+        self, ActiveWars, AidKind, CampaignDirective, DefensePosture, DefensePriority,
+        ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
+    },
+};
+
+#[derive(Debug, Resource, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiTab {
+    #[default]
+    State,
+    Government,
+    Economy,
+    Energy,
+    Politics,
+    World,
+    War,
+    Intelligence,
+    News,
+}
+
+impl UiTab {
+    pub const ALL: [Self; 9] = [
+        Self::State,
+        Self::Government,
+        Self::Economy,
+        Self::Energy,
+        Self::Politics,
+        Self::World,
+        Self::War,
+        Self::Intelligence,
+        Self::News,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::State => "Stato",
+            Self::Government => "Governo",
+            Self::Economy => "Economia",
+            Self::Energy => "Energia",
+            Self::Politics => "Politica",
+            Self::World => "Mondo",
+            Self::War => "Guerra",
+            Self::Intelligence => "Intelligence",
+            Self::News => "Notizie",
+        }
+    }
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InspectorTab {
+    #[default]
+    Overview,
+    Diplomacy,
+    Intel,
+}
+
+impl InspectorTab {
+    pub const ALL: [Self; 3] = [Self::Overview, Self::Diplomacy, Self::Intel];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Diplomacy => "Diplomacy",
+            Self::Intel => "Intel",
+        }
+    }
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GovTab {
+    #[default]
+    Cabinet,
+    Directives,
+    Archive,
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ArchiveFilter {
+    #[default]
+    All,
+    Government,
+    Opposition,
+    Technocrat,
+}
+
+impl ArchiveFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tutti",
+            Self::Government => "Governo",
+            Self::Opposition => "Opposizione",
+            Self::Technocrat => "Tecnici",
+        }
+    }
+}
+
+#[derive(Resource)]
+pub struct GovernmentUiState {
+    pub tab: GovTab,
+    pub recruit_ministry: Option<Ministry>,
+    pub dossier: Option<String>,
+    pub replace_ministry: Option<Ministry>,
+    pub archive_filter: ArchiveFilter,
+    pub archive_search: String,
+    pub candidate_search: String,
+    pub dossier_ministry: Ministry,
+    pub reserve_ministry: Ministry,
+    /// Last active scandal ids seen by the Government panel (drives the
+    /// one-shot Scandal stinger when a new scandal breaks).
+    pub last_scandal_ids: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum StartMenuView {
+    #[default]
+    Main,
+    NewGame,
+}
+
+#[derive(Resource)]
+pub struct StartMenuState {
+    pub search: String,
+    pub role_government: bool,
+    pub view: StartMenuView,
+}
+
+impl Default for StartMenuState {
+    fn default() -> Self {
+        Self {
+            search: String::new(),
+            role_government: true,
+            view: StartMenuView::Main,
+        }
+    }
+}
+
+/// StartScreen nation list: empty search returns the 12 featured nations in
+/// order; otherwise filters by name/continent/capital, sorts by GDP desc and
+/// caps at 18 entries (web StartScreen.tsx:155-169).
+fn filter_menu_nations(
+    briefs: &[crate::economy::NationBrief],
+    search: &str,
+) -> Vec<crate::economy::NationBrief> {
+    let q = search.trim().to_lowercase();
+    if q.is_empty() {
+        return FEATURED_NATIONS
+            .iter()
+            .filter_map(|iso| briefs.iter().find(|b| b.iso_num == *iso).cloned())
+            .collect();
+    }
+    let mut filtered: Vec<crate::economy::NationBrief> = briefs
+        .iter()
+        .filter(|brief| {
+            brief.name.to_lowercase().contains(&q)
+                || brief.continent.to_lowercase().contains(&q)
+                || brief.capital.to_lowercase().contains(&q)
+        })
+        .cloned()
+        .collect();
+    filtered.sort_by(|a, b| b.gdp_b.total_cmp(&a.gdp_b));
+    filtered.truncate(18);
+    filtered
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorldFilter {
+    #[default]
+    Major,
+    Allies,
+    Rivals,
+    All,
+}
+
+impl WorldFilter {
+    pub const ALL: [Self; 4] = [Self::Major, Self::Allies, Self::Rivals, Self::All];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Major => "Potenze (45+)",
+            Self::Allies => "Partner & Alleati",
+            Self::Rivals => "Tensioni",
+            Self::All => "Tutte (~175)",
+        }
+    }
+}
+
+/// HUD KPI chip ids in display order (web `App.tsx:1663-1769`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudKpi {
+    Gdp,
+    Treasury,
+    DebtSpread,
+    Energy,
+    Approval,
+}
+
+impl HudKpi {
+    pub const ALL: [Self; 5] = [
+        Self::Gdp,
+        Self::Treasury,
+        Self::DebtSpread,
+        Self::Energy,
+        Self::Approval,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gdp => "PIL",
+            Self::Treasury => "CASSA",
+            Self::DebtSpread => "DEBITO / SPREAD",
+            Self::Energy => "ENERGIA",
+            Self::Approval => "CONSENSO",
+        }
+    }
+
+    pub fn tab(self) -> UiTab {
+        match self {
+            Self::Gdp | Self::Treasury | Self::DebtSpread => UiTab::Economy,
+            Self::Energy => UiTab::Energy,
+            Self::Approval => UiTab::Politics,
+        }
+    }
+
+    pub fn breakdown(self, breakdowns: &NationKpiBreakdowns) -> &KpiBreakdown {
+        match self {
+            Self::Gdp => &breakdowns.gdp,
+            Self::Treasury => &breakdowns.treasury,
+            Self::DebtSpread => &breakdowns.debt_spread,
+            Self::Energy => &breakdowns.energy,
+            Self::Approval => &breakdowns.approval,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudChipState {
+    Neutral,
+    Ok,
+    Warn,
+    Danger,
+}
+
+/// HUD chip state thresholds (web `.hud-kpi-chip.state-*` classes).
+pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy) -> HudChipState {
+    match kpi {
+        HudKpi::Gdp => HudChipState::Neutral,
+        HudKpi::Treasury => {
+            if economy.monthly_balance_b < -4.0 {
+                HudChipState::Warn
+            } else {
+                HudChipState::Neutral
+            }
+        }
+        HudKpi::DebtSpread => {
+            if economy.spread_bps > 220.0 {
+                HudChipState::Danger
+            } else {
+                HudChipState::Neutral
+            }
+        }
+        HudKpi::Energy => {
+            if economy.energy_reserve_ratio < 0.96 {
+                HudChipState::Danger
+            } else {
+                HudChipState::Ok
+            }
+        }
+        HudKpi::Approval => {
+            if economy.approval_pct < 38.0 {
+                HudChipState::Danger
+            } else if economy.approval_pct < 48.0 {
+                HudChipState::Warn
+            } else {
+                HudChipState::Ok
+            }
+        }
+    }
+}
+
+/// Initial page size of the World nation list (web loads 60 at a time).
+pub const WORLD_PAGE: usize = 60;
+
+#[derive(Resource)]
+pub struct WorldUiState {
+    pub search: String,
+    pub filter: WorldFilter,
+    /// HUD KPI chip currently hovered/inspected (drives the breakdown popover).
+    pub hovered_hud_kpi: Option<HudKpi>,
+    /// Last popover rect so the popover stays open while the pointer is on it.
+    pub hud_popover_rect: Option<egui::Rect>,
+    /// Screen rect of the hovered HUD chip (popover anchor).
+    pub hud_chip_anchor: Option<egui::Rect>,
+    /// News tab category filter (`None` = Tutte).
+    pub news_filter: Option<String>,
+    /// Visible rows cap in the World list (`Mostra altre` adds `WORLD_PAGE`).
+    pub world_limit: usize,
+    /// Treaty armed for two-step revoke confirmation (shared inspector/negotiator).
+    pub treaty_revoke_confirm: Option<String>,
+}
+
+impl Default for WorldUiState {
+    fn default() -> Self {
+        Self {
+            search: String::new(),
+            filter: WorldFilter::default(),
+            hovered_hud_kpi: None,
+            hud_popover_rect: None,
+            hud_chip_anchor: None,
+            news_filter: None,
+            world_limit: WORLD_PAGE,
+            treaty_revoke_confirm: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum PoliticsSubTab {
+    #[default]
+    Situation,
+    Laws,
+    Groups,
+    Elections,
+}
+
+impl PoliticsSubTab {
+    pub const ALL: [Self; 4] = [Self::Situation, Self::Laws, Self::Groups, Self::Elections];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Situation => "Aula",
+            Self::Laws => "Leggi",
+            Self::Groups => "Società",
+            Self::Elections => "Campagna",
+        }
+    }
+}
+
+#[derive(Resource)]
+pub struct PoliticsUiState {
+    pub tab: PoliticsSubTab,
+    pub selected_law: String,
+    pub use_concessions: bool,
+    pub category: Option<usize>,
+    pub last_vote: Option<String>,
+    /// Party inspected in the hemicycle breakdown (web `inspectedPartyId`).
+    pub inspected_party: Option<String>,
+}
+
+impl Default for PoliticsUiState {
+    fn default() -> Self {
+        Self {
+            tab: PoliticsSubTab::Situation,
+            selected_law: crate::laws::catalog()
+                .first()
+                .map(|law| law.id.to_string())
+                .unwrap_or_default(),
+            use_concessions: false,
+            category: None,
+            last_vote: None,
+            inspected_party: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum EconomySubTab {
+    #[default]
+    Taxes,
+    Spend,
+    Chains,
+}
+
+#[derive(Resource, Default)]
+pub struct EconomyUiState {
+    pub sub_tab: EconomySubTab,
+    pub draft: TaxManeuverDraft,
+}
+
+impl Default for GovernmentUiState {
+    fn default() -> Self {
+        Self {
+            tab: GovTab::Cabinet,
+            recruit_ministry: None,
+            dossier: None,
+            replace_ministry: None,
+            archive_filter: ArchiveFilter::All,
+            archive_search: String::new(),
+            candidate_search: String::new(),
+            dossier_ministry: Ministry::Economy,
+            reserve_ministry: Ministry::Economy,
+            last_scandal_ids: Vec::new(),
+        }
+    }
+}
+
+enum GovAction {
+    Appoint(Ministry, String),
+    Dismiss(Ministry),
+    Recruit(Option<Ministry>),
+    Directive(CabinetDirectiveId),
+    Scandal(String, ScandalChoice),
+}
+
+pub struct NationUiPlugin;
+
+impl Plugin for NationUiPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(EguiPlugin::default())
+            .init_resource::<GameClock>()
+            .init_resource::<ClockSpeed>()
+            .init_resource::<PlayPhase>()
+            .init_resource::<MapView>()
+            .init_resource::<MapMode>()
+            .init_resource::<UiTab>()
+            .init_resource::<InspectorTab>()
+            .init_resource::<NewsLog>()
+            .init_resource::<GovernmentUiState>()
+            .init_resource::<StartMenuState>()
+            .init_resource::<WorldUiState>()
+            .init_resource::<PoliticsUiState>()
+            .init_resource::<EconomyUiState>()
+            .init_resource::<UiOverlayState>()
+            .add_systems(Startup, refresh_saves_on_startup)
+            .add_systems(Update, tick_ui_timers)
+            .add_systems(Update, (handle_shortcuts, advance_continuous_time).chain())
+            .add_systems(EguiPrimaryContextPass, draw_nation_panel);
+    }
+}
+
+fn refresh_saves_on_startup(mut overlay: ResMut<UiOverlayState>, mut focus: ResMut<NationFocus>) {
+    overlay.refresh_saves();
+    // Web StartScreen defaults to Italia (`menuNationIso = '380'`).
+    if focus.selected.is_none() {
+        focus.selected = Some(player_iso().to_string());
+    }
+}
+
+fn tick_ui_timers(time: Res<Time>, mut overlay: ResMut<UiOverlayState>) {
+    if overlay.settings_test_notice_timer > 0.0 {
+        overlay.settings_test_notice_timer -= time.delta_secs();
+        if overlay.settings_test_notice_timer <= 0.0 {
+            overlay.settings_test_notice_timer = 0.0;
+            if overlay.settings_test_notice.as_deref() == Some(TEST_NOTICE_SUCCESS) {
+                overlay.settings_test_notice = None;
+            }
+        }
+    }
+}
+
+/// Government tab modals (appointment / dossier) are open.
+pub fn government_modal_open(gov_ui: &GovernmentUiState) -> bool {
+    gov_ui.dossier.is_some() || gov_ui.replace_ministry.is_some()
+}
+
+/// Modal closed first by Esc (before the regular drawer/pause chain).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscModalTarget {
+    Negotiator,
+    Appoint,
+    Dossier,
+    None,
+}
+
+fn esc_modal_target(overlay: &UiOverlayState, gov_ui: &GovernmentUiState) -> EscModalTarget {
+    if overlay.treaty_negotiator_iso.is_some() {
+        EscModalTarget::Negotiator
+    } else if gov_ui.replace_ministry.is_some() {
+        EscModalTarget::Appoint
+    } else if gov_ui.dossier.is_some() {
+        EscModalTarget::Dossier
+    } else {
+        EscModalTarget::None
+    }
+}
+
+/// Keyboard shortcuts (web `App.tsx:500-593` parity + native tab hotkeys):
+/// F11/Alt+Enter, Esc chain, Space pause toggle, 1-4 speed, Alt+1..9 tabs.
+#[allow(clippy::too_many_arguments)]
+fn handle_shortcuts(
+    keys: Res<ButtonInput<KeyCode>>,
+    egui: Res<EguiWantsInput>,
+    phase: Res<PlayPhase>,
+    mut clock_speed: ResMut<ClockSpeed>,
+    mut focus: ResMut<NationFocus>,
+    mut overlay: ResMut<UiOverlayState>,
+    mut gov_ui: ResMut<GovernmentUiState>,
+    mut settings: ResMut<GameSettings>,
+    events: Res<EventState>,
+    mandate: Res<MandateState>,
+    mut tab: ResMut<UiTab>,
+    mut sfx: ResMut<SfxRequests>,
+) {
+    // Web input-focus guard: never steal keys from an active TextEdit.
+    if egui.wants_any_keyboard_input() {
+        return;
+    }
+    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+
+    // F11 / Alt+Enter works everywhere (menu and modals included), like web.
+    if keys.just_pressed(KeyCode::F11)
+        || (alt && (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter)))
+    {
+        sfx.play(SfxKind::UiClick);
+        settings.graphics.display_mode = next_fullscreen_mode(settings.graphics.display_mode);
+        return;
+    }
+
+    if keys.just_pressed(KeyCode::Escape) {
+        match esc_modal_target(&overlay, &gov_ui) {
+            EscModalTarget::Negotiator => {
+                sfx.play(SfxKind::UiClick);
+                overlay.close_treaty_negotiator();
+                return;
+            }
+            EscModalTarget::Appoint => {
+                sfx.play(SfxKind::UiClick);
+                gov_ui.replace_ministry = None;
+                return;
+            }
+            EscModalTarget::Dossier => {
+                sfx.play(SfxKind::UiClick);
+                gov_ui.dossier = None;
+                return;
+            }
+            EscModalTarget::None => {}
+        }
+        if overlay.settings_open {
+            sfx.play(SfxKind::UiClick);
+            overlay.close_settings();
+            return;
+        }
+        if overlay.save_load_open {
+            sfx.play(SfxKind::UiClick);
+            overlay.close_save_load();
+            return;
+        }
+        if *phase == PlayPhase::Running && overlay.pause_open {
+            overlay.close_pause(&mut clock_speed, &mut sfx);
+            return;
+        }
+        if *phase == PlayPhase::Running {
+            // Close foreign inspector selection (web selectedForeignIso -> null).
+            if let Some(selected) = focus.selected.clone() {
+                if selected != player_iso() {
+                    sfx.play(SfxKind::UiClick);
+                    focus.selected = Some(player_iso().to_string());
+                    focus.hovered_province = None;
+                    return;
+                }
+            }
+            if overlay.drawer_open {
+                sfx.play(SfxKind::UiClick);
+                overlay.drawer_open = false;
+                return;
+            }
+            if events.pending.is_none() && mandate.outcome.is_none() {
+                overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
+            }
+        }
+        return;
+    }
+
+    let blocked = *phase != PlayPhase::Running
+        || overlay.any_modal_open()
+        || government_modal_open(&gov_ui)
+        || events.pending.is_some()
+        || mandate.outcome.is_some();
+    if blocked {
+        return;
+    }
+
+    if keys.just_pressed(KeyCode::Space) {
+        overlay.toggle_pause(&mut clock_speed, &mut sfx);
+        return;
+    }
+    let digit_keys = [
+        (1u8, KeyCode::Digit1, KeyCode::Numpad1),
+        (2, KeyCode::Digit2, KeyCode::Numpad2),
+        (3, KeyCode::Digit3, KeyCode::Numpad3),
+        (4, KeyCode::Digit4, KeyCode::Numpad4),
+        (5, KeyCode::Digit5, KeyCode::Numpad5),
+        (6, KeyCode::Digit6, KeyCode::Numpad6),
+        (7, KeyCode::Digit7, KeyCode::Numpad7),
+        (8, KeyCode::Digit8, KeyCode::Numpad8),
+        (9, KeyCode::Digit9, KeyCode::Numpad9),
+    ];
+    if alt {
+        // Native extension: Alt+1..9 selects a rail tab and opens the drawer.
+        for (digit, key, num) in digit_keys {
+            if keys.just_pressed(key) || keys.just_pressed(num) {
+                if let Some(candidate) =
+                    tab_index_for_alt_digit(digit).and_then(|index| UiTab::ALL.get(index).copied())
+                {
+                    sfx.play(SfxKind::UiClick);
+                    *tab = candidate;
+                    overlay.drawer_open = true;
+                }
+                return;
+            }
+        }
+        return;
+    }
+    if !shift {
+        for (digit, key, num) in digit_keys.into_iter().take(4) {
+            if keys.just_pressed(key) || keys.just_pressed(num) {
+                if let Some(speed) = speed_for_digit(digit) {
+                    overlay.select_speed(&mut clock_speed, speed, &mut sfx);
+                }
+                return;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CausalLevel {
+    Ok,
+    Warn,
+    Critical,
+}
+
+impl CausalLevel {
+    fn color(self) -> egui::Color32 {
+        match self {
+            Self::Ok => parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD),
+            Self::Warn => parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER),
+            Self::Critical => parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
+        }
+    }
+
+    fn bg(self) -> egui::Color32 {
+        match self {
+            Self::Ok => egui::Color32::from_rgba_unmultiplied(110, 168, 125, 28),
+            Self::Warn => egui::Color32::from_rgba_unmultiplied(201, 157, 80, 33),
+            Self::Critical => egui::Color32::from_rgba_unmultiplied(194, 93, 93, 36),
+        }
+    }
+
+    fn arrow_color(self) -> egui::Color32 {
+        match self {
+            Self::Ok => egui::Color32::from_rgb(100, 112, 124),
+            Self::Warn => parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER),
+            Self::Critical => parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
+        }
+    }
+}
+
+mod actions;
+mod clock;
+mod crisis;
+mod drawer;
+mod hud;
+mod inspector;
+mod labels;
+mod map_controls;
+mod rail;
+mod session;
+mod shell;
+mod start;
+mod tabs;
+mod ticker;
+mod tooltip;
+mod widgets;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use actions::*;
+pub(crate) use clock::*;
+pub(crate) use crisis::*;
+pub(crate) use drawer::*;
+pub(crate) use hud::*;
+pub(crate) use inspector::*;
+pub(crate) use labels::*;
+pub(crate) use map_controls::*;
+pub(crate) use rail::*;
+pub(crate) use session::*;
+pub(crate) use shell::*;
+pub(crate) use start::*;
+pub(crate) use tabs::*;
+pub(crate) use ticker::*;
+pub(crate) use tooltip::*;
+pub(crate) use widgets::*;
