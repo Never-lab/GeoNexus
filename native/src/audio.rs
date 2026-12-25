@@ -87,16 +87,26 @@ pub enum SfxKind {
     Pause,
     Resume,
     Alert,
+    LawPassed,
+    LawRejected,
+    TreatySigned,
+    Scandal,
+    CriticalAlert,
 }
 
 impl SfxKind {
     #[cfg(test)]
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 10] = [
         Self::UiClick,
         Self::NationSelect,
         Self::Pause,
         Self::Resume,
         Self::Alert,
+        Self::LawPassed,
+        Self::LawRejected,
+        Self::TreatySigned,
+        Self::Scandal,
+        Self::CriticalAlert,
     ];
 
     pub fn seconds(self) -> f32 {
@@ -105,6 +115,11 @@ impl SfxKind {
             Self::NationSelect => 0.142,
             Self::Pause | Self::Resume => 0.105,
             Self::Alert => 0.37,
+            Self::LawPassed => 0.42,
+            Self::LawRejected => 0.36,
+            Self::TreatySigned => 0.52,
+            Self::Scandal => 0.30,
+            Self::CriticalAlert => 0.62,
         }
     }
 }
@@ -332,6 +347,11 @@ pub struct AudioAssets {
     pub pause: Handle<SynthClip>,
     pub resume: Handle<SynthClip>,
     pub alert: Handle<SynthClip>,
+    pub law_passed: Handle<SynthClip>,
+    pub law_rejected: Handle<SynthClip>,
+    pub treaty_signed: Handle<SynthClip>,
+    pub scandal: Handle<SynthClip>,
+    pub critical_alert: Handle<SynthClip>,
 }
 
 impl AudioAssets {
@@ -342,6 +362,11 @@ impl AudioAssets {
             SfxKind::Pause => &self.pause,
             SfxKind::Resume => &self.resume,
             SfxKind::Alert => &self.alert,
+            SfxKind::LawPassed => &self.law_passed,
+            SfxKind::LawRejected => &self.law_rejected,
+            SfxKind::TreatySigned => &self.treaty_signed,
+            SfxKind::Scandal => &self.scandal,
+            SfxKind::CriticalAlert => &self.critical_alert,
         }
     }
 }
@@ -396,6 +421,11 @@ fn setup_audio_assets(
     let pause = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Pause)));
     let resume = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Resume)));
     let alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Alert)));
+    let law_passed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::LawPassed)));
+    let law_rejected = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::LawRejected)));
+    let treaty_signed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::TreatySigned)));
+    let scandal = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Scandal)));
+    let critical_alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::CriticalAlert)));
     let audio = settings
         .as_deref()
         .map(|settings| settings.audio.clone())
@@ -430,6 +460,11 @@ fn setup_audio_assets(
         pause,
         resume,
         alert,
+        law_passed,
+        law_rejected,
+        treaty_signed,
+        scandal,
+        critical_alert,
     });
 }
 
@@ -561,7 +596,7 @@ fn detect_crisis_alert(
     match key {
         Some(key) => {
             if last.as_ref() != Some(&key) {
-                requests.play(SfxKind::Alert);
+                requests.play(SfxKind::CriticalAlert);
             }
             *last = Some(key);
         }
@@ -1900,6 +1935,11 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
         SfxKind::NationSelect => 0.142,
         SfxKind::Pause | SfxKind::Resume => 0.105,
         SfxKind::Alert => 0.37,
+        SfxKind::LawPassed => 0.42,
+        SfxKind::LawRejected => 0.36,
+        SfxKind::TreatySigned => 0.52,
+        SfxKind::Scandal => 0.30,
+        SfxKind::CriticalAlert => 0.62,
     };
     let n = (seconds * sr).round() as usize;
     let mut out = vec![0.0f32; n];
@@ -1967,6 +2007,116 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
                     let local = t - offset;
                     let phase = TAU * freq * local;
                     let wave = triangle(phase, 8) + 0.25 * (1.5 * phase).sin();
+                    let env = envelope(t, offset, offset + 0.01, amp, offset + dur);
+                    value += wave * env;
+                }
+                *sample = value as f32;
+            }
+        }
+        SfxKind::LawPassed => {
+            let notes = [
+                (523.25f64, 0.0f64, 0.16f64, 0.12f64),
+                (659.25, 0.09, 0.15, 0.11),
+                (783.99, 0.18, 0.22, 0.12),
+            ];
+            for (i, sample) in out.iter_mut().enumerate() {
+                let t = i as f64 / sr;
+                let mut value = 0.0;
+                for (freq, offset, dur, amp) in notes {
+                    if t < offset || t > offset + dur + 0.02 {
+                        continue;
+                    }
+                    let local = t - offset;
+                    let phase = TAU * freq * local;
+                    let wave = phase.sin() + 0.18 * triangle(phase, 6);
+                    let env = envelope(t, offset, offset + 0.018, amp, offset + dur);
+                    value += wave * env;
+                }
+                *sample = value as f32;
+            }
+        }
+        SfxKind::LawRejected => {
+            let notes = [
+                (392.0f64, 0.0f64, 0.15f64, 0.11f64),
+                (311.13, 0.11, 0.23, 0.10),
+            ];
+            for (i, sample) in out.iter_mut().enumerate() {
+                let t = i as f64 / sr;
+                let mut value = 0.0;
+                for (freq, offset, dur, amp) in notes {
+                    if t < offset || t > offset + dur + 0.02 {
+                        continue;
+                    }
+                    let local = t - offset;
+                    let phase = TAU * freq * local;
+                    let wave = phase.sin() + 0.16 * triangle(phase, 6);
+                    let env = envelope(t, offset, offset + 0.02, amp, offset + dur);
+                    value += wave * env;
+                }
+                *sample = value as f32;
+            }
+        }
+        SfxKind::TreatySigned => {
+            let notes = [
+                (293.66f64, 0.0f64, 0.44f64, 0.085f64),
+                (440.0, 0.0, 0.44, 0.075),
+                (587.33, 0.06, 0.42, 0.07),
+            ];
+            for (i, sample) in out.iter_mut().enumerate() {
+                let t = i as f64 / sr;
+                let mut value = 0.0;
+                for (freq, offset, dur, amp) in notes {
+                    if t < offset || t > offset + dur + 0.02 {
+                        continue;
+                    }
+                    let local = t - offset;
+                    let phase = TAU * freq * local;
+                    let wave = phase.sin() + 0.22 * (2.0 * phase).sin() + 0.1 * (3.0 * phase).sin();
+                    let env = envelope(t, offset, offset + 0.04, amp, offset + dur);
+                    value += wave * env;
+                }
+                *sample = value as f32;
+            }
+        }
+        SfxKind::Scandal => {
+            let notes = [
+                (130.81f64, 0.0f64, 0.28f64, 0.13f64),
+                (138.59, 0.0, 0.28, 0.10),
+                (196.0, 0.04, 0.18, 0.05),
+            ];
+            for (i, sample) in out.iter_mut().enumerate() {
+                let t = i as f64 / sr;
+                let mut value = 0.0;
+                for (freq, offset, dur, amp) in notes {
+                    if t < offset || t > offset + dur + 0.01 {
+                        continue;
+                    }
+                    let local = t - offset;
+                    let phase = TAU * freq * local;
+                    let wave = phase.sin() + 0.25 * triangle(phase, 5);
+                    let env = envelope(t, offset, offset + 0.008, amp, offset + dur);
+                    value += wave * env;
+                }
+                *sample = value as f32;
+            }
+        }
+        SfxKind::CriticalAlert => {
+            let notes = [
+                (987.77f64, 0.0f64, 0.12f64, 0.11f64),
+                (783.99, 0.15, 0.12, 0.10),
+                (987.77, 0.30, 0.12, 0.11),
+                (523.25, 0.45, 0.15, 0.09),
+            ];
+            for (i, sample) in out.iter_mut().enumerate() {
+                let t = i as f64 / sr;
+                let mut value = 0.0;
+                for (freq, offset, dur, amp) in notes {
+                    if t < offset || t > offset + dur + 0.02 {
+                        continue;
+                    }
+                    let local = t - offset;
+                    let phase = TAU * freq * local;
+                    let wave = phase.sin() + 0.2 * (2.0 * phase).sin();
                     let env = envelope(t, offset, offset + 0.01, amp, offset + dur);
                     value += wave * env;
                 }
@@ -2041,6 +2191,38 @@ mod tests {
         assert_eq!(synth_sfx(SfxKind::Pause).len(), 5040);
         assert_eq!(synth_sfx(SfxKind::Resume).len(), 5040);
         assert_eq!(synth_sfx(SfxKind::Alert).len(), 17760);
+    }
+
+    #[test]
+    fn new_stingers_have_durations_determinism_and_distinct_waveforms() {
+        let expected = [
+            (SfxKind::LawPassed, 20_160usize),
+            (SfxKind::LawRejected, 17_280),
+            (SfxKind::TreatySigned, 24_960),
+            (SfxKind::Scandal, 14_400),
+            (SfxKind::CriticalAlert, 29_760),
+        ];
+        let mut clips: Vec<(SfxKind, Vec<f32>)> = Vec::new();
+        for (kind, len) in expected {
+            let clip = synth_sfx(kind);
+            assert_eq!(clip.len(), len, "{kind:?} length");
+            assert_eq!(clip, synth_sfx(kind), "{kind:?} not deterministic");
+            let seconds = clip.len() as f32 / SAMPLE_RATE as f32;
+            assert!(
+                (seconds - kind.seconds()).abs() < 0.001,
+                "{kind:?} seconds mismatch: {seconds} vs {}",
+                kind.seconds()
+            );
+            assert!(rms(&clip) > 0.002, "{kind:?} too quiet");
+            for existing in &clips {
+                assert_ne!(
+                    &existing.1, &clip,
+                    "{kind:?} must differ from {:?}",
+                    existing.0
+                );
+            }
+            clips.push((kind, clip));
+        }
     }
 
     #[test]

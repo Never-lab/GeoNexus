@@ -15,17 +15,18 @@ use crate::{
         TreatyKind, TREATY_ORDER,
     },
     economy::{
-        advance_world, format_billions, format_signed_billions, laffer_rate, world_isos,
+        advance_world, confirm_tax_maneuver, estimated_tax_revenue_b, format_billions,
+        format_signed_billions, laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos,
         ClimateState, GlobalMarket, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns,
-        LAFFER_PEAKS,
+        TaxManeuverDraft, LAFFER_PEAKS,
     },
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, ClockSpeed, GameClock, GameSpeed, MapLegendKind, MapLegendStop, MapMode, MapView,
-        PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
+        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
+        MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
-    globe::GLOBE_RADIUS,
+    globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,
     intel::IntelState,
     mandate::{self, MandateState},
@@ -38,7 +39,7 @@ use crate::{
         next_fullscreen_mode, speed_for_digit, tab_index_for_alt_digit, SettingsTab,
         TreatyNegotiatorTab, UiOverlayState,
     },
-    picking::{NationFocus, ShellPointerBlock, UiRect},
+    picking::{HoveredPlantMarker, NationFocus, ShellPointerBlock, UiRect},
     politicians::{ministry_meta, trait_meta},
     save::{
         delete_save_slot, read_save_entry, sanitize_slot, save_dir, save_path_for, write_save_slot,
@@ -47,7 +48,8 @@ use crate::{
     settings::{FpsMeter, GameSettings},
     theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton},
     war::{
-        self, ActiveWars, CampaignDirective, ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
+        self, ActiveWars, AidKind, CampaignDirective, DefensePosture, DefensePriority,
+        ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
     },
 };
 
@@ -152,6 +154,9 @@ pub struct GovernmentUiState {
     pub candidate_search: String,
     pub dossier_ministry: Ministry,
     pub reserve_ministry: Ministry,
+    /// Last active scandal ids seen by the Government panel (drives the
+    /// one-shot Scandal stinger when a new scandal breaks).
+    pub last_scandal_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -417,6 +422,7 @@ pub enum EconomySubTab {
 #[derive(Resource, Default)]
 pub struct EconomyUiState {
     pub sub_tab: EconomySubTab,
+    pub draft: TaxManeuverDraft,
 }
 
 impl Default for GovernmentUiState {
@@ -431,6 +437,7 @@ impl Default for GovernmentUiState {
             candidate_search: String::new(),
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
+            last_scandal_ids: Vec::new(),
         }
     }
 }
@@ -659,6 +666,8 @@ fn handle_shortcuts(
 struct ShellState<'w> {
     phase: ResMut<'w, PlayPhase>,
     view: ResMut<'w, MapView>,
+    marker_layer: ResMut<'w, crate::globe::PlantMarkerLayer>,
+    hovered_plant: Res<'w, HoveredPlantMarker>,
     focus: ResMut<'w, NationFocus>,
     gov_ui: ResMut<'w, GovernmentUiState>,
     provinces: Option<Res<'w, crate::map::ProvinceLabels>>,
@@ -844,6 +853,8 @@ fn draw_nation_panel(
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = &mut shell.phase;
     let view = &mut shell.view;
+    let marker_layer = &mut shell.marker_layer;
+    let hovered_plant = &shell.hovered_plant;
     let focus = &mut shell.focus;
     let overlay: &mut UiOverlayState = &mut shell.overlay;
     let settings: &mut GameSettings = &mut shell.settings;
@@ -947,6 +958,7 @@ fn draw_nation_panel(
                 &mut inspector_tab,
                 &mut notice,
                 &mut shell.start_menu,
+                &mut shell.economy_ui,
                 &mut app_exit,
             );
         }
@@ -1189,7 +1201,13 @@ fn draw_nation_panel(
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 7.0;
-                draw_map_legend(ui, *map_mode, hovered.map(|nation| nation.name.as_str()));
+                draw_view_legend(
+                    ui,
+                    **view,
+                    *map_mode,
+                    hovered.map(|nation| nation.name.as_str()),
+                    marker_layer.visible,
+                );
                 // Explicit LTR: the parent right-aligned top_down layout makes
                 // nested horizontal rows lay out right-to-left otherwise.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1228,6 +1246,19 @@ fn draw_nation_panel(
                                     {
                                         sfx.play(SfxKind::UiClick);
                                         switch_map_view(view, MapView::Globe, focus);
+                                    }
+                                    if **view == MapView::Globe
+                                        && map_view_button(
+                                            ui,
+                                            "Centrali",
+                                            Icon::Zap,
+                                            marker_layer.visible,
+                                            "Marker centrali di giocatore/selezione: tipo e GW al passaggio",
+                                        )
+                                        .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        marker_layer.visible = !marker_layer.visible;
                                     }
                                 },
                             );
@@ -1450,6 +1481,7 @@ fn draw_nation_panel(
                                                 &mut notice,
                                                 &mut news,
                                                 &mut shell.gov_ui,
+                                                sfx,
                                             ),
                                             UiTab::Economy => draw_tab_economy(
                                                 ui,
@@ -1480,6 +1512,7 @@ fn draw_nation_panel(
                                                 &mut notice,
                                                 &mut news,
                                                 &mut shell.politics_ui,
+                                                sfx,
                                             ),
                                             UiTab::World => draw_tab_world(
                                                 ui,
@@ -1502,6 +1535,7 @@ fn draw_nation_panel(
                                                 &mut economies,
                                                 &mut notice,
                                                 &mut news,
+                                                sfx,
                                             ),
                                             UiTab::Intelligence => draw_tab_intelligence(
                                                 ui,
@@ -1612,6 +1646,7 @@ fn draw_nation_panel(
         hovered,
         hovered_economy.as_ref(),
         hovered_province.as_deref(),
+        hovered_plant.info.as_ref(),
         &world.3,
         &block,
     );
@@ -1731,6 +1766,7 @@ fn draw_nation_panel(
             &mut inspector_tab,
             &mut notice,
             &mut shell.start_menu,
+            &mut shell.economy_ui,
             &mut app_exit,
         );
     }
@@ -1818,17 +1854,30 @@ fn labels_by_iso(centroids: &Query<(&Nation, &NationCentroid)>) -> LabelsByIso {
         .collect()
 }
 
-/// Shared viewport/shell gating: 40px margin inside the viewport rect and
-/// not over any shell rect (hud/dock/panel/rail/inspector/ticker).
-fn label_pos_visible(rect: &egui::Rect, block: &ShellPointerBlock, pos: egui::Pos2) -> bool {
-    if pos.x < rect.min.x + 40.0
-        || pos.y < rect.min.y + 40.0
-        || pos.x > rect.max.x - 40.0
-        || pos.y > rect.max.y - 40.0
-    {
+/// Maximum number of accepted labels on the globe: tighter when zoomed out
+/// (whole world visible) and looser when zoomed into a continent.
+fn globe_label_budget(camera_distance: f32) -> usize {
+    if camera_distance >= 5.5 {
+        18
+    } else if camera_distance >= 4.0 {
+        24
+    } else {
+        32
+    }
+}
+
+/// Shared viewport/shell gating: 40px margin inside the viewport rect and the
+/// full estimated label box must stay on screen and clear of every shell rect
+/// (not just its centre), so long names never sit under HUD/panels/dock.
+fn label_box_visible(
+    rect: &egui::Rect,
+    block: &ShellPointerBlock,
+    label_rect: &egui::Rect,
+) -> bool {
+    let inner = rect.shrink(40.0);
+    if !inner.contains(label_rect.center()) || !rect.contains_rect(*label_rect) {
         return false;
     }
-    let point = Vec2::new(pos.x, pos.y);
     ![
         block.hud,
         block.dock,
@@ -1839,7 +1888,13 @@ fn label_pos_visible(rect: &egui::Rect, block: &ShellPointerBlock, pos: egui::Po
     ]
     .into_iter()
     .flatten()
-    .any(|shell_rect| shell_rect.contains(point))
+    .any(|shell_rect| {
+        let expanded = egui::Rect::from_min_max(
+            egui::pos2(shell_rect.min.x - 4.0, shell_rect.min.y - 4.0),
+            egui::pos2(shell_rect.max.x + 4.0, shell_rect.max.y + 4.0),
+        );
+        expanded.intersects(*label_rect)
+    })
 }
 
 /// Anti-collision padding for nation labels vs the wider province padding
@@ -1889,31 +1944,15 @@ fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
 /// pass a larger padding than nations.
 fn label_box_accepted(
     accepted: &mut Vec<egui::Rect>,
-    pos: egui::Pos2,
-    name: &str,
-    font_size: f32,
+    label_rect: egui::Rect,
     padding: f32,
 ) -> bool {
-    let raw = label_box(pos, name, font_size);
-    let candidate = raw.expand(padding);
+    let candidate = label_rect.expand(padding);
     if accepted.iter().any(|b| candidate.intersects(*b)) {
         return false;
     }
-    accepted.push(raw);
+    accepted.push(label_rect);
     true
-}
-
-/// Full estimated label box must stay inside the viewport and clear of the
-/// shell rectangles (stricter than the centre-point gate; used by provinces).
-fn label_box_visible(viewport: &egui::Rect, shells: &[egui::Rect], box_rect: egui::Rect) -> bool {
-    viewport.contains_rect(box_rect) && !shells.iter().any(|shell| shell.intersects(box_rect))
-}
-
-fn egui_rect_from_ui(rect: UiRect) -> egui::Rect {
-    egui::Rect::from_min_max(
-        egui::pos2(rect.min.x, rect.min.y),
-        egui::pos2(rect.max.x, rect.max.y),
-    )
 }
 
 /// Flat-map font from the ortho height, reusing only the camera/transform
@@ -1947,10 +1986,9 @@ fn map_label_metrics(
     ((2640.0 / ortho_height).clamp(8.0, 15.0), ortho_height)
 }
 
-/// Shared nation label paint: 1px shadow offset, then TEXT_PRIMARY, font
-/// scaled to the current zoom by the caller (see globe/flat formulas).
-/// `alpha` fades decluttered non-priority labels at close zoom; 1.0 is full
-/// opacity (globe and priority labels).
+/// Shared nation label paint: dark halo + 1px shadow, then TEXT_PRIMARY,
+/// font scaled to the current zoom by the caller. `alpha` fades decluttered
+/// non-priority labels at close zoom; 1.0 is full opacity.
 fn paint_nation_label(
     painter: &egui::Painter,
     name: &str,
@@ -1960,13 +1998,20 @@ fn paint_nation_label(
 ) {
     let alpha = alpha.clamp(0.0, 1.0);
     let font = egui::FontId::proportional(font_size);
-    let shadow = egui::Color32::from_black_alpha((140.0 * alpha).round() as u8);
+    let shadow = egui::Color32::from_black_alpha((155.0 * alpha).round() as u8);
     painter.text(
         pos + egui::vec2(1.0, 1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
         shadow,
+    );
+    painter.text(
+        pos + egui::vec2(-1.0, -1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha((90.0 * alpha).round() as u8),
     );
     let [r, g, b, _] = crate::theme::TEXT_PRIMARY.to_array();
     let color = egui::Color32::from_rgba_unmultiplied(r, g, b, (255.0 * alpha).round() as u8);
@@ -1983,6 +2028,13 @@ fn paint_province_label(painter: &egui::Painter, name: &str, pos: egui::Pos2, fo
         name,
         font.clone(),
         egui::Color32::from_black_alpha(84),
+    );
+    painter.text(
+        pos + egui::vec2(-1.0, -1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha(90),
     );
     painter.text(
         pos,
@@ -2016,7 +2068,9 @@ fn draw_globe_labels(
     // 66 anchors the old fixed 11px at dist 6.0 (world framing/start in
     // camera.rs); cap 15 from dist <= 4.4 (focus/regional framing ~3.65),
     // floor 8 would need dist > 8.25 (past the 7.0 max, kept as a guard).
-    let font_size = (66.0 / cam_pos.length()).clamp(8.0, 15.0);
+    let camera_distance = cam_pos.length();
+    let font_size = (66.0 / camera_distance).clamp(8.0, 15.0);
+    let budget = globe_label_budget(camera_distance);
 
     let wanted = label_candidates(economies, player, selected, hovered);
     let by_iso = labels_by_iso(centroids);
@@ -2026,25 +2080,31 @@ fn draw_globe_labels(
         egui::Id::new("globe-labels"),
     ));
     let mut accepted: Vec<egui::Rect> = Vec::new();
+    let mut drawn = 0usize;
     for iso in &wanted {
+        if drawn >= budget {
+            break;
+        }
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
         };
         let world = lat_lon_to_vec3(*lat, *lon, GLOBE_RADIUS + 0.02);
-        if world.normalize_or_zero().dot(cam_dir) <= 0.12 {
+        if world.normalize_or_zero().dot(cam_dir) <= 0.16 {
             continue;
         }
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
+        let label_rect = label_box(pos, name, font_size);
+        if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, pos, name, font_size, NATION_LABEL_PADDING) {
+        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
             continue;
         }
         paint_nation_label(&painter, name, pos, font_size, 1.0);
+        drawn += 1;
     }
 }
 
@@ -2082,18 +2142,6 @@ fn draw_map_labels(
         egui::Id::new("map-labels"),
     ));
     let (font_size, ortho_height) = map_label_metrics(camera, cam_transform, &rect);
-    let shells: Vec<egui::Rect> = [
-        block.hud,
-        block.dock,
-        block.panel,
-        block.rail,
-        block.inspector,
-        block.ticker,
-    ]
-    .into_iter()
-    .flatten()
-    .map(egui_rect_from_ui)
-    .collect();
     let mut accepted: Vec<egui::Rect> = Vec::new();
     for iso in &wanted {
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
@@ -2105,10 +2153,11 @@ fn draw_map_labels(
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
+        let label_rect = label_box(pos, name, font_size);
+        if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, pos, name, font_size, NATION_LABEL_PADDING) {
+        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
             continue;
         }
         let fade = nation_label_fade(
@@ -2135,20 +2184,12 @@ fn draw_map_labels(
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
-            continue;
-        }
         let raw = label_box(pos, name, region_font);
-        if !label_box_visible(&rect, &shells, raw.expand(PROVINCE_LABEL_PADDING)) {
+        let padded = raw.expand(PROVINCE_LABEL_PADDING);
+        if !label_box_visible(&rect, block, &padded) {
             continue;
         }
-        if !label_box_accepted(
-            &mut accepted,
-            pos,
-            name,
-            region_font,
-            PROVINCE_LABEL_PADDING,
-        ) {
+        if !label_box_accepted(&mut accepted, raw, PROVINCE_LABEL_PADDING) {
             continue;
         }
         paint_province_label(&painter, name, pos, region_font);
@@ -2249,34 +2290,17 @@ fn tooltip_anchor(pointer: egui::Pos2, viewport: egui::Rect) -> (egui::Pos2, egu
     (pos, pivot)
 }
 
-/// Tooltip cursore sulla nazione hoverata. Niente input: Area su layer
-/// Tooltip, non interagibile e senza sense. Le metriche sono le stesse gia'
-/// mostrate per le nazioni in HUD/tab Economia/tab Energia/inspector Diplomacy.
-fn draw_hover_tooltip(
+/// Pointer anchor and viewport for the hover tooltip; None under modals,
+/// outside the viewport or when the pointer is over any shell rect.
+fn tooltip_placement(
     ctx: &egui::Context,
-    nation: Option<&Nation>,
-    economy: Option<&NationEconomy>,
-    hovered_province: Option<&str>,
-    intel: &IntelState,
     block: &ShellPointerBlock,
-) {
-    let Some(nation) = nation else {
-        return;
-    };
-    // Web clears the tooltip under any modal (pending/outcome included via
-    // `ShellPointerBlock::modal_open`).
-    if block.modal_open {
-        return;
-    }
-    let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) else {
-        return;
-    };
+) -> Option<(egui::Pos2, egui::Rect)> {
+    let pointer = ctx.input(|input| input.pointer.latest_pos())?;
     let screen = ctx.viewport_rect();
     if !screen.contains(pointer) {
-        return;
+        return None;
     }
-    // Stessi rect shell usati da picking (`ShellPointerBlock`, aggiornati
-    // sopra in questo stesso frame): niente tooltip sui pannelli.
     let point = Vec2::new(pointer.x, pointer.y);
     let shell_rects = [
         block.hud,
@@ -2291,9 +2315,91 @@ fn draw_hover_tooltip(
         .flatten()
         .any(|rect| rect.contains(point))
     {
+        return None;
+    }
+    Some((pointer, screen))
+}
+
+/// Tooltip cursore sulla nazione hoverata o sul marker di centrale. Niente
+/// input: Area su layer Tooltip, non interagibile e senza sense. Le metriche
+/// sono le stesse gia' mostrate per le nazioni in HUD/tab Economia/tab
+/// Energia/inspector Diplomacy.
+#[allow(clippy::too_many_arguments)]
+fn draw_hover_tooltip(
+    ctx: &egui::Context,
+    nation: Option<&Nation>,
+    economy: Option<&NationEconomy>,
+    hovered_province: Option<&str>,
+    hovered_plant: Option<&crate::globe::PlantMarkerInfo>,
+    intel: &IntelState,
+    block: &ShellPointerBlock,
+) {
+    // Web clears the tooltip under any modal (pending/outcome included via
+    // `ShellPointerBlock::modal_open`).
+    if block.modal_open {
         return;
     }
+    let Some((pointer, screen)) = tooltip_placement(ctx, block) else {
+        return;
+    };
     let (pos, pivot) = tooltip_anchor(pointer, screen);
+    if let Some(plant) = hovered_plant {
+        let c = plant.kind.marker_color().to_srgba();
+        let swatch = egui::Color32::from_rgb(
+            (c.red * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.green * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.blue * 255.0).round().clamp(0.0, 255.0) as u8,
+        );
+        egui::Area::new(egui::Id::new("hover-tooltip"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .sense(egui::Sense::empty())
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .constrain_to(screen)
+            .default_width(240.0)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
+                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(220.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 4.0, swatch);
+                            ui.label(
+                                egui::RichText::new(plant_marker_tooltip(plant))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} ({})",
+                                plant.nation_name, plant.iso_num
+                            ))
+                            .size(10.5)
+                            .color(crate::theme::TEXT_SECONDARY),
+                        );
+                        if plant.build_days_left > 0 {
+                            ui.label(
+                                egui::RichText::new("In costruzione")
+                                    .size(10.0)
+                                    .color(crate::theme::TEXT_WARN),
+                            );
+                        }
+                    });
+            });
+        return;
+    }
+    let Some(nation) = nation else {
+        return;
+    };
     egui::Area::new(egui::Id::new("hover-tooltip"))
         .order(egui::Order::Tooltip)
         .interactable(false)
@@ -3531,7 +3637,9 @@ fn draw_treaty_negotiator(
             news,
         );
         notice.message = message;
-        if !accepted {
+        if accepted {
+            sfx.play(SfxKind::TreatySigned);
+        } else {
             sfx.play(SfxKind::Alert);
         }
     }
@@ -6501,6 +6609,7 @@ fn draw_tab_government(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     gov_ui: &mut GovernmentUiState,
+    sfx: &mut SfxRequests,
 ) {
     let Some(player) = player_nation(economies) else {
         ui.label("Economia del giocatore non ancora pronta");
@@ -6515,6 +6624,14 @@ fn draw_tab_government(
         .filter(|person| person.ministry.is_some() && person.in_scandal)
         .cloned()
         .collect();
+    let active_scandal_ids: Vec<String> = active_scandals
+        .iter()
+        .map(|person| person.id.clone())
+        .collect();
+    if !active_scandal_ids.is_empty() && active_scandal_ids != gov_ui.last_scandal_ids {
+        sfx.play(SfxKind::Scandal);
+    }
+    gov_ui.last_scandal_ids = active_scandal_ids;
     let vacant_count = mods.total_ministries.saturating_sub(mods.filled_ministries);
     let cabinet_count = mods.filled_ministries;
     let mut pending: Option<GovAction> = None;
@@ -8361,6 +8478,8 @@ fn laffer_row_metrics(value: f64, min: f64, max: f64, peak: Option<f64>) -> Laff
     }
 }
 
+type SliderPreview<'a> = &'a mut dyn FnMut(&mut egui::Ui, f64);
+
 #[allow(clippy::too_many_arguments)]
 fn economy_slider_row(
     ui: &mut egui::Ui,
@@ -8373,6 +8492,7 @@ fn economy_slider_row(
     value_text: String,
     value_color: egui::Color32,
     laffer_peak: Option<f64>,
+    preview: Option<SliderPreview<'_>>,
 ) -> Option<f64> {
     let metrics = laffer_row_metrics(value, min, max, laffer_peak);
     let mut next = value;
@@ -8452,6 +8572,9 @@ fn economy_slider_row(
                 .step_by(0.5)
                 .show_value(false),
         );
+        if let Some(preview) = preview {
+            preview(ui, next);
+        }
         if let Some(peak_pct) = metrics.peak_pct {
             let width = ui.available_width().max(1.0);
             let (track_rect, bar_response) =
@@ -8796,36 +8919,173 @@ fn draw_tab_economy(
             ];
             for (label, hint, current, min, max, field, _) in rows {
                 let laffer_peak = LAFFER_PEAKS.for_key(field);
-                let over = laffer_row_metrics(current, min, max, laffer_peak).over_laffer;
-                if let Some(next) = economy_slider_row(
+                let shown = economy_ui
+                    .draft
+                    .target(field)
+                    .map(|value| value.clamp(min, max))
+                    .unwrap_or(current);
+                let over = laffer_row_metrics(shown, min, max, laffer_peak).over_laffer;
+                let value_text = if (shown - current).abs() > 0.005 {
+                    format!("{shown:.1}% (bozza)")
+                } else {
+                    format!("{current:.1}%")
+                };
+                let mut draft = economy_ui.draft.clone();
+                let mut preview_cb = |ui: &mut egui::Ui, candidate: f64| {
+                    if !read_only {
+                        draft.set(field, candidate);
+                    }
+                    let line = preview_tax_change(economy, field, candidate)
+                        .map(|preview| {
+                            format!(
+                                "Gettito stimato: {} | Saldo {:+.2} mld $/mese | Consenso {:+.1} pt | Inflazione {:+.2} pt{}",
+                                format_billions(preview.revenue_b),
+                                preview.balance_delta_b,
+                                preview.approval_delta_pt,
+                                preview.inflation_delta_pt,
+                                if preview.over_laffer {
+                                    " | oltre soglia Laffer"
+                                } else {
+                                    ""
+                                }
+                            )
+                        })
+                        .or_else(|| {
+                            estimated_tax_revenue_b(economy, field).map(|revenue| {
+                                format!("Gettito stimato: {}", format_billions(revenue))
+                            })
+                        });
+                    if let Some(line) = line {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .size(10.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        );
+                    }
+                };
+                let _ = economy_slider_row(
                     ui,
                     label,
                     hint,
-                    current,
+                    shown,
                     min,
                     max,
                     !read_only,
-                    format!("{current:.1}%"),
+                    value_text,
                     if over {
                         crate::theme::LAFFER_OVER_VALUE
                     } else {
                         crate::theme::LAFFER_OK_VALUE
                     },
                     laffer_peak,
-                ) {
-                    notice.message = run_fiscal(
-                        &world.0,
-                        &world.2,
-                        &world.4,
-                        &world.5,
-                        clock,
-                        economies,
-                        field,
-                        next - current,
-                        true,
-                    );
-                    evaluate_mandate_after_fiscal(world, economies, clock, news);
+                    Some(&mut preview_cb),
+                );
+                if !read_only {
+                    economy_ui.draft = draft;
                 }
+            }
+            let changes = if economy_ui.draft.is_empty() {
+                Vec::new()
+            } else {
+                economy_ui.draft.changes(economy)
+            };
+            if !changes.is_empty() {
+                let cp_cost = maneuver_cp_cost(changes.len());
+                let total_balance: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.balance_delta_b)
+                    .sum();
+                let total_approval: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.approval_delta_pt)
+                    .sum();
+                let total_inflation: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.inflation_delta_pt)
+                    .sum();
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Bozza Manovra Economica")
+                                .size(12.0)
+                                .strong()
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        for change in &changes {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{}: {:.1}% -> {:.1}% · Gettito {} · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt",
+                                    change.label,
+                                    change.from,
+                                    change.to,
+                                    format_billions(change.preview.revenue_b),
+                                    change.preview.balance_delta_b,
+                                    change.preview.approval_delta_pt,
+                                    change.preview.inflation_delta_pt
+                                ))
+                                .size(10.5)
+                                .color(crate::theme::TEXT_SECONDARY),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
+                                total_balance, total_approval, total_inflation, cp_cost
+                            ))
+                            .size(11.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        let can_confirm = !read_only && economy.political_capital >= cp_cost;
+                        ui.horizontal(|ui| {
+                            if theme::button_enabled(
+                                ui,
+                                "Conferma Manovra",
+                                ButtonVariant::Primary,
+                                ButtonSize::Small,
+                                can_confirm,
+                            )
+                            .clicked()
+                                && can_confirm
+                            {
+                                let mut nations = nation_slice(economies);
+                                match confirm_tax_maneuver(
+                                    &mut nations,
+                                    &world.0,
+                                    &world.2,
+                                    &world.4,
+                                    clock.day,
+                                    &economy_ui.draft,
+                                    !read_only,
+                                ) {
+                                    Ok(outcome) => {
+                                        news.push_draft(&outcome.news);
+                                        write_back(economies, &nations);
+                                        economy_ui.draft.clear();
+                                        notice.message = outcome.message;
+                                        evaluate_mandate_after_fiscal(
+                                            world, economies, clock, news,
+                                        );
+                                    }
+                                    Err(message) => notice.message = message,
+                                }
+                            }
+                            if theme::button(
+                                ui,
+                                "Annulla bozza",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
+                                economy_ui.draft.clear();
+                                notice.message = "Bozza della Manovra annullata.".into();
+                            }
+                        });
+                    });
             }
         }
         EconomySubTab::Spend => {
@@ -8903,6 +9163,7 @@ fn draw_tab_economy(
                     !read_only,
                     value_text,
                     crate::theme::ACCENT_EMERALD,
+                    None,
                     None,
                 ) {
                     notice.message = run_fiscal(
@@ -10420,6 +10681,7 @@ fn draw_tab_politics(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     politics_ui: &mut PoliticsUiState,
+    sfx: &mut SfxRequests,
 ) {
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
     if !is_player {
@@ -10868,6 +11130,11 @@ fn draw_tab_politics(
                                 );
                                 match result {
                                     Ok(outcome) => {
+                                        if outcome.passed {
+                                            sfx.play(SfxKind::LawPassed);
+                                        } else {
+                                            sfx.play(SfxKind::LawRejected);
+                                        }
                                         let verdict = if outcome.passed {
                                             "APPROVATA"
                                         } else {
@@ -11893,6 +12160,9 @@ enum WarUiAction {
     Directive(usize, CampaignDirective),
     Priority(usize, ReinforcementPriority),
     Treaty(usize, TreatyTerm),
+    Posture(DefensePosture),
+    Modernization(DefensePriority),
+    Aid(String, AidKind),
 }
 
 fn war_choice_button(ui: &mut egui::Ui, label: &str, active: bool, enabled: bool) -> bool {
@@ -11994,6 +12264,7 @@ fn draw_tab_war(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
     news: &mut NewsLog,
+    sfx: &mut SfxRequests,
 ) {
     let player = player_iso();
     let government = world.5.player_government;
@@ -12048,6 +12319,109 @@ fn draw_tab_war(
                 .size(11.0)
                 .color(crate::theme::TEXT_MUTED),
             );
+        }
+    });
+
+    war_frame(ui, |ui| {
+        ui.label(
+            egui::RichText::new("Difesa in pace")
+                .size(12.5)
+                .strong()
+                .color(crate::theme::TEXT_PRIMARY),
+        );
+        if !government {
+            ui.label(
+                egui::RichText::new(
+                    "Sei all'opposizione: solo il Governo imposta postura, modernizzazione e aiuti.",
+                )
+                .size(11.0)
+                .color(crate::theme::ACCENT_AMBER),
+            );
+        }
+        if let Some(economy) = &player_economy {
+            let profile = war::defense_profile(economy);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Deterrenza {:.0} · Prontezza {:.0} · Forze {:.0}/{:.0}/{:.0}",
+                    profile.deterrence,
+                    profile.readiness,
+                    economy.forces.land,
+                    economy.forces.air,
+                    economy.forces.sea
+                ))
+                .size(11.5)
+                .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                egui::RichText::new("Postura")
+                    .size(11.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for item in DefensePosture::ALL {
+                    if war_choice_button(
+                        ui,
+                        item.label(),
+                        item == economy.defense_posture,
+                        government,
+                    ) {
+                        action = Some(WarUiAction::Posture(item));
+                    }
+                }
+            });
+            ui.label(
+                egui::RichText::new(economy.defense_posture.hint())
+                    .size(10.0)
+                    .color(crate::theme::TEXT_MUTED),
+            );
+            ui.label(
+                egui::RichText::new("Priorità modernizzazione")
+                    .size(11.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for item in DefensePriority::ALL {
+                    if war_choice_button(
+                        ui,
+                        item.label(),
+                        item == economy.defense_priority,
+                        government,
+                    ) {
+                        action = Some(WarUiAction::Modernization(item));
+                    }
+                }
+            });
+            ui.label(
+                egui::RichText::new(
+                    "Aiuti a una nazione in conflitto: militari ($2.5B, forze al destinatario) o finanziari ($4.0B, cassa al destinatario); +relazioni.",
+                )
+                .size(10.5)
+                .color(crate::theme::TEXT_MUTED),
+            );
+            let targets = war::aid_targets(&wars_snapshot, &nations, player);
+            if targets.is_empty() {
+                ui.label(
+                    egui::RichText::new("Nessuna nazione in conflitto disponibile per gli aiuti.")
+                        .size(11.0)
+                        .color(crate::theme::TEXT_MUTED),
+                );
+            }
+            for target in targets {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} · {}", target.name, target.role))
+                            .size(11.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                    );
+                    for kind in AidKind::ALL {
+                        let affordable = economy.treasury_b >= kind.cost_b();
+                        let label = format!("{} ({:.1}B $)", kind.label(), kind.cost_b());
+                        if war_choice_button(ui, &label, false, government && affordable) {
+                            action = Some(WarUiAction::Aid(target.iso_num.clone(), kind));
+                        }
+                    }
+                });
+            }
         }
     });
 
@@ -12360,8 +12734,31 @@ fn draw_tab_war(
                 clock.day,
             ) {
                 Ok(item) => {
+                    sfx.play(SfxKind::TreatySigned);
                     news.push(item.day, item.text());
                     Ok(item.body)
+                }
+                Err(message) => Err(message),
+            },
+            WarUiAction::Posture(posture) => {
+                war::set_defense_posture(&mut nations, player, government, posture)
+            }
+            WarUiAction::Modernization(priority) => {
+                war::set_defense_priority(&mut nations, player, government, priority)
+            }
+            WarUiAction::Aid(target, kind) => match war::send_aid(
+                &mut nations,
+                &world.2,
+                &mut world.3,
+                player,
+                &target,
+                kind,
+                government,
+                clock.day,
+            ) {
+                Ok(report) => {
+                    news.push_draft(&report.news);
+                    Ok(report.message)
                 }
                 Err(message) => Err(message),
             },
@@ -13521,8 +13918,9 @@ fn paint_legend_gradient(painter: &egui::Painter, rect: egui::Rect, stops: &[Map
 
 /// `.map-legend`: compact chrome chip with bold mode label + visual legend
 /// (discrete swatches for Politica/Blocco, real-stop gradient bar for the
-/// thematic views) and the full text in the tooltip.
-fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>) {
+/// thematic views) and the full contextual text in the tooltip. Shared by the
+/// contextual view legend and the map-only wrapper for tests.
+fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
     const LABEL_FONT: f32 = 10.5;
     const LEGEND_FONT: f32 = 9.5;
     const GAP: f32 = 6.0;
@@ -13535,12 +13933,9 @@ fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>)
 
     let label = format!("{}:", mode.label());
     let model = mode.legend_model();
-    let full = match hovered_name {
-        Some(name) => format!("{} {} · {}", label, mode.legend(), name),
-        None => format!("{} {}", label, mode.legend()),
-    };
+    let full = format!("{label} {detail}");
     let label_galley = ui.painter().layout_no_wrap(
-        label,
+        label.clone(),
         egui::FontId::proportional(LABEL_FONT),
         theme::MAP_LEGEND_LABEL,
     );
@@ -13671,6 +14066,29 @@ fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>)
             }
             response.on_hover_text(full);
         });
+}
+
+/// Contextual bottom legend: globe vs flat map, active color mode and globe
+/// marker layer state.
+fn draw_view_legend(
+    ui: &mut egui::Ui,
+    view: MapView,
+    mode: MapMode,
+    hovered_name: Option<&str>,
+    markers_visible: bool,
+) {
+    let detail = view_legend_detail(view, mode, markers_visible, hovered_name);
+    draw_legend_chip(ui, mode, &detail);
+}
+
+/// Map-mode legend chip kept for the existing shell widget test.
+#[cfg(test)]
+fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>) {
+    let detail = match hovered_name {
+        Some(name) => format!("{} · {}", mode.legend(), name),
+        None => mode.legend().to_string(),
+    };
+    draw_legend_chip(ui, mode, &detail);
 }
 
 /// `.map-mode-btn`: segmented Mappa / Globo 3D button with 13px icon.
@@ -16070,6 +16488,7 @@ fn process_save_outcome(
     inspector_tab: &mut InspectorTab,
     notice: &mut SaveNotice,
     menu: &mut StartMenuState,
+    economy_ui: &mut EconomyUiState,
     app_exit: &mut MessageWriter<AppExit>,
 ) {
     match outcome {
@@ -16113,6 +16532,7 @@ fn process_save_outcome(
                     economies,
                 ) {
                     Ok(()) => {
+                        economy_ui.draft.clear();
                         enter_loaded_world(overlay, time_speed);
                         *phase = PlayPhase::Running;
                         focus.hovered = None;
@@ -16252,6 +16672,7 @@ fn begin_run(
     politics_ui.last_vote = None;
     politics_ui.inspected_party = None;
     economy_ui.sub_tab = EconomySubTab::Taxes;
+    economy_ui.draft.clear();
     world_ui.search.clear();
     world_ui.filter = WorldFilter::Major;
     world_ui.world_limit = WORLD_PAGE;
@@ -17396,6 +17817,34 @@ mod tests {
     }
 
     #[test]
+    fn label_box_is_rejected_over_shell_and_outside_margin() {
+        let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1000.0, 700.0));
+        let block = ShellPointerBlock {
+            dock: Some(UiRect {
+                min: Vec2::new(800.0, 600.0),
+                max: Vec2::new(990.0, 690.0),
+            }),
+            ..Default::default()
+        };
+        // Centre outside the dock rect but the label box overlaps its edge.
+        let overlapping =
+            egui::Rect::from_center_size(egui::pos2(760.0, 620.0), egui::vec2(120.0, 12.0));
+        assert!(!label_box_visible(&rect, &block, &overlapping));
+        let clear = egui::Rect::from_center_size(egui::pos2(500.0, 350.0), egui::vec2(100.0, 12.0));
+        assert!(label_box_visible(&rect, &block, &clear));
+        let edge = egui::Rect::from_center_size(egui::pos2(20.0, 350.0), egui::vec2(80.0, 12.0));
+        assert!(!label_box_visible(&rect, &block, &edge));
+    }
+
+    #[test]
+    fn globe_label_budget_narrows_when_zoomed_out() {
+        assert_eq!(globe_label_budget(6.0), 18);
+        assert_eq!(globe_label_budget(4.5), 24);
+        assert_eq!(globe_label_budget(3.2), 32);
+        assert!(globe_label_budget(6.0) < globe_label_budget(3.2));
+    }
+
+    #[test]
     fn floating_shell_geometry_matches_web_clamps_and_offsets() {
         assert_eq!(drawer_width(1000.0), 460.0);
         assert!((drawer_width(1400.0) - 476.0).abs() < 0.01);
@@ -17950,17 +18399,13 @@ mod tests {
         let nation_pos = egui::pos2(100.0, 100.0);
         assert!(label_box_accepted(
             &mut accepted,
-            nation_pos,
-            "Nazione",
-            12.0,
+            label_box(nation_pos, "Nazione", 12.0),
             NATION_LABEL_PADDING
         ));
         // Same spot: province label rejected, never over a nation box.
         assert!(!label_box_accepted(
             &mut accepted,
-            nation_pos,
-            "P",
-            9.0,
+            label_box(nation_pos, "P", 9.0),
             PROVINCE_LABEL_PADDING
         ));
         // Nearby outside the nation box: accepted with nation padding,
@@ -17969,16 +18414,12 @@ mod tests {
         let mut probe = accepted.clone();
         assert!(label_box_accepted(
             &mut probe,
-            near,
-            "P",
-            9.0,
+            label_box(near, "P", 9.0),
             NATION_LABEL_PADDING
         ));
         assert!(!label_box_accepted(
             &mut accepted,
-            near,
-            "P",
-            9.0,
+            label_box(near, "P", 9.0),
             PROVINCE_LABEL_PADDING
         ));
     }
@@ -17993,18 +18434,26 @@ mod tests {
         }
         assert!(theme::MAP_LABEL_PROVINCE.to_array()[3] < theme::TEXT_PRIMARY.to_array()[3]);
         let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1280.0, 720.0));
-        let shells = [egui::Rect::from_min_max(
-            egui::pos2(0.0, 0.0),
-            egui::pos2(300.0, 60.0),
-        )];
+        let block = ShellPointerBlock {
+            hud: Some(UiRect {
+                min: Vec2::new(0.0, 0.0),
+                max: Vec2::new(300.0, 60.0),
+            }),
+            dock: None,
+            panel: None,
+            rail: None,
+            inspector: None,
+            ticker: None,
+            modal_open: false,
+        };
         let clear = egui::Rect::from_center_size(egui::pos2(640.0, 360.0), egui::vec2(80.0, 12.0));
-        assert!(label_box_visible(&viewport, &shells, clear));
+        assert!(label_box_visible(&viewport, &block, &clear));
         let under_shell =
-            egui::Rect::from_center_size(egui::pos2(150.0, 30.0), egui::vec2(80.0, 12.0));
-        assert!(!label_box_visible(&viewport, &shells, under_shell));
+            egui::Rect::from_center_size(egui::pos2(150.0, 55.0), egui::vec2(80.0, 12.0));
+        assert!(!label_box_visible(&viewport, &block, &under_shell));
         let offscreen =
             egui::Rect::from_center_size(egui::pos2(1275.0, 360.0), egui::vec2(80.0, 12.0));
-        assert!(!label_box_visible(&viewport, &shells, offscreen));
+        assert!(!label_box_visible(&viewport, &block, &offscreen));
     }
 
     #[test]

@@ -31,21 +31,21 @@ stato, disegna la shell con egui e chiama le API pure del motore.
 |---|---|
 | `main.rs` | Entry point, plugin Bevy, tema iniziale, finestra |
 | `game.rs` | `PlayPhase`, `MapView`, `MapMode`, `GameClock` (giorno 0 = 1 gen 2026), `GameSpeed`/`ClockSpeed` (Pausa, 1x, 2x, 4x, 8x), calcolo date civili, `IconTempo` per navi/aerei |
-| `economy.rs` | `NationEconomy`, `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + chiusura mese), `KpiBreakdown`/`LAFFER_PEAKS`, fisco, spesa, energia/impianti, ricerca, IA maggiore, sanzioni, effetto farfalla |
-| `blocs.rs` | Allineamento mensile ai blocchi (Occidentale, Orientale, Non allineato) |
-| `events.rs` | Crisi/eventi con scelte in sospeso, tempeste solari |
-| `laws.rs` | Catalogo leggi, iter parlamentare, negoziazione, voti |
+| `economy.rs` | `NationEconomy`, `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + chiusura mese), `KpiBreakdown`/`NationKpiBreakdowns`/`compute_nation_breakdowns`, `LAFFER_PEAKS`/`laffer_rate`, fisco, spesa, energia/impianti, ricerca, IA maggiore, sanzioni, effetto farfalla |
+| `blocs.rs` | `BlocId` (Occidentale, Orientale, Non allineato) e `review`: riallineamento geopolitico mensile da alleanze, relazioni, commercio, sanzioni e guerre |
+| `events.rs` | `EventState`/`PendingEvent` con scelte in sospeso; crisi dinamiche e tempesta solare (`solar_storm_days`, `resolve_choice`) |
+| `laws.rs` | Catalogo leggi, iter parlamentare, negoziazione, voti (`forecast_votes`, `VoteFactor`) |
 | `politics.rs` | Gruppi sociali, approvazione, scioperi, dinamiche politiche |
 | `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, direttive, scandali, missioni bilaterali |
 | `mandate.rs` | Mandato di governo e obiettivi |
 | `campaign.rs` | Campagna elettorale, carriera, elezioni |
 | `politicians.rs`, `politician_pools.rs` | Identità e roster deterministico dei politici |
-| `diplomacy.rs` | Trattati, proposte, vertici, Federazione Europea, azioni diplomatiche |
+| `diplomacy.rs` | Trattati e proposte, negoziazione (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), vertici a 6 track (`SummitTrack`, `hold_summit`/`hold_summit_roll`), storico (`ExchangeRecord`/`exchange_log`), Federazione Europea, azioni diplomatiche |
 | `foreign.rs` | Azioni verso nazioni estere (guerra, pace, missioni, accordi) |
-| `intel.rs` | Agenzie, budget, posture, operazioni, sanzioni attive, relazioni |
+| `intel.rs` | Agenzie, budget, posture, operazioni, sanzioni a strumenti (`SanctionInstrument`: commercio, finanza, energia), relazioni |
 | `war.rs` | Fronti, forze, direttive/priorità, briefing, trattati, occupazione/annessione |
-| `news.rs` | `NewsDraft` strutturato e `NewsLog` in memoria (max 100 voci) |
-| `save.rs` | `NativeSave`, salvataggi multi-slot JSON, validazione, migrazione, reset apertura |
+| `news.rs` | `NewsDraft`/`NewsItem` strutturati e `NewsLog` in memoria (categoria, gravità, titolo, corpo, nazione; max 100 voci) |
+| `save.rs` | `NativeSave`, salvataggi multi-slot JSON (`SaveFile`/`SaveMeta`/`SAVE_VERSION`), validazione, migrazione, reset apertura |
 
 ### Geografia, rendering, camera
 
@@ -66,14 +66,14 @@ stato, disegna la shell con egui e chiama le API pure del motore.
 
 | Modulo | Ruolo |
 |---|---|
-| `ui.rs` | Shell egui completa: menu iniziale, HUD, rail, drawer, inspector, ticker, tab, toast, tooltip, modali crisi/esito, collegamento a tutte le azioni; ≈10k righe |
+| `ui.rs` | `NationUiPlugin`: regista della shell egui (≈17k righe, monolite in attesa di split #13) con menu iniziale a due viste, HUD 58 px e 5 KPI cliccabili, rail flottante, drawer, inspector estero, ticker, 9 tab, toast, tooltip, modali crisi/esito, Dossier/Nomina e collegamento a tutte le azioni |
 | `theme.rs` | Token war-room (colori, raggi, spaziature), `apply_theme`, API bottoni/input/meter |
 | `modals.rs` | Modali Pausa, Impostazioni, Salva/Carica, FPS badge; restituiscono esiti puri a `ui.rs` |
 | `overlay.rs` | Stato overlay/modali e scorciatoie da tastiera condivise |
 | `icons.rs` | Icone vettoriali egui in griglia 24 (lucide-like) |
 | `portraits.rs` | Ritratti reali RGBA embedded + risoluzione stile web |
-| `audio.rs` | Sintesi PCM 48 kHz in memoria: colonna sonora war-room 96 s (base + stem tensione con mix per guerra/crisi) e SFX, gestione bus/volume |
-| `settings.rs` | Impostazioni persistenti JSON (audio, grafica, display), profili qualità, FPS meter |
+| `audio.rs` | Sintesi PCM 48 kHz in memoria: due stem musicali monotraccia da 96 s (80 BPM) — base e tensione — montati con `MusicMixState` e crossfade su guerra/crisi, più SFX e bus/volumi `AudioSettings`; nessun file audio esterno |
+| `settings.rs` | `GameSettings` persistente JSON (`audio`, `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps), parse per-campo sanificato, profili qualità, FPS meter |
 | `shaders/atmosphere.wgsl` | Shader WGSL dell'atmosfera Fresnel (embedded) |
 
 ## Flusso di simulazione
@@ -94,6 +94,56 @@ stato, disegna la shell con egui e chiama le API pure del motore.
 5. Le entità di rendering (`Nation`, `NationPaint`) leggono lo stato economico;
    `countries.rs` ricalcola i colori quando cambia il modo mappa o quando cambiano le
    economie (colore controllore, modo selezionato, selezione/hover).
+
+## Blocco 5: stato, KPI, diplomazia e media
+
+- **Snapshot Day-0 e KPI**: `opening_snapshot`/`opening_news`/`opening_treaties`
+  sincronizzano menu, HUD e reset con il primo giorno. `compute_nation_breakdowns`
+  produce `NationKpiBreakdowns` (PIL, cassa, debito/spread, energia, consenso) con
+  `KpiFactor` e `KpiTone`; `LAFFER_PEAKS` e `laffer_rate` alimentano fisco, rendita
+  e badge/barra Laffer della UI. La ricerca ha tre linee (`research[3]` /
+  `research_done[3]`) avanzate a fine mese da `advance_research` con soglie
+  100/120/90.
+- **Clima e risorse**: `ClimateState` (CO2, riscaldamento, emissioni di riferimento)
+  viene aggiornato da `advance_climate`; `crop_conditions` deriva resa e stress
+  agricolo mensile. `economy.rs` tiene i bilanci delle risorse (`ResourceBalance`) e
+  gli impianti energetici; la tempesta solare di `events.rs` imposta
+  `EventState.solar_storm_days`/`NationEconomy.grid_shock`, riducendo sole ed eolico
+  finché il contatore giornaliero non torna a zero.
+- **Sanzioni e blocchi**: `IntelState::sanction_instruments` registra pacchetti per
+  strumento (`Trade`, `Finance`, `Energy`) con fallback ai tre strumenti per i save
+  vecchi; `sanction_pressure` alimenta `sanction_trade`/`sanction_finance`/
+  `sanction_energy` in `NationEconomy`. `blocs::review` riassegna mensilmente
+  `NationEconomy.bloc` (`BlocId`) in base ad alleanze, relazioni, commercio,
+  sanzioni e guerre.
+- **Trattati, vertici e storico**: `evaluate_treaty_acceptance` calcola probabilità,
+  fattori e blocco; `propose_detailed_treaty`, `renew_treaty` e `revoke_treaty`
+  applicano costi/effetti e restituiscono `TreatyActionResult`. I vertici usano
+  `SummitTrack::ORDER`/`meta` (6 track: Capi di Governo, Esteri, Economia, Energia,
+  Difesa, Intelligence), `summit_official`, `summit_cooldown_remaining`,
+  `hold_summit`/`hold_summit_roll` (seam con roll iniettato nei test) e registrano
+  `ExchangeRecord` in `DiplomacyState.exchange_log` (cap 50, più recente in testa).
+- **News strutturate**: `NewsDraft` viene convertito in `NewsItem` (giorno,
+  categoria, gravità, titolo, corpo, nazione) e conservato in `NewsLog` (max 100)
+  mantenendo i tuple `(day, text)` per i salvataggi; i save legacy senza prefisso
+  vengono letti come `general`/`info`.
+
+## UI, azioni e lettura dello stato
+
+`NationUiPlugin` non mantiene una copia parallela della simulazione: a ogni frame
+legge i componenti e le risorse Bevy (`NationEconomy`, `GameClock`, `GameSettings`,
+`ClimateState`, `ActiveWars`, `IntelState`, `DiplomacyState`, `CampaignState`,
+`EventState`, `MandateState`, `NewsLog`) e chiama le API pure dei moduli. I pannelli
+sono quindi una vista dello stesso stato salvato in `NativeSave`.
+
+La shell di gioco è composta da aree egui flottanti: HUD in alto con 5 KPI
+cliccabili e popover di breakdown, rail a sinistra, drawer dei contenuti, inspector
+estero a destra (con Negoziatore Trattati/Vertici/Storico), dock della mappa con
+modalità colore e legenda, ticker notizie in basso; i modali (Pausa, Impostazioni,
+Salva/Carica, Crisi, Esito, Dossier/Nomina) stanno sopra con backdrop e blocco
+puntatore. `modals.rs` restituisce esiti puri, `overlay.rs` gestisce stato e
+scorciatoie, `theme.rs` applica i token, `icons.rs`/`portraits.rs` forniscono
+icone e ritratti embedded. La verifica visiva resta manuale di Nicholas.
 
 ## Dati e asset
 
@@ -125,10 +175,15 @@ rigenerazione e test.
 ## Salvataggi e impostazioni
 
 - Formato: `NativeSave` con `day`, mercato, clima, guerre, intelligence, diplomazia,
-  campagna, eventi, mandato, `player_iso`, notizie e nazioni; `#[serde(default)]`
-  per retrocompatibilità. Validazione su day, ISO, range numerici, duplicati.
-- Multi-slot: file JSON nominati con `sanitize_slot`; il vecchio `slot.json` viene
-  migrato al primo avvio.
+  campagna, eventi, mandato, `player_iso`, notizie e nazioni; i campi aggiunti dopo
+  il formato iniziale usano `#[serde(default)]` (anche in `DiplomacyState`,
+  `IntelState` e `NationEconomy`) così i save vecchi vengono idratati con i default.
+  Test dedicati in `save.rs` coprono old-save senza notizie, senza ordini di guerra,
+  senza identità politici/cooldown, senza roster completo e senza storico UE/
+  strumenti di sanzione. Validazione su day, ISO, range numerici, duplicati.
+- Multi-slot: `SaveFile` con `version` (`SAVE_VERSION`), `slot`, `savedAt`, `meta`
+  e `data`; nomi file con `sanitize_slot`; il vecchio `slot.json` viene migrato al
+  primo avvio.
 - Percorsi: `save::runtime_base_dir()` = cartella crate in debug
   (`native/saves`, `native/_userdata`), cartella dell'EXE in release
   (`saves/`, `_userdata/` accanto all'eseguibile portable).
