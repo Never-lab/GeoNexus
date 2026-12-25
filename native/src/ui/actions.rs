@@ -261,52 +261,6 @@ pub(crate) fn evaluate_mandate_after_fiscal(
     push_outcome_if_new(news, world, had_outcome, clock.day);
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_fiscal(
-    market: &GlobalMarket,
-    wars: &ActiveWars,
-    diplomacy: &DiplomacyState,
-    campaign: &CampaignState,
-    clock: &GameClock,
-    economies: &mut Query<(&Nation, &mut NationEconomy)>,
-    field: &str,
-    delta: f64,
-    tax: bool,
-) -> String {
-    let mut nations: Vec<NationEconomy> = economies
-        .iter()
-        .map(|(_, economy)| economy.clone())
-        .collect();
-    let result = if tax {
-        crate::economy::nudge_player_tax(
-            &mut nations,
-            market,
-            wars,
-            diplomacy,
-            clock.day,
-            field,
-            delta,
-            campaign.player_government,
-        )
-    } else {
-        crate::economy::nudge_player_budget(
-            &mut nations,
-            market,
-            wars,
-            diplomacy,
-            clock.day,
-            field,
-            delta,
-            campaign.player_government,
-        )
-    };
-    write_back(economies, &nations);
-    match result {
-        Ok(()) => "Bilancio aggiornato".into(),
-        Err(message) => message,
-    }
-}
-
 pub(crate) fn run_plant(
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -471,13 +425,38 @@ pub(crate) fn run_snap_election(
     "Nazione non trovata".into()
 }
 
-pub(crate) fn acknowledge_player(
-    mandate: &mut MandateState,
+pub(crate) fn acknowledge_player_transition(
+    world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    day: u32,
+    news: &mut NewsLog,
+    tab: &mut UiTab,
+) {
+    let was_gov = world.5.player_government;
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            let drafts =
+                mandate::acknowledge_with_transition(&mut world.7, &mut economy, &mut world.5, day);
+            news.push_drafts(&drafts);
+            break;
+        }
+    }
+    if was_gov && !world.5.player_government {
+        *tab = UiTab::Politics;
+    }
+}
+
+pub(crate) fn resolve_player_debt_crisis(
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    choice: mandate::DebtCrisisChoice,
+    day: u32,
+    news: &mut NewsLog,
 ) {
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
-            mandate::acknowledge(mandate, &mut economy);
+            let drafts = mandate::resolve_debt_crisis(&mut world.7, &mut economy, choice, day);
+            news.push_drafts(&drafts);
             break;
         }
     }

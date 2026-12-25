@@ -777,16 +777,40 @@ pub(crate) fn draw_tab_politics(
     };
     let government = world.5.player_government;
     let forecast = if politics_ui.tab == PoliticsSubTab::Laws {
-        let selected_law = crate::laws::catalog()
-            .iter()
-            .find(|law| law.id == politics_ui.selected_law)
+        let active_bill = nation.active_bill.as_ref();
+        let selected_law = active_bill
+            .and_then(|bill| {
+                crate::laws::catalog()
+                    .iter()
+                    .find(|law| law.id == bill.law_id)
+            })
+            .or_else(|| {
+                crate::laws::catalog()
+                    .iter()
+                    .find(|law| law.id == politics_ui.selected_law)
+            })
             .unwrap_or(&crate::laws::catalog()[0]);
-        let boost = if politics_ui.use_concessions {
-            0.25
+        let (boost, negotiated): (f64, &[String]) = if let Some(bill) = active_bill {
+            (
+                if bill.concessions { 0.25 } else { 0.0 },
+                &bill.negotiated_parties,
+            )
         } else {
-            0.0
+            (
+                if politics_ui.use_concessions {
+                    0.25
+                } else {
+                    0.0
+                },
+                &[],
+            )
         };
-        Some(crate::laws::forecast_votes(&nation, selected_law, boost))
+        Some(crate::laws::forecast_votes_with_negotiations(
+            &nation,
+            selected_law,
+            boost,
+            negotiated,
+        ))
     } else {
         None
     };
@@ -954,6 +978,60 @@ pub(crate) fn draw_tab_politics(
                 }
                 ui.add_space(6.0);
             }
+            // Coalition Cohesion meter (Issue #37)
+            {
+                let cohesion = nation.coalition_cohesion;
+                let coh_color = if cohesion >= 60.0 {
+                    crate::theme::ACCENT_EMERALD
+                } else if cohesion >= 35.0 {
+                    crate::theme::ACCENT_AMBER
+                } else {
+                    crate::theme::ACCENT_CRIMSON
+                };
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("COESIONE DI COALIZIONE")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(crate::theme::TEXT_SECONDARY),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!("{cohesion:.0}%"))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(coh_color),
+                                    );
+                                },
+                            );
+                        });
+                        crate::theme::meter(
+                            ui,
+                            (cohesion / 100.0) as f32,
+                            coh_color,
+                            ui.available_width().max(40.0),
+                            5.0,
+                        );
+                        if cohesion < 35.0 {
+                            ui.label(
+                                egui::RichText::new(
+                                    "Allerta tenuta coalizione: leggi ostili agli alleati possono provocare dimissioni di ministri e crisi di governo!",
+                                )
+                                .size(10.0)
+                                .color(crate::theme::ACCENT_CRIMSON),
+                            );
+                        }
+                    });
+                ui.add_space(6.0);
+            }
             egui::Frame::new()
                 .fill(crate::theme::BG_CARD)
                 .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
@@ -1041,6 +1119,150 @@ pub(crate) fn draw_tab_politics(
                 });
         }
         PoliticsSubTab::Laws => {
+            // Active parliamentary bill iter + per-party negotiation card (Issue #37)
+            if let Some(bill) = nation.active_bill.clone() {
+                let bill_law = crate::laws::catalog()
+                    .iter()
+                    .find(|l| l.id == bill.law_id)
+                    .unwrap_or(&crate::laws::catalog()[0]);
+                let elapsed = bill.total_days.saturating_sub(bill.days_left);
+                let progress = elapsed as f32 / bill.total_days.max(1) as f32;
+                let forecast_ref = forecast.as_ref().expect("forecast computed for laws");
+                let offers = crate::laws::party_negotiation_offers(
+                    &nation,
+                    bill_law,
+                    bill.concessions,
+                    &bill.negotiated_parties,
+                );
+                let mut negotiate_party: Option<String> = None;
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgba_unmultiplied(30, 36, 46, 240))
+                    .stroke(egui::Stroke::new(1.5, crate::theme::ACCENT_BRASS))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("ITER IN AULA: {}", bill_law.title))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(crate::theme::ACCENT_BRASS),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Voto tra {}g",
+                                            bill.days_left
+                                        ))
+                                        .size(11.5)
+                                        .strong()
+                                        .color(crate::theme::TEXT_PRIMARY),
+                                    );
+                                },
+                            );
+                        });
+                        crate::theme::meter(
+                            ui,
+                            progress,
+                            crate::theme::ACCENT_BRASS,
+                            ui.available_width().max(60.0),
+                            5.0,
+                        );
+                        let margin =
+                            (forecast_ref.yes_seats as i32 - forecast_ref.no_seats as i32).abs();
+                        let tight = margin <= (f64::from(nation.total_seats) * 0.14).ceil() as i32;
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Proiezione attuale: {} Sì · {} No · {} Ast.{}",
+                                forecast_ref.yes_seats,
+                                forecast_ref.no_seats,
+                                forecast_ref.abstain_seats,
+                                if tight {
+                                    " · Margine stretto: rischio franchi tiratori!"
+                                } else {
+                                    ""
+                                }
+                            ))
+                            .size(11.0)
+                            .color(if tight {
+                                crate::theme::ACCENT_AMBER
+                            } else if forecast_ref.will_pass {
+                                crate::theme::VOTE_YES_TEXT
+                            } else {
+                                crate::theme::VOTE_NO_TEXT
+                            }),
+                        );
+                        if !offers.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new("Negoziazione con singoli partiti:")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(crate::theme::TEXT_SECONDARY),
+                            );
+                            for offer in &offers {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} ({} seggi) — {}",
+                                            offer.short_name, offer.seats, offer.demand_label
+                                        ))
+                                        .size(10.5)
+                                        .color(crate::theme::TEXT_PRIMARY),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let can_deal = government
+                                                && !offer.already_negotiated
+                                                && nation.political_capital >= offer.cp_cost;
+                                            let btn_text = if offer.already_negotiated {
+                                                "Accordo chiuso".to_string()
+                                            } else {
+                                                format!(
+                                                    "Tratta (-{:.0} CP, -${:.1}B)",
+                                                    offer.cp_cost, offer.treasury_cost_b
+                                                )
+                                            };
+                                            if theme::button_enabled(
+                                                ui,
+                                                &btn_text,
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Small,
+                                                can_deal,
+                                            )
+                                            .clicked()
+                                                && can_deal
+                                            {
+                                                negotiate_party = Some(offer.party_id.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                        }
+                    });
+                if let Some(party_id) = negotiate_party {
+                    let mut nations = player_nations(economies);
+                    if let Some(player_n) = nations.iter_mut().find(|n| n.iso_num == player_iso()) {
+                        match crate::laws::negotiate_party_on_bill(
+                            player_n, &party_id, government, clock.day,
+                        ) {
+                            Ok((msg, draft)) => {
+                                sfx.play(SfxKind::UiClick);
+                                notice.message = msg;
+                                news.push_draft(&draft);
+                                write_back(economies, &nations);
+                            }
+                            Err(err) => notice.message = err,
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+            }
+
             let selected_law = crate::laws::catalog()
                 .iter()
                 .find(|law| law.id == politics_ui.selected_law)
@@ -1055,6 +1277,7 @@ pub(crate) fn draw_tab_politics(
             let alliance_blocked = selected_law
                 .required_alliance()
                 .is_some_and(|alliance| !nation.has_alliance(alliance));
+            let bill_in_progress = nation.active_bill.is_some();
             let cost = selected_law.political_cost()
                 + if politics_ui.use_concessions {
                     10.0
@@ -1161,88 +1384,92 @@ pub(crate) fn draw_tab_politics(
                             }),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let can_propose = government
-                                && !active
-                                && !exclusive_blocked
-                                && !alliance_blocked
-                                && nation.political_capital >= cost;
-                            let label = if active {
-                                "Già in Vigore"
-                            } else {
-                                "Porta al Voto"
-                            };
-                            let propose = theme::button_enabled(
-                                ui,
-                                label,
-                                ButtonVariant::Primary,
-                                ButtonSize::Small,
-                                can_propose,
-                            );
-                            let propose = if !can_propose {
-                                propose.on_hover_text(if active {
-                                    "Legge già in vigore"
-                                } else if !government {
-                                    "Solo il Governo può proporre leggi"
-                                } else if exclusive_blocked || alliance_blocked {
-                                    "Prerequisiti della legge non soddisfatti"
-                                } else {
-                                    "Capitale Politico insufficiente"
-                                })
-                            } else {
-                                propose
-                            };
-                            if propose.clicked() && can_propose {
-                                let mut nations = player_nations(economies);
-                                let result = crate::laws::propose_with_state(
-                                    &mut nations,
-                                    government,
-                                    selected_law.id,
-                                    politics_ui.use_concessions,
-                                    &mut world.4,
-                                    clock.day,
+                            if active {
+                                let repeal_cp = crate::laws::repeal_cost(selected_law);
+                                let can_repeal = government && nation.political_capital >= repeal_cp;
+                                let repeal_btn = theme::button_enabled(
+                                    ui,
+                                    &format!("Abroga (-{repeal_cp:.0} CP)"),
+                                    ButtonVariant::Danger,
+                                    ButtonSize::Small,
+                                    can_repeal,
                                 );
-                                match result {
-                                    Ok(outcome) => {
-                                        if outcome.passed {
-                                            sfx.play(SfxKind::LawPassed);
-                                        } else {
-                                            sfx.play(SfxKind::LawRejected);
-                                        }
-                                        let verdict = if outcome.passed {
-                                            "APPROVATA"
-                                        } else {
-                                            "RESPINTA"
-                                        };
-                                        let summary = format!(
-                                            "{} · {} Sì / {} No / {} Ast.",
-                                            verdict,
-                                            outcome.forecast.yes_seats,
-                                            outcome.forecast.no_seats,
-                                            outcome.forecast.abstain_seats
-                                        );
-                                        politics_ui.last_vote =
-                                            Some(format!("{summary} — {}", outcome.message));
-                                        notice.message = outcome.message;
-                                        news.push_drafts(&outcome.news);
-                                        write_back(economies, &nations);
-                                        let had_outcome = world.7.outcome.is_some();
-                                        if let Some(nation) = player_nation(economies) {
-                                            mandate::evaluate(
-                                                &mut world.7,
-                                                &nation,
-                                                &world.5,
-                                                clock.day,
-                                                clock.is_month_end(),
-                                            );
-                                        }
-                                        push_outcome_if_new(
-                                            news,
-                                            world,
-                                            had_outcome,
+                                if repeal_btn.clicked() && can_repeal {
+                                    let mut nations = player_nations(economies);
+                                    if let Some(player_n) =
+                                        nations.iter_mut().find(|n| n.iso_num == player_iso())
+                                    {
+                                        match crate::laws::repeal_law(
+                                            player_n,
+                                            government,
+                                            selected_law.id,
                                             clock.day,
-                                        );
+                                        ) {
+                                            Ok((msg, draft)) => {
+                                                sfx.play(SfxKind::UiClick);
+                                                politics_ui.last_vote = Some(msg.clone());
+                                                notice.message = msg;
+                                                news.push_draft(&draft);
+                                                write_back(economies, &nations);
+                                            }
+                                            Err(err) => notice.message = err,
+                                        }
                                     }
-                                    Err(message) => notice.message = message,
+                                }
+                            } else {
+                                let can_propose = government
+                                    && !bill_in_progress
+                                    && !exclusive_blocked
+                                    && !alliance_blocked
+                                    && nation.political_capital >= cost;
+                                let days = crate::laws::debate_days(selected_law);
+                                let label = if bill_in_progress {
+                                    "Iter in corso".to_string()
+                                } else {
+                                    format!("Avvia Iter ({days}g)")
+                                };
+                                let propose = theme::button_enabled(
+                                    ui,
+                                    &label,
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Small,
+                                    can_propose,
+                                );
+                                let propose = if !can_propose {
+                                    propose.on_hover_text(if bill_in_progress {
+                                        "Attendi la chiusura dell'iter parlamentare in corso"
+                                    } else if !government {
+                                        "Solo il Governo può proporre leggi"
+                                    } else if exclusive_blocked || alliance_blocked {
+                                        "Prerequisiti della legge non soddisfatti"
+                                    } else {
+                                        "Capitale Politico insufficiente"
+                                    })
+                                } else {
+                                    propose
+                                };
+                                if propose.clicked() && can_propose {
+                                    let mut nations = player_nations(economies);
+                                    if let Some(player_n) =
+                                        nations.iter_mut().find(|n| n.iso_num == player_iso())
+                                    {
+                                        match crate::laws::introduce_bill(
+                                            player_n,
+                                            government,
+                                            selected_law.id,
+                                            politics_ui.use_concessions,
+                                            clock.day,
+                                        ) {
+                                            Ok((msg, draft)) => {
+                                                sfx.play(SfxKind::UiClick);
+                                                politics_ui.last_vote = Some(msg.clone());
+                                                notice.message = msg;
+                                                news.push_draft(&draft);
+                                                write_back(economies, &nations);
+                                            }
+                                            Err(message) => notice.message = message,
+                                        }
+                                    }
                                 }
                             }
                         });

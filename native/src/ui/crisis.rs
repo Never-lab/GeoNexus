@@ -197,19 +197,31 @@ pub(crate) fn draw_crisis_modal(
     }
 }
 
-/// Modale esito mandato in stile `.modal-dialog` con header, body e footer.
-/// Come sopra, niente `.open(..)` => niente pulsante di chiusura.
+/// Modale esito mandato / Crisi del Debito / Caduta del Governo (Issue #38).
 pub(crate) fn draw_outcome_modal(
     ctx: &egui::Context,
+    clock: &GameClock,
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
+    tab: &mut UiTab,
 ) {
     let Some(outcome) = world.7.outcome.clone() else {
         return;
     };
+    let is_debt_crisis = outcome == "Default sovrano";
+    let is_gov_fall = outcome == "Caduta del governo";
     let _ = crate::modals::backdrop(ctx, "outcome-backdrop", 199);
-    let width = 520.0_f32.min(ctx.viewport_rect().width() - 32.0).max(280.0);
+    let width = if is_debt_crisis { 580.0_f32 } else { 520.0_f32 }
+        .min(ctx.viewport_rect().width() - 32.0)
+        .max(280.0);
     let mut continue_clicked = false;
+    let mut chosen_debt: Option<mandate::DebtCrisisChoice> = None;
+    let accent = if is_debt_crisis || is_gov_fall {
+        crate::theme::ACCENT_CRIMSON
+    } else {
+        crate::theme::ACCENT_BRASS
+    };
     egui::Window::new("Esito mandato")
         .id(egui::Id::new("outcome-modal"))
         .title_bar(false)
@@ -220,13 +232,12 @@ pub(crate) fn draw_outcome_modal(
         .order(egui::Order::Foreground)
         .frame(crate::modals::modal_frame(
             egui::Color32::from_rgba_unmultiplied(22, 27, 33, 250),
-            egui::Color32::from_rgba_unmultiplied(200, 174, 116, 148),
+            crate::theme::with_opacity(accent, 0.62),
         ))
         .min_width(width)
         .max_width(width)
         .show(ctx, |ui| {
             ui.set_width(width);
-            // Header (.modal-header band with a subtle brass tint)
             let bg_idx = ui.painter().add(egui::Shape::Noop);
             let header = egui::Frame::new()
                 .inner_margin(egui::Margin {
@@ -243,37 +254,45 @@ pub(crate) fn draw_outcome_modal(
                         ui.painter().rect(
                             icon_box,
                             egui::CornerRadius::same(9),
-                            egui::Color32::from_rgba_unmultiplied(200, 174, 116, 41),
-                            egui::Stroke::new(
-                                1.0,
-                                egui::Color32::from_rgba_unmultiplied(200, 174, 116, 148),
-                            ),
+                            crate::theme::with_opacity(accent, 0.16),
+                            egui::Stroke::new(1.0, crate::theme::with_opacity(accent, 0.58)),
                             egui::StrokeKind::Inside,
                         );
                         let glyph_rect =
                             egui::Rect::from_center_size(icon_box.center(), egui::vec2(24.0, 24.0));
                         crate::icons::paint(
                             ui.painter(),
-                            Icon::Award,
+                            if is_debt_crisis || is_gov_fall {
+                                Icon::AlertTriangle
+                            } else {
+                                Icon::Award
+                            },
                             glyph_rect,
-                            crate::theme::ACCENT_BRASS,
+                            accent,
                         );
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
+                            let kicker = if is_debt_crisis {
+                                "CRISI DEL DEBITO & COMMISSARIAMENTO"
+                            } else if is_gov_fall {
+                                "SFIDUCIA PARLAMENTARE"
+                            } else {
+                                "ESITO DEL MANDATO"
+                            };
                             let mut job = egui::text::LayoutJob::default();
                             job.append(
-                                "ESITO DEL MANDATO",
+                                kicker,
                                 0.0,
                                 egui::TextFormat {
                                     font_id: egui::FontId::proportional(10.5),
-                                    color: crate::theme::ACCENT_BRASS,
+                                    color: accent,
                                     extra_letter_spacing: 0.84,
                                     ..Default::default()
                                 },
                             );
                             ui.label(job);
                             ui.label(
-                                egui::RichText::new("Esito mandato")
+                                egui::RichText::new(&outcome)
                                     .size(19.0)
                                     .strong()
                                     .color(crate::theme::TEXT_PRIMARY),
@@ -292,7 +311,7 @@ pub(crate) fn draw_outcome_modal(
                         sw: 0,
                         se: 0,
                     },
-                    egui::Color32::from_rgba_unmultiplied(200, 174, 116, 28),
+                    crate::theme::with_opacity(accent, 0.14),
                     egui::Color32::from_rgba_unmultiplied(18, 23, 29, 13),
                 ),
             );
@@ -301,64 +320,265 @@ pub(crate) fn draw_outcome_modal(
                 header_rect.bottom() - 0.5,
                 egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
             );
-            // Body (.modal-body)
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(20, 16))
                 .show(ui, |ui| {
                     ui.set_width(width - 40.0);
+                    let detail = if is_debt_crisis {
+                        "I mercati hanno chiuso l'accesso al rifinanziamento: scegli una manovra d'emergenza per evitare il collasso finanziario dello Stato."
+                    } else if is_gov_fall {
+                        "La tua maggioranza è crollata tra sfiducia e tensioni. Si insedia un governo rivale: passi all'Opposizione con 180 giorni per preparare la rivincita alle urne."
+                    } else {
+                        outcome.as_str()
+                    };
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(&outcome)
+                            egui::RichText::new(detail)
                                 .size(13.0)
                                 .color(egui::Color32::from_rgb(203, 213, 225)),
                         )
                         .wrap(),
                     );
+                    if is_debt_crisis {
+                        ui.add_space(12.0);
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        for choice in mandate::DebtCrisisChoice::ALL {
+                            let pending_choice = crate::events::PendingChoice {
+                                id: String::new(),
+                                label: choice.label().into(),
+                                description: choice.description().into(),
+                                preview: choice.preview().into(),
+                            };
+                            if crisis_choice_button(ui, &pending_choice, crate::theme::ACCENT_AMBER)
+                            {
+                                chosen_debt = Some(choice);
+                            }
+                        }
+                    }
                 });
-            // Footer (.modal-footer)
-            let footer_idx = ui.painter().add(egui::Shape::Noop);
-            let footer = egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(20, 12))
+            if !is_debt_crisis {
+                let footer_idx = ui.painter().add(egui::Shape::Noop);
+                let footer = egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(20, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 40.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let btn_label = if is_gov_fall {
+                                "Passa all'Opposizione"
+                            } else {
+                                "Continua"
+                            };
+                            if crate::theme::button_sized_surface(
+                                ui,
+                                btn_label,
+                                crate::theme::ButtonVariant::Primary,
+                                crate::theme::ButtonSize::Medium,
+                                egui::vec2(180.0, 34.0),
+                                crate::theme::ButtonSurface::Standard,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                continue_clicked = true;
+                            }
+                        });
+                    });
+                let footer_rect = footer.response.rect;
+                ui.painter().set(
+                    footer_idx,
+                    egui::Shape::rect_filled(
+                        footer_rect,
+                        egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: 8,
+                            se: 8,
+                        },
+                        egui::Color32::from_rgba_unmultiplied(7, 12, 24, 217),
+                    ),
+                );
+                ui.painter().hline(
+                    footer_rect.x_range(),
+                    footer_rect.top() + 0.5,
+                    egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
+                );
+            }
+        });
+    if let Some(choice) = chosen_debt {
+        resolve_player_debt_crisis(world, economies, choice, clock.day, news);
+    } else if continue_clicked {
+        acknowledge_player_transition(world, economies, clock.day, news, tab);
+    }
+}
+
+/// Optional Quarterly Briefing modal every 90 days (Issue #38).
+pub(crate) fn draw_quarterly_report_modal(ctx: &egui::Context, world: &mut WorldResources) {
+    let Some(report) = world.7.pending_quarterly_report.clone() else {
+        return;
+    };
+    let _ = crate::modals::backdrop(ctx, "quarterly-backdrop", 172);
+    let width = 560.0_f32.min(ctx.viewport_rect().width() - 32.0).max(300.0);
+    let mut dismissed = false;
+    egui::Window::new("Rapporto Trimestrale")
+        .id(egui::Id::new("quarterly-report-modal"))
+        .title_bar(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .collapsible(false)
+        .resizable(false)
+        .movable(false)
+        .order(egui::Order::Foreground)
+        .frame(crate::modals::modal_frame(
+            egui::Color32::from_rgba_unmultiplied(20, 25, 31, 250),
+            egui::Color32::from_rgba_unmultiplied(200, 174, 116, 148),
+        ))
+        .min_width(width)
+        .max_width(width)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(20, 16))
                 .show(ui, |ui| {
                     ui.set_width(width - 40.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::theme::button_sized_surface(
-                            ui,
-                            "Continua",
-                            crate::theme::ButtonVariant::Primary,
-                            crate::theme::ButtonSize::Medium,
-                            egui::vec2(140.0, 34.0),
-                            crate::theme::ButtonSurface::Standard,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            continue_clicked = true;
-                        }
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "RAPPORTO TRIMESTRALE · Q{} (Giorni {}–{})",
+                            report.quarter_number, report.start_day, report.end_day
+                        ))
+                        .size(10.5)
+                        .strong()
+                        .color(crate::theme::ACCENT_BRASS),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Bilancio Strategico — {}",
+                            report.nation_name
+                        ))
+                        .size(18.0)
+                        .strong()
+                        .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    ui.add_space(10.0);
+                    ui.columns(2, |cols| {
+                        cols[0].label(
+                            egui::RichText::new(format!(
+                                "PIL: {} ({:+.2}%)",
+                                crate::economy::format_billions(report.gdp_b),
+                                report.gdp_delta_pct
+                            ))
+                            .size(12.5)
+                            .strong()
+                            .color(if report.gdp_delta_pct >= 0.0 {
+                                crate::theme::ACCENT_EMERALD
+                            } else {
+                                crate::theme::ACCENT_CRIMSON
+                            }),
+                        );
+                        cols[0].label(
+                            egui::RichText::new(format!(
+                                "Debito/PIL: {:.1}% ({:+.1} pp)",
+                                report.debt_to_gdp_pct, report.debt_delta_pt
+                            ))
+                            .size(12.0)
+                            .color(if report.debt_delta_pt <= 0.0 {
+                                crate::theme::ACCENT_EMERALD
+                            } else {
+                                crate::theme::ACCENT_AMBER
+                            }),
+                        );
+                        cols[0].label(
+                            egui::RichText::new(format!(
+                                "Spread: {:.0} bps ({:+.0})",
+                                report.spread_bps, report.spread_delta_bps
+                            ))
+                            .size(12.0)
+                            .color(
+                                if report.spread_delta_bps <= 0.0 {
+                                    crate::theme::ACCENT_EMERALD
+                                } else {
+                                    crate::theme::ACCENT_AMBER
+                                },
+                            ),
+                        );
+                        cols[1].label(
+                            egui::RichText::new(format!(
+                                "Consenso: {:.1}% ({:+.1} pt)",
+                                report.approval_pct, report.approval_delta_pt
+                            ))
+                            .size(12.5)
+                            .strong()
+                            .color(
+                                if report.approval_delta_pt >= 0.0 {
+                                    crate::theme::ACCENT_EMERALD
+                                } else {
+                                    crate::theme::ACCENT_CRIMSON
+                                },
+                            ),
+                        );
+                        cols[1].label(
+                            egui::RichText::new(format!(
+                                "Rete Elettrica: {:.0}% · Credibilità: {:.0}/100",
+                                report.energy_ratio_pct, report.credibility
+                            ))
+                            .size(12.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                        );
+                        cols[1].label(
+                            egui::RichText::new(format!(
+                                "Promesse: {} mantenute · {} in corso · {} disattese",
+                                report.promises_kept,
+                                report.promises_active,
+                                report.promises_broken
+                            ))
+                            .size(11.5)
+                            .color(crate::theme::ACCENT_BRASS),
+                        );
+                    });
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Eventi principali del trimestre")
+                            .size(11.5)
+                            .strong()
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    for item in &report.highlights {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("• {item}"))
+                                    .size(11.5)
+                                    .color(crate::theme::TEXT_SECONDARY),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Disattivabile in Impostazioni → Grafica & FPS")
+                                .size(10.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::theme::button_sized_surface(
+                                ui,
+                                "Chiudi Rapporto",
+                                crate::theme::ButtonVariant::Primary,
+                                crate::theme::ButtonSize::Medium,
+                                egui::vec2(150.0, 32.0),
+                                crate::theme::ButtonSurface::Standard,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                dismissed = true;
+                            }
+                        });
                     });
                 });
-            let footer_rect = footer.response.rect;
-            ui.painter().set(
-                footer_idx,
-                egui::Shape::rect_filled(
-                    footer_rect,
-                    egui::CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: 8,
-                        se: 8,
-                    },
-                    egui::Color32::from_rgba_unmultiplied(7, 12, 24, 217),
-                ),
-            );
-            ui.painter().hline(
-                footer_rect.x_range(),
-                footer_rect.top() + 0.5,
-                egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
-            );
         });
-    if continue_clicked {
-        acknowledge_player(&mut world.7, economies);
+    if dismissed {
+        mandate::dismiss_quarterly_report(&mut world.7);
     }
 }
 

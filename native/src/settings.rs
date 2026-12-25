@@ -82,11 +82,27 @@ impl Default for GraphicsSettings {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GameSettings {
     pub audio: AudioSettings,
     pub graphics: GraphicsSettings,
+    #[serde(default = "default_true")]
+    pub show_quarterly_briefing: bool,
+}
+
+impl Default for GameSettings {
+    fn default() -> Self {
+        Self {
+            audio: AudioSettings::default(),
+            graphics: GraphicsSettings::default(),
+            show_quarterly_briefing: true,
+        }
+    }
 }
 
 fn clamp01_f32(value: f32, fallback: f32) -> f32 {
@@ -163,6 +179,10 @@ pub fn parse_settings_value(value: &Value) -> GameSettings {
                 defaults.graphics.show_fps,
             ),
         },
+        show_quarterly_briefing: parse_bool(
+            value.get("showQuarterlyBriefing"),
+            defaults.show_quarterly_briefing,
+        ),
     }
 }
 
@@ -178,6 +198,7 @@ pub fn sanitize_settings(settings: &GameSettings) -> GameSettings {
             sfx_volume: clamp01_f32(settings.audio.sfx_volume, defaults.audio.sfx_volume),
         },
         graphics: settings.graphics.clone(),
+        show_quarterly_briefing: settings.show_quarterly_briefing,
     }
 }
 
@@ -470,6 +491,7 @@ mod tests {
         assert!(!settings.graphics.cap_dpr);
         assert!(!settings.graphics.reduced_animations);
         assert!(!settings.graphics.show_fps);
+        assert!(settings.show_quarterly_briefing);
     }
 
     #[test]
@@ -484,6 +506,7 @@ mod tests {
         assert_eq!(value["graphics"]["capDpr"], false);
         assert_eq!(value["graphics"]["reducedAnimations"], false);
         assert_eq!(value["graphics"]["showFps"], false);
+        assert_eq!(value["showQuarterlyBriefing"], true);
         let decoded: GameSettings = serde_json::from_str(&text).expect("roundtrip");
         assert_eq!(decoded, GameSettings::default());
     }

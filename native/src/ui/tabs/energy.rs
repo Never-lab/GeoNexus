@@ -360,6 +360,67 @@ pub(crate) fn draw_tab_energy(
                             );
                         }
                     });
+                    let intermittent_gw: f64 = mix
+                        .iter()
+                        .filter(|(k, _)| matches!(k.as_str(), "solare" | "eolico"))
+                        .map(|(_, gw)| *gw)
+                        .sum();
+                    let intermittent_share = intermittent_gw / total;
+                    let baseload_pct = ((1.0 - intermittent_share) * 100.0).round() as i32;
+                    let intermittent_pct = (intermittent_share * 100.0).round() as i32;
+                    let has_storage = economy.has_law("green_grid_act") || economy.research_done[0];
+                    let (derate, surcharge) =
+                        crate::economy::intermittent_grid_penalty(intermittent_share, has_storage);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Carico base (Nucleare/Idro/Gas/Carbone): {baseload_pct}% · Intermittenti (Solare/Eolico): {intermittent_pct}%"
+                        ))
+                        .size(10.0)
+                        .color(crate::theme::TEXT_MUTED),
+                    );
+                    if derate < 0.999 {
+                        let loss_pct = ((1.0 - derate) * 100.0).round() as i32;
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Attenzione intermittenza rete (-{loss_pct}% resa, +{surcharge:.0} pt prezzo): aggiungi Nucleare SMR/Idro oppure approva Transizione Verde/Smart Grid."
+                            ))
+                            .size(10.0)
+                            .color(crate::theme::ACCENT_AMBER),
+                        );
+                    }
+                    let all_nations = nation_slice(economies);
+                    let (partner_rel, distressed) =
+                        crate::economy::compute_partner_energy_reliability(
+                            economy,
+                            &all_nations,
+                            &world.2,
+                        );
+                    let rel_pct = (partner_rel * 100.0).round() as i32;
+                    let rel_color = if partner_rel >= 0.90 {
+                        crate::theme::ACCENT_EMERALD
+                    } else if partner_rel >= 0.72 {
+                        crate::theme::ACCENT_AMBER
+                    } else {
+                        crate::theme::ACCENT_CRIMSON
+                    };
+                    let partner_count = economy.energy_partner_isos().len();
+                    ui.label(
+                        egui::RichText::new(if distressed > 0 {
+                            format!(
+                                "Fornitori energetici ({partner_count}): affidabilità {rel_pct}% · {distressed} partner in guerra/sanzioni/instabili!"
+                            )
+                        } else if partner_count == 0 {
+                            format!(
+                                "Nessun fornitore energetico dedicato (affidabilità mercato spot {rel_pct}%)."
+                            )
+                        } else {
+                            format!(
+                                "Fornitori energetici ({partner_count}): affidabilità {rel_pct}% (forniture stabili)"
+                            )
+                        })
+                        .size(10.0)
+                        .color(rel_color),
+                    );
                 }
             }
         });

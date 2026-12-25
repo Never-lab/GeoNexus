@@ -837,6 +837,14 @@ pub(crate) fn draw_summit_row(
                 )
                 .wrap(),
             );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(meta.tradeoff_preview)
+                        .size(9.8)
+                        .color(theme::TEXT_WARN),
+                )
+                .wrap(),
+            );
             ui.label(
                 egui::RichText::new(format!(
                     "Costo: {:.0} CP{treasury} · Ricarica: {} gg",

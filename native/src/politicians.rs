@@ -335,6 +335,7 @@ pub struct DirectiveMeta {
     pub treasury_cost_b: f64,
     pub cooldown_days: u32,
     pub effects_summary: &'static str,
+    pub tradeoff_summary: &'static str,
 }
 
 pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
@@ -346,7 +347,8 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 8.0,
         treasury_cost_b: 0.0,
         cooldown_days: 60,
-        effects_summary: "+10 Lealtà a tutti i ministri • +4 Stabilità • -2.5 Tensioni sociali",
+        effects_summary: "+10 Lealtà a tutti i ministri • +4 Stabilità • -2.5 Tensioni • +6 Coesione",
+        tradeoff_summary: "Compromesso: percezione spartizione poltrone (-2.0 Consenso Ceto Medio e Giovani)",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::FastTrackEnergy,
@@ -357,6 +359,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         treasury_cost_b: 1.5,
         cooldown_days: 90,
         effects_summary: "-35 giorni ai cantieri energetici attivi • +1.5 Qualità Infrastrutture",
+        tradeoff_summary: "Compromesso: deroghe ambientali contestate (-5.5 Ambientalisti, -3.0 Agricoltori, +2.0 Tensioni)",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::AntiCorruptionAudit,
@@ -367,6 +370,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         treasury_cost_b: 0.5,
         cooldown_days: 120,
         effects_summary: "+8 Integrità al Governo • +3 Stabilità • Recupero fiscale (+$1.5B–$10B)",
+        tradeoff_summary: "Rischio interno: -6 Lealtà ai ministri con integrità < 72; se un ministro è < 55 esplode uno scandalo interno",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::PublicAddress,
@@ -376,7 +380,8 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 8.0,
         treasury_cost_b: 0.0,
         cooldown_days: 60,
-        effects_summary: "Consenso +2/+6% (in base al Carisma del Premier) • +2 Stabilità • -4 Tensioni",
+        effects_summary: "Se Consenso >= 45% e 0 scandali: Consenso +2/+6% • +2 Stabilità • -4 Tensioni",
+        tradeoff_summary: "Rischio boomerang: se Consenso < 45% o scandalo aperto, il discorso fallisce (-2.5% Consenso, +3.0 Tensioni)",
     },
 ];
 

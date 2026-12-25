@@ -1266,6 +1266,89 @@ pub(crate) fn draw_tab_state(
             draw_causal_chain_card(ui, economy, tab, overlay, sfx);
         }
     }
+    if !world.7.promises.is_empty() {
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("CONTRATTO DI LEGISLATURA · PROMESSE")
+                    .size(11.0)
+                    .strong()
+                    .color(crate::theme::ACCENT_BRASS),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let cred = world.5.credibility;
+                let cred_color = if cred >= 70.0 {
+                    crate::theme::ACCENT_EMERALD
+                } else if cred >= 45.0 {
+                    crate::theme::ACCENT_AMBER
+                } else {
+                    crate::theme::ACCENT_CRIMSON
+                };
+                ui.label(
+                    egui::RichText::new(format!("Credibilità: {cred:.0}/100"))
+                        .size(10.5)
+                        .strong()
+                        .color(cred_color),
+                );
+            });
+        });
+        ui.add_space(4.0);
+        for promise in &world.7.promises {
+            let color = match promise.status {
+                crate::mandate::PromiseStatus::Kept => crate::theme::ACCENT_EMERALD,
+                crate::mandate::PromiseStatus::Broken => crate::theme::ACCENT_CRIMSON,
+                crate::mandate::PromiseStatus::Active => crate::theme::ACCENT_BRASS,
+            };
+            egui::Frame::new()
+                .fill(crate::theme::BG_CARD)
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(&promise.title)
+                                .size(11.5)
+                                .strong()
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(promise.status.label().to_uppercase())
+                                    .size(9.5)
+                                    .strong()
+                                    .color(color),
+                            );
+                        });
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&promise.summary)
+                                .size(10.5)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        )
+                        .wrap(),
+                    );
+                    let meter_w = (ui.available_width() - 42.0).max(40.0);
+                    ui.horizontal(|ui| {
+                        crate::theme::meter(
+                            ui,
+                            promise.progress as f32 / 100.0,
+                            color,
+                            meter_w,
+                            4.5,
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("{}%", promise.progress))
+                                .size(10.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        );
+                    });
+                });
+            ui.add_space(4.0);
+        }
+    }
     if !world.7.objectives.is_empty() {
         ui.separator();
         draw_mandate_objectives(ui, &world.7.objectives);

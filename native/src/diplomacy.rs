@@ -120,6 +120,7 @@ pub struct SummitTrackMeta {
     pub treasury_cost_b: f64,
     pub cooldown_days: u32,
     pub effects_preview: &'static str,
+    pub tradeoff_preview: &'static str,
 }
 
 impl SummitTrack {
@@ -136,42 +137,48 @@ impl SummitTrack {
 
     #[allow(dead_code)]
     pub fn meta(self) -> SummitTrackMeta {
-        let (label, short_label, description, effects_preview) = match self {
+        let (label, short_label, description, effects_preview, tradeoff_preview) = match self {
             Self::HeadsOfGovernment => (
                 "Vertice Capi di Governo",
                 "Capi di Governo",
                 "Incontro bilaterale ai massimi livelli tra i Capi di Governo: consolida la linea politica, migliora le relazioni e accelera l'integrazione europea (se entrambi UE).",
                 "Relazioni +8/+24 · Stabilità +1.5 · Unità UE +4/+6% (se UE) · Consenso",
+                "Contropartita: -2.0 Coesione coalizione se il partner è fuori dalle tue alleanze",
             ),
             Self::Foreign => (
                 "Consultazioni Affari Esteri",
                 "Esteri",
                 "Colloqui diretti tra i Ministri degli Esteri per sbloccare crisi diplomatiche, costruire fiducia e preparare nuovi trattati bilaterali.",
                 "Relazioni +10/+26 · Stabilità +1 · +5 CP in caso di Svolta Strategica",
+                "Contropartita: compromesso diplomatico (-1.5 Consenso Agricoltori/Operai se tensioni > 40%)",
             ),
             Self::Economy => (
                 "Tavolo Economico & Industriale",
                 "Economia",
                 "Vertice tra i dicasteri dell'Economia su commesse industriali, scambi commerciali e attrazione di investimenti produttivi.",
                 "Dividendo export +$1B–$5.5B · +0.18% PIL · +2.5 pt Linea Chip · Relazioni +6/+16",
+                "Contropartita partner: taglio dazi -1.0 pp (se > 2%) e -2.0 Consenso Agricoltori",
             ),
             Self::Energy => (
                 "Cabina di Regia Energia & Reti",
                 "Energia",
                 "Scambio tecnico-ministeriale su interconnessioni elettriche, approvvigionamento gas, accumulo di rete e contenimento bollette.",
                 "Prezzo elettrico -3/-8 pt · +1.4 Infrastrutture · +4.5 pt Accumulo Rete · Partner Energia",
+                "Contropartita partner: -$0.6B co-finanziamento rete e -1.5 Ambientalisti",
             ),
             Self::Defense => (
                 "Consiglio Difesa & Stati Maggiori",
                 "Difesa",
                 "Riunione congiunta dei Ministri della Difesa su esercitazioni alleate, interoperabilità terra-aria-mare e medicina da campo.",
                 "+1.5/+3.6 Forza Militare · Prontezza Forze · +3 pt Medicina da Campo · Stabilità",
+                "Contropartita alleata: se Spesa Difesa < 2.0% PIL impone +0.2% Difesa e -2.5 Giovani/Ambientalisti",
             ),
             Self::Intelligence => (
                 "Scambio Intelligence & Cyber-Difesa",
                 "Intelligence",
                 "Tavolo riservato tra i vertici dei servizi per condivisione di dossier, mitigazione cyber-sabotaggi e rafforzamento del controspionaggio.",
                 "+6/+15 Punti Intelligence · Aggiornamento Dossier · Mitigazione Cyber · Stabilità",
+                "Contropartita riservata: -4 Relazioni con un rivale geopolitico del partner",
             ),
         };
         let (political_cost, treasury_cost_b) = summit_cost(self);
@@ -184,6 +191,7 @@ impl SummitTrack {
             treasury_cost_b,
             cooldown_days: summit_cooldown(self),
             effects_preview,
+            tradeoff_preview,
         }
     }
 }
@@ -669,6 +677,14 @@ fn hold_summit_inner(
                 ));
                 effect_parts.push("+4 CP".into());
             }
+            if !free && !shared {
+                nations[player_index].coalition_cohesion = round2(clamp(
+                    nations[player_index].coalition_cohesion - 2.0,
+                    0.0,
+                    100.0,
+                ));
+                effect_parts.push("Contropartita: -2 Coesione coalizione".into());
+            }
             gain
         }
         SummitTrack::Foreign => {
@@ -693,6 +709,13 @@ fn hold_summit_inner(
                 diplomacy.eu_federation_progress =
                     round2(clamp(diplomacy.eu_federation_progress + 2.0, 0.0, 100.0));
                 effect_parts.push("+2% Unità UE".into());
+            }
+            if !free && nations[player_index].unrest_pct > 40.0 {
+                nations[player_index].shift_groups(&[
+                    (SocialGroupId::Farmers, -1.5),
+                    (SocialGroupId::Workers, -1.5),
+                ]);
+                effect_parts.push("Contropartita: -1.5 Consenso base interna".into());
             }
             gain
         }
@@ -723,6 +746,14 @@ fn hold_summit_inner(
             effect_parts.push(format!("+{gdp_bump:.2}% PIL"));
             effect_parts.push(format!("+{:.1} pt Ricerca Chip", round1(2.5 * outcome)));
             effect_parts.push(format!("+{gain:.0} Relazioni"));
+            if !free {
+                if nations[player_index].tariffs() > 2.0 {
+                    nations[player_index].nudge_tariffs_by(-1.0);
+                    effect_parts.push("Contropartita: Dazi -1.0 pp".into());
+                }
+                nations[player_index].shift_groups(&[(SocialGroupId::Farmers, -2.0)]);
+                effect_parts.push("Agricoltori -2.0".into());
+            }
             if is_breakthrough && !sanctioned {
                 let needs_trade = !nations[player_index].trades_with(target_iso);
                 if needs_trade {
@@ -753,6 +784,14 @@ fn hold_summit_inner(
             effect_parts.push(format!("+{infra:.1} Infrastrutture"));
             effect_parts.push(format!("+{:.1} pt Accumulo Rete", round1(4.5 * outcome)));
             effect_parts.push(format!("+{gain:.0} Relazioni"));
+            if !free {
+                if nations[player_index].treasury_b > -25.0 {
+                    nations[player_index].treasury_b =
+                        round2(nations[player_index].treasury_b - 0.6);
+                }
+                nations[player_index].shift_groups(&[(SocialGroupId::Greens, -1.5)]);
+                effect_parts.push("Contropartita: -$0.6B rete, Ambientalisti -1.5".into());
+            }
             if !is_stalled && !sanctioned {
                 let needs_energy = !nations[player_index]
                     .energy_partner_isos()
@@ -800,6 +839,14 @@ fn hold_summit_inner(
             effect_parts.push(format!("+{stab:.1} Stabilità"));
             effect_parts.push(format!("+{:.1} pt Medicina", round1(3.0 * outcome)));
             effect_parts.push(format!("+{gain:.0} Relazioni"));
+            if !free && nations[player_index].budget_defense() < 2.0 {
+                nations[player_index].nudge_defense_budget(0.2);
+                nations[player_index]
+                    .shift_groups(&[(SocialGroupId::Youth, -2.5), (SocialGroupId::Greens, -2.5)]);
+                effect_parts.push(
+                    "Contropartita alleata: +0.2% Spesa Difesa, -2.5 Giovani/Ambientalisti".into(),
+                );
+            }
             gain
         }
         SummitTrack::Intelligence => {
@@ -824,6 +871,22 @@ fn hold_summit_inner(
             effect_parts.push(format!("Dossier +{intel_delta:.0}%"));
             effect_parts.push(format!("+{stab:.1} Stabilità"));
             effect_parts.push(format!("+{gain:.0} Relazioni"));
+            if !free {
+                let rival = nations
+                    .iter()
+                    .filter(|n| n.is_major && n.iso_num != player && n.iso_num != target_iso)
+                    .min_by(|a, b| {
+                        intel
+                            .relation(target_iso, &a.iso_num)
+                            .partial_cmp(&intel.relation(target_iso, &b.iso_num))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|n| (n.iso_num.clone(), n.name.clone()));
+                if let Some((rival_iso, rival_name)) = rival {
+                    intel.shift_relation(player, &rival_iso, -4.0);
+                    effect_parts.push(format!("Contropartita: -4 Relazioni con {rival_name}"));
+                }
+            }
             gain
         }
     };
@@ -4227,5 +4290,53 @@ mod detailed_treaty_tests {
                 || record.headline.contains("Intesa Positiva")
                 || record.headline.contains("Colloqui Cauti")
         );
+    }
+
+    #[test]
+    fn issue36_summit_counter_demands_apply_and_expose_preview() {
+        for track in SummitTrack::ORDER {
+            assert!(
+                !track.meta().tradeoff_preview.is_empty(),
+                "every summit track must document its counter-demand/tradeoff"
+            );
+        }
+        let (mut diplomacy, mut intel, wars, mut nations) = world();
+        let italy_idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+        nations[italy_idx].political_capital = 95.0;
+        nations[italy_idx].treasury_b = 60.0;
+        let tariffs_before = nations[italy_idx].tariffs();
+        let outcome = hold_summit(
+            &mut diplomacy,
+            &mut intel,
+            &wars,
+            &mut nations,
+            15,
+            "276",
+            SummitTrack::Economy,
+            false,
+        )
+        .expect("economy summit");
+        assert!(outcome.effects_summary.contains("Agricoltori -2.0"));
+        if tariffs_before > 2.0 {
+            assert!(nations[italy_idx].tariffs() < tariffs_before);
+        }
+
+        // Defense summit with budget_defense < 2.0 enforces allied defense commitment (+0.2%).
+        let def_before = nations[italy_idx].budget_defense();
+        if def_before < 2.0 {
+            let def_out = hold_summit(
+                &mut diplomacy,
+                &mut intel,
+                &wars,
+                &mut nations,
+                16,
+                "840",
+                SummitTrack::Defense,
+                false,
+            )
+            .expect("defense summit");
+            assert!(def_out.effects_summary.contains("Contropartita alleata"));
+            assert!(nations[italy_idx].budget_defense() > def_before);
+        }
     }
 }

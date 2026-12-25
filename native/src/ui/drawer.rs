@@ -28,12 +28,13 @@ pub(crate) fn draw_drawer_footer(
     news: &mut NewsLog,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
+    show_quarterly_briefing: bool,
 ) {
     let blocked = drawer_footer_blocked(
         phase,
         overlay,
         world.6.pending.is_some(),
-        world.7.outcome.is_some(),
+        world.7.outcome.is_some() || world.7.pending_quarterly_report.is_some(),
     );
     let blocked_hint = if phase != PlayPhase::Running {
         "Simulazione non avviata"
@@ -66,7 +67,7 @@ pub(crate) fn draw_drawer_footer(
             day_response.on_hover_text("Avanza di un giorno")
         };
         if day_response.clicked() && !blocked {
-            advance_one_day(clock, world, economies, news);
+            advance_one_day(clock, world, economies, news, show_quarterly_briefing);
         }
         let month_size = crate::theme::button_auto_size(
             ui,
@@ -91,7 +92,7 @@ pub(crate) fn draw_drawer_footer(
         };
         if month_response.clicked() && !blocked {
             loop {
-                advance_one_day(clock, world, economies, news);
+                advance_one_day(clock, world, economies, news, show_quarterly_briefing);
                 if clock.is_month_end()
                     || time_blocked(world)
                     || overlay.any_modal_open()

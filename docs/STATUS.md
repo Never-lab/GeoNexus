@@ -1,10 +1,11 @@
 # Stato GeoNexus — 2026-12-25
 
-Fotografia del progetto sul motore Rust nativo. Base: `main` a `a768268` (che include
-le PR #44–#48 su `#11`, `#13`, `#28`, `#30`, `#32`) più l'integrazione di
-`#42`, `#5`, `#6`, `#8`, `#9`, `#10`, `#22` e l'orologio a 24 ore con velocità
-rallentate (`00:00`–`23:00` → nuovo giorno). Il codice TypeScript è congelato e non
-fa più parte del piano di sviluppo (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
+Fotografia del progetto sul motore Rust nativo. Base: `main` a `895151b` (con
+PR #44–#48 + `#42`, `#5`, `#6`, `#8`, `#9`, `#10`, `#22` e orologio 24h) più
+bilanciamento economia/energia (manovra unificata tasse+spesa e vincolo carico
+base/intermittenti) e le issue P3 `#38`, `#37`, `#36`. Il codice TypeScript è
+congelato e non fa più parte del piano di sviluppo (vedi
+[LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## In una frase
 
@@ -20,10 +21,10 @@ procedurale in memoria.
 | Area | Stato attuale | Moduli principali |
 |---|---|---|
 | Simulazione mondo 2026 | 173 nazioni seminate da `native/assets/world_2026.json` (embedded nel binario); tick giornaliero e chiusura mensile | `economy.rs`, `game.rs`, `blocs.rs`, `events.rs` |
-| Economia e fisco | PIL, crescita, inflazione, disoccupazione, debito/PIL, spread, cassa, bilancio, 6 leve fiscali con **curva di Laffer a campana** e reazione macro/sociale/elettorale (`#42`, deviazione intenzionale dal web) + Manovra economica (`#32`), spesa pubblica, **ricerca selettiva su 3 programmi** (`active_research`, `#10`, deviazione intenzionale dal web), inflazione/mercato, shock petrolio, clima e siccità, **rappresaglia IA a sanzioni** (`#6`); snapshot Day-0 sincronizzato con news e breakdown KPI per HUD (`compute_nation_breakdowns`) | `economy.rs` |
-| Energia | Riserva energetica, prezzo elettricità, centrali (Gas, Carbone, Solare, Eolico, Idro, Nucleare), dismissione/costruzione, UI KPI/mix/card impianti | `economy.rs` |
-| Politica e istituzioni | Governo/opposizione, leggi e parlamento (breakdown voti per partito e motivi), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, **Rapporto Intelligence estero** `#9`, scandali, tecnocrati), politici e ritratti su 17 culture (**pool rumeno + roster seed Romania**, `#22`) | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
-| Diplomazia e intelligence | 11 azioni diplomatiche (**alleanza con news e test** `#5`), 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia) con **rappresaglia IA** (`#6`), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
+| Economia e fisco | PIL, crescita, inflazione, disoccupazione, debito/PIL, spread, cassa, bilancio, 6 leve fiscali + 7 voci di spesa unificate nella **Manovra di Bilancio** (`TaxManeuverDraft`/`confirm_tax_maneuver` con consenso persistito nei gruppi sociali e shock `#42`/austerità), curva di Laffer a campana (`#42`), **ricerca selettiva su 3 programmi** (`active_research`, `#10`), **rigenerazione CP ricalibrata** (`monthly_political_capital_gain`, `#36`), inflazione/mercato, shock petrolio, clima e siccità, **rappresaglia IA a sanzioni** (`#6`); snapshot Day-0 sincronizzato con news e breakdown KPI per HUD (`compute_nation_breakdowns`) | `economy.rs` |
+| Energia | Riserva energetica, **bilanciamento carico base vs intermittenti** (`intermittent_grid_penalty` sopra 60%/72% con accumuli), **affidabilità reale dei fornitori energetici** (`compute_partner_energy_reliability`, `#38`), prezzo elettricità, centrali (Gas, Carbone, Solare, Eolico, Idro, Nucleare), dismissione/costruzione, UI KPI/mix/card impianti | `economy.rs` |
+| Politica e istituzioni | Governo/opposizione, **Parlamento dinamico** (`#37`: iter 15–30 gg `ActiveBill`, franchi tiratori su margini stretti, negoziazione con singoli partiti, **Coesione di Coalizione** con rischio dimissioni/crisi, **abrogazione leggi** `repeal_law`), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), **Promesse di Legislatura (3)** anche in Governo Subito, **caduta governo → Opposizione giocabile**, **Crisi del Debito/Commissariamento** a 3 scelte e **Rapporto Trimestrale** opzionale (`#38`), gabinetto (9 ministeri, 14 tratti, 4 direttive con **trade-off reali** `#36`, Rapporto Intelligence estero `#9`, scandali, tecnocrati), politici e ritratti su 17 culture (pool rumeno `#22`) | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
+| Diplomazia e intelligence | 11 azioni diplomatiche (alleanza con news e test `#5`), 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown, **contropartite/condizioni reali** (`#36`) e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia) con rappresaglia IA (`#6`), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
 | Guerra | Fronti attivi (apertura Russia-Ucraina), difesa in pace (`#32`), dichiarazione/pace con costi in Capitale Politico, **co-belligeranti alleati** (`WarFront.allies`, `#8`), direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `foreign.rs`, `economy.rs`, `countries.rs`, `ui/` |
 | Mappa e globo | Globo 3D e mappa piatta HOI4 con confini 50m embedded, bordi ribbon, province admin-1, palette HOI4, 6 modi colore (Politica, PIL pro capite, Energia, Debito, Clima, Blocco), etichette con budget/declutter, atmosfera Fresnel WGSL a doppio rim, oceano e rilievi procedurali equirettangolari, marker 3D centrali con tooltip e toggle, legenda contestuale vista, graticola, stelle, camera orbitale con easing | `countries.rs`, `map.rs`, `globe.rs`, `camera.rs`, `picking.rs`, `view.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
@@ -156,6 +157,39 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
   Actions mensile); nessun bot npm sul codice congelato.
 
 ## Verifiche eseguite in questa sessione
+
+### Giro 2026-12-25 (P3) — Bilanciamento Economia/Energia + Issue `#38`, `#37`, `#36`
+
+Sopra `895151b`, implementati sul motore nativo Rust (`native/`):
+
+- **Bilanciamento Economia & Energia**:
+  - **Manovra unificata Tasse + Spesa** (`economy.rs::TaxManeuverDraft`, `confirm_tax_maneuver`, `ui/tabs/economy.rs`): anche le 7 voci di spesa pubblica passano dalla bozza di manovra con costo in CP, anteprima saldo/consenso e conferma atomica (chiuso l'exploit dei tagli spesa a 0 CP); il consenso della manovra si applica sui `social_groups` così sopravvive a `settle_month`; contraccolpo immediato `#42`/austerità su aliquote oltre Laffer, rialzi bruschi o tagli sociali pesanti; `draft.clear()` garantito su avvio partita, caricamento e ritorno al menu.
+  - **Carico base vs Intermittenti** (`economy.rs::intermittent_grid_penalty`, `ui/tabs/energy.rs`): oltre il 60% di solare+eolico (72% con `green_grid_act` o ricerca Smart Grid) la rete subisce derating di stabilità e sovrapprezzo di bilanciamento, valorizzando Nucleare SMR/Idro/Gas rispetto allo spam solare.
+- **`#38` (Posta in gioco & ritmo macro)**:
+  - **3 Promesse di Legislatura** (`mandate.rs::LegislaturePromise`, `preview_opening_promises`, `evaluate_live`) attive e tracciate live sia in `Governo Subito` sia all'Opposizione, legate a `CampaignState.credibility` e sondaggi, visibili nel Dossier iniziale (`ui/start.rs`) e in Overview (`ui/tabs/state.rs`).
+  - **Crisi di Governo reale → Opposizione giocabile** (`mandate::acknowledge_with_transition`, `politics::form_caretaker_opposition_government`) e **Crisi del Debito / Commissariamento** a 3 scelte dure (`DebtCrisisChoice`: Troika, Ristrutturazione Debito, Patrimoniale Straordinaria) nella modale di esito (`ui/crisis.rs`).
+  - **Dipendenza energetica reale dai partner** (`economy.rs::compute_partner_energy_reliability` in `treaty_mods_with`/`recalculate` + indicatore in `ui/tabs/energy.rs`): fornitori in guerra, sotto pesanti sanzioni energetiche o instabili (<45%) riducono la copertura import e alzano carenze e bollette.
+  - **Rapporto Trimestrale opzionale** ogni 90 giorni (`MandateState.pending_quarterly_report`, `GameSettings.show_quarterly_briefing` con default `true`, toggle in `modals.rs`, modale riepilogativa in `ui/crisis.rs` che mette in pausa il clock finché aperta).
+- **`#37` (Parlamento dinamico)**:
+  - **Iter parlamentare 15–30 giorni** (`laws.rs::ActiveBill`, `introduce_bill`, `tick_active_bill` in `advance_world`), con progresso giornaliero e voto finale non istantaneo.
+  - **Franchi tiratori / indecisi** (`laws.rs::apply_franchi_tiratori`): su margini stretti un seed deterministico può ribaltare il voto in Aula.
+  - **Negoziazione con singoli partiti** (`laws.rs::party_negotiation_offers`, `negotiate_party_on_bill`, UI in `ui/tabs/politics.rs`): controproposte concrete (CP + tesoreria) fino a 3 partiti durante il dibattito.
+  - **Coesione di Coalizione** (`NationEconomy.coalition_cohesion`, default 78%, `#[serde(default)]`): leggi ostili agli alleati erodono la coesione; sotto il 30% scattano instabilità e dimissioni di un ministro; sotto 20%/10% alimenta `mandate::evaluate`.
+  - **Abrogazione leggi** (`laws.rs::repeal_law` + pulsante `Abroga` in `ui/tabs/politics.rs`).
+- **`#36` (Trade-off reali su Decreti, Vertici e scarsità CP)**:
+  - **Scarsità CP** (`economy.rs::monthly_political_capital_gain` in `settle_month`): rigenerazione ricalibrata (~5–6 CP/mese per l'Italia invece di ~11) per imporre priorità trimestrali tra leggi, manovra, decreti e vertici.
+  - **Compromessi su tutti i 4 Decreti di Gabinetto** (`politicians.rs::DirectiveMeta.tradeoff_summary`, `cabinet.rs::execute_cabinet_directive`, box ambra visibile prima del click in `ui/tabs/government.rs`): Consiglio (-2 Ceto Medio/Giovani, +6 Coesione), Fast-Track Energia (-5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni), Audit Anti-Corruzione (-6 Lealtà a ministri <72 integrità e scandalo interno se <55), Discorso alla Nazione (effetto boomerang -2.5% consenso / +3 tensioni se consenso <45% o scandalo aperto).
+  - **Contropartite sui 6 Vertici Bilaterali** (`diplomacy.rs::SummitTrackMeta.tradeoff_preview`, `hold_summit_inner`, UI in `ui/inspector/mod.rs`), es. taglio dazi -1 pp / Agricoltori -2 su Economia, co-finanziamento -$0.6B / Ambientalisti -1.5 su Energia, impegno +0.2% Spesa Difesa se <2% su Difesa, attrito -4 relazioni con rivale su Intelligence.
+- **Compatibilità salvataggi**: tutti i nuovi campi usano `#[serde(default)]` con test old-save + roundtrip dedicato (`save.rs::old_save_without_p3_fields_defaults_and_roundtrips`).
+
+Gate Rust eseguiti in `native/` il 2026-12-25:
+
+- `cargo fmt --check` → exit 0
+- `cargo clippy --all-targets -- -D warnings` → exit 0 (0 warning)
+- `cargo test` → **352 passed, 0 failed** (0 ignored)
+- `cargo build --release --locked` → exit 0 (`native/target/release/geonexus-native.exe`, asset embedded, collegamento Desktop `GeoNexus 2026.lnk`)
+
+**Non verificati a schermo da Nicholas**: prova visiva/uditiva e gameplay live di tutte le nuove meccaniche P3 e del bilanciamento; nessuna issue (`#36`, `#37`, `#38`) è dichiarata "fatta" al posto di Nicholas.
 
 ### Giro 2026-12-25 — Issue `#42`, `#5`, `#6`, `#8`, `#9`, `#10`, `#22` + Orologio a 24 ore
 

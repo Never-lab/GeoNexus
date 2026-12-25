@@ -563,109 +563,6 @@ pub(crate) fn draw_tab_economy(
                     economy_ui.draft = draft;
                 }
             }
-            let changes = if economy_ui.draft.is_empty() {
-                Vec::new()
-            } else {
-                economy_ui.draft.changes(economy)
-            };
-            if !changes.is_empty() {
-                let cp_cost = maneuver_cp_cost(changes.len());
-                let total_balance: f64 = changes
-                    .iter()
-                    .map(|change| change.preview.balance_delta_b)
-                    .sum();
-                let total_approval: f64 = changes
-                    .iter()
-                    .map(|change| change.preview.approval_delta_pt)
-                    .sum();
-                let total_inflation: f64 = changes
-                    .iter()
-                    .map(|change| change.preview.inflation_delta_pt)
-                    .sum();
-                egui::Frame::new()
-                    .fill(crate::theme::BG_CARD)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new("Bozza Manovra Economica")
-                                .size(12.0)
-                                .strong()
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        for change in &changes {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{}: {:.1}% -> {:.1}% · Gettito {} · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt",
-                                    change.label,
-                                    change.from,
-                                    change.to,
-                                    format_billions(change.preview.revenue_b),
-                                    change.preview.balance_delta_b,
-                                    change.preview.approval_delta_pt,
-                                    change.preview.inflation_delta_pt
-                                ))
-                                .size(10.5)
-                                .color(crate::theme::TEXT_SECONDARY),
-                            );
-                        }
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
-                                total_balance, total_approval, total_inflation, cp_cost
-                            ))
-                            .size(11.0)
-                            .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        let can_confirm = !read_only && economy.political_capital >= cp_cost;
-                        ui.horizontal(|ui| {
-                            if theme::button_enabled(
-                                ui,
-                                "Conferma Manovra",
-                                ButtonVariant::Primary,
-                                ButtonSize::Small,
-                                can_confirm,
-                            )
-                            .clicked()
-                                && can_confirm
-                            {
-                                let mut nations = nation_slice(economies);
-                                match confirm_tax_maneuver(
-                                    &mut nations,
-                                    &world.0,
-                                    &world.2,
-                                    &world.4,
-                                    clock.day,
-                                    &economy_ui.draft,
-                                    !read_only,
-                                ) {
-                                    Ok(outcome) => {
-                                        news.push_draft(&outcome.news);
-                                        write_back(economies, &nations);
-                                        economy_ui.draft.clear();
-                                        notice.message = outcome.message;
-                                        evaluate_mandate_after_fiscal(
-                                            world, economies, clock, news,
-                                        );
-                                    }
-                                    Err(message) => notice.message = message,
-                                }
-                            }
-                            if theme::button(
-                                ui,
-                                "Annulla bozza",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Small,
-                            )
-                            .clicked()
-                            {
-                                economy_ui.draft.clear();
-                                notice.message = "Bozza della Manovra annullata.".into();
-                            }
-                        });
-                    });
-            }
         }
         EconomySubTab::Spend => {
             let rows: [(&str, &str, f64, f64, f64, &str); 7] = [
@@ -727,36 +624,60 @@ pub(crate) fn draw_tab_economy(
                 ),
             ];
             for (label, hint, current, min, max, field) in rows {
-                let monthly_cost = (economy.gdp_b * (current / 100.0)) / 12.0;
-                let value_text = format!(
-                    "{current:.1}% ({}/m)",
-                    crate::economy::format_billions(monthly_cost)
-                );
-                if let Some(next) = economy_slider_row(
+                let shown = economy_ui
+                    .draft
+                    .target(field)
+                    .map(|value| value.clamp(min, max))
+                    .unwrap_or(current);
+                let monthly_cost = (economy.gdp_b * (shown / 100.0)) / 12.0;
+                let value_text = if (shown - current).abs() > 0.005 {
+                    format!(
+                        "{shown:.1}% ({}/m · bozza)",
+                        crate::economy::format_billions(monthly_cost)
+                    )
+                } else {
+                    format!(
+                        "{current:.1}% ({}/m)",
+                        crate::economy::format_billions(monthly_cost)
+                    )
+                };
+                let mut draft = economy_ui.draft.clone();
+                let mut preview_cb = |ui: &mut egui::Ui, candidate: f64| {
+                    if !read_only {
+                        draft.set(field, candidate);
+                    }
+                    if let Some(preview) =
+                        crate::economy::preview_budget_change(economy, field, candidate)
+                    {
+                        if (candidate - current).abs() > 0.005 {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Costo stimato: {}/m | Saldo {:+.2} mld $/mese | Consenso {:+.1} pt",
+                                    format_billions(preview.revenue_b),
+                                    preview.balance_delta_b,
+                                    preview.approval_delta_pt
+                                ))
+                                .size(10.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                            );
+                        }
+                    }
+                };
+                let _ = economy_slider_row(
                     ui,
                     label,
                     hint,
-                    current,
+                    shown,
                     min,
                     max,
                     !read_only,
                     value_text,
                     crate::theme::ACCENT_EMERALD,
                     None,
-                    None,
-                ) {
-                    notice.message = run_fiscal(
-                        &world.0,
-                        &world.2,
-                        &world.4,
-                        &world.5,
-                        clock,
-                        economies,
-                        field,
-                        next - current,
-                        false,
-                    );
-                    evaluate_mandate_after_fiscal(world, economies, clock, news);
+                    Some(&mut preview_cb),
+                );
+                if !read_only {
+                    economy_ui.draft = draft;
                 }
             }
             // Issue #10: selectable active national research program card.
@@ -1040,6 +961,114 @@ pub(crate) fn draw_tab_economy(
                 });
                 ui.add_space(4.0);
             }
+        }
+    }
+    // Unified Budget Maneuver confirmation card (visible across Taxes & Spend).
+    if economy_ui.sub_tab != EconomySubTab::Chains {
+        let changes = if economy_ui.draft.is_empty() {
+            Vec::new()
+        } else {
+            economy_ui.draft.changes(economy)
+        };
+        if !changes.is_empty() {
+            let cp_cost = maneuver_cp_cost(changes.len());
+            let total_balance: f64 = changes
+                .iter()
+                .map(|change| change.preview.balance_delta_b)
+                .sum();
+            let total_approval: f64 = changes
+                .iter()
+                .map(|change| change.preview.approval_delta_pt)
+                .sum();
+            let total_inflation: f64 = changes
+                .iter()
+                .map(|change| change.preview.inflation_delta_pt)
+                .sum();
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(crate::theme::BG_CARD)
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("Bozza Manovra di Bilancio (Tasse & Spesa)")
+                            .size(12.0)
+                            .strong()
+                            .color(crate::theme::ACCENT_BRASS),
+                    );
+                    for change in &changes {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}: {:.1}% -> {:.1}% · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt{}",
+                                change.label,
+                                change.from,
+                                change.to,
+                                change.preview.balance_delta_b,
+                                change.preview.approval_delta_pt,
+                                if change.preview.inflation_delta_pt.abs() > 0.005 {
+                                    format!(" · Inflazione {:+.2} pt", change.preview.inflation_delta_pt)
+                                } else {
+                                    String::new()
+                                }
+                            ))
+                            .size(10.5)
+                            .color(crate::theme::TEXT_SECONDARY),
+                        );
+                    }
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
+                            total_balance, total_approval, total_inflation, cp_cost
+                        ))
+                        .size(11.0)
+                        .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    let can_confirm = !read_only && economy.political_capital >= cp_cost;
+                    ui.horizontal(|ui| {
+                        if theme::button_enabled(
+                            ui,
+                            "Conferma Manovra",
+                            ButtonVariant::Primary,
+                            ButtonSize::Small,
+                            can_confirm,
+                        )
+                        .clicked()
+                            && can_confirm
+                        {
+                            let mut nations = nation_slice(economies);
+                            match confirm_tax_maneuver(
+                                &mut nations,
+                                &world.0,
+                                &world.2,
+                                &world.4,
+                                clock.day,
+                                &economy_ui.draft,
+                                !read_only,
+                            ) {
+                                Ok(outcome) => {
+                                    news.push_draft(&outcome.news);
+                                    write_back(economies, &nations);
+                                    economy_ui.draft.clear();
+                                    notice.message = outcome.message;
+                                    evaluate_mandate_after_fiscal(world, economies, clock, news);
+                                }
+                                Err(message) => notice.message = message,
+                            }
+                        }
+                        if theme::button(
+                            ui,
+                            "Annulla bozza",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Small,
+                        )
+                        .clicked()
+                        {
+                            economy_ui.draft.clear();
+                            notice.message = "Bozza della Manovra annullata.".into();
+                        }
+                    });
+                });
         }
     }
 }

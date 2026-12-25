@@ -13,9 +13,11 @@ pub(crate) fn live_roll() -> f64 {
 }
 
 /// Gate del tempo, unico per i bottoni manuali e per il continuo:
-/// evento in attesa di scelta o outcome da confermare fermano il mondo.
+/// evento in attesa di scelta, outcome o rapporto trimestrale fermano il mondo.
 pub(crate) fn time_blocked(world: &WorldResources) -> bool {
-    world.6.pending.is_some() || world.7.outcome.is_some()
+    world.6.pending.is_some()
+        || world.7.outcome.is_some()
+        || world.7.pending_quarterly_report.is_some()
 }
 
 /// Un giorno di mondo + valutazione mandato: lo stesso step usato dai
@@ -25,6 +27,7 @@ pub(crate) fn advance_one_day(
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
+    show_quarterly_briefing: bool,
 ) {
     advance_live(
         clock,
@@ -39,15 +42,22 @@ pub(crate) fn advance_one_day(
         news,
     );
     let had_outcome = world.7.outcome.is_some();
-    if let Some(nation) = player_nation(economies) {
-        mandate::evaluate(
-            &mut world.7,
-            &nation,
-            &world.5,
-            clock.day,
-            clock.is_month_end(),
-        );
+    let mut promise_news = Vec::new();
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            promise_news = mandate::evaluate_live(
+                &mut world.7,
+                &mut economy,
+                &mut world.5,
+                news,
+                clock.day,
+                clock.is_month_end(),
+                show_quarterly_briefing,
+            );
+            break;
+        }
     }
+    news.push_drafts(&promise_news);
     push_outcome_if_new(news, world, had_outcome, clock.day);
 }
 
@@ -59,6 +69,7 @@ pub(crate) fn advance_continuous_time(
     time: Res<Time>,
     phase: Res<PlayPhase>,
     overlay: Res<UiOverlayState>,
+    settings: Res<GameSettings>,
     mut clock: ResMut<GameClock>,
     mut time_speed: ResMut<ClockSpeed>,
     mut world: WorldResources,
@@ -81,7 +92,13 @@ pub(crate) fn advance_continuous_time(
     time_speed.hour = next_hour;
     time_speed.carry_secs = carry;
     for _ in 0..days {
-        advance_one_day(&mut clock, &mut world, &mut economies, &mut news);
+        advance_one_day(
+            &mut clock,
+            &mut world,
+            &mut economies,
+            &mut news,
+            settings.show_quarterly_briefing,
+        );
         if time_blocked(&world) || overlay.any_modal_open() {
             time_speed.hour = 0;
             time_speed.carry_secs = 0.0;

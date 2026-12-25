@@ -34,13 +34,13 @@ testati restano raggiungibili da `crate::ui`.
 |---|---|
 | `main.rs` | Entry point, plugin Bevy, tema iniziale, finestra |
 | `game.rs` | `PlayPhase`, `MapView`, `MapMode`, `GameClock` (giorno 0 = 1 gen 2026), `GameSpeed`/`ClockSpeed` (orologio orario `00:00`–`23:00` via `advance_clock_hours` su Pausa, 1x, 2x, 4x, 8x), calcolo date civili, `IconTempo` per navi/aerei |
-| `economy.rs` | `NationEconomy`, `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + chiusura mese), `KpiBreakdown`/`NationKpiBreakdowns`/`compute_nation_breakdowns`, curva di Laffer a campana (`LAFFER_PEAKS`/`laffer_rate` + `extreme_tax_growth_drag`, #42), fisco e manovra, spesa, energia/impianti, ricerca selettiva (`active_research`, #10), IA maggiore con rappresaglia sanzioni (#6), effetto farfalla |
+| `economy.rs` | `NationEconomy` (`coalition_cohesion`, `active_bill`, `active_research`), `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + iter parlamentare + chiusura mese), `KpiBreakdown`/`NationKpiBreakdowns`/`compute_nation_breakdowns`, curva di Laffer a campana (`LAFFER_PEAKS`/`laffer_rate` + `extreme_tax_growth_drag`, #42), manovra unificata tasse+spesa (`TaxManeuverDraft`/`confirm_tax_maneuver`), bilanciamento carico base/intermittenti (`intermittent_grid_penalty`) e affidabilità reale partner energetici (`compute_partner_energy_reliability`, #38), rigenerazione CP ricalibrata (`monthly_political_capital_gain`, #36), ricerca selettiva (`active_research`, #10), IA maggiore con rappresaglia sanzioni (#6), effetto farfalla |
 | `blocs.rs` | `BlocId` (Occidentale, Orientale, Non allineato) e `review`: riallineamento geopolitico mensile da alleanze, relazioni, commercio, sanzioni e guerre |
 | `events.rs` | `EventState`/`PendingEvent` con scelte in sospeso; crisi dinamiche e tempesta solare (`solar_storm_days`, `resolve_choice`) |
-| `laws.rs` | Catalogo leggi, iter parlamentare, negoziazione, voti (`forecast_votes`, `VoteFactor`) |
-| `politics.rs` | Gruppi sociali, approvazione, scioperi, dinamiche politiche |
-| `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, direttive, Rapporto Intelligence estero (`intelligence_report`, #9), scandali, missioni bilaterali |
-| `mandate.rs` | Mandato di governo e obiettivi |
+| `laws.rs` | Catalogo leggi, iter parlamentare 15–30 gg (`ActiveBill`, `introduce_bill`, `tick_active_bill`), franchi tiratori su margini stretti (`apply_franchi_tiratori`), negoziazione singoli partiti (`party_negotiation_offers`, `negotiate_party_on_bill`), impatto su `coalition_cohesion`, abrogazione (`repeal_law`) (#37), voti (`forecast_votes_with_negotiations`, `VoteFactor`) |
+| `politics.rs` | Gruppi sociali, approvazione, scioperi, elezioni, transizione a governo rivale su caduta esecutivo (`form_caretaker_opposition_government`, #38) |
+| `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, 4 direttive con trade-off reali (#36), Rapporto Intelligence estero (`intelligence_report`, #9), scandali, missioni bilaterali |
+| `mandate.rs` | Mandato di governo, 3 Promesse di Legislatura live (`LegislaturePromise`), transizione giocabile all'Opposizione (`acknowledge_with_transition`), Crisi del Debito a 3 scelte (`DebtCrisisChoice`/`resolve_debt_crisis`), Rapporto Trimestrale ogni 90 gg (`QuarterlyReport`) (#38) |
 | `campaign.rs` | Campagna elettorale, carriera, elezioni |
 | `politicians.rs`, `politician_pools.rs` | Identità e roster deterministico dei politici su 17 culture (incluso pool `ROMANIA` dedicato, #22) |
 | `diplomacy.rs` | Trattati e proposte, negoziazione (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), vertici a 6 track (`SummitTrack`, `hold_summit`/`hold_summit_roll`), storico (`ExchangeRecord`/`exchange_log`), Federazione Europea, azioni diplomatiche |
@@ -78,7 +78,7 @@ testati restano raggiungibili da `crate::ui`.
 | `icons.rs` | Icone vettoriali egui in griglia 24 (lucide-like) |
 | `portraits.rs` | Ritratti reali RGBA embedded + risoluzione stile web |
 | `audio.rs` | Sintesi PCM 48 kHz in memoria: due stem musicali monotraccia da 96 s (80 BPM) — base e tensione — montati con `MusicMixState` e crossfade su guerra/crisi, più SFX e bus/volumi `AudioSettings`; nessun file audio esterno |
-| `settings.rs` | `GameSettings` persistente JSON (`audio`, `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps), parse per-campo sanificato, profili qualità, FPS meter |
+| `settings.rs` | `GameSettings` persistente JSON (`audio`, `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps, più `showQuarterlyBriefing` #38), parse per-campo sanificato, profili qualità, FPS meter |
 | `shaders/atmosphere.wgsl` | Shader WGSL dell'atmosfera Fresnel (embedded) |
 
 ## Flusso di simulazione

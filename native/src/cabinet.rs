@@ -1160,6 +1160,8 @@ pub fn execute_cabinet_directive(
     nation.treasury_b = round2(nation.treasury_b - meta.treasury_cost_b);
 
     let mut news_category = "politics";
+    let mut news_severity = "info";
+    let mut extra_news: Vec<NewsDraft> = Vec::new();
     let news_title;
     let news_body;
     let result_message;
@@ -1172,6 +1174,12 @@ pub fn execute_cabinet_directive(
             }
             nation.stability_pct = round2(clamp(nation.stability_pct + 4.0, 0.0, 100.0));
             nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.5, 0.0, 100.0));
+            nation.coalition_cohesion = round2(clamp(nation.coalition_cohesion + 6.0, 0.0, 100.0));
+            // Issue #36 trade-off: closed-door cabinet bargaining irritates middle class & youth.
+            nation.shift_groups(&[
+                (SocialGroupId::MiddleClass, -2.0),
+                (SocialGroupId::Youth, -2.0),
+            ]);
             let pm_name = head_of_government(&nation.politicians)
                 .map(Politician::full_name)
                 .unwrap_or_else(|| "Il Capo del Governo".into());
@@ -1180,38 +1188,59 @@ pub fn execute_cabinet_directive(
                 nation.capital
             );
             news_body = format!(
-                "{pm_name} riunisce tutti i ministri e ricompatta la squadra di governo (+10 Lealtà al Gabinetto, +4 Stabilità)."
+                "{pm_name} ricompatta i ministri (+10 Lealtà, +4 Stabilità, +6 Coesione), ma l'opinione pubblica critica il vertice a porte chiuse (-2 Ceto Medio e Giovani)."
             );
-            result_message = "Consiglio dei Ministri completato: +10 Lealtà ai ministri, +4 Stabilità e tensioni interne ridotte.".to_string();
+            result_message = "Consiglio dei Ministri completato: +10 Lealtà, +4 Stabilità, +6 Coesione (compromesso: -2 Ceto Medio e Giovani).".to_string();
         }
         CabinetDirectiveId::FastTrackEnergy => {
             let accelerated = nation.accelerate_plants(35);
             nation.infrastructure_quality =
                 round2(clamp(nation.infrastructure_quality + 1.5, 0.0, 100.0));
+            // Issue #36 trade-off: environmental/local fast-track overrides spark protests.
+            nation.shift_groups(&[
+                (SocialGroupId::Greens, -5.5),
+                (SocialGroupId::Farmers, -3.0),
+            ]);
+            nation.unrest_pct = round2(clamp(nation.unrest_pct + 2.0, 0.0, 100.0));
             news_category = "energy";
             news_title = format!("Decreto Energia Fast-Track approvato a {}", nation.capital);
             news_body = if accelerated > 0 {
                 format!(
-                    "Procedure accelerate su {accelerated} cantieri energetici (-35 giorni di attesa) e investimenti sulla rete elettrica (+1.5 Infrastrutture)."
+                    "Procedure accelerate su {accelerated} cantieri energetici (-35 giorni) e +1.5 Infrastrutture, ma le deroghe ambientali scatenano proteste locali (-5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni)."
                 )
             } else {
-                "Semplificate le autorizzazioni di rete e rafforzata la capacità trasmissiva (+1.5 Infrastrutture). I prossimi cantieri beneficeranno di iter più rapidi.".into()
+                "Semplificate le autorizzazioni di rete (+1.5 Infrastrutture), con critiche da ambientalisti e comitati agricoli (-5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni).".into()
             };
             result_message = if accelerated > 0 {
                 format!(
-                    "Decreto Energia attuato: {accelerated} centrali in costruzione accelerate di 35 giorni e +1.5 Infrastrutture."
+                    "Decreto Energia attuato: {accelerated} centrali accelerate di 35g e +1.5 Infrastrutture (compromesso: -5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni)."
                 )
             } else {
-                "Decreto Energia attuato: nessun cantiere attivo da accelerare, ma +1.5 Qualità Infrastrutture.".into()
+                "Decreto Energia attuato: +1.5 Infrastrutture (compromesso: -5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni).".into()
             };
         }
         CabinetDirectiveId::AntiCorruptionAudit => {
             let recovery = round2(clamp(nation.gdp_b * 0.0011, 1.5, 10.0));
+            let mut exposed_name: Option<String> = None;
             for person in &mut nation.politicians {
                 if person.ministry.is_none() {
                     continue;
                 }
-                let loyalty_shift = if person.integrity < 55.0 { -3.0 } else { 2.0 };
+                let prev_integrity = person.integrity;
+                // Issue #36 trade-off: ministers with low integrity resent the audit and may trigger an internal scandal.
+                let loyalty_shift = if prev_integrity < 72.0 { -6.0 } else { 1.5 };
+                if prev_integrity < 55.0
+                    && person.ministry != Some(Ministry::HeadOfGovernment)
+                    && !person.in_scandal
+                    && exposed_name.is_none()
+                {
+                    person.in_scandal = true;
+                    person.scandal_headline = Some(
+                        "Irregolarità sugli appalti emerse durante l'Audit Anti-Corruzione interno"
+                            .into(),
+                    );
+                    exposed_name = Some(person.full_name());
+                }
                 person.integrity = js_round(clamp(person.integrity + 8.0, 1.0, 100.0));
                 person.loyalty = js_round(clamp(person.loyalty + loyalty_shift, 5.0, 100.0));
             }
@@ -1224,49 +1253,88 @@ pub fn execute_cabinet_directive(
                 format_billions(recovery)
             );
             news_body = format!(
-                "I controlli straordinari su appalti e riscossione in {} alzano l’integrità dei dicasteri (+8) e garantiscono un recupero netto immediato alle casse dello Stato.",
+                "I controlli su appalti e riscossione in {} alzano l’integrità dei dicasteri (+8) e recuperano risorse, ma creano attriti interni (-6 Lealtà ai ministri sotto indagine).",
                 nation.name
             );
-            result_message = format!(
-                "Audit completato: +8 Integrità al Governo, +3 Stabilità e +{} recuperati in cassa.",
-                format_billions(recovery)
-            );
+            if let Some(ref name) = exposed_name {
+                extra_news.push(NewsDraft {
+                    day,
+                    category: "politics",
+                    severity: "warning",
+                    title: format!("Scandalo scoperto dall'Audit: coinvolto {name}"),
+                    body: format!(
+                        "L'ispezione anti-corruzione ha portato alla luce irregolarità nel dicastero di {name}: gestisci lo scandalo nella scheda Governo."
+                    ),
+                    nation_iso: nation.iso_num.clone(),
+                });
+            }
+            result_message = if let Some(name) = exposed_name {
+                format!(
+                    "Audit completato: +8 Integrità e +{} recuperati, MA è esploso uno scandalo interno su {name}!",
+                    format_billions(recovery)
+                )
+            } else {
+                format!(
+                    "Audit completato: +8 Integrità, +3 Stabilità e +{} recuperati (compromesso: -6 Lealtà ai ministri con integrità < 72).",
+                    format_billions(recovery)
+                )
+            };
         }
         CabinetDirectiveId::PublicAddress => {
             let pm = head_of_government(&nation.politicians).cloned();
             let charisma = pm.as_ref().map(|person| person.charisma).unwrap_or(62.0);
-            let approval_boost = round2(clamp(2.0 + ((charisma - 40.0) / 60.0) * 4.0, 1.5, 6.2));
-            let unrest_drop = round2(clamp(2.5 + (charisma / 100.0) * 3.5, 2.5, 6.0));
-            nation.shift_all_groups(approval_boost, &[]);
-            nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
-            nation.unrest_pct = round2(clamp(nation.unrest_pct - unrest_drop, 0.0, 100.0));
+            let active_scandals = nation
+                .politicians
+                .iter()
+                .filter(|p| p.ministry.is_some() && p.in_scandal)
+                .count();
             let speaker = pm
                 .as_ref()
                 .map(Politician::full_name)
                 .unwrap_or_else(|| nation.leader_title.clone());
-            news_title = format!("Discorso alla Nazione di {speaker}: consenso in crescita");
-            news_body = format!(
-                "L’intervento televisivo da {} convince l’opinione pubblica (+{approval_boost:.1}% consenso medio) e allenta le tensioni sociali (-{unrest_drop:.1}).",
-                nation.capital
-            );
-            result_message = format!(
-                "Discorso alla Nazione riuscito! Consenso +{approval_boost:.1}% (Carisma {}/100) e tensioni -{unrest_drop:.1}.",
-                currency_text(charisma)
-            );
+            // Issue #36 trade-off: addressing the nation with low approval (< 45%) or an open scandal backfires.
+            if nation.approval_pct < 45.0 || active_scandals > 0 {
+                news_severity = "warning";
+                nation.shift_all_groups(-2.5, &[]);
+                nation.stability_pct = round2(clamp(nation.stability_pct - 1.5, 0.0, 100.0));
+                nation.unrest_pct = round2(clamp(nation.unrest_pct + 3.0, 0.0, 100.0));
+                news_title =
+                    format!("Discorso alla Nazione di {speaker} contestato: effetto boomerang");
+                news_body = format!(
+                    "Con consenso debole o scandali aperti, l'appello televisivo da {} non convince il Paese (-2.5% consenso, +3.0 tensioni).",
+                    nation.capital
+                );
+                result_message = "Discorso alla Nazione fallito (effetto boomerang: consenso < 45% o scandalo aperto)! Consenso -2.5%, Tensioni +3.0.".into();
+            } else {
+                let approval_boost =
+                    round2(clamp(2.0 + ((charisma - 40.0) / 60.0) * 4.0, 1.5, 6.2));
+                let unrest_drop = round2(clamp(2.5 + (charisma / 100.0) * 3.5, 2.5, 6.0));
+                nation.shift_all_groups(approval_boost, &[]);
+                nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
+                nation.unrest_pct = round2(clamp(nation.unrest_pct - unrest_drop, 0.0, 100.0));
+                news_title = format!("Discorso alla Nazione di {speaker}: consenso in crescita");
+                news_body = format!(
+                    "L’intervento televisivo da {} convince l’opinione pubblica (+{approval_boost:.1}% consenso medio) e allenta le tensioni sociali (-{unrest_drop:.1}).",
+                    nation.capital
+                );
+                result_message = format!(
+                    "Discorso alla Nazione riuscito! Consenso +{approval_boost:.1}% (Carisma {}/100) e tensioni -{unrest_drop:.1}.",
+                    currency_text(charisma)
+                );
+            }
         }
     }
     apply_modifiers(nation);
-    Ok((
-        result_message,
-        vec![NewsDraft {
-            day,
-            category: news_category,
-            severity: "info",
-            title: news_title,
-            body: news_body,
-            nation_iso: nation.iso_num.clone(),
-        }],
-    ))
+    let mut all_news = vec![NewsDraft {
+        day,
+        category: news_category,
+        severity: news_severity,
+        title: news_title,
+        body: news_body,
+        nation_iso: nation.iso_num.clone(),
+    }];
+    all_news.extend(extra_news);
+    Ok((result_message, all_news))
 }
 
 pub fn resolve_minister_scandal(
@@ -2371,6 +2439,85 @@ mod tests {
             0
         )
         .is_err());
+    }
+
+    #[test]
+    fn issue36_every_cabinet_directive_enforces_real_tradeoffs() {
+        // 1. CabinetCouncil hurts middle class & youth while boosting stability/cohesion.
+        let base = sample_italy();
+        let mut council = base.clone();
+        let mc_before = council
+            .social_groups
+            .iter()
+            .find(|g| g.id == SocialGroupId::MiddleClass)
+            .unwrap()
+            .approval;
+        execute_cabinet_directive(&mut council, CabinetDirectiveId::CabinetCouncil, true, 0)
+            .unwrap();
+        let mc_after = council
+            .social_groups
+            .iter()
+            .find(|g| g.id == SocialGroupId::MiddleClass)
+            .unwrap()
+            .approval;
+        assert!(mc_after < mc_before - 1.5);
+        assert!(council.coalition_cohesion > base.coalition_cohesion);
+
+        // 2. FastTrackEnergy hurts Greens & Farmers and raises unrest.
+        let mut fast = base.clone();
+        let greens_before = fast
+            .social_groups
+            .iter()
+            .find(|g| g.id == SocialGroupId::Greens)
+            .unwrap()
+            .approval;
+        let unrest_before = fast.unrest_pct;
+        execute_cabinet_directive(&mut fast, CabinetDirectiveId::FastTrackEnergy, true, 0).unwrap();
+        let greens_after = fast
+            .social_groups
+            .iter()
+            .find(|g| g.id == SocialGroupId::Greens)
+            .unwrap()
+            .approval;
+        assert!(greens_after < greens_before - 4.0);
+        assert!(fast.unrest_pct > unrest_before);
+
+        // 3. AntiCorruptionAudit drops loyalty of low-integrity ministers and exposes <55 scandal.
+        let mut audit = base.clone();
+        if let Some(m) = audit
+            .politicians
+            .iter_mut()
+            .find(|p| p.ministry == Some(Ministry::Interior))
+        {
+            m.integrity = 48.0;
+            m.loyalty = 70.0;
+            m.in_scandal = false;
+        }
+        let (_, audit_news) =
+            execute_cabinet_directive(&mut audit, CabinetDirectiveId::AntiCorruptionAudit, true, 1)
+                .unwrap();
+        let interior = audit
+            .politicians
+            .iter()
+            .find(|p| p.ministry == Some(Ministry::Interior))
+            .unwrap();
+        assert_eq!(interior.loyalty, 64.0);
+        assert!(
+            interior.in_scandal,
+            "integrity < 55 must trigger audit scandal"
+        );
+        assert!(audit_news.len() >= 2);
+
+        // 4. PublicAddress backfires when approval < 45% or scandal open.
+        let mut backfire = base.clone();
+        backfire.approval_pct = 38.0;
+        let unrest_pre = backfire.unrest_pct;
+        let (msg, bf_news) =
+            execute_cabinet_directive(&mut backfire, CabinetDirectiveId::PublicAddress, true, 2)
+                .unwrap();
+        assert!(msg.contains("boomerang"));
+        assert_eq!(bf_news[0].severity, "warning");
+        assert!(backfire.unrest_pct > unrest_pre + 2.0);
     }
 
     #[test]

@@ -776,6 +776,7 @@ pub(crate) fn draw_nation_panel(
                                         &mut news,
                                         overlay,
                                         sfx,
+                                        settings.show_quarterly_briefing,
                                     );
                                 },
                             );
@@ -961,7 +962,8 @@ pub(crate) fn draw_nation_panel(
         || overlay.any_modal_open()
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
-        || world.7.outcome.is_some();
+        || world.7.outcome.is_some()
+        || world.7.pending_quarterly_report.is_some();
     // Entering the floating shell clears map hover (web onPointerEnter={clearHover}).
     if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
         let point = Vec2::new(pointer.x, pointer.y);
@@ -1001,7 +1003,8 @@ pub(crate) fn draw_nation_panel(
         &mut shell.world_ui,
     );
     draw_crisis_modal(ctx, &mut clock, &mut world, &mut economies, &mut news);
-    draw_outcome_modal(ctx, &mut world, &mut economies);
+    draw_outcome_modal(ctx, &clock, &mut world, &mut economies, &mut news, &mut tab);
+    draw_quarterly_report_modal(ctx, &mut world);
     // Nation labels: only in-game (never menu) and never over modals/backdrops
     // (labels live in the Foreground layer above the modal backdrop).
     if **phase == PlayPhase::Running && !modal_open && !block.modal_open {
@@ -1078,6 +1081,7 @@ pub(crate) fn draw_nation_panel(
                 &mut tab,
                 &mut inspector_tab,
                 &mut shell.start_menu,
+                &mut shell.economy_ui,
             ),
             PauseOutcome::Quit => {
                 app_exit.write(AppExit::Success);

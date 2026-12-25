@@ -784,7 +784,61 @@ pub struct VoteForecast {
     pub party_votes: Vec<PartyVote>,
 }
 
+/// Active parliamentary bill currently under debate in the chamber (Issue #37).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ActiveBill {
+    pub law_id: String,
+    pub started_day: u32,
+    pub days_left: u32,
+    pub total_days: u32,
+    pub concessions: bool,
+    #[serde(default)]
+    pub negotiated_parties: Vec<String>,
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub deposit_cp: f64,
+}
+
+/// Concrete counter-demand offered by an individual party during parliamentary debate (Issue #37).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartyNegotiationOffer {
+    pub party_id: String,
+    pub party_name: String,
+    pub short_name: String,
+    pub seats: u32,
+    pub demand_label: String,
+    pub cp_cost: f64,
+    pub treasury_cost_b: f64,
+    pub score_boost: f64,
+    pub already_negotiated: bool,
+}
+
+pub fn debate_days(law: &Law) -> u32 {
+    if law.political_cost >= 20.0 {
+        28
+    } else if law.political_cost >= 15.0 {
+        22
+    } else {
+        16
+    }
+}
+
+pub fn repeal_cost(law: &Law) -> f64 {
+    (law.political_cost * 0.75).ceil().max(8.0)
+}
+
+#[cfg(test)]
 pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> VoteForecast {
+    forecast_votes_with_negotiations(nation, law, concessions, &[])
+}
+
+pub fn forecast_votes_with_negotiations(
+    nation: &NationEconomy,
+    law: &Law,
+    concessions: f64,
+    negotiated_parties: &[String],
+) -> VoteForecast {
     let (we, ws, wg) = match law.category {
         Category::Energy => (0.4, 0.15, 0.45),
         Category::Economy => (0.6, 0.25, 0.15),
@@ -835,7 +889,13 @@ pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> Vo
             -0.48
         };
         let ideology_score = (ideology - 0.35) * 1.25;
-        let score = round2(ideology_score + coalition + public_mod + concessions + vote_bonus);
+        let party_deal = if negotiated_parties.iter().any(|id| id == &party.id) {
+            0.38
+        } else {
+            0.0
+        };
+        let score =
+            round2(ideology_score + coalition + public_mod + concessions + vote_bonus + party_deal);
         let mut factors = vec![
             VoteFactor {
                 label: "Ideologia",
@@ -866,6 +926,12 @@ pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> Vo
             factors.push(VoteFactor {
                 label: "Concessioni",
                 delta: round2(concessions),
+            });
+        }
+        if party_deal > 0.0 {
+            factors.push(VoteFactor {
+                label: "Accordo di partito",
+                delta: round2(party_deal),
             });
         }
         let stance = if score >= 0.12 {
@@ -940,6 +1006,7 @@ pub fn forecast(nation: &NationEconomy, law: &Law, concessions: f64) -> (u32, u3
     )
 }
 
+#[cfg(test)]
 struct CoreVote {
     passed: bool,
     forecast: VoteForecast,
@@ -954,6 +1021,7 @@ fn fmt_number(value: f64) -> String {
     }
 }
 
+#[cfg(test)]
 fn propose_core(
     nation: &mut NationEconomy,
     player_government: bool,
@@ -1081,15 +1149,587 @@ pub fn propose(
 }
 
 #[derive(Debug)]
+#[allow(dead_code)]
 pub struct LawOutcome {
     pub passed: bool,
     pub forecast: VoteForecast,
     pub message: String,
     pub news: Vec<NewsDraft>,
+    pub rebel_swing: i32,
 }
 
-/// Full-state proposal: updates the player nation, fires the EU unity boost
-/// (cumulative across both UE laws), the 100% milestone and news drafts.
+/// Deterministic rebel/undecided ("franchi tiratori") seat swing when the
+/// parliamentary margin is narrow (Issue #37).
+pub fn apply_franchi_tiratori(
+    forecast: &mut VoteForecast,
+    total_seats: u32,
+    coalition_cohesion: f64,
+    seed: u64,
+) -> i32 {
+    let margin = (forecast.yes_seats as i32 - forecast.no_seats as i32).abs();
+    let tight_band = (f64::from(total_seats) * 0.14).ceil() as i32;
+    let borderline_seats: u32 = forecast
+        .party_votes
+        .iter()
+        .filter(|vote| vote.score.abs() <= 0.28)
+        .map(|vote| vote.seats)
+        .sum();
+    if margin > tight_band && borderline_seats == 0 {
+        return 0;
+    }
+    let max_swing = ((f64::from(total_seats) * 0.065).round() as i32).max(4);
+    let mut x = seed ^ 0x9E37_79B9_7F4A_7C15;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    let unit = (x % 10_000) as f64 / 10_000.0; // 0..1
+    let cohesion_bias = if coalition_cohesion < 55.0 {
+        -((55.0 - coalition_cohesion) / 55.0) * 0.35
+    } else {
+        0.0
+    };
+    let signed = clamp((unit * 2.0 - 1.0) + cohesion_bias, -1.0, 1.0);
+    let mut swing = (signed * f64::from(max_swing)).round() as i32;
+    if swing == 0 && margin <= tight_band {
+        swing = if unit < 0.5 { -3 } else { 3 };
+    }
+    if swing < 0 {
+        let defectors = (-swing).min(forecast.yes_seats as i32) as u32;
+        forecast.yes_seats -= defectors;
+        forecast.no_seats += defectors;
+        swing = -(defectors as i32);
+    } else if swing > 0 {
+        let converted = (swing as u32).min(forecast.no_seats + forecast.abstain_seats);
+        let from_abstain = converted.min(forecast.abstain_seats);
+        let from_no = converted - from_abstain;
+        forecast.abstain_seats -= from_abstain;
+        forecast.no_seats -= from_no;
+        forecast.yes_seats += converted;
+        swing = converted as i32;
+    }
+    let quorum = ((f64::from(total_seats) * 0.45).ceil()) as u32;
+    forecast.will_pass = forecast.yes_seats > forecast.no_seats && forecast.yes_seats >= quorum;
+    swing
+}
+
+/// Concrete counter-demands for up to 3 undecided/opposing non-player parties (Issue #37).
+pub fn party_negotiation_offers(
+    nation: &NationEconomy,
+    law: &Law,
+    concessions: bool,
+    negotiated: &[String],
+) -> Vec<PartyNegotiationOffer> {
+    let boost = if concessions { 0.25 } else { 0.0 };
+    let forecast = forecast_votes_with_negotiations(nation, law, boost, negotiated);
+    let mut candidates: Vec<&crate::cabinet::Party> = nation
+        .parties
+        .iter()
+        .filter(|party| !party.is_player_party)
+        .filter(|party| {
+            let score = forecast
+                .party_votes
+                .iter()
+                .find(|v| v.party_id == party.id)
+                .map(|v| v.score)
+                .unwrap_or(0.0);
+            negotiated.iter().any(|id| id == &party.id) || score < 0.32
+        })
+        .collect();
+    candidates.sort_by_key(|party| std::cmp::Reverse(party.seats));
+    candidates
+        .into_iter()
+        .take(3)
+        .map(|party| {
+            let (demand_label, cp_cost, treasury_cost_b) = if party.green_axis > 0.25 {
+                ("Clausola ambientale & fondi verdi".to_string(), 5.0, 1.4)
+            } else if party.econ_axis < -0.2 {
+                ("Emendamento tutela lavoro e welfare".to_string(), 5.0, 1.6)
+            } else if party.econ_axis > 0.25 {
+                ("Sgravio fiscale PMI & imprese".to_string(), 6.0, 1.8)
+            } else {
+                ("Fondi territoriali e governance".to_string(), 4.0, 1.0)
+            };
+            PartyNegotiationOffer {
+                party_id: party.id.clone(),
+                party_name: party.name.clone(),
+                short_name: party.short_label().to_string(),
+                seats: party.seats,
+                demand_label,
+                cp_cost,
+                treasury_cost_b,
+                score_boost: 0.38,
+                already_negotiated: negotiated.iter().any(|id| id == &party.id),
+            }
+        })
+        .collect()
+}
+
+/// Start a parliamentary debate iter (15–30 days) for a bill instead of resolving
+/// instantaneously in 1 click (Issue #37).
+pub fn introduce_bill(
+    nation: &mut NationEconomy,
+    player_government: bool,
+    law_id: &str,
+    concessions: bool,
+    day: u32,
+) -> Result<(String, NewsDraft), String> {
+    if !player_government {
+        return Err(
+            "Sei all’opposizione: solo il Governo in carica può sottoporre leggi al voto del Parlamento."
+                .into(),
+        );
+    }
+    if let Some(current) = &nation.active_bill {
+        let title = LAWS
+            .iter()
+            .find(|l| l.id == current.law_id)
+            .map(|l| l.title)
+            .unwrap_or(&current.law_id);
+        return Err(format!(
+            "Iter parlamentare già in corso per \"{title}\" ({} giorni al voto).",
+            current.days_left
+        ));
+    }
+    let Some(law) = LAWS.iter().find(|law| law.id == law_id) else {
+        return Err("Disegno di legge non trovato.".into());
+    };
+    if nation.has_law(law_id) {
+        return Err(format!("La legge \"{}\" è già in vigore.", law.title));
+    }
+    if let Some(conflict) = law.exclusive.iter().find(|other| nation.has_law(other)) {
+        let conflict_law = LAWS.iter().find(|law| law.id == *conflict);
+        return Err(format!(
+            "Incompatibile con la legge già approvata \"{}\".",
+            conflict_law.map(|law| law.title).unwrap_or(*conflict)
+        ));
+    }
+    if let Some(alliance) = law.alliance {
+        if !nation.has_alliance(alliance) {
+            return Err(format!(
+                "Questa riforma richiede l’appartenenza all’alleanza {alliance}."
+            ));
+        }
+    }
+    let full_cost = law.political_cost + if concessions { 10.0 } else { 0.0 };
+    if nation.political_capital < full_cost {
+        return Err(format!(
+            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
+            fmt_number(full_cost),
+            nation.political_capital.floor()
+        ));
+    }
+    let deposit = (full_cost * 0.5).ceil();
+    nation.political_capital = round2(clamp(nation.political_capital - deposit, 0.0, 100.0));
+    let total_days = debate_days(law);
+    let seed = hash_seed(&format!(
+        "{}:{law_id}:{day}:{:.1}:{}",
+        nation.iso_num,
+        nation.approval_pct,
+        nation.law_ids.len()
+    ));
+    nation.active_bill = Some(ActiveBill {
+        law_id: law.id.to_string(),
+        started_day: day,
+        days_left: total_days,
+        total_days,
+        concessions,
+        negotiated_parties: Vec::new(),
+        seed,
+        deposit_cp: deposit,
+    });
+    let news = NewsDraft {
+        day,
+        category: "politics",
+        severity: "info",
+        title: format!("Avviato iter parlamentare: {}", law.title),
+        body: format!(
+            "Il disegno di legge approda in Aula: voto finale previsto tra {total_days} giorni. Puoi negoziare emendamenti con i singoli partiti durante il dibattito."
+        ),
+        nation_iso: nation.iso_num.clone(),
+    };
+    Ok((
+        format!(
+            "Iter avviato per \"{}\" ({total_days} giorni al voto finale; anticipati {} CP).",
+            law.title,
+            fmt_number(deposit)
+        ),
+        news,
+    ))
+}
+
+/// Negotiate directly with an individual party on the currently debated bill (Issue #37).
+pub fn negotiate_party_on_bill(
+    nation: &mut NationEconomy,
+    party_id: &str,
+    player_government: bool,
+    day: u32,
+) -> Result<(String, NewsDraft), String> {
+    if !player_government {
+        return Err(
+            "Solo il Governo può negoziare emendamenti sul proprio disegno di legge.".into(),
+        );
+    }
+    let Some(bill) = nation.active_bill.clone() else {
+        return Err("Nessun disegno di legge in discussione in Aula.".into());
+    };
+    let Some(law) = LAWS.iter().find(|l| l.id == bill.law_id) else {
+        return Err("Disegno di legge non trovato.".into());
+    };
+    let offers = party_negotiation_offers(nation, law, bill.concessions, &bill.negotiated_parties);
+    let Some(offer) = offers.into_iter().find(|o| o.party_id == party_id) else {
+        return Err("Questo partito non richiede negoziazioni su questa legge.".into());
+    };
+    if offer.already_negotiated {
+        return Err(format!(
+            "Accordo già chiuso con {} su questa legge.",
+            offer.party_name
+        ));
+    }
+    if nation.political_capital < offer.cp_cost {
+        return Err(format!(
+            "Capitale Politico insufficiente: servono {:.0} CP.",
+            offer.cp_cost
+        ));
+    }
+    if nation.treasury_b - offer.treasury_cost_b < -35.0 {
+        return Err("Tesoreria insufficiente per la controproposta del partito.".into());
+    }
+    nation.political_capital = round2(clamp(nation.political_capital - offer.cp_cost, 0.0, 100.0));
+    nation.treasury_b = round2(nation.treasury_b - offer.treasury_cost_b);
+    if let Some(active) = &mut nation.active_bill {
+        active.negotiated_parties.push(offer.party_id.clone());
+    }
+    let msg = format!(
+        "Intesa con {} ({}) per +{:.2} sul voto (-{:.0} CP, -${:.1}B).",
+        offer.party_name,
+        offer.demand_label,
+        offer.score_boost,
+        offer.cp_cost,
+        offer.treasury_cost_b
+    );
+    let news = NewsDraft {
+        day,
+        category: "politics",
+        severity: "info",
+        title: format!("Accordo in Aula con {}", offer.short_name),
+        body: format!(
+            "Concesso \"{}\" a {} sul disegno di legge \"{}\".",
+            offer.demand_label, offer.party_name, law.title
+        ),
+        nation_iso: nation.iso_num.clone(),
+    };
+    Ok((msg, news))
+}
+
+/// Daily tick of any active parliamentary bill for the player nation (Issue #37).
+pub fn tick_active_bill(
+    nations: &mut [NationEconomy],
+    player_government: bool,
+    diplomacy: &mut DiplomacyState,
+    day: u32,
+) -> Option<LawOutcome> {
+    let player = player_iso().to_string();
+    let index = nations.iter().position(|n| n.iso_num == player)?;
+    let bill = nations[index].active_bill.as_mut()?;
+    if !player_government {
+        nations[index].active_bill = None;
+        return None;
+    }
+    if bill.days_left > 1 {
+        bill.days_left -= 1;
+        return None;
+    }
+    let finished = nations[index].active_bill.take()?;
+    resolve_bill(nations, index, &finished, diplomacy, day)
+}
+
+fn resolve_bill(
+    nations: &mut [NationEconomy],
+    index: usize,
+    bill: &ActiveBill,
+    diplomacy: &mut DiplomacyState,
+    day: u32,
+) -> Option<LawOutcome> {
+    let law = LAWS.iter().find(|l| l.id == bill.law_id)?;
+    let boost = if bill.concessions { 0.25 } else { 0.0 };
+    let mut forecast =
+        forecast_votes_with_negotiations(&nations[index], law, boost, &bill.negotiated_parties);
+    let rebel_swing = apply_franchi_tiratori(
+        &mut forecast,
+        nations[index].total_seats,
+        nations[index].coalition_cohesion,
+        bill.seed,
+    );
+    let full_cost = law.political_cost + if bill.concessions { 10.0 } else { 0.0 };
+    let remaining_cp = (full_cost - bill.deposit_cp).max(0.0);
+
+    // Coalition cohesion impact (Issue #37): hostile laws against coalition allies erode cohesion.
+    let coalition_partner_seats: u32 = nations[index]
+        .parties
+        .iter()
+        .filter(|p| p.in_coalition && !p.is_player_party)
+        .map(|p| p.seats)
+        .sum();
+    let hostile_partner_seats: u32 = forecast
+        .party_votes
+        .iter()
+        .filter(|vote| {
+            nations[index]
+                .parties
+                .iter()
+                .any(|p| p.id == vote.party_id && p.in_coalition && !p.is_player_party)
+                && (vote.stance == VoteStance::No || vote.score < 0.0)
+        })
+        .map(|vote| vote.seats)
+        .sum();
+    let mut news = Vec::new();
+    let cohesion_delta = if coalition_partner_seats > 0 && hostile_partner_seats > 0 {
+        let share = f64::from(hostile_partner_seats) / f64::from(coalition_partner_seats);
+        -round1(clamp(share * 24.0, 4.0, 24.0))
+    } else if forecast.will_pass {
+        3.5
+    } else {
+        -6.0
+    };
+    nations[index].coalition_cohesion = round1(clamp(
+        nations[index].coalition_cohesion + cohesion_delta,
+        0.0,
+        100.0,
+    ));
+
+    let player = nations[index].iso_num.clone();
+    let swing_note = if rebel_swing != 0 {
+        format!(" (franchi tiratori: {rebel_swing:+} voti)")
+    } else {
+        String::new()
+    };
+
+    let message = if !forecast.will_pass {
+        nations[index].stability_pct =
+            round2(clamp(nations[index].stability_pct - 3.5, 0.0, 100.0));
+        nations[index].unrest_pct = round2(clamp(nations[index].unrest_pct + 2.5, 0.0, 100.0));
+        nations[index].shift_all_groups(-1.5, &[]);
+        news.push(NewsDraft {
+            day,
+            category: "politics",
+            severity: "warning",
+            title: format!("Sconfitta in Parlamento: bocciata \"{}\"", law.title),
+            body: format!(
+                "Al termine dell’iter l’Aula respinge il provvedimento ({} Sì, {} No, {} Ast.){swing_note}. Coesione coalizione: {:.0}%.",
+                forecast.yes_seats,
+                forecast.no_seats,
+                forecast.abstain_seats,
+                nations[index].coalition_cohesion
+            ),
+            nation_iso: player.clone(),
+        });
+        format!(
+            "Legge \"{}\" bocciata ({} Sì / {} No){swing_note}.",
+            law.title, forecast.yes_seats, forecast.no_seats
+        )
+    } else {
+        let treasury_delta = law.treasury + if bill.concessions { -3.0 } else { 0.0 };
+        let next_treasury = round2(nations[index].treasury_b + treasury_delta);
+        if treasury_delta < 0.0 && next_treasury < 0.0 {
+            let borrowed = (-treasury_delta).min(-next_treasury);
+            nations[index].debt_to_gdp_pct = round2(clamp(
+                nations[index].debt_to_gdp_pct + (borrowed / nations[index].gdp_b.max(1.0)) * 100.0,
+                0.0,
+                320.0,
+            ));
+        }
+        nations[index].treasury_b = next_treasury;
+        nations[index].political_capital = round2(clamp(
+            nations[index].political_capital - remaining_cp,
+            0.0,
+            100.0,
+        ));
+        nations[index].stability_pct = round2(clamp(
+            nations[index].stability_pct + law.stability,
+            0.0,
+            100.0,
+        ));
+        nations[index].healthcare_quality = round2(clamp(
+            nations[index].healthcare_quality + law.healthcare,
+            0.0,
+            100.0,
+        ));
+        nations[index].education_quality = round2(clamp(
+            nations[index].education_quality + law.research * 0.4,
+            0.0,
+            100.0,
+        ));
+        if law.id == "defense_modernization" {
+            nations[index].military_strength =
+                round2(clamp(nations[index].military_strength + 10.0, 0.0, 100.0));
+        }
+        nations[index].shift_groups(law.groups);
+        if !nations[index].has_law(law.id) {
+            nations[index].law_ids.push(law.id.to_string());
+        }
+        if law.id == "nuclear_revival" {
+            nations[index].nuclear_law = true;
+        }
+        news.push(NewsDraft {
+            day,
+            category: "politics",
+            severity: "info",
+            title: format!("Approvata in Parlamento: {}", law.title),
+            body: format!(
+                "Al termine dell’iter la legge passa con {} Sì contro {} No{swing_note}. Coesione coalizione: {:.0}%.",
+                forecast.yes_seats,
+                forecast.no_seats,
+                nations[index].coalition_cohesion
+            ),
+            nation_iso: player.clone(),
+        });
+        if law.eu_unity_boost > 0.0 && nations[index].has_alliance("UE") {
+            diplomacy.eu_federation_progress = round2(clamp(
+                diplomacy.eu_federation_progress + law.eu_unity_boost,
+                0.0,
+                100.0,
+            ));
+            if diplomacy.eu_federation_progress >= 100.0 && !diplomacy.eu_federated {
+                if let Some(milestone) =
+                    crate::politics::apply_eu_federation_milestone(diplomacy, nations, day)
+                {
+                    news.push(milestone);
+                }
+            }
+        }
+        format!(
+            "Legge \"{}\" approvata ({} Sì, {} No){swing_note}!",
+            law.title, forecast.yes_seats, forecast.no_seats
+        )
+    };
+
+    // Low coalition cohesion shock: risk of minister resignation & instability (Issue #37).
+    if nations[index].coalition_cohesion < 30.0 {
+        nations[index].stability_pct =
+            round2(clamp(nations[index].stability_pct - 5.0, 0.0, 100.0));
+        nations[index].unrest_pct = round2(clamp(nations[index].unrest_pct + 4.0, 0.0, 100.0));
+        let resign_idx = nations[index]
+            .politicians
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.ministry.is_some()
+                    && p.ministry != Some(crate::cabinet::Ministry::HeadOfGovernment)
+            })
+            .min_by(|(_, a), (_, b)| {
+                a.loyalty
+                    .partial_cmp(&b.loyalty)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(i, _)| i);
+        if let Some(idx) = resign_idx {
+            let parties = nations[index].parties.clone();
+            let person = &mut nations[index].politicians[idx];
+            let name = person.full_name();
+            let role = person.role_title.clone();
+            person.ministry = None;
+            person.role_title = crate::politicians::build_reserve_role_title(person, &parties);
+            person.tenure_days = 0;
+            crate::cabinet::apply_modifiers(&mut nations[index]);
+            news.push(NewsDraft {
+                day,
+                category: "politics",
+                severity: "critical",
+                title: format!("Strappo nella coalizione: si dimette {name}"),
+                body: format!(
+                    "Coesione di maggioranza crollata al {:.0}%: {name} lascia l'incarico ({role}), aprendo una crisi politica nell'esecutivo.",
+                    nations[index].coalition_cohesion
+                ),
+                nation_iso: player,
+            });
+        }
+    }
+
+    Some(LawOutcome {
+        passed: forecast.will_pass,
+        forecast,
+        message,
+        news,
+        rebel_swing,
+    })
+}
+
+/// Repeal an enacted law with political capital cost and social backlash (Issue #37).
+pub fn repeal_law(
+    nation: &mut NationEconomy,
+    player_government: bool,
+    law_id: &str,
+    day: u32,
+) -> Result<(String, NewsDraft), String> {
+    if !player_government {
+        return Err("Solo il Governo in carica può abrogare una legge.".into());
+    }
+    let Some(law) = LAWS.iter().find(|l| l.id == law_id) else {
+        return Err("Legge non trovata.".into());
+    };
+    if !nation.has_law(law_id) {
+        return Err(format!(
+            "La legge \"{}\" non è attualmente in vigore.",
+            law.title
+        ));
+    }
+    let cost = repeal_cost(law);
+    if nation.political_capital < cost {
+        return Err(format!(
+            "Capitale Politico insufficiente per l'abrogazione: servono {} CP.",
+            fmt_number(cost)
+        ));
+    }
+    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+    nation.law_ids.retain(|id| id != law_id);
+    if law_id == "nuclear_revival" {
+        nation.nuclear_law = false;
+    }
+    let reversed_groups: Vec<(SocialGroupId, f64)> = law
+        .groups
+        .iter()
+        .map(|(group, delta)| (*group, round2(-delta * 0.65)))
+        .collect();
+    nation.shift_groups(&reversed_groups);
+    nation.stability_pct = round2(clamp(nation.stability_pct - 2.0, 0.0, 100.0));
+    nation.coalition_cohesion = round1(clamp(nation.coalition_cohesion - 4.0, 0.0, 100.0));
+    let news = NewsDraft {
+        day,
+        category: "politics",
+        severity: "warning",
+        title: format!("Legge abrogata: {}", law.title),
+        body: format!(
+            "Il Parlamento revoca \"{}\" (-{} CP): gli effetti normativi decadono e i gruppi sociali reagiscono al cambio di rotta.",
+            law.title,
+            fmt_number(cost)
+        ),
+        nation_iso: nation.iso_num.clone(),
+    };
+    Ok((
+        format!(
+            "Legge \"{}\" abrogata (-{} CP).",
+            law.title,
+            fmt_number(cost)
+        ),
+        news,
+    ))
+}
+
+fn hash_seed(input: &str) -> u64 {
+    let mut hash: u64 = 14_695_981_039_346_656_037;
+    for byte in input.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    hash
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0 + 0.5).floor() / 10.0
+}
+
+/// Full-state instant proposal kept for historic parity tests.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn propose_with_state(
     nations: &mut [NationEconomy],
@@ -1159,6 +1799,7 @@ pub fn propose_with_state(
         forecast: core.forecast,
         message: core.message,
         news,
+        rebel_swing: 0,
     })
 }
 
@@ -1533,5 +2174,153 @@ mod b3_laws_tests {
         )
         .unwrap_err();
         assert!(err.contains("Sei all’opposizione"));
+    }
+
+    #[test]
+    fn issue37_parliamentary_iter_party_negotiation_cohesion_and_repeal() {
+        let mut nations = world_nations();
+        let mut diplomacy = DiplomacyState::default();
+        let idx = nations
+            .iter()
+            .position(|n| n.iso_num == "380")
+            .expect("italy");
+        nations[idx].political_capital = 80.0;
+
+        // 1. Introducing a bill starts a 15..=30 day parliamentary iter (not instant).
+        let (msg, start_news) = introduce_bill(&mut nations[idx], true, "tax_wedge_cut", false, 10)
+            .expect("introduce bill");
+        assert!(msg.contains("Iter avviato"));
+        assert!(start_news.title.contains("Avviato iter parlamentare"));
+        assert!(!nations[idx].has_law("tax_wedge_cut"));
+        let bill = nations[idx].active_bill.clone().expect("active bill");
+        assert!((15..=30).contains(&bill.total_days));
+        assert_eq!(bill.days_left, bill.total_days);
+
+        // 2. Party-specific negotiation offers and executing a party deal.
+        let law = catalog()
+            .iter()
+            .find(|l| l.id == "tax_wedge_cut")
+            .expect("law");
+        let offers = party_negotiation_offers(&nations[idx], law, false, &[]);
+        assert!(!offers.is_empty(), "must expose party-specific offers");
+        let target_party = offers[0].party_id.clone();
+        let cp_before = nations[idx].political_capital;
+        let forecast_before = forecast_votes_with_negotiations(&nations[idx], law, 0.0, &[]);
+        let score_before = forecast_before
+            .party_votes
+            .iter()
+            .find(|v| v.party_id == target_party)
+            .map(|v| v.score)
+            .unwrap();
+        let (_, deal_news) = negotiate_party_on_bill(&mut nations[idx], &target_party, true, 12)
+            .expect("party deal");
+        assert!(deal_news.title.contains("Accordo in Aula"));
+        assert!(nations[idx].political_capital < cp_before);
+        let negotiated = nations[idx]
+            .active_bill
+            .as_ref()
+            .unwrap()
+            .negotiated_parties
+            .clone();
+        let forecast_after = forecast_votes_with_negotiations(&nations[idx], law, 0.0, &negotiated);
+        let score_after = forecast_after
+            .party_votes
+            .iter()
+            .find(|v| v.party_id == target_party)
+            .map(|v| v.score)
+            .unwrap();
+        assert!(score_after > score_before + 0.30);
+
+        // 3. Ticking through debate days resolves the law on the final day.
+        let days = nations[idx].active_bill.as_ref().unwrap().days_left;
+        let mut final_outcome = None;
+        for step in 0..days {
+            final_outcome = tick_active_bill(&mut nations, true, &mut diplomacy, 13 + step);
+        }
+        let outcome = final_outcome.expect("bill resolved on final day");
+        assert!(outcome.passed);
+        assert!(nations[idx].active_bill.is_none());
+        assert!(nations[idx].has_law("tax_wedge_cut"));
+
+        // 4. Repeal removes the law, costs CP and shifts approval/cohesion.
+        let cp_pre_repeal = nations[idx].political_capital;
+        let (_, repeal_news) =
+            repeal_law(&mut nations[idx], true, "tax_wedge_cut", 40).expect("repeal");
+        assert!(repeal_news.title.contains("Legge abrogata"));
+        assert!(!nations[idx].has_law("tax_wedge_cut"));
+        assert!(nations[idx].political_capital < cp_pre_repeal);
+    }
+
+    #[test]
+    fn issue37_tight_margin_franchi_tiratori_can_swing_vote_and_low_cohesion_resigns_minister() {
+        let mut nations = world_nations();
+        let idx = nations
+            .iter()
+            .position(|n| n.iso_num == "380")
+            .expect("italy");
+        let law = catalog()
+            .iter()
+            .find(|l| l.id == "tax_wedge_cut")
+            .expect("law");
+
+        // Tight margin (202 Yes vs 198 No): different seeds produce opposite results via franchi tiratori.
+        let mut base = forecast_votes(&nations[idx], law, 0.0);
+        base.yes_seats = 202;
+        base.no_seats = 198;
+        base.abstain_seats = 0;
+        base.will_pass = true;
+        let mut saw_pass = false;
+        let mut saw_fail = false;
+        for seed in 1u64..60 {
+            let mut trial = base.clone();
+            let swing = apply_franchi_tiratori(&mut trial, 400, 70.0, seed);
+            if swing != 0 {
+                if trial.will_pass {
+                    saw_pass = true;
+                } else {
+                    saw_fail = true;
+                }
+            }
+        }
+        assert!(
+            saw_pass && saw_fail,
+            "tight-margin bill must be able to swing both ways with franchi tiratori"
+        );
+
+        // Low coalition cohesion + hostile bill triggers minister resignation.
+        let mut diplomacy = DiplomacyState::default();
+        nations[idx].coalition_cohesion = 25.0;
+        let ministers_before = nations[idx]
+            .politicians
+            .iter()
+            .filter(|p| p.ministry.is_some())
+            .count();
+        nations[idx].active_bill = Some(ActiveBill {
+            law_id: "nationalize_grid".into(),
+            started_day: 1,
+            days_left: 1,
+            total_days: 28,
+            concessions: false,
+            negotiated_parties: Vec::new(),
+            seed: 42,
+            deposit_cp: 11.0,
+        });
+        let outcome = tick_active_bill(&mut nations, true, &mut diplomacy, 29).expect("resolved");
+        let ministers_after = nations[idx]
+            .politicians
+            .iter()
+            .filter(|p| p.ministry.is_some())
+            .count();
+        assert!(
+            ministers_after < ministers_before,
+            "low coalition cohesion must trigger minister resignation"
+        );
+        assert!(
+            outcome
+                .news
+                .iter()
+                .any(|item| item.title.contains("Strappo nella coalizione")),
+            "minister resignation news must be emitted"
+        );
     }
 }

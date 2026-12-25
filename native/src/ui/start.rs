@@ -337,7 +337,11 @@ pub(crate) fn quit_confirm_box(
         });
 }
 
-pub(crate) fn draw_start_dossier(ui: &mut egui::Ui, economy: &crate::economy::NationEconomy) {
+pub(crate) fn draw_start_dossier(
+    ui: &mut egui::Ui,
+    economy: &crate::economy::NationEconomy,
+    role_government: bool,
+) {
     egui::Frame::new()
         .fill(egui::Color32::from_rgba_unmultiplied(22, 27, 34, 240))
         .stroke(egui::Stroke::new(1.0, theme::BORDER_STRONG))
@@ -473,6 +477,33 @@ pub(crate) fn draw_start_dossier(ui: &mut egui::Ui, economy: &crate::economy::Na
                         ui.allocate_exact_size(ideology.size(), egui::Sense::hover());
                     });
                 });
+            }
+            let promises = crate::mandate::preview_opening_promises(economy, role_government);
+            if !promises.is_empty() {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(if role_government {
+                        "CONTRATTO DI LEGISLATURA · 3 PROMESSE"
+                    } else {
+                        "PROGRAMMA DI OPPOSIZIONE · 3 OBIETTIVI"
+                    })
+                    .size(9.5)
+                    .strong()
+                    .color(theme::ACCENT_BRASS),
+                );
+                for promise in &promises {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "• {}: {}",
+                                promise.title, promise.summary
+                            ))
+                            .size(10.5)
+                            .color(theme::TEXT_SECONDARY),
+                        )
+                        .wrap(),
+                    );
+                }
             }
         });
 }
@@ -998,7 +1029,7 @@ pub(crate) fn draw_start_new_game(
                                             crate::economy::opening_nation_for(player_iso(), iso)
                                         });
                                     if let Some(economy) = economy {
-                                        draw_start_dossier(ui, &economy);
+                                        draw_start_dossier(ui, &economy, menu.role_government);
                                     }
                                 }
                                 None => {

@@ -51,8 +51,10 @@ pub(crate) fn return_to_main_menu(
     tab: &mut UiTab,
     inspector_tab: &mut InspectorTab,
     menu: &mut StartMenuState,
+    economy_ui: &mut EconomyUiState,
 ) {
     reset_live_world(clock, time_speed, world, economies, news, "380", true);
+    economy_ui.draft.clear();
     overlay.reset_for_main_menu();
     focus.hovered = None;
     focus.hovered_province = None;
@@ -198,6 +200,7 @@ pub(crate) fn process_save_outcome(
                 tab,
                 inspector_tab,
                 menu,
+                economy_ui,
             );
         }
     }

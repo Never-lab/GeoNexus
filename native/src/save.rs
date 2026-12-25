@@ -1693,4 +1693,76 @@ mod b3_save_tests {
         assert_eq!(italy.defense_posture, crate::war::DefensePosture::Readiness);
         assert_eq!(italy.defense_priority, crate::war::DefensePriority::Sea);
     }
+
+    #[test]
+    fn old_save_without_p3_fields_defaults_and_roundtrips() {
+        let mut save = sample_save();
+        if let Some(italy) = save.nations.iter_mut().find(|n| n.iso_num == "380") {
+            italy.coalition_cohesion = 62.5;
+            italy.active_bill = Some(crate::laws::ActiveBill {
+                law_id: "tax_wedge_cut".into(),
+                started_day: 10,
+                days_left: 12,
+                total_days: 16,
+                concessions: false,
+                negotiated_parties: vec!["it_pd".into()],
+                seed: 77,
+                deposit_cp: 6.0,
+            });
+        }
+        save.mandate.promises = crate::mandate::preview_opening_promises(
+            save.nations.iter().find(|n| n.iso_num == "380").unwrap(),
+            true,
+        );
+
+        let mut value = serde_json::to_value(&save).expect("encode");
+        let object = value.as_object_mut().expect("object");
+        if let Some(mandate) = object.get_mut("mandate").and_then(|v| v.as_object_mut()) {
+            for key in [
+                "promises",
+                "baseline_spread",
+                "baseline_unemployment",
+                "baseline_services",
+                "pending_quarterly_report",
+                "quarterly_baseline",
+                "last_quarterly_day",
+            ] {
+                mandate.remove(key);
+            }
+        }
+        for nation in object
+            .get_mut("nations")
+            .and_then(|v| v.as_array_mut())
+            .expect("nations")
+        {
+            let map = nation.as_object_mut().expect("nation");
+            map.remove("coalition_cohesion");
+            map.remove("active_bill");
+        }
+        let loaded_old: NativeSave = serde_json::from_value(value).expect("decode old save");
+        loaded_old.validate().expect("valid old save");
+        let italy_old = loaded_old
+            .nations
+            .iter()
+            .find(|n| n.iso_num == "380")
+            .expect("italy");
+        assert_eq!(italy_old.coalition_cohesion, 78.0);
+        assert!(italy_old.active_bill.is_none());
+        assert!(loaded_old.mandate.promises.is_empty());
+
+        let encoded = serde_json::to_string(&save).expect("encode roundtrip");
+        let roundtrip: NativeSave = serde_json::from_str(&encoded).expect("decode roundtrip");
+        roundtrip.validate().expect("valid roundtrip");
+        let italy_rt = roundtrip
+            .nations
+            .iter()
+            .find(|n| n.iso_num == "380")
+            .expect("italy");
+        assert_eq!(italy_rt.coalition_cohesion, 62.5);
+        assert_eq!(
+            italy_rt.active_bill.as_ref().map(|b| b.law_id.as_str()),
+            Some("tax_wedge_cut")
+        );
+        assert_eq!(roundtrip.mandate.promises.len(), 3);
+    }
 }

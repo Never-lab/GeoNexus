@@ -1438,6 +1438,24 @@ pub(crate) fn draw_tab_government(
                                         .color(egui::Color32::from_rgb(166, 207, 176)),
                                 );
                             });
+                        egui::Frame::new()
+                            .fill(crate::theme::AMBER_SOFT)
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                egui::Color32::from_rgba_unmultiplied(201, 157, 80, 92),
+                            ))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .inner_margin(egui::Margin::symmetric(6, 4))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(meta.tradeoff_summary)
+                                            .size(10.0)
+                                            .color(egui::Color32::from_rgb(232, 198, 130)),
+                                    )
+                                    .wrap(),
+                                );
+                            });
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(if on_cooldown {
