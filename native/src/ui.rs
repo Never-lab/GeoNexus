@@ -23,10 +23,10 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, ClockSpeed, GameClock, GameSpeed, MapMode, MapView, PlayPhase, FEATURED_NATIONS,
-        MAX_FRAME_SECS,
+        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapMode, MapView,
+        PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
-    globe::GLOBE_RADIUS,
+    globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,
     intel::IntelState,
     mandate::{self, MandateState},
@@ -39,7 +39,7 @@ use crate::{
         next_fullscreen_mode, speed_for_digit, tab_index_for_alt_digit, SettingsTab,
         TreatyNegotiatorTab, UiOverlayState,
     },
-    picking::{NationFocus, ShellPointerBlock, UiRect},
+    picking::{HoveredPlantMarker, NationFocus, ShellPointerBlock, UiRect},
     politicians::{ministry_meta, trait_meta},
     save::{
         delete_save_slot, read_save_entry, sanitize_slot, save_dir, save_path_for, write_save_slot,
@@ -666,6 +666,8 @@ fn handle_shortcuts(
 struct ShellState<'w> {
     phase: ResMut<'w, PlayPhase>,
     view: ResMut<'w, MapView>,
+    marker_layer: ResMut<'w, crate::globe::PlantMarkerLayer>,
+    hovered_plant: Res<'w, HoveredPlantMarker>,
     focus: ResMut<'w, NationFocus>,
     gov_ui: ResMut<'w, GovernmentUiState>,
     provinces: Option<Res<'w, crate::map::ProvinceLabels>>,
@@ -851,6 +853,8 @@ fn draw_nation_panel(
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = &mut shell.phase;
     let view = &mut shell.view;
+    let marker_layer = &mut shell.marker_layer;
+    let hovered_plant = &shell.hovered_plant;
     let focus = &mut shell.focus;
     let overlay: &mut UiOverlayState = &mut shell.overlay;
     let settings: &mut GameSettings = &mut shell.settings;
@@ -1197,7 +1201,13 @@ fn draw_nation_panel(
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 7.0;
-                draw_map_legend(ui, *map_mode, hovered.map(|nation| nation.name.as_str()));
+                draw_view_legend(
+                    ui,
+                    **view,
+                    *map_mode,
+                    hovered.map(|nation| nation.name.as_str()),
+                    marker_layer.visible,
+                );
                 // Explicit LTR: the parent right-aligned top_down layout makes
                 // nested horizontal rows lay out right-to-left otherwise.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1236,6 +1246,19 @@ fn draw_nation_panel(
                                     {
                                         sfx.play(SfxKind::UiClick);
                                         switch_map_view(view, MapView::Globe, focus);
+                                    }
+                                    if **view == MapView::Globe
+                                        && map_view_button(
+                                            ui,
+                                            "Centrali",
+                                            Icon::Zap,
+                                            marker_layer.visible,
+                                            "Marker centrali di giocatore/selezione: tipo e GW al passaggio",
+                                        )
+                                        .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        marker_layer.visible = !marker_layer.visible;
                                     }
                                 },
                             );
@@ -1623,6 +1646,7 @@ fn draw_nation_panel(
         hovered,
         hovered_economy.as_ref(),
         hovered_province.as_deref(),
+        hovered_plant.info.as_ref(),
         &world.3,
         &block,
     );
@@ -1808,17 +1832,30 @@ fn labels_by_iso(centroids: &Query<(&Nation, &NationCentroid)>) -> LabelsByIso {
         .collect()
 }
 
-/// Shared viewport/shell gating: 40px margin inside the viewport rect and
-/// not over any shell rect (hud/dock/panel/rail/inspector/ticker).
-fn label_pos_visible(rect: &egui::Rect, block: &ShellPointerBlock, pos: egui::Pos2) -> bool {
-    if pos.x < rect.min.x + 40.0
-        || pos.y < rect.min.y + 40.0
-        || pos.x > rect.max.x - 40.0
-        || pos.y > rect.max.y - 40.0
-    {
+/// Maximum number of accepted labels on the globe: tighter when zoomed out
+/// (whole world visible) and looser when zoomed into a continent.
+fn globe_label_budget(camera_distance: f32) -> usize {
+    if camera_distance >= 5.5 {
+        18
+    } else if camera_distance >= 4.0 {
+        24
+    } else {
+        32
+    }
+}
+
+/// Shared viewport/shell gating: 40px margin inside the viewport rect and the
+/// full estimated label box must stay on screen and clear of every shell rect
+/// (not just its centre), so long names never sit under HUD/panels/dock.
+fn label_box_visible(
+    rect: &egui::Rect,
+    block: &ShellPointerBlock,
+    label_rect: &egui::Rect,
+) -> bool {
+    let inner = rect.shrink(40.0);
+    if !inner.contains(label_rect.center()) || !rect.contains_rect(*label_rect) {
         return false;
     }
-    let point = Vec2::new(pos.x, pos.y);
     ![
         block.hud,
         block.dock,
@@ -1829,7 +1866,13 @@ fn label_pos_visible(rect: &egui::Rect, block: &ShellPointerBlock, pos: egui::Po
     ]
     .into_iter()
     .flatten()
-    .any(|shell_rect| shell_rect.contains(point))
+    .any(|shell_rect| {
+        let expanded = egui::Rect::from_min_max(
+            egui::pos2(shell_rect.min.x - 4.0, shell_rect.min.y - 4.0),
+            egui::pos2(shell_rect.max.x + 4.0, shell_rect.max.y + 4.0),
+        );
+        expanded.intersects(*label_rect)
+    })
 }
 
 /// Estimated label box for decluttering: centred on the projected point,
@@ -1842,17 +1885,12 @@ fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
 
 /// Greedy declutter: accept the label only if its estimated box, inflated
 /// by a 2px padding, intersects none of the already-accepted boxes.
-fn label_box_accepted(
-    accepted: &mut Vec<egui::Rect>,
-    pos: egui::Pos2,
-    name: &str,
-    font_size: f32,
-) -> bool {
-    let candidate = label_box(pos, name, font_size).expand(2.0);
+fn label_box_accepted(accepted: &mut Vec<egui::Rect>, label_rect: egui::Rect) -> bool {
+    let candidate = label_rect.expand(2.0);
     if accepted.iter().any(|b| candidate.intersects(*b)) {
         return false;
     }
-    accepted.push(label_box(pos, name, font_size));
+    accepted.push(label_rect);
     true
 }
 
@@ -1887,17 +1925,24 @@ fn map_label_metrics(
     ((2640.0 / ortho_height).clamp(8.0, 15.0), ortho_height)
 }
 
-/// Shared label paint: 1px shadow offset, then TEXT_PRIMARY, font scaled
+/// Shared label paint: dark halo + 1px shadow, then TEXT_PRIMARY, font scaled
 /// to the current zoom by the caller (see globe/flat formulas).
 fn paint_nation_label(painter: &egui::Painter, name: &str, pos: egui::Pos2, font_size: f32) {
     let font = egui::FontId::proportional(font_size);
-    let shadow = egui::Color32::from_black_alpha(140); // ~0.55 alpha
+    let shadow = egui::Color32::from_black_alpha(155); // ~0.61 alpha
     painter.text(
         pos + egui::vec2(1.0, 1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
         shadow,
+    );
+    painter.text(
+        pos + egui::vec2(-1.0, -1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha(90),
     );
     painter.text(
         pos,
@@ -1931,7 +1976,9 @@ fn draw_globe_labels(
     // 66 anchors the old fixed 11px at dist 6.0 (world framing/start in
     // camera.rs); cap 15 from dist <= 4.4 (focus/regional framing ~3.65),
     // floor 8 would need dist > 8.25 (past the 7.0 max, kept as a guard).
-    let font_size = (66.0 / cam_pos.length()).clamp(8.0, 15.0);
+    let camera_distance = cam_pos.length();
+    let font_size = (66.0 / camera_distance).clamp(8.0, 15.0);
+    let budget = globe_label_budget(camera_distance);
 
     let wanted = label_candidates(economies, player, selected, hovered);
     let by_iso = labels_by_iso(centroids);
@@ -1941,25 +1988,31 @@ fn draw_globe_labels(
         egui::Id::new("globe-labels"),
     ));
     let mut accepted: Vec<egui::Rect> = Vec::new();
+    let mut drawn = 0usize;
     for iso in &wanted {
+        if drawn >= budget {
+            break;
+        }
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
         };
         let world = lat_lon_to_vec3(*lat, *lon, GLOBE_RADIUS + 0.02);
-        if world.normalize_or_zero().dot(cam_dir) <= 0.12 {
+        if world.normalize_or_zero().dot(cam_dir) <= 0.16 {
             continue;
         }
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
+        let label_rect = label_box(pos, name, font_size);
+        if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, pos, name, font_size) {
+        if !label_box_accepted(&mut accepted, label_rect) {
             continue;
         }
         paint_nation_label(&painter, name, pos, font_size);
+        drawn += 1;
     }
 }
 
@@ -2008,10 +2061,11 @@ fn draw_map_labels(
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
+        let label_rect = label_box(pos, name, font_size);
+        if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, pos, name, font_size) {
+        if !label_box_accepted(&mut accepted, label_rect) {
             continue;
         }
         paint_nation_label(&painter, name, pos, font_size);
@@ -2028,10 +2082,11 @@ fn draw_map_labels(
                 continue;
             };
             let pos = egui::pos2(viewport.x, viewport.y);
-            if !label_pos_visible(&rect, block, pos) {
+            let label_rect = label_box(pos, name, region_font);
+            if !label_box_visible(&rect, block, &label_rect) {
                 continue;
             }
-            if !label_box_accepted(&mut accepted, pos, name, region_font) {
+            if !label_box_accepted(&mut accepted, label_rect) {
                 continue;
             }
             paint_nation_label(&painter, name, pos, region_font);
@@ -2133,34 +2188,17 @@ fn tooltip_anchor(pointer: egui::Pos2, viewport: egui::Rect) -> (egui::Pos2, egu
     (pos, pivot)
 }
 
-/// Tooltip cursore sulla nazione hoverata. Niente input: Area su layer
-/// Tooltip, non interagibile e senza sense. Le metriche sono le stesse gia'
-/// mostrate per le nazioni in HUD/tab Economia/tab Energia/inspector Diplomacy.
-fn draw_hover_tooltip(
+/// Pointer anchor and viewport for the hover tooltip; None under modals,
+/// outside the viewport or when the pointer is over any shell rect.
+fn tooltip_placement(
     ctx: &egui::Context,
-    nation: Option<&Nation>,
-    economy: Option<&NationEconomy>,
-    hovered_province: Option<&str>,
-    intel: &IntelState,
     block: &ShellPointerBlock,
-) {
-    let Some(nation) = nation else {
-        return;
-    };
-    // Web clears the tooltip under any modal (pending/outcome included via
-    // `ShellPointerBlock::modal_open`).
-    if block.modal_open {
-        return;
-    }
-    let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) else {
-        return;
-    };
+) -> Option<(egui::Pos2, egui::Rect)> {
+    let pointer = ctx.input(|input| input.pointer.latest_pos())?;
     let screen = ctx.viewport_rect();
     if !screen.contains(pointer) {
-        return;
+        return None;
     }
-    // Stessi rect shell usati da picking (`ShellPointerBlock`, aggiornati
-    // sopra in questo stesso frame): niente tooltip sui pannelli.
     let point = Vec2::new(pointer.x, pointer.y);
     let shell_rects = [
         block.hud,
@@ -2175,9 +2213,91 @@ fn draw_hover_tooltip(
         .flatten()
         .any(|rect| rect.contains(point))
     {
+        return None;
+    }
+    Some((pointer, screen))
+}
+
+/// Tooltip cursore sulla nazione hoverata o sul marker di centrale. Niente
+/// input: Area su layer Tooltip, non interagibile e senza sense. Le metriche
+/// sono le stesse gia' mostrate per le nazioni in HUD/tab Economia/tab
+/// Energia/inspector Diplomacy.
+#[allow(clippy::too_many_arguments)]
+fn draw_hover_tooltip(
+    ctx: &egui::Context,
+    nation: Option<&Nation>,
+    economy: Option<&NationEconomy>,
+    hovered_province: Option<&str>,
+    hovered_plant: Option<&crate::globe::PlantMarkerInfo>,
+    intel: &IntelState,
+    block: &ShellPointerBlock,
+) {
+    // Web clears the tooltip under any modal (pending/outcome included via
+    // `ShellPointerBlock::modal_open`).
+    if block.modal_open {
         return;
     }
+    let Some((pointer, screen)) = tooltip_placement(ctx, block) else {
+        return;
+    };
     let (pos, pivot) = tooltip_anchor(pointer, screen);
+    if let Some(plant) = hovered_plant {
+        let c = plant.kind.marker_color().to_srgba();
+        let swatch = egui::Color32::from_rgb(
+            (c.red * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.green * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.blue * 255.0).round().clamp(0.0, 255.0) as u8,
+        );
+        egui::Area::new(egui::Id::new("hover-tooltip"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .sense(egui::Sense::empty())
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .constrain_to(screen)
+            .default_width(240.0)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
+                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(220.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 4.0, swatch);
+                            ui.label(
+                                egui::RichText::new(plant_marker_tooltip(plant))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} ({})",
+                                plant.nation_name, plant.iso_num
+                            ))
+                            .size(10.5)
+                            .color(crate::theme::TEXT_SECONDARY),
+                        );
+                        if plant.build_days_left > 0 {
+                            ui.label(
+                                egui::RichText::new("In costruzione")
+                                    .size(10.0)
+                                    .color(crate::theme::TEXT_WARN),
+                            );
+                        }
+                    });
+            });
+        return;
+    }
+    let Some(nation) = nation else {
+        return;
+    };
     egui::Area::new(egui::Id::new("hover-tooltip"))
         .order(egui::Order::Tooltip)
         .interactable(false)
@@ -13669,26 +13789,23 @@ fn draw_tab_rail(
 }
 
 /// `.map-legend`: chrome chip with bold mode label + active legend, truncated
-/// to ~360px with the full text in a tooltip.
-fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>) {
+/// to ~360px with the full text in a tooltip. Shared by the contextual view
+/// legend and the map-only wrapper (legacy test entry point).
+fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
     let label = format!("{}:", mode.label());
-    let detail = match hovered_name {
-        Some(name) => format!("{} · {}", mode.legend(), name),
-        None => mode.legend().to_string(),
-    };
-    let full = format!("{label} {detail}");
     let label_galley = ui.painter().layout_no_wrap(
-        label,
+        label.clone(),
         egui::FontId::proportional(10.5),
         theme::MAP_LEGEND_LABEL,
     );
     let gap = 4.0;
     let max_detail_w = (360.0 - 22.0 - label_galley.size().x - gap).max(40.0);
-    let detail_galley = truncate_galley(ui, &detail, 10.5, theme::TEXT_SECONDARY, max_detail_w);
+    let detail_galley = truncate_galley(ui, detail, 10.5, theme::TEXT_SECONDARY, max_detail_w);
     let content_size = egui::vec2(
         label_galley.size().x + gap + detail_galley.size().x,
         label_galley.size().y.max(detail_galley.size().y),
     );
+    let full = format!("{label} {detail}");
     egui::Frame::new()
         .fill(theme::BG_CHROME)
         .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
@@ -13714,6 +13831,29 @@ fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>)
             );
             response.on_hover_text(full);
         });
+}
+
+/// Contextual bottom legend: globe vs flat map, active color mode and globe
+/// marker layer state.
+fn draw_view_legend(
+    ui: &mut egui::Ui,
+    view: MapView,
+    mode: MapMode,
+    hovered_name: Option<&str>,
+    markers_visible: bool,
+) {
+    let detail = view_legend_detail(view, mode, markers_visible, hovered_name);
+    draw_legend_chip(ui, mode, &detail);
+}
+
+/// Map-mode legend chip kept for the existing shell widget test.
+#[cfg(test)]
+fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>) {
+    let detail = match hovered_name {
+        Some(name) => format!("{} · {}", mode.legend(), name),
+        None => mode.legend().to_string(),
+    };
+    draw_legend_chip(ui, mode, &detail);
 }
 
 /// `.map-mode-btn`: segmented Mappa / Globo 3D button with 13px icon.
@@ -17439,6 +17579,34 @@ mod tests {
         assert_eq!(focus.hovered, None);
         assert_eq!(focus.hovered_province, None);
         assert_eq!(focus.selected.as_deref(), Some("380"));
+    }
+
+    #[test]
+    fn label_box_is_rejected_over_shell_and_outside_margin() {
+        let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1000.0, 700.0));
+        let block = ShellPointerBlock {
+            dock: Some(UiRect {
+                min: Vec2::new(800.0, 600.0),
+                max: Vec2::new(990.0, 690.0),
+            }),
+            ..Default::default()
+        };
+        // Centre outside the dock rect but the label box overlaps its edge.
+        let overlapping =
+            egui::Rect::from_center_size(egui::pos2(760.0, 620.0), egui::vec2(120.0, 12.0));
+        assert!(!label_box_visible(&rect, &block, &overlapping));
+        let clear = egui::Rect::from_center_size(egui::pos2(500.0, 350.0), egui::vec2(100.0, 12.0));
+        assert!(label_box_visible(&rect, &block, &clear));
+        let edge = egui::Rect::from_center_size(egui::pos2(20.0, 350.0), egui::vec2(80.0, 12.0));
+        assert!(!label_box_visible(&rect, &block, &edge));
+    }
+
+    #[test]
+    fn globe_label_budget_narrows_when_zoomed_out() {
+        assert_eq!(globe_label_budget(6.0), 18);
+        assert_eq!(globe_label_budget(4.5), 24);
+        assert_eq!(globe_label_budget(3.2), 32);
+        assert!(globe_label_budget(6.0) < globe_label_budget(3.2));
     }
 
     #[test]
