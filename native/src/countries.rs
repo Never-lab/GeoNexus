@@ -11,7 +11,7 @@ use geojson::{GeoJson, Geometry, GeometryValue};
 use crate::blocs::BlocId;
 use crate::economy::{player_iso, NationEconomy};
 use crate::game::MapMode;
-use crate::globe::GLOBE_RADIUS;
+use crate::globe::{setup_globe_textures, GlobeTextures, GLOBE_RADIUS};
 use crate::picking::{nation_look, NationFocus};
 
 const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
@@ -31,7 +31,7 @@ pub struct CountriesPlugin;
 
 impl Plugin for CountriesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_countries)
+        app.add_systems(Startup, spawn_countries.after(setup_globe_textures))
             .add_systems(Update, recolor_nations_by_mode);
     }
 }
@@ -329,6 +329,7 @@ fn recolor_nations_by_mode(
 
 fn spawn_countries(
     mut commands: Commands,
+    textures: Res<GlobeTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -360,6 +361,10 @@ fn spawn_countries(
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: base,
+                // Neutral grayscale relief (mountains/coasts) multiplied over
+                // the political base color; hue stays readable, unlit keeps
+                // all camera angles consistent.
+                base_color_texture: Some(textures.relief.clone()),
                 perceptual_roughness: 0.7,
                 metallic: 0.0,
                 unlit: true,
@@ -593,25 +598,42 @@ fn approx_arc_deg(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> f64 {
     ((lon2 - lon1) * cos_lat).hypot(lat2 - lat1)
 }
 
+/// UV into the equirectangular globe textures for a nation surface vertex:
+/// u = (lon + 180) / 360 (unwrapped longitudes stay continuous and rely on
+/// the repeat sampler at the antimeridian), v = (90 - lat) / 180.
+pub(crate) fn globe_uv(lon: f64, lat: f64) -> [f32; 2] {
+    [
+        ((lon + 180.0) / 360.0) as f32,
+        ((90.0 - lat) / 180.0).clamp(0.0, 1.0) as f32,
+    ]
+}
+
 /// Emit one spherical triangle, projected at `COUNTRY_RADIUS`, flipped to
 /// face outward when needed (web `emitSphericalTriangle` parity).
+#[allow(clippy::too_many_arguments)]
 fn emit_spherical_triangle(
     a: (f64, f64),
     b: (f64, f64),
     c: (f64, f64),
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
+    uvs: &mut Vec<[f32; 2]>,
 ) {
     let pa = lat_lon_to_vec3(a.1 as f32, a.0 as f32, COUNTRY_RADIUS);
     let mut pb = lat_lon_to_vec3(b.1 as f32, b.0 as f32, COUNTRY_RADIUS);
     let mut pc = lat_lon_to_vec3(c.1 as f32, c.0 as f32, COUNTRY_RADIUS);
+    let mut uv_b = globe_uv(b.0, b.1);
+    let mut uv_c = globe_uv(c.0, c.1);
     if !faces_outward(pa.to_array(), pb.to_array(), pc.to_array()) {
         std::mem::swap(&mut pb, &mut pc);
+        std::mem::swap(&mut uv_b, &mut uv_c);
     }
+    let uv_a = globe_uv(a.0, a.1);
     for point in [pa, pb, pc] {
         positions.push(point.to_array());
         normals.push(point.normalize_or_zero().to_array());
     }
+    uvs.extend([uv_a, uv_b, uv_c]);
 }
 
 /// Crack-free edge-length-based adaptive subdivision in (lon, lat) space
@@ -627,6 +649,7 @@ fn subdivide_and_project_triangle(
     depth: u32,
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
+    uvs: &mut Vec<[f32; 2]>,
 ) {
     let split = |p: (f64, f64), q: (f64, f64)| {
         depth < MAX_SUBDIV_DEPTH && approx_arc_deg(p.0, p.1, q.0, q.1) > MAX_ARC_DEG
@@ -634,7 +657,7 @@ fn subdivide_and_project_triangle(
     let (split_ab, split_bc, split_ca) = (split(a, b), split(b, c), split(c, a));
     let count = split_ab as u32 + split_bc as u32 + split_ca as u32;
     if count == 0 {
-        emit_spherical_triangle(a, b, c, positions, normals);
+        emit_spherical_triangle(a, b, c, positions, normals, uvs);
         return;
     }
     let mid = |p: (f64, f64), q: (f64, f64)| ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
@@ -644,42 +667,43 @@ fn subdivide_and_project_triangle(
                q: (f64, f64),
                r: (f64, f64),
                positions: &mut Vec<[f32; 3]>,
-               normals: &mut Vec<[f32; 3]>| {
-        subdivide_and_project_triangle(p, q, r, next, positions, normals);
+               normals: &mut Vec<[f32; 3]>,
+               uvs: &mut Vec<[f32; 2]>| {
+        subdivide_and_project_triangle(p, q, r, next, positions, normals, uvs);
     };
     match count {
         3 => {
-            sub(a, m_ab, m_ca, positions, normals);
-            sub(m_ab, b, m_bc, positions, normals);
-            sub(m_ca, m_bc, c, positions, normals);
-            sub(m_ab, m_bc, m_ca, positions, normals);
+            sub(a, m_ab, m_ca, positions, normals, uvs);
+            sub(m_ab, b, m_bc, positions, normals, uvs);
+            sub(m_ca, m_bc, c, positions, normals, uvs);
+            sub(m_ab, m_bc, m_ca, positions, normals, uvs);
         }
         2 if !split_ca => {
-            sub(m_ab, b, m_bc, positions, normals);
-            sub(a, m_ab, m_bc, positions, normals);
-            sub(a, m_bc, c, positions, normals);
+            sub(m_ab, b, m_bc, positions, normals, uvs);
+            sub(a, m_ab, m_bc, positions, normals, uvs);
+            sub(a, m_bc, c, positions, normals, uvs);
         }
         2 if !split_ab => {
-            sub(m_bc, c, m_ca, positions, normals);
-            sub(b, m_bc, m_ca, positions, normals);
-            sub(b, m_ca, a, positions, normals);
+            sub(m_bc, c, m_ca, positions, normals, uvs);
+            sub(b, m_bc, m_ca, positions, normals, uvs);
+            sub(b, m_ca, a, positions, normals, uvs);
         }
         2 => {
-            sub(m_ca, a, m_ab, positions, normals);
-            sub(c, m_ca, m_ab, positions, normals);
-            sub(c, m_ab, b, positions, normals);
+            sub(m_ca, a, m_ab, positions, normals, uvs);
+            sub(c, m_ca, m_ab, positions, normals, uvs);
+            sub(c, m_ab, b, positions, normals, uvs);
         }
         _ if split_ab => {
-            sub(a, m_ab, c, positions, normals);
-            sub(m_ab, b, c, positions, normals);
+            sub(a, m_ab, c, positions, normals, uvs);
+            sub(m_ab, b, c, positions, normals, uvs);
         }
         _ if split_bc => {
-            sub(b, m_bc, a, positions, normals);
-            sub(m_bc, c, a, positions, normals);
+            sub(b, m_bc, a, positions, normals, uvs);
+            sub(m_bc, c, a, positions, normals, uvs);
         }
         _ => {
-            sub(c, m_ca, b, positions, normals);
-            sub(m_ca, a, b, positions, normals);
+            sub(c, m_ca, b, positions, normals, uvs);
+            sub(m_ca, a, b, positions, normals, uvs);
         }
     }
 }
@@ -688,6 +712,7 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
     // Non-indexed soup: subdivision emits fresh vertices per subtriangle.
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
 
     for polygon in polygons {
         let triangulation = polygon.earcut_triangulation();
@@ -703,6 +728,7 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
                 0,
                 &mut positions,
                 &mut normals,
+                &mut uvs,
             );
         }
     }
@@ -723,6 +749,7 @@ fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_indices(Indices::U32(indices)),
     )
 }
@@ -1428,5 +1455,35 @@ mod tests {
                 country.iso_num
             );
         }
+    }
+
+    #[test]
+    fn country_mesh_carries_globe_uvs_for_relief_texture() {
+        let countries = load_countries().expect("world geojson");
+        let italy = countries
+            .iter()
+            .find(|country| country.iso_num == "380")
+            .expect("Italy");
+        let mesh = country_mesh(&italy.polygons).expect("Italy mesh");
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("float3");
+        let uvs = match mesh.attribute(Mesh::ATTRIBUTE_UV_0).expect("uvs") {
+            bevy::mesh::VertexAttributeValues::Float32x2(uvs) => uvs,
+            _ => panic!("expected Float32x2 UVs"),
+        };
+        assert_eq!(positions.len(), uvs.len());
+        assert!(uvs.iter().all(|[u, v]| u.is_finite() && v.is_finite()));
+        // Italy sits around lon 8..18, lat 38..47 in the equirectangular map.
+        let min_u = uvs.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
+        let max_u = uvs.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
+        let min_v = uvs.iter().map(|uv| uv[1]).fold(f32::MAX, f32::min);
+        let max_v = uvs.iter().map(|uv| uv[1]).fold(f32::MIN, f32::max);
+        assert!(
+            min_u >= 0.5 && max_u <= 0.58 && min_v >= 0.22 && max_v <= 0.31,
+            "Italy UV bounds u {min_u}..{max_u} v {min_v}..{max_v}"
+        );
     }
 }

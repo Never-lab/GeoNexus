@@ -66,6 +66,34 @@ impl MapMode {
     }
 }
 
+/// Contextual dock legend: names the active view (globe vs flat map), keeps
+/// the color-mode explanation and, on the globe, the plant marker layer state.
+/// `hovered_name` is appended when the pointer is over a nation.
+pub fn view_legend_detail(
+    view: MapView,
+    mode: MapMode,
+    markers_visible: bool,
+    hovered_name: Option<&str>,
+) -> String {
+    let mut text = match view {
+        MapView::Map => format!("Mappa 2D · {}", mode.legend()),
+        MapView::Globe => format!(
+            "Globo 3D · rilievi e confini · {} · centrali {}",
+            mode.legend(),
+            if markers_visible {
+                "visibili"
+            } else {
+                "nascoste"
+            }
+        ),
+    };
+    if let Some(name) = hovered_name {
+        text.push_str(" · ");
+        text.push_str(name);
+    }
+    text
+}
+
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GameClock {
     pub day: u32,
@@ -365,5 +393,30 @@ mod tests {
         // Resuming after the freeze only counts the delta since freeze.
         let resumed = tempo.advance(6.0, GameSpeed::X1);
         assert!((resumed - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn view_legend_is_contextual_and_describes_visible_layers() {
+        let globe_on = view_legend_detail(MapView::Globe, MapMode::Politica, true, None);
+        assert!(globe_on.contains("Globo 3D"), "{globe_on}");
+        assert!(globe_on.contains("rilievi e confini"), "{globe_on}");
+        assert!(globe_on.contains(MapMode::Politica.legend()), "{globe_on}");
+        assert!(globe_on.contains("centrali visibili"), "{globe_on}");
+
+        let globe_off =
+            view_legend_detail(MapView::Globe, MapMode::PilProCapite, false, Some("Italia"));
+        assert!(
+            globe_off.contains(MapMode::PilProCapite.legend()),
+            "{globe_off}"
+        );
+        assert!(globe_off.contains("centrali nascoste"), "{globe_off}");
+        assert!(globe_off.ends_with(" · Italia"), "{globe_off}");
+
+        let map = view_legend_detail(MapView::Map, MapMode::Politica, true, None);
+        assert!(map.contains("Mappa 2D"), "{map}");
+        assert!(map.contains(MapMode::Politica.legend()), "{map}");
+        assert!(!map.contains("Globo"), "{map}");
+        assert!(!map.contains("centrali"), "{map}");
+        assert_ne!(globe_on, map);
     }
 }

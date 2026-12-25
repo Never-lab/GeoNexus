@@ -3399,6 +3399,18 @@ impl NationEconomy {
         self.plants.len() as u32
     }
 
+    /// Read-only snapshot of the nation's power plants for globe markers.
+    pub(crate) fn plant_infos(&self) -> Vec<PlantInfo> {
+        self.plants
+            .iter()
+            .map(|plant| PlantInfo {
+                kind: plant.kind,
+                capacity_gw: plant.capacity_gw,
+                build_days_left: plant.build_days_left,
+            })
+            .collect()
+    }
+
     pub(crate) fn income_tax(&self) -> f64 {
         self.income_tax
     }
@@ -4071,9 +4083,9 @@ fn load_world() -> Result<WorldFile, String> {
     Ok(world)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum PlantKind {
+pub(crate) enum PlantKind {
     Gas,
     Coal,
     Solar,
@@ -4083,6 +4095,19 @@ enum PlantKind {
 }
 
 impl PlantKind {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Gas,
+        Self::Coal,
+        Self::Solar,
+        Self::Wind,
+        Self::Hydro,
+        Self::Nuclear,
+    ];
+
+    pub(crate) fn index(self) -> usize {
+        Self::ALL.iter().position(|kind| *kind == self).unwrap_or(0)
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Gas => "gas",
@@ -4091,6 +4116,42 @@ impl PlantKind {
             Self::Wind => "eolico",
             Self::Hydro => "idro",
             Self::Nuclear => "nucleare",
+        }
+    }
+
+    /// Stable lowercase key shared with UI plant blueprints.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Gas => "gas",
+            Self::Coal => "coal",
+            Self::Solar => "solar",
+            Self::Wind => "wind",
+            Self::Hydro => "hydro",
+            Self::Nuclear => "nuclear",
+        }
+    }
+
+    /// Italian display name for globe tooltips and legend.
+    pub(crate) fn label_it(self) -> &'static str {
+        match self {
+            Self::Gas => "Gas",
+            Self::Coal => "Carbone",
+            Self::Solar => "Solare",
+            Self::Wind => "Eolico",
+            Self::Hydro => "Idroelettrico",
+            Self::Nuclear => "Nucleare",
+        }
+    }
+
+    /// Marker color matching `PLANT_BUILD_OPTIONS` in `ui.rs`.
+    pub(crate) fn marker_color(self) -> Color {
+        match self {
+            Self::Gas => Color::srgb_u8(0xfb, 0x92, 0x3c),
+            Self::Coal => Color::srgb_u8(0x94, 0xa3, 0xb8),
+            Self::Solar => Color::srgb_u8(0xfa, 0xcc, 0x15),
+            Self::Wind => Color::srgb_u8(0x34, 0xd3, 0x99),
+            Self::Hydro => Color::srgb_u8(0x60, 0xa5, 0xfa),
+            Self::Nuclear => Color::srgb_u8(0x38, 0xbd, 0xf8),
         }
     }
 
@@ -4108,6 +4169,13 @@ impl PlantKind {
             Self::Coal => 7.8,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize)]
+pub(crate) struct PlantInfo {
+    pub kind: PlantKind,
+    pub capacity_gw: f64,
+    pub build_days_left: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize)]
@@ -4956,6 +5024,24 @@ mod tests {
             agency.operations[0].kind,
             crate::intel::OpKind::InfiltrateNetwork
         );
+    }
+
+    #[test]
+    fn plant_infos_expose_kind_capacity_and_site_state() {
+        let italy = crate::economy::economy_for("380").expect("Italy seed");
+        let infos = italy.plant_infos();
+        assert_eq!(infos.len() as u32, italy.plant_count());
+        assert!(!infos.is_empty(), "Italy has seeded plants");
+        assert!(infos
+            .iter()
+            .all(|info| info.capacity_gw > 0.0 && info.kind.label_it().len() > 2));
+        assert_eq!(
+            PlantKind::ALL.map(PlantKind::key),
+            ["gas", "coal", "solar", "wind", "hydro", "nuclear"]
+        );
+        let mut indexes: Vec<usize> = PlantKind::ALL.iter().map(|kind| kind.index()).collect();
+        indexes.sort_unstable();
+        assert_eq!(indexes, vec![0, 1, 2, 3, 4, 5]);
     }
 
     #[test]
