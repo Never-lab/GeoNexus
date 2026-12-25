@@ -561,6 +561,7 @@ pub fn advance_world(
     clock: &mut GameClock,
     market: &mut GlobalMarket,
     climate: &mut ClimateState,
+    // --- Section 1: Clock & init ---
     wars: &mut ActiveWars,
     nations: &mut [NationEconomy],
     intel: &mut IntelState,
