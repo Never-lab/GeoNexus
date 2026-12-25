@@ -34,7 +34,7 @@ di accettazione per il progetto GeoNexus.
 
 ## Regole
 
-- Nessun commit, push, PR o merge senza richiesta esplicita di Nicholas.
+- Nessun commit, push, PR o merge senza richiesta esplicita.
 - Nessun `Co-authored-by: Cursor` o trailer non richiesti.
 - "Fatto" e verifica visiva/uditiva: solo Nicholas.
 - Non allargare il perimetro della PR: una issue/stima, modifiche minime.
