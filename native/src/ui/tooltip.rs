@@ -182,6 +182,13 @@ pub(crate) fn draw_hover_tooltip(
                     match economy {
                         Some(economy) => {
                             ui.label(
+                                egui::RichText::new(format!(
+                                    "Popolazione {:.1} mln",
+                                    economy.population_m
+                                ))
+                                .color(secondary),
+                            );
+                            ui.label(
                                 egui::RichText::new(format!("PIL {:.2} mld $", economy.gdp_b))
                                     .color(secondary),
                             );

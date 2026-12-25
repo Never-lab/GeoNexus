@@ -90,6 +90,59 @@ pub(crate) struct GlobePresentationAssets {
     pub(crate) geographic_material: Handle<StandardMaterial>,
 }
 
+/// Atmosphere rim alphas (#53): far framing (whole disc, camera ~6-7) uses
+/// the tuned values; close framing (regional zoom ~3.2) fades both rims so
+/// the halo does not overwhelm the surface being inspected.
+pub(crate) const ATMOSPHERE_FAR_DISTANCE: f32 = 6.0;
+pub(crate) const ATMOSPHERE_CLOSE_DISTANCE: f32 = 3.2;
+pub(crate) const ATMOSPHERE_COLD_ALPHA_FAR: f32 = 0.65;
+pub(crate) const ATMOSPHERE_COLD_ALPHA_CLOSE: f32 = 0.38;
+pub(crate) const ATMOSPHERE_BRASS_ALPHA_FAR: f32 = 0.16;
+pub(crate) const ATMOSPHERE_BRASS_ALPHA_CLOSE: f32 = 0.07;
+
+/// `(cold, brass)` peak limb alphas at a camera->origin distance, linearly
+/// interpolated between the close and far anchors and clamped outside them.
+pub(crate) fn atmosphere_alphas_at_distance(distance: f32) -> (f32, f32) {
+    if !distance.is_finite() || distance >= ATMOSPHERE_FAR_DISTANCE {
+        return (ATMOSPHERE_COLD_ALPHA_FAR, ATMOSPHERE_BRASS_ALPHA_FAR);
+    }
+    if distance <= ATMOSPHERE_CLOSE_DISTANCE {
+        return (ATMOSPHERE_COLD_ALPHA_CLOSE, ATMOSPHERE_BRASS_ALPHA_CLOSE);
+    }
+    let t = (distance - ATMOSPHERE_CLOSE_DISTANCE)
+        / (ATMOSPHERE_FAR_DISTANCE - ATMOSPHERE_CLOSE_DISTANCE);
+    let lerp = |close: f32, far: f32| close + (far - close) * t;
+    (
+        lerp(ATMOSPHERE_COLD_ALPHA_CLOSE, ATMOSPHERE_COLD_ALPHA_FAR),
+        lerp(ATMOSPHERE_BRASS_ALPHA_CLOSE, ATMOSPHERE_BRASS_ALPHA_FAR),
+    )
+}
+
+/// Applies `atmosphere_alphas_at_distance` to the two atmosphere shells each
+/// frame the camera moves; materials are per-entity so writes are isolated.
+fn sync_atmosphere_alphas(
+    cameras: Query<&GlobalTransform, With<Camera>>,
+    atmospheres: Query<(&Name, &MeshMaterial3d<AtmosphereMaterial>)>,
+    mut materials: ResMut<Assets<AtmosphereMaterial>>,
+) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let (cold, brass) = atmosphere_alphas_at_distance(camera.translation().length());
+    for (name, material) in &atmospheres {
+        let alpha = if name.as_str() == "AtmosphereBrass" {
+            brass
+        } else {
+            cold
+        };
+        if let Some(mut material) = materials.get_mut(&material.0) {
+            if (material.color.alpha - alpha).abs() > 0.001 {
+                material.color.alpha = alpha;
+            }
+        }
+    }
+}
+
 impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
         // Embed the WGSL source in the binary: no assets folder needed at runtime.
@@ -101,7 +154,15 @@ impl Plugin for GlobePlugin {
             Startup,
             (setup_globe_textures, spawn_globe, setup_plant_marker_assets).chain(),
         )
-        .add_systems(Update, (sync_plant_markers, sync_globe_presentation));
+        .add_systems(
+            Update,
+            (
+                sync_plant_markers,
+                sync_globe_presentation,
+                sync_atmosphere_alphas,
+                emphasize_hovered_plant_marker,
+            ),
+        );
     }
 }
 
@@ -187,8 +248,22 @@ fn spawn_globe(
     let geographic_mesh = meshes.add(geographic_globe_mesh());
     let geographic_material = materials.add(StandardMaterial {
         // A single shared embedded image handle; no vertex-color multiplication.
+        // Repeat in U (#53): the default clamp sampler stretches the edge
+        // texel along the antimeridian seam of the equirectangular PNG.
         base_color: Color::WHITE,
-        base_color_texture: Some(asset_server.load(BLUE_MARBLE_URI)),
+        base_color_texture: Some(
+            asset_server
+                .load_builder()
+                .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
+                    settings.sampler = bevy::image::ImageSampler::Descriptor(
+                        bevy::image::ImageSamplerDescriptor {
+                            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                            ..default()
+                        },
+                    );
+                })
+                .load(BLUE_MARBLE_URI),
+        ),
         perceptual_roughness: 0.85,
         metallic: 0.0,
         unlit: true,
@@ -229,9 +304,17 @@ fn spawn_globe(
         GlobeSurface,
         Pickable::IGNORE,
         Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_RADIUS).mesh().uv(128, 64))),
-        MeshMaterial3d(atmosphere_materials.add(AtmosphereMaterial {
-            color: Color::srgba(125.0 / 255.0, 156.0 / 255.0, 181.0 / 255.0, 0.65).to_linear(),
-        })),
+        MeshMaterial3d(
+            atmosphere_materials.add(AtmosphereMaterial {
+                color: Color::srgba(
+                    125.0 / 255.0,
+                    156.0 / 255.0,
+                    181.0 / 255.0,
+                    ATMOSPHERE_COLD_ALPHA_FAR,
+                )
+                .to_linear(),
+            }),
+        ),
     ));
 
     // Thin warm limb glow matching the brass accent of the war-room shell.
@@ -241,9 +324,17 @@ fn spawn_globe(
         GlobeSurface,
         Pickable::IGNORE,
         Mesh3d(meshes.add(Sphere::new(ATMOSPHERE_INNER_RADIUS).mesh().uv(128, 64))),
-        MeshMaterial3d(atmosphere_materials.add(AtmosphereMaterial {
-            color: Color::srgba(200.0 / 255.0, 174.0 / 255.0, 116.0 / 255.0, 0.16).to_linear(),
-        })),
+        MeshMaterial3d(
+            atmosphere_materials.add(AtmosphereMaterial {
+                color: Color::srgba(
+                    200.0 / 255.0,
+                    174.0 / 255.0,
+                    116.0 / 255.0,
+                    ATMOSPHERE_BRASS_ALPHA_FAR,
+                )
+                .to_linear(),
+            }),
+        ),
     ));
 
     commands.spawn((
@@ -565,6 +656,18 @@ fn image_from_rgba(data: Vec<u8>, width: u32, height: u32, format: TextureFormat
     image
 }
 
+/// Per-pixel sea grain with horizontal period `tw` (#53): the hash input is
+/// taken modulo `3 * tw`, so column `px + tw` hashes exactly like column
+/// `px` and the grain is continuous across the antimeridian seam instead of
+/// breaking at the texture edge.
+pub(crate) fn sea_grain(px: usize, py: usize, tw: usize) -> f64 {
+    let period = (3 * tw.max(1)) as i32;
+    hash2i(
+        ((px * 3 + 7) as i32).rem_euclid(period),
+        (py * 3 + 13) as i32,
+    ) - 0.5
+}
+
 /// Generates the ocean and relief equirectangular textures. `tw`/`th` are
 /// parameters so tests can bake a smaller map with the same code path.
 pub(crate) fn generate_globe_textures(
@@ -631,7 +734,7 @@ pub(crate) fn generate_globe_textures(
 
             let macro_n = fbm_wrap(u, v, 10, 5, 4);
             let ridge = ridged_wrap(u, v, 26, 13);
-            let grain = hash2i((px * 3 + 7) as i32, (py * 3 + 13) as i32) - 0.5;
+            let grain = sea_grain(px, py, tw);
 
             let mut mtn = 0f64;
             for &(blat, blon, r_lat, r_lon, cos_a, sin_a, height) in &belts {
@@ -844,16 +947,23 @@ pub(crate) struct PlantMarker {
 pub(crate) struct PlantMarkerInfo {
     pub(crate) iso_num: String,
     pub(crate) nation_name: String,
+    pub(crate) population_m: f64,
     pub(crate) kind: PlantKind,
     pub(crate) capacity_gw: f64,
     pub(crate) build_days_left: u32,
 }
 
 impl PlantMarkerInfo {
-    pub(crate) fn from_plant(iso_num: &str, nation_name: &str, plant: PlantInfo) -> Self {
+    pub(crate) fn from_plant(
+        iso_num: &str,
+        nation_name: &str,
+        population_m: f64,
+        plant: PlantInfo,
+    ) -> Self {
         Self {
             iso_num: iso_num.to_string(),
             nation_name: nation_name.to_string(),
+            population_m,
             kind: plant.kind,
             capacity_gw: plant.capacity_gw,
             build_days_left: plant.build_days_left,
@@ -861,13 +971,41 @@ impl PlantMarkerInfo {
     }
 }
 
-/// Tooltip text: plant type and GW (plus construction state when relevant).
+/// Tooltip text: plant type and GW, owning-nation population (millions), plus
+/// construction state when relevant.
 pub(crate) fn plant_marker_tooltip(info: &PlantMarkerInfo) -> String {
-    let mut text = format!("{} · {:.1} GW", info.kind.label_it(), info.capacity_gw);
+    let mut text = format!(
+        "{} · {:.1} GW · {:.1} mln abitanti",
+        info.kind.label_it(),
+        info.capacity_gw,
+        info.population_m
+    );
     if info.build_days_left > 0 {
         text.push_str(&format!(" · in costruzione ({} gg)", info.build_days_left));
     }
     text
+}
+
+/// Hover emphasis for plant markers (#53): the hovered marker scales up so
+/// the tooltip target is visually confirmed; all others stay at rest scale.
+pub(crate) fn plant_marker_scale(hovered: bool) -> f32 {
+    if hovered {
+        1.35
+    } else {
+        1.0
+    }
+}
+
+fn emphasize_hovered_plant_marker(
+    hovered: Res<HoveredPlantMarker>,
+    mut markers: Query<(Entity, &mut Transform), With<PlantMarker>>,
+) {
+    for (entity, mut transform) in &mut markers {
+        let scale = plant_marker_scale(hovered.entity == Some(entity));
+        if (transform.scale.x - scale).abs() > 0.001 {
+            transform.scale = Vec3::splat(scale);
+        }
+    }
 }
 
 /// Deterministic marker offset around a nation's capital (no per-plant
@@ -966,7 +1104,12 @@ fn sync_plant_markers(
         for (index, plant) in economy.plant_infos().into_iter().enumerate() {
             let (lat, lon) = plant_marker_lat_lon(economy.lat as f32, economy.lon as f32, index);
             desired.push((
-                PlantMarkerInfo::from_plant(&nation.iso_num, &nation.name, plant),
+                PlantMarkerInfo::from_plant(
+                    &nation.iso_num,
+                    &nation.name,
+                    economy.population_m,
+                    plant,
+                ),
                 lat,
                 lon,
             ));
@@ -1309,6 +1452,7 @@ mod tests {
         let info = PlantMarkerInfo {
             iso_num: "380".into(),
             nation_name: "Italia".into(),
+            population_m: 58.9,
             kind: PlantKind::Nuclear,
             capacity_gw: 3.2,
             build_days_left: 0,
@@ -1316,6 +1460,7 @@ mod tests {
         let tooltip = plant_marker_tooltip(&info);
         assert!(tooltip.contains("Nucleare"), "{tooltip}");
         assert!(tooltip.contains("3.2 GW"), "{tooltip}");
+        assert!(tooltip.contains("58.9 mln abitanti"), "{tooltip}");
         let building = PlantMarkerInfo {
             build_days_left: 120,
             ..info
@@ -1323,5 +1468,56 @@ mod tests {
         let tooltip = plant_marker_tooltip(&building);
         assert!(tooltip.contains("in costruzione"), "{tooltip}");
         assert!(tooltip.contains("120 gg"), "{tooltip}");
+    }
+
+    #[test]
+    fn atmosphere_alphas_fade_from_far_to_close_and_clamp() {
+        assert_eq!(
+            atmosphere_alphas_at_distance(7.0),
+            (ATMOSPHERE_COLD_ALPHA_FAR, ATMOSPHERE_BRASS_ALPHA_FAR)
+        );
+        assert_eq!(
+            atmosphere_alphas_at_distance(100.0),
+            (ATMOSPHERE_COLD_ALPHA_FAR, ATMOSPHERE_BRASS_ALPHA_FAR)
+        );
+        assert_eq!(
+            atmosphere_alphas_at_distance(ATMOSPHERE_CLOSE_DISTANCE),
+            (ATMOSPHERE_COLD_ALPHA_CLOSE, ATMOSPHERE_BRASS_ALPHA_CLOSE)
+        );
+        assert_eq!(
+            atmosphere_alphas_at_distance(0.5),
+            (ATMOSPHERE_COLD_ALPHA_CLOSE, ATMOSPHERE_BRASS_ALPHA_CLOSE)
+        );
+        let mid = atmosphere_alphas_at_distance(4.6);
+        assert!(mid.0 > ATMOSPHERE_COLD_ALPHA_CLOSE && mid.0 < ATMOSPHERE_COLD_ALPHA_FAR);
+        assert!(mid.1 > ATMOSPHERE_BRASS_ALPHA_CLOSE && mid.1 < ATMOSPHERE_BRASS_ALPHA_FAR);
+        let samples: Vec<(f32, f32)> = [3.2, 4.0, 4.6, 5.2, 6.0]
+            .into_iter()
+            .map(atmosphere_alphas_at_distance)
+            .collect();
+        assert!(samples
+            .windows(2)
+            .all(|pair| pair[1].0 >= pair[0].0 && pair[1].1 >= pair[0].1));
+        assert_eq!(
+            atmosphere_alphas_at_distance(f32::NAN),
+            (ATMOSPHERE_COLD_ALPHA_FAR, ATMOSPHERE_BRASS_ALPHA_FAR)
+        );
+    }
+
+    #[test]
+    fn sea_grain_is_periodic_across_the_antimeridian() {
+        for (tw, py) in [(1024usize, 7usize), (64, 3), (4, 0)] {
+            for px in [0usize, 1, 17, tw - 1] {
+                assert_eq!(sea_grain(px, py, tw), sea_grain(px + tw, py, tw));
+                let grain = sea_grain(px, py, tw);
+                assert!((-0.5..=0.5).contains(&grain), "grain {grain} out of range");
+            }
+        }
+    }
+
+    #[test]
+    fn hovered_plant_marker_scales_up_only_when_hovered() {
+        assert_eq!(plant_marker_scale(true), 1.35);
+        assert_eq!(plant_marker_scale(false), 1.0);
     }
 }
