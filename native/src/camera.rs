@@ -221,6 +221,12 @@ fn orbit_camera(
             map.center.x += delta.x;
             map.center.y += delta.y;
         }
+        let viewport = windows
+            .iter()
+            .next()
+            .map_or(Vec2::new(1600.0, 900.0), |window| {
+                Vec2::new(window.width(), window.height())
+            });
         if !pointer_blocked {
             let cursor = windows.iter().next().and_then(Window::cursor_position);
             // Web dblclick: center on the cursor world point and zoom in 1.75x
@@ -254,7 +260,7 @@ fn orbit_camera(
             }
             if mouse_scroll.delta.y != 0.0 {
                 let old_height = map.height;
-                let new_height = wheel_zoom_height(old_height, mouse_scroll.delta.y);
+                let new_height = wheel_zoom_height(old_height, mouse_scroll.delta.y, viewport);
                 // Web wheel zooms on the cursor: keep the world point under
                 // the pointer fixed while the visible height changes.
                 if let Some(cursor) = cursor {
@@ -270,11 +276,7 @@ fn orbit_camera(
                 }
             }
         }
-        let viewport = windows
-            .iter()
-            .next()
-            .map(|window| Vec2::new(window.width(), window.height()));
-        map.center = clamp_map_center_for_shell(map.center, map.height, viewport, &block);
+        map.center = clamp_map_center_for_shell(map.center, map.height, Some(viewport), &block);
         **transform = map_transform(map);
         return;
     }
@@ -675,8 +677,22 @@ pub fn zoom_in_height(height: f32) -> f32 {
     (height / 1.75).clamp(40.0, MAP_MAX_HEIGHT)
 }
 
-fn wheel_zoom_height(height: f32, scroll_y: f32) -> f32 {
-    (height * (1.0 - scroll_y * ZOOM_SPEED)).clamp(40.0, MAP_MAX_HEIGHT)
+/// Max visible height that keeps the orthographic camera inside the flat-map
+/// borders: neither the vertical extent nor the width (`height * aspect`) may
+/// exceed the world rectangle. At or below this there is no black border and
+/// the camera cannot pan past the edges.
+fn map_max_fit_height(viewport: Vec2) -> f32 {
+    let aspect = viewport.x / viewport.y;
+    let (y_min, y_max) = crate::map::flat_y_range();
+    let fit_y = y_max - y_min;
+    let fit_x = MAP_WORLD_WIDTH / aspect;
+    fit_y.min(fit_x)
+}
+
+fn wheel_zoom_height(height: f32, scroll_y: f32, viewport: Vec2) -> f32 {
+    let proposed = height * (1.0 - scroll_y * ZOOM_SPEED);
+    let cap = map_max_fit_height(viewport).max(40.0);
+    proposed.clamp(40.0, cap)
 }
 
 /// Center that keeps `world_cursor` under the same screen point after the
@@ -1235,25 +1251,59 @@ mod tests {
         let initial_fit = initial_map_frame(&fresh_map_camera(), viewport, &shell)
             .expect("common dual-panel layout should fit")
             .height;
-        let zoomed_out = wheel_zoom_height(initial_fit, -1.0);
+        let cap = map_max_fit_height(viewport);
+        // Start below the cap so a wheel step has room to zoom out toward
+        // (but never past) the map-border cap.
+        let start = (cap * 0.5).max(40.0);
+        let zoomed_out = wheel_zoom_height(start, -1.0, viewport);
         assert!(initial_fit > 340.0);
         assert!(MAP_MAX_HEIGHT - initial_fit >= 200.0);
-        assert!((zoomed_out - initial_fit * (1.0 + ZOOM_SPEED)).abs() < 0.01);
         assert!(
-            zoomed_out > initial_fit,
+            zoomed_out > start,
             "one manual wheel step should still zoom out"
+        );
+        assert!(
+            zoomed_out <= cap + 1e-4,
+            "zoom out must not exceed map-border cap ({cap})"
         );
         assert!(zoomed_out < MAP_MAX_HEIGHT);
     }
 
     #[test]
     fn wheel_zoom_stays_finite_at_both_height_limits() {
-        let zoomed_out = wheel_zoom_height(MAP_HEIGHT, -f32::MAX);
-        let zoomed_in = wheel_zoom_height(MAP_HEIGHT, f32::MAX);
+        let viewport = Vec2::new(1600.0, 900.0);
+        let zoomed_out = wheel_zoom_height(MAP_HEIGHT, -f32::MAX, viewport);
+        let zoomed_in = wheel_zoom_height(MAP_HEIGHT, f32::MAX, viewport);
 
         assert!(zoomed_out.is_finite());
-        assert_eq!(zoomed_out, MAP_MAX_HEIGHT);
+        assert_eq!(zoomed_out, map_max_fit_height(viewport));
         assert!(zoomed_in.is_finite());
         assert_eq!(zoomed_in, 40.0);
+    }
+
+    #[test]
+    fn wheel_zoom_out_never_exceeds_map_borders() {
+        let (y_min, y_max) = crate::map::flat_y_range();
+        let map_height = y_max - y_min;
+        for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 1.0] {
+            let viewport = Vec2::new(aspect * 900.0, 900.0);
+            let zoomed_out = wheel_zoom_height(MAP_MAX_HEIGHT, -f32::MAX, viewport);
+            let cap = map_max_fit_height(viewport);
+            assert!(
+                zoomed_out <= cap + 1e-4,
+                "aspect {aspect}: zoomed out to {zoomed_out}, cap {cap}"
+            );
+            // The cap must never exceed the world rectangle on either axis.
+            assert!(
+                cap <= map_height + 1e-4,
+                "aspect {aspect}: cap {cap} > map height {map_height}"
+            );
+            assert!(
+                cap * aspect <= MAP_WORLD_WIDTH + 1e-4,
+                "aspect {aspect}: visible width {} > world width {}",
+                cap * aspect,
+                MAP_WORLD_WIDTH
+            );
+        }
     }
 }
