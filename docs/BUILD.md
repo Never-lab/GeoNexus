@@ -38,6 +38,35 @@ Per validare skill e regole agenti:
 python scripts/validate-agent-assets.py
 ```
 
+### Build più veloci in locale (opzionale)
+
+Già attivo senza configurare nulla:
+
+- alias da `.cargo/config.toml` in radice: `cargo check-fast` (check senza
+  codegen/link) e `cargo run-dev` / `cargo build-dev` (dynamic linking Bevy:
+  le modifiche al crate proprio non ri-linkano tutto Bevy);
+- profili dev in `native/Cargo.toml`: opt-level 1 per il crate, 3 per le
+  dipendenze;
+- `target/` su SSD; se i rebuild sono lenti, escludi `native/target` dalle
+  scansioni in tempo reale di Defender.
+
+Acceleratori opzionali, solo nel tuo `~/.cargo/config.toml` utente (mai in repo:
+romperebbero la build di chi non ha i tool installati):
+
+```toml
+[build]
+rustc-wrapper = "sccache"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "linker=lld-link"]  # richiede LLVM con lld-link.exe in PATH
+```
+
+Installazione: `cargo install sccache --locked`; per LLVM usa il pacchetto
+Windows ufficiale e aggiungi `C:\Program Files\LLVM\bin` al PATH.
+
+Per misurare i colli reali prima di ottimizzare: `cargo build --timings` da
+`native/` genera `native/target/cargo-timing.html`.
+
 ## Eseguibile e file scrivibili
 
 - `cargo build --release --locked` produce `native/target/release/geonexus-native.exe`.
@@ -61,7 +90,10 @@ La toolchain CI è pinnata a `1.99.1` in entrambi i workflow
 (`dtolnay/rust-toolchain@master` + `toolchain: 1.99.1`, componenti `rustfmt`/`clippy`
 dove servono), allineata a `rust-toolchain.toml`: mai `@stable`, che installerebbe
 l'ultima stable invece della versione fissata. Se aggiorni `rust-toolchain.toml`,
-aggiorna anche i due workflow.
+aggiorna anche i due workflow. Nei job Rust, `sccache`
+(`mozilla-actions/sccache-action`, cache GitHub) riusa gli artefatti compilati tra
+run e job; `lld-link` viene usato solo se presente nel runner (LLVM di serie
+nell'immagine `windows-latest`), altrimenti si ricade su `link.exe` MSVC.
 
 | Job | Runner | Cosa fa |
 |---|---|---|

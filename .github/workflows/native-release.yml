@@ -16,9 +16,13 @@ concurrency:
 
 jobs:
   # Same gates as native.yml: a tag must not publish code that main CI rejected.
+  # sccache reuses compiled artifacts across runs/jobs via the GitHub cache.
   gate:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: "sccache"
     defaults:
       run:
         working-directory: native
@@ -30,6 +34,21 @@ jobs:
         with:
           toolchain: 1.99.1
           components: rustfmt, clippy
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      # Faster linking when the runner ships LLVM; silently keeps MSVC link.exe otherwise.
+      - name: Use lld-link when available
+        shell: pwsh
+        run: |
+          $bin = "C:\Program Files\LLVM\bin"
+          if (Test-Path "$bin\lld-link.exe") { $bin | Out-File -Append -Encoding ascii $env:GITHUB_PATH }
+          if (Get-Command lld-link -ErrorAction SilentlyContinue) {
+            "RUSTFLAGS=-C linker=lld-link" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+            lld-link --version
+          } else {
+            Write-Host "::warning::lld-link not found; falling back to MSVC link.exe"
+          }
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -57,6 +76,9 @@ jobs:
     needs: [gate, deny]
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: "sccache"
     defaults:
       run:
         working-directory: native
@@ -67,6 +89,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      # Faster linking when the runner ships LLVM; silently keeps MSVC link.exe otherwise.
+      - name: Use lld-link when available
+        shell: pwsh
+        run: |
+          $bin = "C:\Program Files\LLVM\bin"
+          if (Test-Path "$bin\lld-link.exe") { $bin | Out-File -Append -Encoding ascii $env:GITHUB_PATH }
+          if (Get-Command lld-link -ErrorAction SilentlyContinue) {
+            "RUSTFLAGS=-C linker=lld-link" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+            lld-link --version
+          } else {
+            Write-Host "::warning::lld-link not found; falling back to MSVC link.exe"
+          }
 
       - uses: Swatinem/rust-cache@v2
         with:

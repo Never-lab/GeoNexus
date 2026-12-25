@@ -144,6 +144,9 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
   `andreimariocojocaru/GeoNexus` (Never-lab resta origine dei branch, il suo `main`
   è fermo al pre-Rust). Release nativa: `.github/workflows/native-release.yml`, con
   gli stessi gate (fmt/clippy/test + deny) a blocco di build e publish su tag.
+  Cache CI: `rust-cache` + `sccache` (cache GitHub); linker `lld-link` se presente
+  nel runner, altrimenti `link.exe` MSVC. In locale, alias veloci in
+  `.cargo/config.toml` (`check-fast`, `run-dev`/`build-dev` con dynamic linking).
   La vecchia workflow Electron (`build-windows.yml`) è stata rimossa il 2026-12-24
   (vedi LEGACY-TYPESCRIPT e BUILD).
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
