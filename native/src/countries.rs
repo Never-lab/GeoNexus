@@ -11,7 +11,7 @@ use geojson::{GeoJson, Geometry, GeometryValue};
 use crate::blocs::BlocId;
 use crate::economy::{player_iso, NationEconomy};
 use crate::game::MapMode;
-use crate::globe::{setup_globe_textures, GlobeTextures, GLOBE_RADIUS};
+use crate::globe::{setup_globe_textures, GlobeTextures, GLOBE_RADIUS, GlobePresentation};
 use crate::picking::{nation_look, NationFocus};
 
 const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;

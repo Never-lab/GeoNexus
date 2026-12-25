@@ -14,7 +14,7 @@ use geo::Coord;
 
 use crate::{
     countries::{
-        lat_lon_to_vec3, load_countries, ribbon_mesh_from_segments, CountryShape, GlobeSurface,
+        lat_lon_to_vec3, load_countries, ribbon_mesh_from_segments, CountryShape, GlobeSurface, MapSurface,
     },
     economy::{player_iso, NationEconomy, PlantInfo, PlantKind},
     game::{MapView, PlayPhase},
