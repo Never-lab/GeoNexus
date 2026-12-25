@@ -22,8 +22,8 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, ClockSpeed, GameClock, GameSpeed, MapMode, MapView, PlayPhase, FEATURED_NATIONS,
-        MAX_FRAME_SECS,
+        days_due, ClockSpeed, GameClock, GameSpeed, GlobePresentation, MapMode, MapView, PlayPhase,
+        FEATURED_NATIONS, MAX_FRAME_SECS,
     },
     globe::GLOBE_RADIUS,
     icons::Icon,
@@ -659,6 +659,7 @@ fn handle_shortcuts(
 struct ShellState<'w> {
     phase: ResMut<'w, PlayPhase>,
     view: ResMut<'w, MapView>,
+    globe_presentation: ResMut<'w, GlobePresentation>,
     focus: ResMut<'w, NationFocus>,
     gov_ui: ResMut<'w, GovernmentUiState>,
     provinces: Option<Res<'w, crate::map::ProvinceLabels>>,
@@ -844,6 +845,7 @@ fn draw_nation_panel(
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = &mut shell.phase;
     let view = &mut shell.view;
+    let globe_presentation = &mut shell.globe_presentation;
     let focus = &mut shell.focus;
     let overlay: &mut UiOverlayState = &mut shell.overlay;
     let settings: &mut GameSettings = &mut shell.settings;
@@ -1228,6 +1230,29 @@ fn draw_nation_panel(
                                     {
                                         sfx.play(SfxKind::UiClick);
                                         switch_map_view(view, MapView::Globe, focus);
+                                    }
+                                    if **view == MapView::Globe {
+                                        ui.separator();
+                                        ui.label(
+                                            egui::RichText::new("GLOBO")
+                                                .size(10.5)
+                                                .strong()
+                                                .color(theme::TEXT_MUTED),
+                                        );
+                                        for candidate in GlobePresentation::ALL {
+                                            let selected = **globe_presentation == candidate;
+                                            let text = egui::RichText::new(candidate.label())
+                                                .size(11.5)
+                                                .color(if selected {
+                                                    theme::SELECTED_TEXT
+                                                } else {
+                                                    theme::TEXT_SECONDARY
+                                                });
+                                            if ui.selectable_label(selected, text).clicked() {
+                                                **globe_presentation = candidate;
+                                                sfx.play(SfxKind::UiClick);
+                                            }
+                                        }
                                     }
                                 },
                             );

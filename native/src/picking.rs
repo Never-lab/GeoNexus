@@ -482,6 +482,18 @@ mod tests {
     }
 
     #[test]
+    fn nation_look_preserves_translucent_fill_alpha_for_hover_and_selection() {
+        let base = Color::srgba(0.2, 0.3, 0.8, 0.52);
+        for (selected, hovered) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (look, _) = nation_look(base, selected, hovered);
+            assert!(
+                (look.to_srgba().to_f32_array()[3] - 0.52).abs() < 1e-6,
+                "selection/hover changed the fill alpha: {look:?}"
+            );
+        }
+    }
+
+    #[test]
     fn selected_tint_moves_toward_brass() {
         let base = Color::srgb(0.2, 0.3, 0.8);
         let selected = selected_tint(base).to_srgba().to_f32_array();

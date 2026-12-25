@@ -1,11 +1,10 @@
-# Stato GeoNexus — 2026-12-24
+# Stato GeoNexus — 2026-12-25
 
-Fotografia del progetto dopo il porting del motore in Rust. Base: `main` a
-`1019d7d` ("chore(repo): Rust-first skeleton, docs, agent skills and release
-pipeline") più il giro di lavorazione del 2026-12-24 sul working tree: allineamento
-al web `573eaa5`, audit UI nativo (pass A/B/C1/C2), negoziazione trattati, musica
-procedurale a due stem e fix dalla verifica runtime. Il codice TypeScript è
-congelato e non fa più parte del piano di sviluppo (vedi
+Fotografia del progetto sul branch `feat/native-visual-upgrade`, basato su
+`e5deb6b`; le modifiche della feature sono ancora non committate. Il branch
+mantiene i pass UI A/B/C1/C2 già presenti in `e5deb6b` e integra l'upgrade visivo
+(globo geografico Blue Marble, nave GLB con fallback e fit iniziale safe-area).
+Il codice TypeScript è congelato e non fa più parte del piano di sviluppo (vedi
 [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## In una frase
@@ -27,9 +26,9 @@ procedurale in memoria.
 | Politica e istituzioni | Governo/opposizione, leggi e parlamento (breakdown voti per partito e motivi), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, scandali, tecnocrati), politici e ritratti | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
 | Diplomazia e intelligence | 11 azioni diplomatiche, 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
 | Guerra | Fronti attivi (apertura Russia-Ucraina), dichiarazione/pace con costi in Capitale Politico, direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `economy.rs`, `countries.rs`, `ui.rs` |
-| Mappa e globo | Globo 3D e mappa piatta HOI4 con confini 50m embedded, bordi ribbon, province admin-1, palette HOI4, 6 modi colore (Politica, PIL pro capite, Energia, Debito, Clima, Blocco), etichette, atmosfera Fresnel WGSL, oceano, graticola, stelle, camera orbitale con easing | `countries.rs`, `map.rs`, `globe.rs`, `camera.rs`, `picking.rs`, `view.rs`, `globe.rs`, `shaders/atmosphere.wgsl` |
-| Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
-| Shell e UI | HUD 58px con 5 KPI cliccabili (breakdown in popover), data con pill `IN PAUSA`, clock Pausa/1x/2x/4x/8x con `selected-paused`, rail flottante a icone con scroll e badge, drawer flottante `clamp(460,34vw,540)`, inspector estero flottante con Negoziatore Trattati/Vertici/Storico, ticker full-width a 5 news cliccabili, tab Notizie a card+filtri, Overview con strip KPI e catena causa-effetto, tooltip clampato, modali theme (Pausa/Impostazioni/Salva-Carica/Crisi-Esito/Dossier/Nomina) con backdrop corretto, schermata iniziale a due viste | `ui.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
+| Mappa e globo | Globo 3D e mappa piatta HOI4 con confini 50m embedded, bordi ribbon, province admin-1, palette HOI4, 6 modi colore (`MapMode`: Politica, PIL pro capite, Energia, Debito, Clima, Blocco), presentazione del globo Politica (default) o Geografica con Blue Marble NASA e fill paese traslucidi; mappa piatta e sei valori `MapMode` invariati | `countries.rs`, `map.rs`, `globe.rs`, `camera.rs`, `picking.rs`, `view.rs`, `globe.rs`, `shaders/atmosphere.wgsl` |
+| Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili/cargo con GLB Kenney CC0 embedded e sagoma procedurale di fallback, aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
+| Shell e UI | HUD 58px con 5 KPI cliccabili (breakdown in popover), data con pill `IN PAUSA`, clock Pausa/1x/2x/4x/8x con `selected-paused`, rail flottante a icone con scroll e badge, drawer flottante `clamp(460,34vw,540)`, inspector estero flottante con Negoziatore Trattati/Vertici/Storico, ticker full-width a 5 news cliccabili, tab Notizie a card+filtri, Overview con strip KPI e catena causa-effetto, tooltip clampato, modali theme (Pausa/Impostazioni/Salva-Carica/Crisi-Esito/Dossier/Nomina) con backdrop corretto, schermata iniziale a due viste; selettore Politica/Geografica nel dock flottante, solo in vista Globo | `ui.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
 | Audio | Musica procedurale in PCM 48 kHz in memoria: 2 stem di 96 s (80 BPM) — base a 4 sezioni su progressione Dm–Bb–F–C–Gm–Dm–Bb–A e stem di tensione attivato da guerra/crisi con crossfade — più SFX UI/allerta invariati; nessun file audio, nessuna dipendenza | `audio.rs` |
 | Salvataggi e impostazioni | Save multi-slot validati in JSON; in sviluppo in `native/saves/` e `native/_userdata/`, nella build release accanto all'EXE; migrazione del vecchio slot singolo | `save.rs`, `settings.rs`, `overlay.rs` |
 
@@ -44,14 +43,17 @@ I quattro blocchi richiesti sono implementati e passati in code review del lead 
 | 2 | Governo, Gabinetto e Missioni Ministeriali | PASS |
 | 3 | Diplomazia 1.1.0, Parlamento ed Economia in UI | PASS con 2 fix |
 | 4 | Shell di partita, Salvataggi, Audio e Comandi | PASS con 1 fix |
-| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato, gate verdi (304 test); verifica visiva/uditiva di Nicholas in attesa |
+| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato; checkpoint storico `e5deb6b`: 304 test; branch feature rebased nel complesso: 325 test nei gate indipendenti più recenti; verifica visiva/uditiva di Nicholas in attesa |
 
 Dettaglio concetto-per-concetto e residui dichiarati:
 [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
 
-**In attesa di Nicholas:** la verifica visiva e uditiva a schermo delle funzioni
-portate (pannelli, mappa/globo, modali, audio) e la dichiarazione "fatto". Il codice
-non la dichiara al posto suo.
+**In attesa di Nicholas:** verifica visiva/uditiva e dichiarazione "fatto". Sul
+branch dell'upgrade visuale non sono stati verificati a schermo o a runtime da
+Nicholas la resa GUI, il passaggio Globo↔Mappa (incluso l'isolamento della texture),
+l'orientamento/cucitura Blue Marble, il picking, gli FPS o la memoria. I gate Rust
+non sostituiscono questi controlli manuali; resta in attesa anche la verifica dei
+pannelli, delle modali e dell'audio del porting.
 
 ## UI e rifiniture
 
@@ -59,8 +61,16 @@ non la dichiara al posto suo.
   embedded) sono nel commit `de7edab`.
 - Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
   i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
-  Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
-  deviazioni sono tracciati in [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
+  Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Il report è
+  un'analisi statica, non una verifica runtime; residui minori e deviazioni sono
+  tracciati in [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
+- La camera della mappa piatta applica un fit iniziale una tantum sull'area
+  libera dei rect logici shell validi, anche flottanti, con margine del 10% e
+  tetto di 820 unità: drawer+inspector richiedono circa 598 unità a 1600×900 e
+  801 a 1280×720 (circa 19 unità sotto il tetto). A 1200×720, un'area ancora
+  valida richiede circa 1033 unità e può ritagliare il mondo al tetto di 820:
+  il fit non è universale. Pan/zoom successivi restano dell'utente.
+  La verifica runtime e visiva resta manuale.
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
 
 ## Blocco 5 — allineamento web `573eaa5`, UI, trattati e musica
@@ -102,6 +112,12 @@ non la dichiara al posto suo.
 - Asset pesanti (`world_2026.json`, `admin1.json`, `world_countries.geojson`) e
   ritratti sono ora inclusi nel binario con `include_str!` / `include_bytes!`: l'EXE
   release è autonomo, senza cartella `assets`.
+- Anche `ship_cargo_a.glb` (Kenney Watercraft Kit, CC0 1.0; credito facoltativo
+  “Watercraft Kit by Kenney”) e la PNG Blue Marble (NASA Blue Marble: Next
+  Generation, gennaio 2004; pubblico dominio, attribuzione Reto Stöckli / NASA
+  Earth Observatory) sono asset runtime embedded. `.blend` è solo authoring, non
+  viene caricato a runtime. Crediti e fonti sono in
+  `native/src/assets/ships/CREDITS.md` e `native/src/assets/earth/CREDITS.md`.
 - In build release i file scrivibili (`saves/`, `_userdata/`) stanno accanto all'EXE
   (portable); in sviluppo restano in `native/saves` e `native/_userdata`.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,
@@ -111,9 +127,10 @@ non la dichiara al posto suo.
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
   Actions mensile); nessun bot npm sul codice congelato.
 
-## Verifiche eseguite in questa sessione
+## Baseline storica e5deb6b (2026-12-24)
 
-Gate Rust in `native/`, eseguiti il 2026-12-24 sul working tree finale:
+Gate Rust in `native/`, eseguiti il 2026-12-24 sul checkpoint `e5deb6b`; questi
+risultati sono la baseline storica, non il conteggio del branch feature rebased:
 
 - `cargo fmt --check` → exit 0
 - `cargo clippy --all-targets -- -D warnings` → exit 0
@@ -124,7 +141,8 @@ Gate Rust in `native/`, eseguiti il 2026-12-24 sul working tree finale:
 - YAML di Dependabot e workflow parseato con PyYAML: OK; link relativi dei nuovi
   documenti verificati: OK (25 file).
 
-Verifica runtime del lead (EXE release, 1920x1080): avvio partita, HUD e popover,
+Verifica runtime del lead sul checkpoint e5deb6b (EXE release, 1920x1080): avvio
+partita, HUD e popover,
 pausa/pill `IN PAUSA`/velocità, ticker, tab Stato/Governo/Economia/Energia/Politica/
 Mondo/Guerra/Intelligence/Notizie, Dossier modale, inspector estero, Negoziatore
 Trattati (tabs Trattati/Storico), modale Pausa, crisi con scelta cliccabile. Fix
@@ -132,6 +150,18 @@ applicati dopo la verifica: rail tagliato, ordine velocità HUD, backdrop modali
 poteva finire sopra la finestra bloccandone i pulsanti.
 **Non verificati a schermo da Nicholas**: giudizio visivo complessivo, tutti i casi
 limite e verifica uditiva su device reale della nuova musica/SFX.
+
+## Gate indipendenti del branch rebased — 2026-12-25
+
+Branch `feat/native-visual-upgrade` basato su `e5deb6b`; le modifiche della feature
+sono nel working tree e non committate. Ultima verifica indipendente sul branch:
+
+- `cargo fmt --check` → exit 0
+- `cargo clippy --all-targets -- -D warnings` → exit 0
+- `cargo test` → 325 passed, 0 failed, 0 ignored
+- `cargo build --release --locked` → exit 0; EXE release di 140.395.008 byte
+- Il verificatore ha trovato nell'EXE i byte esatti del GLB Kenney (106.856 byte)
+  e della PNG NASA (15.413.132 byte).
 
 ## Limiti noti
 
