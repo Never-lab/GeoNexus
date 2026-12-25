@@ -16,14 +16,14 @@ agenti sono in [`../AGENTS.md`](../AGENTS.md); le regole con trigger Antigravity
 3. **Gate obbligatori** in `native/`: `cargo fmt --check`,
    `cargo clippy --all-targets -- -D warnings`, `cargo test`. Se tocchi
    dipendenze/config: anche `cargo deny check`. Nessuna PR senza esito riportato.
-4. **Dipendenze**: nessuna nuova crate senza ok di Nicholas e senza una voce in
+4. **Dipendenze**: nessuna nuova crate senza ok esplicito e senza una voce in
    [DEPENDENCIES.md](DEPENDENCIES.md) (scopo, licenza, compatibilità Bevy 0.20,
-   manutenzione, alternative). `Cargo.lock` resta committato.
-5. **Niente commit, push, PR, tag o release senza richiesta esplicita** di Nicholas.
+   manutenzione, alternativa). `Cargo.lock` resta committato.
+5. **Niente commit, push, PR, tag o release senza richiesta esplicita**.
    Non aggiungere `Co-authored-by: Cursor` o altri trailer non richiesti.
-6. **"Fatto" lo dichiara Nicholas**. Un agente riporta solo ciò che ha eseguito in
-   sessione (comandi + esito); build verde ≠ testato; la verifica visiva/uditiva a
-   schermo resta manuale.
+6. **"Fatto" lo dichiara chi ha approvato**. Un agente riporta solo ciò che ha
+   eseguito in sessione (comandi + esito); build verde ≠ testato; la
+   verifica visiva/uditiva a schermo resta manuale.
 7. **Lingua**: UI, documentazione e issue in italiano; codice, nomi file, commit e
    PR in inglese.
 8. **Documentazione viva**: se cambia lo stato, aggiorna [STATUS.md](STATUS.md); se
@@ -41,9 +41,9 @@ agenti sono in [`../AGENTS.md`](../AGENTS.md); le regole con trigger Antigravity
    e allega screenshot/descrizione. Riporta il conteggio test reale.
 5. **PR**: titolo in inglese con prefisso convenzionale (`feat`, `fix`, `docs`,
    `chore`); compila il template (gate, TS non toccato, track, stato docs). Il
-   merge e il push li decide Nicholas.
+   merge e il push li decide chi ha approvato le modifiche.
 6. **Chiusura**: aggiorna `STATUS.md`/track/ADR; la dichiarazione "fatto" e la
-   verifica visiva restano a Nicholas.
+   verifica visiva restano a chi ha approvato le modifiche.
 
 ## Dove scrivere le cose
 

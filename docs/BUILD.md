@@ -138,7 +138,7 @@ globo, audio o salvataggi:
 3. salva/carica uno slot e controlla `saves/`/`_userdata/`;
 4. salva uno screenshot in `docs/` se il cambiamento è visibile e riportalo nella PR.
 
-La verifica visiva/uditiva e la dichiarazione "fatto" spettano a Nicholas.
+La verifica visiva/uditiva e la dichiarazione "fatto" spettano a chi approva.
 
 ## Troubleshooting
 

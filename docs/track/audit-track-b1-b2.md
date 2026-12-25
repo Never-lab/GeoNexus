@@ -359,5 +359,5 @@ puntano al simbolo citato** (FAIL sulla verifica "stato attuale" richiesta):
 5. Correggere il nome del test B1-A31 e la riga B2-P13.
 6. Rieseguire `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
    dopo la chiusura del Blocco 3 e registrare l'output reale (non stimato) nelle Review.
-7. Ricordare che la verifica visiva di Nicholas resta il gate umano finale per entrambi i
+7. Ricordare che la verifica visiva resta il gate umano finale per entrambi i
    blocchi.

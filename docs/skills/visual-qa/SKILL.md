@@ -1,6 +1,6 @@
 ---
 name: visual-qa
-description: "Run the native GeoNexus game, exercise UI/map/globe/save scenarios and capture evidence screenshots in docs/. Use for visual or audio verification of native changes; never claim Nicholas's final acceptance."
+description: "Run the native GeoNexus game, exercise UI/map/globe/save scenarios and capture evidence screenshots in docs/. Use for visual or audio verification of native changes; never claim final acceptance."
 ---
 
 # Verifica visiva e manuale (QA nativo)
@@ -9,7 +9,7 @@ description: "Run the native GeoNexus game, exercise UI/map/globe/save scenarios
 
 Dopo modifiche visibili a UI, mappa, globo, camera, label, modali, salvataggi,
 audio o impostazioni; per riprodurre un difetto prima di correggerlo; per preparare
-evidenza a supporto della verifica di Nicholas.
+evidenza a supporto della verifica.
 
 ## Procedura
 
@@ -40,8 +40,8 @@ evidenza a supporto della verifica di Nicholas.
 ## Limiti e regole
 
 - Nessun test automatico di UI/rendering: lo screenshot è evidenza, non sostituisce
-  la dichiarazione di Nicholas.
-- "Verificato a vista" e "fatto" li dichiara Nicholas; tu riporti solo ciò che hai
+  la dichiarazione.
+- "Verificato a vista" e "fatto" li dichiara chi approva; tu riporti solo ciò che hai
   osservato in questa sessione.
 - Non toccare `native/src/audio.rs` o file di altri agenti mentre svolgi QA;
   riproduci e documenta.

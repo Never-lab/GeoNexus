@@ -13,7 +13,7 @@ Il collega usa Google Antigravity. Antigravity carica customizzazioni workspace 
 - manifest: `.agents/skills.json` / `.agents/rules.json` con
   `{ "entries": [{ "path": "..." }] }` per caricare cartelle fuori dalle posizioni
   standard, senza duplicare i file.
-La richiesta di Nicholas è tenere skill e regole dentro `docs/` e condividerle con
+La richiesta di chi approva è tenere skill e regole dentro `docs/` e condividerle con
 gli agenti.
 
 ## Decisione

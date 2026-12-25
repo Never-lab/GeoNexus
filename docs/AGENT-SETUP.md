@@ -38,11 +38,11 @@ sottocartelle né skill a due livelli (i manifest possono caricarli, ma evita).
 
 - Di default basta chiedere in linguaggio naturale: l'agente sceglie la skill dalla
   descrizione. Puoi nominarla esplicitamente (es. "usa `rust-native-dev`").
-- Ordine di precedenza: richiesta esplicita di Nicholas in sessione → regole repo
+- Ordine di precedenza: richiesta esplicita in sessione → regole repo
   (`AGENTS.md`, `docs/rules`) → regole personali/globali. In conflitto vince il repo
   per il lavoro su GeoNexus.
 - Le regole del repo vietano di modificare il TypeScript congelato, di aggiungere
-  dipendenze o fare commit/push senza ok di Nicholas, e di dichiarare "fatto" al
+  dipendenze o fare commit/push senza ok esplicito, e di dichiarare "fatto" al
   posto suo.
 
 ## OpenCode / Claude / altri agenti

@@ -32,6 +32,6 @@ su Cargo/GitHub Actions.
 
 ## Regole
 
-- Nessuna modifica a `native/Cargo.toml` senza ok esplicito di Nicholas.
+- Nessuna modifica a `native/Cargo.toml` senza ok esplicito.
 - Nessun bus npm: il legacy TypeScript è congelato.
 - Non dichiarare "adottato" senza CI/test verdi e senza la riga in docs.

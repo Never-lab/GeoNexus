@@ -165,7 +165,7 @@ modalità colore e legenda, ticker notizie in basso; i modali (Pausa, Impostazio
 Salva/Carica, Crisi, Esito, Dossier/Nomina) stanno sopra con backdrop e blocco
 puntatore. `modals.rs` restituisce esiti puri, `overlay.rs` gestisce stato e
 scorciatoie, `theme.rs` applica i token, `icons.rs`/`portraits.rs` forniscono
-icone e ritratti embedded. La verifica visiva resta manuale di Nicholas.
+icone e ritratti embedded. La verifica visiva resta manuale.
 
 ## Dati e asset
 
@@ -225,7 +225,7 @@ un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runti
   geometria, audio synth); si eseguono con `cargo test` in `native/`.
 - Nessun test automatico di rendering/UI/hardware: la verifica visiva/uditiva è
   manuale (screenshot in `docs/`).
-- Per l'upgrade visuale non sono ancora verificati da Nicholas a schermo/runtime
+- Per l'upgrade visuale non sono ancora verificati a schermo/runtime
   l'aspetto della GUI, il passaggio Globo↔Mappa, orientamento/cucitura della
   texture, picking, FPS o memoria.
 - Gate CI e comandi in [BUILD.md](BUILD.md); regole di lavoro in

@@ -15,19 +15,33 @@ pub(crate) fn war_choice_button(
     active: bool,
     enabled: bool,
 ) -> bool {
-    let fill = if active {
-        crate::theme::BUTTON_PRIMARY_TOP
+    let (fill, stroke) = if active {
+        (
+            crate::theme::BUTTON_PRIMARY_TOP,
+            egui::Stroke::new(1.0, crate::theme::BUTTON_PRIMARY_BORDER),
+        )
     } else {
-        crate::theme::BUTTON_BG
-    };
-    let stroke = egui::Stroke::new(
-        1.0,
-        if active {
-            crate::theme::BUTTON_PRIMARY_BORDER
+        let response = ui.add_enabled(
+            enabled,
+            egui::Button::new(
+                egui::RichText::new(label).size(11.0).color(crate::theme::TEXT_PRIMARY)
+            )
+                .fill(crate::theme::BUTTON_BG)
+                .stroke(egui::Stroke::new(1.0, crate::theme::BUTTON_HOVER_BORDER))
+                .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM)),
+        );
+        if response.hovered() {
+            (
+                crate::theme::BUTTON_BG_HOVER,
+                egui::Stroke::new(1.0, crate::theme::BORDER_STRONG),
+            )
         } else {
-            crate::theme::BORDER_SUBTLE
-        },
-    );
+            (
+                crate::theme::BUTTON_BG,
+                egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
+            )
+        }
+    };
     let text = egui::RichText::new(label).size(11.0).color(if active {
         crate::theme::BUTTON_PRIMARY_TEXT
     } else {

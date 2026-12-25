@@ -24,14 +24,15 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
    web, la riga corrispondente in `docs/TRACK-MIGRAZIONE-NATIVA.md` (concetto web →
    comportamento → implementazione nativa → test → stato).
 5. **MUST NOT** aggiungere o aggiornare dipendenze in `native/Cargo.toml` senza ok
-   esplicito di Nicholas e senza una riga in `docs/DEPENDENCIES.md`/`docs/research/`.
+   esplicito e senza una riga in `docs/DEPENDENCIES.md`/`docs/research/`.
    `Cargo.lock` è committato; Bevy e bevy_egui si aggiornano insieme.
-6. **MUST NOT** fare commit, push, PR, tag o release senza richiesta esplicita di
-   Nicholas. Niente `Co-authored-by: Cursor` o trailer non richiesti.
-7. **MUST NOT** dichiarare "fatto", "verificato a vista" o "testato a schermo" al
-   posto di Nicholas: ciò che non è stato eseguito in sessione non è verificato.
+6. **MUST NOT** fare commit, push, PR, tag o release senza richiesta esplicita.
+   Niente `Co-authored-by: Cursor` o trailer non richiesti.
+7. **MUST NOT** dichiarare "fatto", "verificato a vista" o "testato a schermo"
+   al posto di chi ha eseguito il lavoro: ciò che non è stato eseguito in
+   sessione non è verificato.
    Build verde ≠ testato. La verifica visiva/uditiva è manuale.
-8. **MUST** rispondere in italiano a Nicholas; codice, nomi file, commit e PR in
+8. **MUST** rispondere in italiano; codice, nomi file, commit e PR in
    inglese. UI e documentazione in italiano.
 9. **MUST NOT** committare `native/target/`, `saves/`, `_userdata/`, `_cache/`,
    `release/`, `dist/`, `node_modules/`, segreti o `.env`.

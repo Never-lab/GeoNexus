@@ -1,7 +1,7 @@
 # ADR 0001 — Solo motore Rust, TypeScript congelato
 
 - Data: 2026-12-24
-- Stato: accettata da Nicholas (direttiva di sessione: lavorazioni e revisioni sul
+- Stato: accettata (direttiva di sessione: lavorazioni e revisioni sul
   motore Rust, evitare manutenzione e supporto TypeScript)
 
 ## Contesto
@@ -20,7 +20,7 @@ ha dipendenze npm con advisory ed è ormai solo riferimento per i confronti 1-1.
 3. La CI attiva è `native.yml`; la release passa a `native-release.yml` (EXE
    nativo). Il workflow Electron `build-windows.yml` è rimosso.
 4. La rimozione fisica dei file TypeScript è un passo successivo, subordinato ai
-   criteri elencati in `docs/LEGACY-TYPESCRIPT.md` e a ok esplicito di Nicholas.
+   criteri elencati in `docs/LEGACY-TYPESCRIPT.md` e a ok esplicito.
 
 ## Conseguenze
 

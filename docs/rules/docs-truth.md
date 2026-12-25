@@ -13,7 +13,7 @@ description: "Quando aggiorni documentazione, STATUS, ROADMAP, ADR o track di mi
 - Decisioni architetturali: `docs/adr/NNNN-titolo.md` (contesto, decisione,
   conseguenze). Ricerca dipendenze: `docs/research/AAAA-MM-GG-*.md`.
 - Non dichiarare verifiche non eseguite; i numeri dei test devono venire da un run
-  reale. La verifica visiva/uditiva resta di Nicholas.
+  reale. La verifica visiva/uditiva resta di chi approva.
 - I documenti datati non si cancellano: banner "STATO: storico" e indice in
   `docs/README.md`. Non gonfiare `AGENTS.md`/skill: metti i dettagli in docs e
   punta con un link.

@@ -14,6 +14,6 @@ description: "Gate obbligatori e igiene per qualsiasi modifica al crate Rust in 
    binario con `include_str!`/`include_bytes!`: l'EXE release deve restare autonomo.
 4. I percorsi scrivibili passano da `save::runtime_base_dir()`: in debug
    `native/saves`/`native/_userdata`, in release accanto all'EXE.
-5. Non aggiungere dipendenze senza ok di Nicholas; per i porting aggiorna il track
+5. Non aggiungere dipendenze senza ok esplicito; per i porting aggiorna il track
    di migrazione con la riga 1-1 e un test di parità.
-6. Niente commit/push senza richiesta. "Fatto" e verifica visiva li dichiara Nicholas.
+6. Niente commit/push senza richiesta. "Fatto" e verifica visiva li dichiara chi approva.

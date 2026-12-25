@@ -58,7 +58,7 @@ necessariamente lo stato attuale. Portano un banner in testa.
 1. Ogni modifica di stato aggiorna `STATUS.md` e, se è un porting, la riga nel track.
 2. I fatti si scrivono con fonte verificabile (file, commit, comando, issue).
 3. Non si dichiara "fatto" o "verificato" ciò che non è stato eseguito in sessione;
-   la verifica visiva/uditiva e la dichiarazione finale restano di Nicholas.
+   la verifica visiva/uditiva e la dichiarazione finale restano di chi approva.
 4. I documenti datati non si cancellano: si spostano in storico o si aggiunge un banner.
 5. Le decisioni architetturali nuove vanno in `docs/adr/NNNN-titolo.md`.
 6. La ricerca su dipendenze/crate va in `docs/research/` con data e fonti.

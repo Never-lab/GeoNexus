@@ -39,7 +39,7 @@ dipendenze o quando un documento è obsoleto.
 
 ## Regole
 
-- La verifica visiva/uditiva e la dichiarazione "fatto" restano di Nicholas.
+- La verifica visiva/uditiva e la dichiarazione "fatto" restano di chi approva.
 - Non riscrivere il track storico di 186 KB in massa: aggiungi/aggiorna solo le righe
   pertinenti.
 - Se trovi un documento in conflitto con un altro, vince la fonte verificata di

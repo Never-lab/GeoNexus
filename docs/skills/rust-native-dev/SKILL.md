@@ -66,5 +66,5 @@ cargo build --release --locked
 
 ## Regole
 
-- Non dichiarare "fatto": solo Nicholas. Riporta comandi + esito reale.
+- Non dichiarare "fatto": solo chi approva. Riporta comandi + esito reale.
 - Niente commit/push/PR senza richiesta esplicita.

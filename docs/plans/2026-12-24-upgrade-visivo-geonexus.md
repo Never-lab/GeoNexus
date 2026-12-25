@@ -1,9 +1,9 @@
 # Piano — Upgrade visivo nativo GeoNexus
 
 Data: 2026-12-24
-Stato aggiornato 2026-12-25: approvato da Nicholas; branch
+Stato aggiornato 2026-12-25: approvato; branch
 `feat/native-visual-upgrade` rebased su `e5deb6b`, modifiche non committate.
-Gate Rust indipendenti passati; verifica visiva/runtime di Nicholas ancora in attesa.
+Gate Rust indipendenti passati; verifica visiva/runtime in attesa.
 
 ## Primary goal
 
@@ -58,7 +58,7 @@ mirror GitHub al commit
 `77343cac874f06b73d16ad0063339df7c9ca254c`, licenza CC0 1.0; 106.856 byte e
 1.060 triangoli. Il pack raccomanda il credito facoltativo “Watercraft Kit by
 Kenney”. I byte esatti del GLB sono stati trovati nell’EXE release; visibilità e
-resa a schermo non sono state verificate da Nicholas.
+resa a schermo non sono state verificate.
 
 Texture adottata nella Phase 2: `world.topo.bathy.200401.3x5400x2700.png`,
 5400×2700, 15.413.132 byte, da `vvanhee/earth-wallpaper` al commit
@@ -140,7 +140,7 @@ Cosa implementare:
 1. Integrare come prova singola la nave cargo `ship_cargo_a.glb` selezionata
    sopra: stile low-poly, dimensioni ridotte e licenza CC0 verificata.
 2. Se Blender è disponibile, conservare la sorgente authoring secondo la
-   decisione di Nicholas ed esportare un `.glb`; altrimenti usare un `.glb`
+   decisione di chi approva ed esportare un `.glb`; altrimenti usare un `.glb`
    fornito o un asset nativo Bevy, senza installare strumenti.
 3. Integrare l’asset nel percorso esistente di `ships.rs` o `planes.rs`, usando
    handle condivisi e la gerarchia di entità corrente. Mantenere traiettoria,
@@ -169,7 +169,7 @@ percorso `AssetServer` non incorporato.
 Checkpoint intermedio Phase 1, precedente alla rebase e all’integrazione finale:
 asset embedded, fallback e selezione delle rotte integrati; gate Rust verdi e
 266 test. Il conteggio è storico: per i gate più recenti sul branch rebased vedi
-Phase 4. La GUI, la visibilità a schermo e gli FPS non sono verificati da Nicholas.
+Phase 4. La GUI, la visibilità a schermo e gli FPS non sono verificati.
 
 ## Phase 2 — Globo hero e resa geografica
 
@@ -216,7 +216,7 @@ Checkpoint intermedio Phase 2, precedente alla rebase e all’integrazione final
 geografica con fill globo ad alpha 0.52 e mappa piatta invariata. In quel
 checkpoint `cargo test` riportava 272 passati e la PNG era presente nell’EXE;
 sono risultati storici, sostituiti dai gate consolidati in Phase 4. Orientamento,
-cucitura, interazioni, FPS e memoria restano da verificare a runtime da Nicholas.
+cucitura, interazioni, FPS e memoria restano da verificare a runtime.
 
 ## Phase 3 — Mappa strategica e shell war-room
 
@@ -288,11 +288,11 @@ Gate indipendenti più recenti sul branch `feat/native-visual-upgrade` basato su
 - Se si cambia configurazione/dipendenze: anche `cargo deny check`, solo dopo
   approvazione.
 - Avvio manuale dell’EXE e screenshot dei percorsi indicati nella skill
-  `visual-qa`, oltre a misure FPS/memoria, restano in attesa di Nicholas: GUI,
+  `visual-qa`, oltre a misure FPS/memoria, restano in attesa: GUI,
   passaggio Globo↔Mappa, orientamento/cucitura, picking, FPS e memoria non sono
   stati verificati a schermo o a runtime. Build verde non equivale ad accettazione.
 
-Anti-pattern: non dichiarare “fatto” al posto di Nicholas; non committare,
+Anti-pattern: non dichiarare "fatto" al posto di chi approva; non committare,
 pushare o pubblicare senza richiesta; non rimuovere o ripristinare il WIP esistente.
 
 ## Stima iniziale

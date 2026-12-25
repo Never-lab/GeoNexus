@@ -36,7 +36,7 @@ Note:
 Scelta bot: **Dependabot** (nativo GitHub, zero infrastruttura). Renovate resta
 un'alternativa documentata ma non configurata. Le PR del bot non vanno mergiate in
 automatico: passano dai gate e, se cambiano una major di Bevy/egui, richiedono
-verifica di compatibilità e ok di Nicholas.
+verifica di compatibilità e ok esplicito.
 
 Nessun bot npm: `package.json`/`package-lock.json` sono parte del legacy congelato
 ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
@@ -64,7 +64,7 @@ Prima di aggiungere una crate o uno strumento che entra nel repo:
 3. controllare repo GitHub: ultimo push, issue manutenzione/archivio, releases;
 4. stimare peso build/dimensione binario e feature abilitate (minime);
 5. aggiungere una riga in questo documento o nel report `docs/research/`;
-6. ottenere ok di Nicholas prima di toccare `native/Cargo.toml`.
+6. ottenere ok esplicito prima di toccare `native/Cargo.toml`.
 
 ## Ricerca ecosistema
 

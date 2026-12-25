@@ -108,6 +108,8 @@ pub const VIOLET_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(149, 136,
 pub const BUTTON_BG: Color32 = Color32::from_rgba_unmultiplied_const(31, 38, 47, 224);
 /// `.btn:hover` background rgba(42,51,62,0.96), lighter (theme.css:264).
 pub const BUTTON_BG_HOVER: Color32 = Color32::from_rgba_unmultiplied_const(42, 51, 62, 245);
+/// `.button:hover` border rgba(170,180,192,0.50).
+pub const BUTTON_HOVER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(170, 180, 192, 128);
 /// Pressed `.btn` fill (CSS only translates 1px; we also darken the surface).
 pub const BUTTON_BG_PRESSED: Color32 = Color32::from_rgba_unmultiplied_const(22, 27, 34, 245);
 /// `.btn-secondary` background rgba(24,29,36,0.9) (theme.css:286).

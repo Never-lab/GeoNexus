@@ -43,14 +43,14 @@ I quattro blocchi richiesti sono implementati e passati in code review del lead 
 | 2 | Governo, Gabinetto e Missioni Ministeriali | PASS |
 | 3 | Diplomazia 1.1.0, Parlamento ed Economia in UI | PASS con 2 fix |
 | 4 | Shell di partita, Salvataggi, Audio e Comandi | PASS con 1 fix |
-| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato; checkpoint storico `e5deb6b`: 304 test; branch feature rebased nel complesso: 325 test nei gate indipendenti più recenti; verifica visiva/uditiva di Nicholas in attesa |
+| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato; checkpoint storico `e5deb6b`: 304 test; branch feature rebased nel complesso: 325 test nei gate indipendenti più recenti; verifica visiva/uditiva in attesa |
 
 Dettaglio concetto-per-concetto e residui dichiarati:
 [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
 
-**In attesa di Nicholas:** verifica visiva/uditiva e dichiarazione "fatto". Sul
-branch dell'upgrade visuale non sono stati verificati a schermo o a runtime da
-Nicholas la resa GUI, il passaggio Globo↔Mappa (incluso l'isolamento della texture),
+**In attesa:** verifica visiva/uditiva e dichiarazione "fatto". Sul
+branch dell'upgrade visuale non sono stati verificati a schermo o a runtime
+la resa GUI, il passaggio Globo↔Mappa (incluso l'isolamento della texture),
 l'orientamento/cucitura Blue Marble, il picking, gli FPS o la memoria. I gate Rust
 non sostituiscono questi controlli manuali; resta in attesa anche la verifica dei
 pannelli, delle modali e dell'audio del porting.
@@ -62,7 +62,7 @@ pannelli, delle modali e dell'audio del porting.
 - **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli
   stop reali di `countries.rs`, gerarchia etichette nazione/province e fade
   progressivo allo zoom ravvicinato implementati sul branch
-  `feat/issue-28-mappa-2d`; in attesa di verifica visiva di Nicholas (non
+  `feat/issue-28-mappa-2d`; in attesa di verifica visiva (non
   dichiarato fatto).
 - Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
   i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
@@ -74,13 +74,13 @@ pannelli, delle modali e dell'audio del porting.
   zoom e declutter che evita la shell, marker 3D delle centrali per giocatore e
   selezione con tooltip tipo/GW e toggle "Centrali", legenda contestuale Globo
   3D/Mappa 2D. Implementata sul branch, gate Rust verdi (314 test); verifica visiva
-  e screenshot di Nicholas in attesa.
+  e screenshot in attesa.
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
 - UI nativa modulare (issue #13): il monolite `ui.rs` è stato diviso in
   `native/src/ui/` (`mod.rs`, `shell.rs`, `start.rs`, `hud.rs`, `inspector/`,
   `tabs/` per tab, `actions.rs`, `clock.rs`, `tests.rs`) senza cambiare
   comportamento né API pubblica; gate verdi (333 test). La verifica visiva a
-  schermo resta manuale di Nicholas.
+  schermo resta manuale.
 
 ## Blocco 5 — allineamento web `573eaa5`, UI, trattati e musica
 
@@ -110,12 +110,12 @@ pannelli, delle modali e dell'audio del porting.
 - Inventario e stato: `docs/track/blocco5-573eaa5-inventario.md`,
   `docs/track/ui-audit-2026-12-24.md`, dettaglio concetti e residui in
   [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md). **Non è dichiarato
-  "fatto"**: la verifica visiva e uditiva resta a Nicholas.
+  "fatto"**: la verifica visiva e uditiva resta.
 
 ## Issue #32 - Difesa in pace, Manovra economica e stinger audio
 
 Implementata sul branch `feat/issue-32-sistemi-profondita` (worktree issue-32,
-base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
+base `8e37663`), **in attesa della verifica visiva/uditiva**:
 
 - **Difesa in pace** (`war.rs`, `draw_tab_war`): postura Deterrenza/Prontezza,
   priorità di modernizzazione Terra/Aria/Mare, aiuti militari ($2.5B) e
@@ -133,7 +133,7 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
   approvazione/respingimento legge, firma trattato, scandalo e allerta critica.
   SFX esistenti e relative durate invariati.
 - Test dedicati aggiunti (312 totali, 0 falliti). **Non dichiarata "fatta"**:
-  verifica runtime a schermo e audio su device reale resta di Nicholas.
+  verifica runtime a schermo e audio su device reale resta.
 
 ## Build, release e dipendenze
 
@@ -207,9 +207,9 @@ Gate Rust in `native/` sul branch (2026-12-25):
   fade province, alphas atmosfera, `sea_grain` periodico, scala marker hover;
   il conteggio include il test tooltip aggiornato con la popolazione)
 
-**Non verificati a schermo da Nicholas**: polish visivo di bottoni/rail/HUD,
+**Non verificati a schermo**: polish visivo di bottoni/rail/HUD,
 resa atmosfera alla cucitura e ai vari zoom, fade province in gameplay;
-nessuna issue (`#52`, `#53`, `#54`) è dichiarata "fatta" al posto di Nicholas.
+nessuna issue (`#52`, `#53`, `#54`) è dichiarata "fatta".
 
 ### Giro 2026-12-25 (P3) — Bilanciamento Economia/Energia + Issue `#38`, `#37`, `#36`
 
@@ -242,7 +242,7 @@ Gate Rust eseguiti in `native/` il 2026-12-25:
 - `cargo test` → **352 passed, 0 failed** (0 ignored)
 - `cargo build --release --locked` → exit 0 (`native/target/release/geonexus-native.exe`, asset embedded, collegamento Desktop `GeoNexus 2026.lnk`)
 
-**Non verificati a schermo da Nicholas**: prova visiva/uditiva e gameplay live di tutte le nuove meccaniche P3 e del bilanciamento; nessuna issue (`#36`, `#37`, `#38`) è dichiarata "fatta" al posto di Nicholas.
+**Non verificati a schermo**: prova visiva/uditiva e gameplay live di tutte le nuove meccaniche P3 e del bilanciamento; nessuna issue (`#36`, `#37`, `#38`) è dichiarata "fatta".
 
 ### Giro 2026-12-25 — Issue `#42`, `#5`, `#6`, `#8`, `#9`, `#10`, `#22` + Orologio a 24 ore
 
@@ -265,7 +265,7 @@ Gate Rust eseguiti in `native/` il 2026-12-25:
 - `cargo build --release --locked` → exit 0 (`native/target/release/geonexus-native.exe`, asset embedded, collegamento Desktop verificato)
 - Nessuna modifica al TypeScript congelato, a `Cargo.toml`/`Cargo.lock` o agli asset agenti (Python non installato localmente, quindi `validate-agent-assets.py` non eseguito ma asset intatti).
 
-**Non verificati a schermo da Nicholas**: prova visiva/uditiva e gameplay live di tutte le modifiche e dell'orologio orario; nessuna issue è dichiarata "fatta" al posto di Nicholas.
+**Non verificati a schermo**: prova visiva/uditiva e gameplay live di tutte le modifiche e dell'orologio orario; nessuna issue è dichiarata "fatta".
 
 ### Giro precedente 2026-12-24 (Blocco 5)
 
@@ -287,7 +287,7 @@ Mondo/Guerra/Intelligence/Notizie, Dossier modale, inspector estero, Negoziatore
 Trattati (tabs Trattati/Storico), modale Pausa, crisi con scelta cliccabile. Fix
 applicati dopo la verifica: rail tagliato, ordine velocità HUD, backdrop modali che
 poteva finire sopra la finestra bloccandone i pulsanti.
-**Non verificati a schermo da Nicholas**: giudizio visivo complessivo, tutti i casi
+**Non verificati a schermo**: giudizio visivo complessivo, tutti i casi
 limite e verifica uditiva su device reale della nuova musica/SFX.
 
 ## Gate indipendenti del branch rebased — 2026-12-25

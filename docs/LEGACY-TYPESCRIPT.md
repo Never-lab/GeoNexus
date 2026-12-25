@@ -35,12 +35,12 @@ Data decisione: 2026-12-24. Decisione completa:
 ## Criteri per la rimozione fisica (non ancora eseguita)
 
 La cancellazione di `src/`, `electron/` e dei file npm va fatta solo con ok
-esplicito di Nicholas, dopo che tutti questi punti sono veri:
+esplicito, dopo che tutti questi punti sono veri:
 
 1. release nativa pubblicata da `.github/workflows/native-release.yml` e avviata
    con successo su una macchina Windows pulita (asset embedded e percorsi
    `saves/`/`_userdata/` accanto all'EXE verificati);
-2. verifica visiva/uditiva di Nicholas sui blocchi nativi e sulla shell;
+2. verifica visiva/uditiva sui blocchi nativi e sulla shell;
 3. nessuna riga attiva del track di migrazione che richieda il sorgente web;
    eventuale track archiviato come storico;
 4. decisione su come conservare la storia (il track e i doc datati restano).

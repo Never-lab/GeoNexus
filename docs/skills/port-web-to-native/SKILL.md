@@ -31,7 +31,7 @@ Una funzione, formula, testo UI o comportamento esiste nel vecchio stack TypeScr
    Non gonfiare né riscrivere righe storiche di altri blocchi.
 7. **Gate**: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
    `cargo test` in `native/`. Riporta l'esito.
-8. Se serve una verifica a schermo, usa la skill `visual-qa` e lascia a Nicholas
+8. Se serve una verifica a schermo, usa la skill `visual-qa` e lascia a chi approva
    la dichiarazione finale.
 
 ## Regole

@@ -13,7 +13,7 @@ e docs). Gate riportati dal lead in `native/`: `cargo fmt --check` -> 0,
 `cargo clippy --all-targets -- -D warnings` -> 0, `cargo test` -> **304 passed**,
 `cargo build --release --locked` -> 0. Inventari del Blocco 5:
 `docs/track/blocco5-573eaa5-inventario.md` e `docs/track/ui-audit-2026-12-24.md`.
-Verifica visiva/uditiva di Nicholas ancora in attesa: nessun blocco è dichiarato "fatto".
+Verifica visiva/uditiva in attesa: nessun blocco è dichiarato "fatto".
 
 Regole del track:
 - Una sezione per blocco, aggiornata dal subagent del blocco e verificata dal lead in code review.
@@ -25,11 +25,11 @@ Regole del track:
 
 | Blocco | Titolo | Stato implementazione | Code review | Note |
 |---|---|---|---|---|
-| 1 | Comando di Guerra e Capitolazione (war.rs, ui.rs, picking.rs) | implementato | completa 24/12 (PASS con 2 fix) | 5 requisiti; 136 test verdi; verifica visiva Nicholas in attesa |
-| 2 | Governo, Gabinetto e Missioni Ministeriali (cabinet.rs, ui.rs) | implementato | completa 24/12 (PASS) | 5 requisiti; 158 test verdi (working tree; 156 sul commit 016113d, gate chiusura 234; post-restyle 250); verifica visiva Nicholas in attesa |
-| 3 | Diplomazia 1.1.0, Parlamento ed Economia in UI (foreign.rs, laws.rs, ui.rs) | implementato | completa 24/12 (PASS con 2 fix) | 5 requisiti; 183 test verdi; verifica visiva Nicholas in attesa |
-| 4 | Shell di partita, Salvataggi, Audio e Comandi (ui.rs, save.rs, settings.rs, audio.rs, overlay.rs, modals.rs) | implementato | completa 24/12 (PASS con 1 fix) | 5 requisiti; 234 test verdi alla chiusura (250 post-restyle UI); verifica visiva/uditiva Nicholas in attesa |
-| 5 | Allineamento web `573eaa5`, audit UI, trattati/vertici e musica (ui.rs, diplomacy.rs, economy.rs, audio.rs, theme.rs, icons.rs, modals.rs, overlay.rs) | implementato (working tree, non committato) | non ancora registrata | 50 concetti `573eaa5` (inventario), UI audit A01-A15/B01-B14, trattati/vertici/storico, musica a 2 stem; 304 test verdi; verifica visiva/uditiva Nicholas in attesa |
+| 1 | Comando di Guerra e Capitolazione (war.rs, ui.rs, picking.rs) | implementato | completa 24/12 (PASS con 2 fix) | 5 requisiti; 136 test verdi; verifica visiva chi approva in attesa |
+| 2 | Governo, Gabinetto e Missioni Ministeriali (cabinet.rs, ui.rs) | implementato | completa 24/12 (PASS) | 5 requisiti; 158 test verdi (working tree; 156 sul commit 016113d, gate chiusura 234; post-restyle 250); verifica visiva chi approva in attesa |
+| 3 | Diplomazia 1.1.0, Parlamento ed Economia in UI (foreign.rs, laws.rs, ui.rs) | implementato | completa 24/12 (PASS con 2 fix) | 5 requisiti; 183 test verdi; verifica visiva chi approva in attesa |
+| 4 | Shell di partita, Salvataggi, Audio e Comandi (ui.rs, save.rs, settings.rs, audio.rs, overlay.rs, modals.rs) | implementato | completa 24/12 (PASS con 1 fix) | 5 requisiti; 234 test verdi alla chiusura (250 post-restyle UI); verifica visiva/uditiva chi approva in attesa |
+| 5 | Allineamento web `573eaa5`, audit UI, trattati/vertici e musica (ui.rs, diplomacy.rs, economy.rs, audio.rs, theme.rs, icons.rs, modals.rs, overlay.rs) | implementato (working tree, non committato) | non ancora registrata | 50 concetti `573eaa5` (inventario), UI audit A01-A15/B01-B14, trattati/vertici/storico, musica a 2 stem; 304 test verdi; verifica visiva/uditiva chi approva in attesa |
 
 ---
 
@@ -153,7 +153,7 @@ player-vinta, helper di test `nations()` rinominato `sample_nations()`
 `staffCommit(hold, 75)` = 29/32/21 come `src/engine/war.ts:49-65`
 (fronte singolo, priorità Auto), cast `f32` su `ProgressBar` in `ui.rs`.
 
-Da verificare a vista da Nicholas prima di dichiarare chiuso il blocco:
+Da verificare a vista da chi approva prima di dichiarare chiuso il blocco:
 directiva/priorità nel pannello Guerra, briefing tattico, trattato a
 capitolazione, colore controllore su mappa e globo. Nessun file
 TypeScript modificato in questo blocco.
@@ -205,7 +205,7 @@ Gate rieseguiti dal lead dopo i fix in `native/`:
 
 Residui dichiarati: FlagBadge/emissive per-stato/hatch guerra marcati
 `non applicabile` con motivazione nel track; resta solo la verifica visiva di
-Nicholas (direttive/priorita', briefing, trattato, colore controllore mappa/globo).
+chi approva (direttive/priorita', briefing, trattato, colore controllore mappa/globo).
 
 ---
 
@@ -372,7 +372,7 @@ Deviazioni dichiarate e accettate (concetto presente, fedelta' ridotta):
 - NewsLog resta persistito come tuple `(day, text)` con prefisso `[category · severity]`.
 - Messaggi con apostrofo dritto invece che tipografico (cosmetico).
 
-Residui: verifica visiva di Nicholas (pannello Governo, decreti, scandali, missioni,
+Residui: verifica visiva di chi approva (pannello Governo, decreti, scandali, missioni,
 modali); nessun test UI automatizzato. Un commit `016113d` e' comparso in history da
 fuori questa sessione durante il lavoro: non eseguito dai subagent ne' dal lead.
 Nessun file TypeScript modificato.
@@ -588,7 +588,7 @@ carriera ridotta a ruolo/stato campagna senza leader custom/plank/poll history; 
 schermata di proposta/rinnovo trattati (helper motore presenti); slider applicati su
 `drag_stopped`; colori partiti con override e palette deterministica.
 
-Residui: verifica visiva Nicholas; nessun test UI automatizzato. Un commit `016113d`
+Residui: verifica visiva chi approva; nessun test UI automatizzato. Un commit `016113d`
 esterno e' comparso in history durante i lavori: non eseguito dai subagent ne' dal lead.
 
 ---
@@ -787,7 +787,7 @@ contorni; icone/emoji testuali (poi icone vettoriali `icons.rs` dal restyle post
 Alt+1..9 hotkey tab aggiunta nativa; Esc inspector estero torna al player; fade-in drone
 omesso.
 
-Residui: verifica visiva/uditiva di Nicholas (modali, hover/highlight provincia, F11 e 3
+Residui: verifica visiva/uditiva di chi approva (modali, hover/highlight provincia, F11 e 3
 display mode su monitor reale, smoke audio con device, migrazione del vero
 `native/saves/slot.json` al primo avvio); nessun test UI/hardware automatico.
 
@@ -864,7 +864,7 @@ in `native/`: `cargo fmt --check` -> 0, `cargo clippy --all-targets -- -D warnin
 Fonti web: commit `573eaa5` (`git show 573eaa5 -- <file>`) e file correnti in `src/`.
 Inventari citati: `docs/track/blocco5-573eaa5-inventario.md` (50 concetti, 27 gap) e
 `docs/track/ui-audit-2026-12-24.md` (audit A01-A15, B01-B14 con stato risoluzione).
-Verifica visiva/uditiva di Nicholas e code review del lead ancora da fare: il blocco non
+Verifica visiva/uditiva di chi approva e code review del lead ancora da fare: il blocco non
 e' dichiarato "fatto".
 
 Sorgenti web di riferimento: `src/data/world2026.ts`, `src/engine/simulation.ts`,
@@ -1010,11 +1010,11 @@ Note di deviazione: `Treaty` (`diplomacy.rs:59-67`) non ha `id`, `title`, `termi
 - **Tema parziale (B01)**: restano 165 righe con `Color32::from_rgb` in `ui.rs` e 3 `egui::ComboBox` in Governo (`ui.rs:6911,7210,8095`).
 - **HUD**: il bottone mute audio e' presente nel HUD nativo (il web lo tiene in menu/footer); nessun test UI automatico.
 - **Ri-ancoraggio riferimenti**: verifica su `docs/TRACK-MIGRAZIONE-NATIVA.md` con script (estrazione di tutti i `file:riga` nativi): 926 riferimenti nativi con riga, **0 oltre EOF**; 1 riferimento esterno Bevy (`window.rs:1338-1370`, non nativo). I riferimenti delle tabelle Blocco 1-4 restano numericamente validi ma non riancorati semanticamente dopo la crescita di `ui.rs` (10438 -> 17643 righe); i riferimenti Blocco 5 e i test citati sono verificati con `rg` sui sorgenti correnti. Test citati: 0 mancanti.
-- **Gate umano**: verifica visiva (HUD/popover, pausa, ticker, Overview, Laffer, Parlamento, Aula/Campagna, Energia, Mondo, inspector, Negoziatore, modali, shell flottante) e uditiva (musica 2 stem, crossfade guerra/crisi, SFX su device reale) restano a Nicholas. Nessun test UI/render/audio automatico.
+- **Gate umano**: verifica visiva (HUD/popover, pausa, ticker, Overview, Laffer, Parlamento, Aula/Campagna, Energia, Mondo, inspector, Negoziatore, modali, shell flottante) e uditiva (musica 2 stem, crossfade guerra/crisi, SFX su device reale) restano a chi approva. Nessun test UI/render/audio automatico.
 
 Stato blocchi: 1, 2, 3, 4 implementati e passati in code review completa del lead;
 Blocco 5 implementato nel working tree (gate 304 test, code review del lead non ancora
-registrata); verifica visiva/uditiva e dichiarazione "fatto" restano a Nicholas.
+registrata); verifica visiva/uditiva e dichiarazione "fatto" restano a chi approva.
 
 ---
 
@@ -1032,9 +1032,9 @@ qui la loro portata tradotta sul motore Rust nativo (`native/`, nessun file
 | #17 Opposizione: comandi bloccati | Frase unica `OPPOSITION_NOTICE_TEXT` ("Solo il Governo può usare questi comandi.") in diplomazia, economia, energia, governo, politica/leggi, intelligence (`opposition_notice`, `ui.rs`); assente in governo | fatto |
 | #23 Refactor stack 3D/UI | Già risolta sul nativo: il runtime è Bevy/egui in Rust, niente `globe.gl`/`zustand`/`recharts`; il globo è `countries.rs`/`globe.rs` | da chiudere lato GitHub |
 | #19/#20 Blocchi ombrello | Coperti dai Blocchi 1-4 di questo track | in corso |
-| #52 Polish stati bottoni egui | Focus ring ottone in `theme::paint_button` (`theme.rs`), pressed+focus in rail (`ui/rail.rs`), speed HUD (`ui/hud.rs`) e toggle Mappa/Globo (`ui/map_controls.rs`); 6 `ui.button()` grezzi (Stato/Governo) sostituiti da `theme::button` Secondary/Small. Prerequisito sul branch: ripristino wiring `GlobePresentation` perso nel merge `d440146` (`globe.rs`/`countries.rs`/`game.rs`), `main` upstream non compilava | implementato su `feat/52-53-54-polish-release`; verifica visiva Nicholas in attesa |
-| #53 Globo 3D: texture, marker, tooltip | Atmosfera tarata sulla distanza (`atmosphere_alphas_at_distance` + `sync_atmosphere_alphas`, `globe.rs`); Blue Marble con sampler Repeat in U e grain procedurale periodico (`sea_grain`) contro la cucitura; marker centrali scalati in hover (`plant_marker_scale` 1.35) e tooltip con popolazione (`PlantMarkerInfo.population_m`, tooltip nazione in `ui/tooltip.rs`) | implementato su `feat/52-53-54-polish-release`; verifica visiva Nicholas in attesa |
-| #54 Mappa 2D: legenda, gerarchia, fade | Fade progressivo province allo zoom ravvicinato (`province_label_fade` in `ui/labels.rs`, gerarchia alfa effettivo verificata da test); campioni discreti Politica etichettati con nazione reale (`MapMode::legend_model` in `game.rs`: Italia/USA/Cina/Russia). Legenda discreta/gradiente, declutter e picking esistenti invariati | implementato su `feat/52-53-54-polish-release`; verifica visiva Nicholas in attesa |
+| #52 Polish stati bottoni egui | Focus ring ottone in `theme::paint_button` (`theme.rs`), pressed+focus in rail (`ui/rail.rs`), speed HUD (`ui/hud.rs`) e toggle Mappa/Globo (`ui/map_controls.rs`); 6 `ui.button()` grezzi (Stato/Governo) sostituiti da `theme::button` Secondary/Small. Prerequisito sul branch: ripristino wiring `GlobePresentation` perso nel merge `d440146` (`globe.rs`/`countries.rs`/`game.rs`), `main` upstream non compilava | implementato su `feat/52-53-54-polish-release`; verifica visiva chi approva in attesa |
+| #53 Globo 3D: texture, marker, tooltip | Atmosfera tarata sulla distanza (`atmosphere_alphas_at_distance` + `sync_atmosphere_alphas`, `globe.rs`); Blue Marble con sampler Repeat in U e grain procedurale periodico (`sea_grain`) contro la cucitura; marker centrali scalati in hover (`plant_marker_scale` 1.35) e tooltip con popolazione (`PlantMarkerInfo.population_m`, tooltip nazione in `ui/tooltip.rs`) | implementato su `feat/52-53-54-polish-release`; verifica visiva chi approva in attesa |
+| #54 Mappa 2D: legenda, gerarchia, fade | Fade progressivo province allo zoom ravvicinato (`province_label_fade` in `ui/labels.rs`, gerarchia alfa effettivo verificata da test); campioni discreti Politica etichettati con nazione reale (`MapMode::legend_model` in `game.rs`: Italia/USA/Cina/Russia). Legenda discreta/gradiente, declutter e picking esistenti invariati | implementato su `feat/52-53-54-polish-release`; verifica visiva chi approva in attesa |
 
 Verifica 2026-12-24: `cargo test` in `native/` → 156 passed;
 `cargo clippy --all-targets -- -D warnings` pulito; `cargo fmt` applicato.

@@ -18,4 +18,4 @@ description: "UI nativa: token dal tema war-room, niente colori hardcoded fuori 
   focus/contrasto leggibile.
 - Verifica a schermo: avvia `cargo run`, prova schermata iniziale → partita → tab e
   modale toccati, salva uno screenshot in `docs/` se il cambiamento è visibile.
-  "Verificato" e "fatto" li dichiara Nicholas.
+  "Verificato" e "fatto" li dichiara chi approva.

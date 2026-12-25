@@ -4,12 +4,12 @@ Solo fatti tracciati: issue GitHub aperte, verifiche in attesa, residui dichiara
 nel track e nell'audit UI. Le priorità P1/P2/P3 sono quelle messe nelle issue, non
 inventate qui.
 
-## In attesa di Nicholas (bloccano la chiusura)
+## In attesa di approvazione (bloccano la chiusura)
 
 - **Verifica visiva e uditiva** dei Blocchi 1-5 e del restyle UI: pannelli
   Guerra, Governo/gabinetto/missioni, Diplomazia/Parlamento/Economia, shell, salvataggi,
   audio (musica 2 stem + SFX), mappa/globo, HUD/popover/ticker/Overview, Laffer,
-  Negoziatore Trattati/Vertici/Storico, modali e shell flottante. Solo Nicholas dichiara
+  Negoziatore Trattati/Vertici/Storico, modali e shell flottante. Chi approva dichiara
   "fatto".
 - **Prova su hardware audio reale** e dei 3 display mode / F11.
 - **Apertura del repo in Antigravity** da parte del collega: preferenze
@@ -65,7 +65,7 @@ storiche.
   `detailed_treaty_tests`.
 - Musica: 2 stem procedurali 96 s (32 battute 80 BPM) base + tensione (guerra/crisi)
   con crossfade; SFX invariati; 4 test dedicati.
-- Residui: verifica visiva/uditiva di Nicholas; CO2 non esposto → `Prezzo Elettricità`
+- Residui: verifica visiva/uditiva; CO2 non esposto → `Prezzo Elettricità`
   in Energia; B01/B07 parziali (colori hardcoded/3 ComboBox); alert rail senza
   Stato/Intelligence; nessun test UI automatico. Non è dichiarato "fatto".
 
@@ -79,7 +79,7 @@ storiche.
   checklist di 15 interventi ordinati.
 Stato risoluzione post pass A/B/C1/C2: in testa al documento (A01-A15, B01-B14);
 residui aperti in `TRACK-MIGRAZIONE-NATIVA.md` (Blocco 5). Non è una verifica
-runtime: la verifica visiva/uditiva è di Nicholas.
+runtime: la verifica visiva/uditiva è di chi approva.
 
 ## Residui dichiarati nel track di migrazione
 

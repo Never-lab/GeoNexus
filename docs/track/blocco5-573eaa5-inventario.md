@@ -260,7 +260,7 @@ Aggiornamento sul working tree sopra `1019d7d` (non committato). Gate riportati 
 `cargo test` -> **304 passed**, `cargo build --release --locked` -> 0. Dettaglio concetti e
 residui in `docs/TRACK-MIGRAZIONE-NATIVA.md` (sezione Blocco 5); stato audit UI in
 `docs/track/ui-audit-2026-12-24.md`. **Non dichiarato "fatto"**: verifica visiva/uditiva di
-Nicholas ancora in attesa.
+in attesa.
 
 Conteggio gap: 27 gap dell'inventario (9 P0, 14 P1, 4 P2; `G24` non esiste nella
 numerazione originale) -> **25 chiusi**, **2 parziali** (`G25` per il residuo colori/widget
@@ -294,10 +294,10 @@ fuori HUD/shell, `G28` per la verifica visiva manuale pendente). Tutti i P0 sono
 | G25 | P2 | H7/S1/S2 | parziale | Token popover/pill/speed/rail/ticker/shell in `theme.rs:214-360` e uso HUD/shell (`ui.rs:964-14320`); test `theme.rs:2025,2071`; restano 165 righe con `Color32::from_rgb` e 3 `ComboBox` in `ui.rs` (audit B01/B07) |
 | G26 | P2 | S3 | chiuso | `icons.rs:8-44` enum esteso (ArrowRight, ChevronRight, Activity, BarChart3, Zap, Scale, Crown, Landmark, Eye, Users, FileText, Vote, Briefcase, Swords, Newspaper, Map); `icons.rs:105` paint, `460` icon, `467` crest; test `icons.rs:553`, `ui.rs:17160` |
 | G27 | P2 | O2/O4 | chiuso | `ui.rs:5014-5164` livelli/colori/hint catena; `5230-5591` strip/quick-nav/catena/obiettivi pill; test `ui.rs:16805,16870`; nota: CO2 non esposto in Energia (A10) fuori G27 |
-| G28 | P2 | E4/F5 | parziale | Stringhe/formati/ordinamenti implementati e coperti dai test `ui.rs:17261,17301,17435`; resta la verifica visiva manuale di Nicholas (gate umano, nessun test UI automatico) |
+| G28 | P2 | E4/F5 | parziale | Stringhe/formati/ordinamenti implementati e coperti dai test `ui.rs:17261,17301,17435`; resta la verifica visiva manuale (gate umano, nessun test UI automatico) |
 
 Residui dichiarati:
-- verifica visiva e uditiva di Nicholas (inclusa musica 2 stem e crossfade su device reale);
+- verifica visiva e uditiva (inclusa musica 2 stem e crossfade su device reale);
 - A10: CO2 non esposto -> tile `Prezzo Elettricità` in Energia (`ui.rs:9232`);
 - B01/B07/G25: colori RGB hardcoded residui in `ui.rs` e 3 `ComboBox` egui in Governo;
 - alert rail solo Governo/Energia/Politica/Mondo/Guerra (`ui.rs:783-804`): Stato/Intelligence senza engine;

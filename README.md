@@ -12,7 +12,7 @@ riferimento storico.
   (economia, energia, clima, politica, leggi, gabinetto, diplomazia, intelligence,
   guerra, eventi).
 - Blocchi di porting 1-4 implementati e passati in code review; **verifica visiva e
-  uditiva di Nicholas ancora in attesa**.
+  uditiva in attesa**.
 - Asset (mondo, province, confini, ritratti, shader) inclusi nel binario: l'EXE
   release è autonomo.
 - Dettaglio completo: [docs/STATUS.md](docs/STATUS.md) · indice documentazione:
@@ -72,4 +72,4 @@ Altri comandi (cargo-deny, validazione skill agenti, CI, release) in
 
 I file in `src/`, `electron/`, `package.json` e simili non fanno più parte del
 percorso di sviluppo o della release. Non aggiornare npm e non modificare il
-TypeScript senza ok esplicito di Nicholas.
+TypeScript senza ok esplicito.

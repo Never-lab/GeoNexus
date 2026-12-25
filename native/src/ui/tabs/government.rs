@@ -528,19 +528,30 @@ pub(crate) fn draw_ideology_pill(ui: &mut egui::Ui, text: &str) {
 }
 
 pub(crate) fn draw_segment_button(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    let fill = if active {
-        crate::theme::SELECTED_BG
+    let (fill, stroke) = if active {
+        (
+            crate::theme::SELECTED_BG,
+            egui::Stroke::new(1.0, crate::theme::BORDER_STRONG),
+        )
     } else {
-        crate::theme::BUTTON_BG
-    };
-    let stroke = egui::Stroke::new(
-        1.0,
-        if active {
-            crate::theme::BORDER_STRONG
+        let response = ui.add(egui::Button::new(
+            egui::RichText::new(label).size(11.0).color(crate::theme::TEXT_SECONDARY)
+        )
+            .fill(crate::theme::BUTTON_BG)
+            .stroke(egui::Stroke::new(1.0, crate::theme::BUTTON_HOVER_BORDER))
+            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM)));
+        if response.hovered() {
+            (
+                crate::theme::BUTTON_BG_HOVER,
+                egui::Stroke::new(1.0, crate::theme::BORDER_STRONG),
+            )
         } else {
-            crate::theme::BORDER_SUBTLE
-        },
-    );
+            (
+                crate::theme::BUTTON_BG,
+                egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
+            )
+        }
+    };
     let text = egui::RichText::new(label).size(11.0).color(if active {
         crate::theme::SELECTED_TEXT
     } else {

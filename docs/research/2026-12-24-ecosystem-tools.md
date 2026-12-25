@@ -15,7 +15,7 @@ Bevy 0.20; la coppia va aggiornata insieme.
 
 | Crate | Ultima | Licenza | Segnali repo | Compatibilità | Verdetto |
 |---|---|---|---|---|---|
-| `bevy-inspector-egui` | 0.38.0 (2026-10-17) | MIT OR Apache-2.0 | `jakobhellermann/bevy-inspector-egui`, 1661 stelle, push 2026-10-17 | Dipende da crate Bevy `^0.20`, `bevy_egui ^0.43`, `egui ^0.36` | **Candidata dev-only** (feature opzionale futura) per ispezionare risorse/entità; non aggiunta ora: va decisa con Nicholas e misurata sul peso build |
+| `bevy-inspector-egui` | 0.38.0 (2026-10-17) | MIT OR Apache-2.0 | `jakobhellermann/bevy-inspector-egui`, 1661 stelle, push 2026-10-17 | Dipende da crate Bevy `^0.20`, `bevy_egui ^0.43`, `egui ^0.36` | **Candidata dev-only** (feature opzionale futura) per ispezionare risorse/entità; non aggiunta ora: va decisa e misurata sul peso build |
 | `bevy_console` | 0.19.0 (2026-10-10) | MIT | `RichoDemus/bevy-console`, 357 stelle, push 2026-10-10 | `bevy ^0.20`, `bevy_egui ^0.43` | **Valutare dopo**: comoda per comandi debug/cheat; non necessaria ora |
 | `bevy_mod_debugdump` | 0.17.0 (2026-10-17) | MIT OR Apache-2.0 | `jakobhellermann/bevy_mod_debugdump`, 343 stelle, push 2026-10-17 | Crate Bevy `^0.20` | **Bassa priorità**: solo per diagrammi di schedule/render graph |
 | `iyes_perf_ui` | 0.5.0 (2025-05-20) | MIT OR Apache-2.0 | repo non risolto con il path usato; crate ferma a maggio 2025 | Richiede `bevy ^0.16` | **Scartata**: incompatibile con 0.20; il progetto ha già FPS badge/meter in `settings.rs` |
@@ -62,6 +62,6 @@ Fonte: crates.io API e repo GitHub (`EmbarkStudios/cargo-deny`,
 | Azione | Elementi |
 |---|---|
 | Adottare ora (tool repo) | `cargo-deny` in CI, Dependabot Cargo/Actions |
-| Tenere in lista d'attesa (dev-only, con ok Nicholas) | `bevy-inspector-egui`, `bevy_console`, `bevy_mod_debugdump`, `typos` |
+| Tenere in lista d'attesa (dev-only) | `bevy-inspector-egui`, `bevy_console`, `bevy_mod_debugdump`, `typos` |
 | Rimandare | `cargo-nextest`, `bevy_water`, texture fotorealistiche |
 | Scartare come inutili/incompatibili | `iyes_perf_ui` (Bevy 0.16), `bevy_atmosphere` (non 0.20), `cargo-audit` (ridondante), `release-plz` (non è un crate da pubblicare) |

@@ -25,7 +25,7 @@ di accettazione per il progetto GeoNexus.
    `chore: ...`.
 3. Compila `.github/pull_request_template.md`: cosa cambia, tipo, gate, regole
    GeoNexus (TS intoccato, riga track per porting, docs aggiornate, nessuna
-   dipendenza senza ok, verifica visiva Nicholas).
+   dipendenza senza ok, verifica visiva).
 4. Esegui i gate in `native/` e riporta comandi + esito reale:
    `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`;
    per dipendenze/config anche `cargo deny check` e
@@ -36,5 +36,5 @@ di accettazione per il progetto GeoNexus.
 
 - Nessun commit, push, PR o merge senza richiesta esplicita.
 - Nessun `Co-authored-by: Cursor` o trailer non richiesti.
-- "Fatto" e verifica visiva/uditiva: solo Nicholas.
+- "Fatto" e verifica visiva/uditiva: solo chi approva.
 - Non allargare il perimetro della PR: una issue/stima, modifiche minime.

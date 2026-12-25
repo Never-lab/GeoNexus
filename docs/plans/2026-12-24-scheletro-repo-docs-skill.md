@@ -1,7 +1,7 @@
 # Piano — Scheletro repo Rust-first, reparto documentazione, skill agenti e gestione dipendenze
 
 Data: 2026-12-24
-Stato: eseguito il 2026-12-24 (scheletro, docs, skill, bot, release nativa e commit su `main` upstream su richiesta di Nicholas).
+Stato: eseguito il 2026-12-24 (scheletro, docs, skill, bot, release nativa e commit su `main` upstream.
 
 ## Primary goal
 
@@ -23,7 +23,7 @@ fermare il gioco.
   `synth_music_tension`). La baseline verde va riverificata quando il WIP è chiuso.
 - Memoria (claude-mem): Blocchi 1-4 portati e passati in code review del lead
   (PASS con fix); 250 test verdi prima del WIP `audio.rs`; verifica visiva/uditiva
-  di Nicholas ancora in attesa. Aperti i residui dichiarati nel track (es. verifica
+  in attesa. Aperti i residui dichiarati nel track (es. verifica
   a vista, persistenza news già fatta, ecc.).
 - Documentazione attuale: `docs/ARCHITECTURE.md`, `README.md`, `docs/BUILD.md`
   descrivono ancora l'app React/Vite/Electron; `docs/TRACK-MIGRAZIONE-NATIVA.md`
@@ -67,7 +67,7 @@ fermare il gioco.
    tramite `.agents/skills.json`; le regole in `docs/rules/` via `.agents/rules.json`.
 4. TypeScript si congela subito (docs + regole + niente bot npm); la rimozione
    fisica di `src/`, `electron/` e file npm avviene solo dopo release nativa verde
-   e ok esplicito di Nicholas.
+   e ok esplicito.
 5. Repo canonico per i bot: quello dove viene mergiato `main` (oggi `upstream`);
    `origin` (Never-lab) è indietro e va allineato solo su richiesta.
 
@@ -105,7 +105,7 @@ Anti-pattern da evitare:
 - Non toccare `native/src/audio.rs` né `docs/track/ui-audit-2026-12-24.md`.
 - Non aggiungere bot npm su codice congelato; non fare `npm audit fix`.
 - Non aggiornare Bevy/crate già latest senza evidenza e ok.
-- Non dichiarare "fatto" o "verificato a vista" senza Nicholas.
+- Non dichiarare "fatto" o "verificato a vista" senza chi approva.
 
 ---
 
@@ -130,7 +130,7 @@ Cosa implementare:
 4. `deny.toml` con policy licenze (MIT/Apache-2.0/BSD compatibili), advisories,
    bans duplicate; nessuna nuova dipendenza runtime.
 5. Skeleton di supporto: `.github/pull_request_template.md` (gate Rust, TS non
-   toccato, riga track per porting, verifica Nicholas) e `.editorconfig`.
+   toccato, riga track per porting, verifica chi approva) e `.editorconfig`.
 
 Riferimenti: `.github/workflows/native.yml:1-46`,
 `.github/workflows/build-windows.yml:1-126`, `native/Cargo.toml:1-25`,
@@ -158,7 +158,7 @@ Cosa implementare:
    motore Rust, sistemi presenti (economia, energia, politica/leggi/parlamento,
    gabinetto/missioni, diplomazia/intel, guerra, mappa/globo/UI, audio, salvataggi),
    stato Blocchi 1-4 e review, test (numero verificato quando il WIP è chiuso),
-   release, issue aperte, limite "verifica visiva/uditiva Nicholas in attesa".
+   release, issue aperte, limite "verifica visiva/uditiva in attesa".
 3. `docs/ARCHITECTURE.md` riscritto: architettura Rust/Bevy/egui — mappa dei moduli
    `native/src/*.rs`, flusso di gioco (game loop, economy, politics/laws/cabinet,
    foreign/diplomacy/intel, war, save/news/audio), rendering mappa/globo,
@@ -168,12 +168,12 @@ Cosa implementare:
    `cargo run`, `cargo build --release`, gate CI, workflow nativi; legacy TS solo
    come nota storica congelata.
 5. `docs/CONTRIBUTING.md`: flusso issue (italiano) → branch → PR → gate →
-   verifica; regola porting 1-1 con riga nel track; "fatto" lo dichiara Nicholas;
+   verifica; regola porting 1-1 con riga nel track; "fatto" lo dichiara chi approva;
    no commit/push senza richiesta; come aggiornare STATUS/track.
 6. `docs/DEPENDENCIES.md`: matrice dipendenze Cargo con versioni verificate il
    2026-12-24 (tutte latest), politica nuove dipendenze (scopo, licenza,
-   compatibilità Bevy 0.20, manutenzione, peso; ok Nicholas), policy lockfile.
-7. `docs/ROADMAP.md`: solo fatti (issue aperte + residui track + verifica Nicholas),
+   compatibilità Bevy 0.20, manutenzione, peso; ok esplicito), policy lockfile.
+7. `docs/ROADMAP.md`: solo fatti (issue aperte + residui track + verifica),
    nessuna priorità inventata.
 8. `docs/LEGACY-TYPESCRIPT.md`: cosa è congelato (`src/`, `electron/`, `package*.json`,
    `vite.config.ts`, `tsconfig.json`, `index.html`, `scripts/*.mjs/.ps1` TS-only),
@@ -219,7 +219,7 @@ Cosa implementare:
    - porting 1-1: concetto web → riga nel track + test Rust, nessun file web toccato;
    - docs: aggiornare `docs/STATUS.md` e il track quando cambia lo stato;
    - nessun commit/push/PR senza richiesta; risposta in italiano, codice in inglese;
-   - "fatto" e verifica visiva li dichiara solo Nicholas;
+   - "fatto" e verifica visiva li dichiara solo chi approva;
    - puntatori a `docs/README.md`, `docs/skills/`, `docs/rules/`.
 2. `docs/rules/` (regole con frontmatter YAML):
    - `frozen-typescript.md` — `trigger: always_on` (regola dura, breve);
@@ -245,7 +245,7 @@ Cosa implementare:
 
 Riferimenti: Antigravity docs (customization discovery, rules, skills),
 agentskills.io spec (name/description limiti, cartella), skills locali già usate
-da Nicholas solo come stile (non copiare contenuti personali).
+da chi approva solo come stile (non copiare contenuti personali).
 
 Verifica:
 - manifest JSON validi e path esistenti;
@@ -278,7 +278,7 @@ Cosa implementare:
    - code già scartate/rimandate (es. `bevy_atmosphere` non compatibile,
      `bevy_water` costo L) da `docs/GRAFICA-STATO-2026-12-24.md`;
    - verdetto: adottare ora / valutare dopo / scartare. Nessuna aggiunta al
-     `Cargo.toml` senza ok di Nicholas.
+     `Cargo.toml` senza ok esplicito.
 2. Aggiornare `docs/DEPENDENCIES.md` con esito ricerca e data; confermare che le
    sei dipendenze dirette sono latest (già verificato) e che `Cargo.lock` resta committato.
 3. Pipeline release nativa `.github/workflows/native-release.yml`:
@@ -291,7 +291,7 @@ Cosa implementare:
    - niente crates.io, niente segreti extra.
 4. Congelamento TypeScript attivo:
    - regola/docs già in Phase 2-3;
-   - decidere con Nicholas quando spegnere `build-windows.yml` (dopo release
+   - decidere con chi approva quando spegnere `build-windows.yml` (dopo release
      nativa verde e verifica manuale) e solo allora rimuovere `src/`, `electron/`,
      `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`,
      `index.html`, script TS-only;
@@ -326,18 +326,18 @@ coerenti e che nulla del WIP altrui o del motore è stato rotto.
    link relativi dei doc nuovi, assenza di claim "verificato" non supportati.
 4. Controllo anti-pattern con grep: npm bot assente, `trigger` presente in ogni
    regola, nessuna skill annidata, nessun segreto.
-5. Checklist per Nicholas: apertura su Antigravity del collega con
+5. Checklist per chi approva: apertura su Antigravity del collega con
    Skills/Rules visibili; verifica visiva/uditiva giochi; decisione su rimozione
    TS e su adozione crate debug; autorizzazione commit/push.
 
 Esito ammesso: "verificato da me" solo per ciò che ho eseguito in sessione;
-tutto il resto resta "in attesa di Nicholas".
+tutto il resto resta "in attesa".
 
 ---
 
 ## Fuori scope ora (non fare)
 
-- Commit, push, PR, tag o release senza richiesta esplicita di Nicholas.
+- Commit, push, PR, tag o release senza richiesta esplicita.
 - Cancellazione di `src/`/`electron/`/file npm prima di pipeline nativa verde e ok.
 - Aggiornamenti dipendenze npm/Electron o aggiunta di nuove crate runtime.
 - Riscrittura del track 186 KB o dei doc storici (solo banner/indice).

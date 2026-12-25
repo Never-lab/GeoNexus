@@ -11,6 +11,6 @@ description: "Il frontend TypeScript e il packaging npm/Electron sono congelati:
 - Non modificarli, non crearne di nuovi, non eseguire `npm install`, `npm update`,
   `npm audit fix` o build npm/Electron.
 - Se un compito sembra richiedere una modifica web, fermati: o si porta il concetto
-  in Rust (`native/`) registrandolo nel track, oppure si chiede a Nicholas.
+  in Rust (`native/`) registrandolo nel track, oppure si chiede a chi approva.
 - Le issue scritte per il vecchio stack vanno riadattate al nativo o chiuse, non
   risolte nel TypeScript.
