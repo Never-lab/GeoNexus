@@ -48,6 +48,8 @@ const OCEAN_POLE: (u8, u8, u8) = (18, 28, 38); // #121c26
 pub const STAR_COUNT: usize = 600;
 pub const STAR_RADIUS: f32 = 40.0;
 pub const STAR_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+const BLUE_MARBLE_URI: &str =
+    "embedded://geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png";
 
 // Plant markers: shared meshes/materials built once, deterministic ring
 // offsets around each nation's capital (no per-plant coordinates exist in
@@ -81,6 +83,7 @@ impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
         // Embed the WGSL source in the binary: no assets folder needed at runtime.
         bevy::asset::embedded_asset!(app, "shaders/atmosphere.wgsl");
+        bevy::asset::embedded_asset!(app, "assets/earth/world.topo.bathy.200401.3x5400x2700.png");
         app.add_plugins(MaterialPlugin::<AtmosphereMaterial>::default());
         app.init_resource::<PlantMarkerLayer>();
         app.add_systems(
@@ -158,7 +161,35 @@ fn spawn_globe(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut atmosphere_materials: ResMut<Assets<AtmosphereMaterial>>,
+    asset_server: Res<AssetServer>,
 ) {
+    let political_mesh = meshes.add(ocean_mesh());
+    let political_material = materials.add(StandardMaterial {
+        // Bevy 0.20.1 multiplies vertex COLOR by base_color: white preserves
+        // the linear gradient in ocean_mesh without double-darkening it.
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.85,
+        metallic: 0.0,
+        unlit: true,
+        ..default()
+    });
+    let geographic_mesh = meshes.add(geographic_globe_mesh());
+    let geographic_material = materials.add(StandardMaterial {
+        // A single shared embedded image handle; no vertex-color multiplication.
+        base_color: Color::WHITE,
+        base_color_texture: Some(asset_server.load(BLUE_MARBLE_URI)),
+        perceptual_roughness: 0.85,
+        metallic: 0.0,
+        unlit: true,
+        ..default()
+    });
+    commands.insert_resource(GlobePresentationAssets {
+        political_mesh: political_mesh.clone(),
+        political_material: political_material.clone(),
+        geographic_mesh,
+        geographic_material,
+    });
+
     commands.spawn((
         Name::new("Ocean"),
         Ocean,
@@ -245,6 +276,29 @@ fn spawn_globe(
         },
         Transform::from_xyz(4.0, 6.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+#[allow(clippy::type_complexity)]
+fn sync_globe_presentation(
+    presentation: Res<GlobePresentation>,
+    assets: Res<GlobePresentationAssets>,
+    mut ocean: Query<
+        (&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>),
+        (With<Ocean>, With<GlobeSurface>, Without<MapSurface>),
+    >,
+) {
+    if !presentation.is_changed() {
+        return;
+    }
+
+    let (mesh, material) = match *presentation {
+        GlobePresentation::Political => (&assets.political_mesh, &assets.political_material),
+        GlobePresentation::Geographic => (&assets.geographic_mesh, &assets.geographic_material),
+    };
+    for (mut current_mesh, mut current_material) in &mut ocean {
+        current_mesh.0 = mesh.clone();
+        current_material.0 = material.clone();
+    }
 }
 
 fn ring_segments(points: &[Vec3]) -> Vec<(Vec3, Vec3)> {
@@ -364,6 +418,31 @@ fn uv_sphere_mesh(radius: f32, lon_segments: u32, lat_segments: u32) -> Mesh {
 
 fn ocean_mesh() -> Mesh {
     uv_sphere_mesh(GLOBE_RADIUS, 128, 64)
+}
+
+/// Remap the UV sphere onto the game's +Y/equirectangular convention:
+/// U=0/1 at ±180°, U=0.5 at Greenwich, and V=0 at the north pole.
+fn geographic_globe_mesh() -> Mesh {
+    let mut mesh = Sphere::new(GLOBE_RADIUS).mesh().uv(128, 64);
+    let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+        unreachable!("Bevy's UV sphere must provide Float32x2 UV coordinates");
+    };
+
+    let positions: Vec<[f32; 3]> = uvs
+        .iter()
+        .map(|uv| {
+            let latitude = 90.0 - 180.0 * uv[1];
+            let longitude = 360.0 * uv[0] - 180.0;
+            lat_lon_to_vec3(latitude, longitude, GLOBE_RADIUS).to_array()
+        })
+        .collect();
+    let normals: Vec<[f32; 3]> = positions
+        .iter()
+        .map(|position| Vec3::from_array(*position).normalize_or_zero().to_array())
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh
 }
 
 pub fn graticule_segments() -> Vec<(Vec3, Vec3)> {
@@ -998,6 +1077,55 @@ mod tests {
             .map(|lat| ocean_color_at_abs_latitude(*lat)[1])
             .collect();
         assert!(greens.windows(2).all(|w| w[0] > w[1]), "{greens:?}");
+    }
+
+    #[test]
+    fn geographic_globe_uvs_match_game_coordinates_and_close_antimeridian_seam() {
+        let mesh = geographic_globe_mesh();
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("geographic sphere positions must be Float32x3");
+        };
+        let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("geographic sphere UVs must be Float32x2");
+        };
+
+        for (position, uv) in positions.iter().zip(uvs) {
+            let expected =
+                lat_lon_to_vec3(90.0 - 180.0 * uv[1], 360.0 * uv[0] - 180.0, GLOBE_RADIUS);
+            assert!(
+                Vec3::from_array(*position).distance(expected) < 1e-5,
+                "UV {uv:?} maps to {:?}, expected {expected:?}",
+                Vec3::from_array(*position)
+            );
+        }
+
+        let position_at_uv = |target_u: f32, target_v: f32| {
+            let index = uvs
+                .iter()
+                .position(|uv| (uv[0] - target_u).abs() < 1e-6 && (uv[1] - target_v).abs() < 1e-6)
+                .expect("sphere contains expected UV");
+            Vec3::from_array(positions[index])
+        };
+        assert!(position_at_uv(0.5, 0.0).distance(Vec3::Y * GLOBE_RADIUS) < 1e-5);
+        assert!(position_at_uv(0.5, 0.5).distance(Vec3::X * GLOBE_RADIUS) < 1e-5);
+        assert!(
+            position_at_uv(0.0, 0.5).distance(position_at_uv(1.0, 0.5)) < 1e-5,
+            "U=0 and U=1 must meet at the same antimeridian position"
+        );
+        assert!(mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_none());
+    }
+
+    #[test]
+    fn blue_marble_is_embedded_under_the_expected_asset_path() {
+        assert_eq!(
+            bevy::asset::embedded_path!("assets/earth/world.topo.bathy.200401.3x5400x2700.png"),
+            std::path::Path::new(
+                "geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png"
+            )
+        );
     }
 
     #[test]

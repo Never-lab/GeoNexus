@@ -19,6 +19,25 @@ pub enum MapView {
     Map,
 }
 
+/// Transient visual presentation of the 3D globe; independent from map coloring.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GlobePresentation {
+    #[default]
+    Political,
+    Geographic,
+}
+
+impl GlobePresentation {
+    pub const ALL: [Self; 2] = [Self::Political, Self::Geographic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Political => "Politica",
+            Self::Geographic => "Geografica",
+        }
+    }
+}
+
 /// Modo di colorazione della mappa (dock in `ui.rs`, recolor in
 /// `countries.rs`). Default `Politica` = colori di spawn invariati.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -511,6 +530,15 @@ fn is_leap(year: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn globe_presentation_defaults_to_political_and_stays_separate() {
+        assert_eq!(GlobePresentation::default(), GlobePresentation::Political);
+        assert_eq!(
+            GlobePresentation::ALL,
+            [GlobePresentation::Political, GlobePresentation::Geographic]
+        );
+    }
 
     #[test]
     fn day_zero_is_the_first_of_january() {

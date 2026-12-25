@@ -56,8 +56,8 @@ testati restano raggiungibili da `crate::ui`.
 |---|---|
 | `countries.rs` | `Nation`, caricamento GeoJSON 50m embedded, mesh paesi globo/mappa, palette HOI4, colore controllore, recolor per modo, bordi ribbon, centroidi |
 | `map.rs` | Mappa piatta strategica: geometrie, province admin-1, texture terreno, etichette, bordi |
-| `globe.rs` | Oceano, atmosfera Fresnel custom (shader WGSL embedded), graticola, stelle |
-| `camera.rs` | Camera orbitale/pan/zoom con easing, clamp e input tastiera/mouse |
+| `globe.rs` | Presentazioni Politica/Geografica del globo, texture Blue Marble embedded in quella geografica, atmosfera Fresnel custom (shader WGSL embedded), graticola, stelle |
+| `camera.rs` | Camera orbitale/pan/zoom con easing, clamp e input tastiera/mouse; fit iniziale safe-area della mappa piatta |
 | `picking.rs` | Hover/selezione nazione, `NationPaint`/`nation_look`, `ShellPointerBlock` per non cliccare dietro i pannelli |
 | `view.rs` | Visibilità di globo, mappa, atmosfera e stelle in base a vista/fase/qualità |
 | `sea.rs` | Rotte marittime: griglia terra/mare 0.5°, A*, smoothing, cache, stretti |
@@ -80,6 +80,19 @@ testati restano raggiungibili da `crate::ui`.
 | `audio.rs` | Sintesi PCM 48 kHz in memoria: due stem musicali monotraccia da 96 s (80 BPM) — base e tensione — montati con `MusicMixState` e crossfade su guerra/crisi, più SFX e bus/volumi `AudioSettings`; nessun file audio esterno |
 | `settings.rs` | `GameSettings` persistente JSON (`audio`, `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps, più `showQuarterlyBriefing` #38), parse per-campo sanificato, profili qualità, FPS meter |
 | `shaders/atmosphere.wgsl` | Shader WGSL dell'atmosfera Fresnel (embedded) |
+
+`GlobePresentation` è una risorsa transitoria separata da `MapMode`: Politica è il
+default e Geografica è selezionabile dal dock flottante solo in vista Globo. La
+mappa piatta e i sei valori `MapMode` restano invariati; Blue Marble e fill paese
+traslucidi si applicano alla presentazione geografica del globo.
+
+Il primo frame della mappa piatta calcola l'area sicura dai rettangoli logici validi
+della shell in `ShellPointerBlock`, inclusi quelli flottanti, e applica il fit una
+sola volta con margine del 10% e tetto `MAP_MAX_HEIGHT = 820`. Con drawer e
+inspector servono circa 598 unità a 1600×900 e 801 a 1280×720; a 1200×720 ne
+servono circa 1033, quindi il tetto può lasciare parte del mondo ritagliata. Non è
+un fit garantito per ogni dimensione; dopo il primo framing pan e zoom restano
+all'utente.
 
 ## Flusso di simulazione
 
@@ -163,11 +176,18 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
 - `native/assets/admin1.json` (~3.1 MB): regioni admin-1 per provincia/hover;
 - `native/assets/world_countries.geojson` (~3.9 MB): confini paese 50m;
 - `native/assets/portraits_rgba/*.rgba`: 23 ritratti 160×160 RGBA (`include_bytes!`);
+- `native/src/assets/earth/world.topo.bathy.200401.3x5400x2700.png`: NASA Blue
+  Marble: Next Generation, gennaio 2004, pubblico dominio; attribuzione Reto
+  Stöckli / NASA Earth Observatory;
+- `native/src/assets/ships/ship_cargo_a.glb`: Kenney Watercraft Kit, CC0 1.0;
+  credito facoltativo “Watercraft Kit by Kenney”;
 - shader `atmosphere.wgsl` (`embedded_asset!`).
 
-Il codice di caricamento usa `include_str!`/`include_bytes!`: non legge più file da
-`CARGO_MANIFEST_DIR` a runtime. I file sorgente restano in `native/assets/` per
-rigenerazione e test.
+Il codice usa `include_str!`/`include_bytes!` per dati e ritratti, e
+`embedded_asset!` per shader, PNG e GLB: non legge asset esterni da
+`CARGO_MANIFEST_DIR` a runtime. I file sorgente restano nel repository per
+rigenerazione e test. Gli asset visuali elencati sopra sono embedded nel binario;
+un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runtime.
 
 ## Stato Bevy (risorse e componenti)
 
@@ -205,5 +225,8 @@ rigenerazione e test.
   geometria, audio synth); si eseguono con `cargo test` in `native/`.
 - Nessun test automatico di rendering/UI/hardware: la verifica visiva/uditiva è
   manuale (screenshot in `docs/`).
+- Per l'upgrade visuale non sono ancora verificati da Nicholas a schermo/runtime
+  l'aspetto della GUI, il passaggio Globo↔Mappa, orientamento/cucitura della
+  texture, picking, FPS o memoria.
 - Gate CI e comandi in [BUILD.md](BUILD.md); regole di lavoro in
   [CONTRIBUTING.md](CONTRIBUTING.md).

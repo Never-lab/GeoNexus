@@ -242,8 +242,8 @@ fn paint_color_with_context(
     }
 }
 
-/// Alpha of a nation fill: opaque on the globe; on the flat HOI4 map the
-/// political wash is translucent so the terrain texture breathes through
+/// Default/political alpha values: opaque on the globe; on the flat HOI4 map
+/// the political wash is translucent so the terrain texture breathes through
 /// (web alphas: 0.46 in political mode, 0.6 in the other modes).
 pub(crate) fn paint_alpha(mode: MapMode, is_map: bool) -> f32 {
     if !is_map {
@@ -255,18 +255,54 @@ pub(crate) fn paint_alpha(mode: MapMode, is_map: bool) -> f32 {
     }
 }
 
+const GEOGRAPHIC_GLOBE_FILL_ALPHA: f32 = 0.52;
+
+fn paint_alpha_for_surface(mode: MapMode, is_map: bool, presentation: GlobePresentation) -> f32 {
+    if is_map {
+        paint_alpha(mode, true)
+    } else if presentation == GlobePresentation::Geographic {
+        GEOGRAPHIC_GLOBE_FILL_ALPHA
+    } else {
+        paint_alpha(mode, false)
+    }
+}
+
+fn paint_alpha_mode_for_surface(is_map: bool, presentation: GlobePresentation) -> AlphaMode {
+    if is_map || presentation == GlobePresentation::Geographic {
+        AlphaMode::Blend
+    } else {
+        AlphaMode::Opaque
+    }
+}
+
 pub(crate) fn with_paint_alpha(color: Color, mode: MapMode, is_map: bool) -> Color {
     let c = color.to_srgba();
     Color::srgba(c.red, c.green, c.blue, paint_alpha(mode, is_map))
 }
 
-/// Recolora solo al cambio del modo o dello stato delle nazioni (occupazione,
-/// salvataggio, metriche): niente scritture per frame. I colori politici
-/// seguono il controllore (`controller_iso`) e la tinta giocatore come il web;
-/// hover/selezione restano coerenti applicando lo stesso `nation_look` di
-/// `picking.rs`.
+fn with_presentation_paint_alpha(
+    color: Color,
+    mode: MapMode,
+    is_map: bool,
+    presentation: GlobePresentation,
+) -> Color {
+    let c = color.to_srgba();
+    Color::srgba(
+        c.red,
+        c.green,
+        c.blue,
+        paint_alpha_for_surface(mode, is_map, presentation),
+    )
+}
+
+/// Recolora solo al cambio di modo/presentazione o dello stato delle nazioni
+/// (occupazione, salvataggio, metriche): niente scritture per frame. I colori
+/// politici seguono il controllore (`controller_iso`) e la tinta giocatore come
+/// il web; hover/selezione restano coerenti applicando `nation_look` di `picking.rs`.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn recolor_nations_by_mode(
     mode: Res<MapMode>,
+    presentation: Res<GlobePresentation>,
     focus: Res<NationFocus>,
     changed: Query<(), Changed<NationEconomy>>,
     economies: Query<(&Nation, &NationEconomy)>,
@@ -275,11 +311,13 @@ fn recolor_nations_by_mode(
         &mut NationPaint,
         &MeshMaterial3d<StandardMaterial>,
         Option<&MapSurface>,
+        Option<&GlobeSurface>,
     )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut last_sig: Local<Option<String>>,
 ) {
-    if last_sig.is_some() && !mode.is_changed() && changed.is_empty() {
+    if last_sig.is_some() && !mode.is_changed() && !presentation.is_changed() && changed.is_empty()
+    {
         return;
     }
     let player = player_iso();
@@ -288,7 +326,13 @@ fn recolor_nations_by_mode(
         .map(|(nation, economy)| format!("{}:{}", nation.iso_num, economy.controller_iso))
         .collect();
     controller_sig.sort();
-    let mut sig = format!("{:?}|{}|{}", *mode, player, controller_sig.join(","));
+    let mut sig = format!(
+        "{:?}|{:?}|{}|{}",
+        *mode,
+        *presentation,
+        player,
+        controller_sig.join(",")
+    );
     if *mode != MapMode::Politica {
         let mut metric_sig: Vec<String> = economies
             .iter()
@@ -334,12 +378,18 @@ fn recolor_nations_by_mode(
             ))
         })
         .collect();
-    for (nation, mut paint, material, map_surface) in &mut paints {
+    for (nation, mut paint, material, map_surface, globe_surface) in &mut paints {
         let controller_iso = controllers
             .get(&nation.iso_num)
             .map(String::as_str)
             .unwrap_or("");
-        let color = with_paint_alpha(
+        let is_map = map_surface.is_some();
+        let surface_presentation = if globe_surface.is_some() {
+            *presentation
+        } else {
+            GlobePresentation::Political
+        };
+        let color = with_presentation_paint_alpha(
             paint_color_with_context(
                 *mode,
                 &nation.iso_num,
@@ -348,7 +398,8 @@ fn recolor_nations_by_mode(
                 player,
             ),
             *mode,
-            map_surface.is_some(),
+            is_map,
+            surface_presentation,
         );
         paint.base = color;
         let selected = focus.selected.as_deref() == Some(nation.iso_num.as_str());
@@ -357,6 +408,7 @@ fn recolor_nations_by_mode(
         if let Some(mut asset) = materials.get_mut(&material.0) {
             asset.base_color = look;
             asset.emissive = emissive;
+            asset.alpha_mode = paint_alpha_mode_for_surface(is_map, surface_presentation);
         }
     }
 }
@@ -1088,6 +1140,68 @@ mod tests {
                 expected[i] as f32 / 255.0
             );
         }
+    }
+
+    #[test]
+    fn geographic_presentation_alpha_is_limited_to_globe_country_fills() {
+        for mode in MapMode::ALL {
+            assert_eq!(
+                paint_alpha_for_surface(mode, false, GlobePresentation::Political),
+                1.0
+            );
+            assert_eq!(
+                paint_alpha_for_surface(mode, false, GlobePresentation::Geographic),
+                GEOGRAPHIC_GLOBE_FILL_ALPHA
+            );
+            assert_eq!(
+                paint_alpha_for_surface(mode, true, GlobePresentation::Political),
+                paint_alpha(mode, true)
+            );
+            assert_eq!(
+                paint_alpha_for_surface(mode, true, GlobePresentation::Geographic),
+                paint_alpha(mode, true)
+            );
+        }
+
+        assert_eq!(
+            paint_alpha_mode_for_surface(false, GlobePresentation::Political),
+            AlphaMode::Opaque
+        );
+        assert_eq!(
+            paint_alpha_mode_for_surface(false, GlobePresentation::Geographic),
+            AlphaMode::Blend
+        );
+        assert_eq!(
+            paint_alpha_mode_for_surface(true, GlobePresentation::Geographic),
+            AlphaMode::Blend
+        );
+    }
+
+    #[test]
+    fn presentation_alpha_preserves_country_rgb_tints() {
+        let tint = Color::srgb(0.14, 0.28, 0.42);
+        let tint_channels = tint.to_srgba().to_f32_array();
+        let globe = with_presentation_paint_alpha(
+            tint,
+            MapMode::Energia,
+            false,
+            GlobePresentation::Geographic,
+        )
+        .to_srgba()
+        .to_f32_array();
+        assert_eq!(&globe[..3], &tint_channels[..3]);
+        assert!((globe[3] - GEOGRAPHIC_GLOBE_FILL_ALPHA).abs() < 1e-6);
+
+        let flat_map = with_presentation_paint_alpha(
+            tint,
+            MapMode::Energia,
+            true,
+            GlobePresentation::Geographic,
+        )
+        .to_srgba()
+        .to_f32_array();
+        assert_eq!(&flat_map[..3], &tint_channels[..3]);
+        assert!((flat_map[3] - paint_alpha(MapMode::Energia, true)).abs() < 1e-6);
     }
 
     #[test]

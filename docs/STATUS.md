@@ -43,14 +43,17 @@ I quattro blocchi richiesti sono implementati e passati in code review del lead 
 | 2 | Governo, Gabinetto e Missioni Ministeriali | PASS |
 | 3 | Diplomazia 1.1.0, Parlamento ed Economia in UI | PASS con 2 fix |
 | 4 | Shell di partita, Salvataggi, Audio e Comandi | PASS con 1 fix |
-| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato, gate verdi (304 test); verifica visiva/uditiva di Nicholas in attesa |
+| 5 | Allineamento web `573eaa5` (Day-0, KPI/Laffer/voti, flussi), audit UI pass A/B/C1/C2, negoziazione trattati + vertici/storico, musica a due stem, fix runtime | implementato; checkpoint storico `e5deb6b`: 304 test; branch feature rebased nel complesso: 325 test nei gate indipendenti più recenti; verifica visiva/uditiva di Nicholas in attesa |
 
 Dettaglio concetto-per-concetto e residui dichiarati:
 [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
 
-**In attesa di Nicholas:** la verifica visiva e uditiva a schermo delle funzioni
-portate (pannelli, mappa/globo, modali, audio) e la dichiarazione "fatto". Il codice
-non la dichiara al posto suo.
+**In attesa di Nicholas:** verifica visiva/uditiva e dichiarazione "fatto". Sul
+branch dell'upgrade visuale non sono stati verificati a schermo o a runtime da
+Nicholas la resa GUI, il passaggio Globo↔Mappa (incluso l'isolamento della texture),
+l'orientamento/cucitura Blue Marble, il picking, gli FPS o la memoria. I gate Rust
+non sostituiscono questi controlli manuali; resta in attesa anche la verifica dei
+pannelli, delle modali e dell'audio del porting.
 
 ## UI e rifiniture
 
@@ -141,6 +144,12 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
 - Asset pesanti (`world_2026.json`, `admin1.json`, `world_countries.geojson`) e
   ritratti sono ora inclusi nel binario con `include_str!` / `include_bytes!`: l'EXE
   release è autonomo, senza cartella `assets`.
+- Anche `ship_cargo_a.glb` (Kenney Watercraft Kit, CC0 1.0; credito facoltativo
+  “Watercraft Kit by Kenney”) e la PNG Blue Marble (NASA Blue Marble: Next
+  Generation, gennaio 2004; pubblico dominio, attribuzione Reto Stöckli / NASA
+  Earth Observatory) sono asset runtime embedded. `.blend` è solo authoring, non
+  viene caricato a runtime. Crediti e fonti sono in
+  `native/src/assets/ships/CREDITS.md` e `native/src/assets/earth/CREDITS.md`.
 - In build release i file scrivibili (`saves/`, `_userdata/`) stanno accanto all'EXE
   (portable); in sviluppo restano in `native/saves` e `native/_userdata`.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,
@@ -156,7 +165,7 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
   Actions mensile); nessun bot npm sul codice congelato.
 
-## Verifiche eseguite in questa sessione
+## Baseline storica e5deb6b (2026-12-24)
 
 ### Giro 2026-12-25 (P3) — Bilanciamento Economia/Energia + Issue `#38`, `#37`, `#36`
 
@@ -227,7 +236,8 @@ Gate Rust in `native/`, eseguiti il 2026-12-24 sul working tree finale:
 - YAML di Dependabot e workflow parseato con PyYAML: OK; link relativi dei nuovi
   documenti verificati: OK (25 file).
 
-Verifica runtime del lead (EXE release, 1920x1080): avvio partita, HUD e popover,
+Verifica runtime del lead sul checkpoint e5deb6b (EXE release, 1920x1080): avvio
+partita, HUD e popover,
 pausa/pill `IN PAUSA`/velocità, ticker, tab Stato/Governo/Economia/Energia/Politica/
 Mondo/Guerra/Intelligence/Notizie, Dossier modale, inspector estero, Negoziatore
 Trattati (tabs Trattati/Storico), modale Pausa, crisi con scelta cliccabile. Fix
@@ -235,6 +245,18 @@ applicati dopo la verifica: rail tagliato, ordine velocità HUD, backdrop modali
 poteva finire sopra la finestra bloccandone i pulsanti.
 **Non verificati a schermo da Nicholas**: giudizio visivo complessivo, tutti i casi
 limite e verifica uditiva su device reale della nuova musica/SFX.
+
+## Gate indipendenti del branch rebased — 2026-12-25
+
+Branch `feat/native-visual-upgrade` basato su `e5deb6b`; le modifiche della feature
+sono nel working tree e non committate. Ultima verifica indipendente sul branch:
+
+- `cargo fmt --check` → exit 0
+- `cargo clippy --all-targets -- -D warnings` → exit 0
+- `cargo test` → 325 passed, 0 failed, 0 ignored
+- `cargo build --release --locked` → exit 0; EXE release di 140.395.008 byte
+- Il verificatore ha trovato nell'EXE i byte esatti del GLB Kenney (106.856 byte)
+  e della PNG NASA (15.413.132 byte).
 
 ## Limiti noti
 
