@@ -94,6 +94,141 @@ pub enum WarPhase {
     Capitulated,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefensePosture {
+    #[default]
+    Deterrence,
+    Readiness,
+}
+
+impl DefensePosture {
+    pub const ALL: [Self; 2] = [Self::Deterrence, Self::Readiness];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Deterrence => "Deterrenza",
+            Self::Readiness => "Prontezza",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Deterrence => "Postura di deterrenza: +8 deterrenza strategica",
+            Self::Readiness => "Postura di prontezza: +10 prontezza operativa",
+        }
+    }
+
+    pub fn bonuses(self) -> (f64, f64) {
+        match self {
+            Self::Deterrence => (8.0, 0.0),
+            Self::Readiness => (2.0, 10.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefensePriority {
+    #[default]
+    Land,
+    Air,
+    Sea,
+}
+
+impl DefensePriority {
+    pub const ALL: [Self; 3] = [Self::Land, Self::Air, Self::Sea];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Land => "Terra",
+            Self::Air => "Aria",
+            Self::Sea => "Mare",
+        }
+    }
+
+    /// Force package delivered by one military aid shipment built around the
+    /// player's modernization priority.
+    pub fn aid_forces(self) -> Forces {
+        match self {
+            Self::Land => Forces {
+                land: 3.0,
+                air: 1.2,
+                sea: 0.8,
+            },
+            Self::Air => Forces {
+                land: 1.2,
+                air: 3.0,
+                sea: 0.8,
+            },
+            Self::Sea => Forces {
+                land: 1.2,
+                air: 0.8,
+                sea: 3.0,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AidKind {
+    Military,
+    Financial,
+}
+
+impl AidKind {
+    pub const ALL: [Self; 2] = [Self::Military, Self::Financial];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Military => "Aiuti militari",
+            Self::Financial => "Aiuti finanziari",
+        }
+    }
+
+    pub fn cost_b(self) -> f64 {
+        match self {
+            Self::Military => MILITARY_AID_COST_B,
+            Self::Financial => FINANCIAL_AID_COST_B,
+        }
+    }
+
+    pub fn relation_gain(self) -> f64 {
+        match self {
+            Self::Military => 7.0,
+            Self::Financial => 5.0,
+        }
+    }
+}
+
+pub const MILITARY_AID_COST_B: f64 = 2.5;
+pub const FINANCIAL_AID_COST_B: f64 = 4.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DefenseProfile {
+    pub deterrence: f64,
+    pub readiness: f64,
+    pub posture: DefensePosture,
+    pub priority: DefensePriority,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AidTarget {
+    pub iso_num: String,
+    pub name: String,
+    pub role: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AidReport {
+    pub message: String,
+    pub news: NewsDraft,
+    pub relation_gain: f64,
+    pub cost_b: f64,
+    pub forces_gain: Forces,
+    pub target_treasury_gain_b: f64,
+}
+
 /// Live fronts.
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveWars {
@@ -836,6 +971,204 @@ pub fn recover_forces(nation: &mut NationEconomy) {
     nation.forces.land = round2(nation.forces.land * (1.0 - rate) + target.land * rate);
     nation.forces.air = round2(nation.forces.air * (1.0 - rate) + target.air * rate);
     nation.forces.sea = round2(nation.forces.sea * (1.0 - rate) + target.sea * rate);
+}
+
+/// Peacetime defense profile shown in the War/Defense panel. Pure over the
+/// nation's forces, energy/fuel readiness, infrastructure and chosen posture.
+pub fn defense_profile(nation: &NationEconomy) -> DefenseProfile {
+    let posture = nation.defense_posture;
+    let (deterrence_bonus, readiness_bonus) = posture.bonuses();
+    let base_forces = (nation.forces.land + nation.forces.air + nation.forces.sea) / 3.0;
+    let deterrence = round2(clamp(
+        base_forces + nation.military_strength * 0.15 + deterrence_bonus,
+        0.0,
+        100.0,
+    ));
+    let readiness = round2(clamp(
+        fuel_readiness(nation) * 100.0 * 0.65
+            + nation.infrastructure_quality * 0.25
+            + readiness_bonus,
+        0.0,
+        100.0,
+    ));
+    DefenseProfile {
+        deterrence,
+        readiness,
+        posture,
+        priority: nation.defense_priority,
+    }
+}
+
+pub fn set_defense_posture(
+    nations: &mut [NationEconomy],
+    player: &str,
+    government: bool,
+    posture: DefensePosture,
+) -> Result<String, String> {
+    if !government {
+        return Err("Sei all'opposizione: solo il Governo imposta la postura di difesa.".into());
+    }
+    let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
+        return Err("Nazione giocatore assente".into());
+    };
+    nation.defense_posture = posture;
+    let profile = defense_profile(nation);
+    Ok(format!(
+        "Postura di difesa: {}. Deterrenza {:.0}, prontezza {:.0}.",
+        posture.label(),
+        profile.deterrence,
+        profile.readiness
+    ))
+}
+
+pub fn set_defense_priority(
+    nations: &mut [NationEconomy],
+    player: &str,
+    government: bool,
+    priority: DefensePriority,
+) -> Result<String, String> {
+    if !government {
+        return Err("Sei all'opposizione: solo il Governo sceglie la modernizzazione.".into());
+    }
+    let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
+        return Err("Nazione giocatore assente".into());
+    };
+    nation.defense_priority = priority;
+    let gain = priority.aid_forces();
+    Ok(format!(
+        "Priorità di modernizzazione: {}. Pacchetto di aiuti: terra +{:.1}, aria +{:.1}, mare +{:.1}.",
+        priority.label(),
+        gain.land,
+        gain.air,
+        gain.sea
+    ))
+}
+
+/// Nations currently involved in an active (non-capitulated) war that the
+/// player is not fighting against, sorted by name.
+pub fn aid_targets(wars: &ActiveWars, nations: &[NationEconomy], player: &str) -> Vec<AidTarget> {
+    let mut out: Vec<AidTarget> = Vec::new();
+    for war in &wars.fronts {
+        if war.is_capitulated() {
+            continue;
+        }
+        for (iso, role) in [(&war.attacker, "Aggressore"), (&war.defender, "Difensore")] {
+            if iso.as_str() == player || wars.at_war(player, iso.as_str()) {
+                continue;
+            }
+            if out.iter().any(|target| target.iso_num == *iso) {
+                continue;
+            }
+            if let Some(nation) = nations.iter().find(|nation| nation.iso_num == *iso) {
+                out.push(AidTarget {
+                    iso_num: iso.clone(),
+                    name: nation.name.clone(),
+                    role,
+                });
+            }
+        }
+    }
+    out.sort_by(|left, right| left.name.cmp(&right.name));
+    out
+}
+
+/// Deliver one military or financial aid package to a nation at war.
+/// Government-only; costs treasury, changes bilateral relations and, for
+/// military aid, raises the recipient's forces according to the sender's
+/// modernization priority.
+#[allow(clippy::too_many_arguments)]
+pub fn send_aid(
+    nations: &mut [NationEconomy],
+    wars: &ActiveWars,
+    intel: &mut IntelState,
+    player: &str,
+    target_iso: &str,
+    kind: AidKind,
+    government: bool,
+    day: u32,
+) -> Result<AidReport, String> {
+    if !government {
+        return Err("Sei all'opposizione: solo il Governo autorizza gli aiuti.".into());
+    }
+    if target_iso == player {
+        return Err("Non puoi inviare aiuti alla tua stessa nazione.".into());
+    }
+    let Some(player_index) = nations.iter().position(|nation| nation.iso_num == player) else {
+        return Err("Nazione giocatore assente".into());
+    };
+    let Some(target_index) = nations
+        .iter()
+        .position(|nation| nation.iso_num == target_iso)
+    else {
+        return Err("Nazione destinataria non trovata.".into());
+    };
+    let target_at_war = wars.fronts.iter().any(|war| {
+        !war.is_capitulated() && (war.attacker == target_iso || war.defender == target_iso)
+    });
+    if !target_at_war {
+        return Err("La nazione scelta non è in conflitto attivo.".into());
+    }
+    if wars.at_war(player, target_iso) {
+        return Err("Non puoi aiutare una nazione contro cui sei in guerra.".into());
+    }
+    let cost = kind.cost_b();
+    if nations[player_index].treasury_b < cost {
+        return Err(format!(
+            "Cassa insufficiente: servono {cost:.1} mld $ per gli aiuti."
+        ));
+    }
+    nations[player_index].treasury_b = round2(nations[player_index].treasury_b - cost);
+    let mut forces_gain = Forces {
+        land: 0.0,
+        air: 0.0,
+        sea: 0.0,
+    };
+    let mut target_treasury_gain_b = 0.0;
+    match kind {
+        AidKind::Military => {
+            let gain = nations[player_index].defense_priority.aid_forces();
+            forces_gain = gain;
+            let target = &mut nations[target_index];
+            target.forces.land = round2(clamp(target.forces.land + gain.land, 4.0, 100.0));
+            target.forces.air = round2(clamp(target.forces.air + gain.air, 3.0, 100.0));
+            target.forces.sea = round2(clamp(target.forces.sea + gain.sea, 3.0, 100.0));
+        }
+        AidKind::Financial => {
+            nations[target_index].treasury_b = round2(nations[target_index].treasury_b + cost);
+            target_treasury_gain_b = cost;
+        }
+    }
+    let relation_gain = kind.relation_gain();
+    intel.shift_relation(player, target_iso, relation_gain);
+    let player_name = nations[player_index].name.clone();
+    let target_name = nations[target_index].name.clone();
+    let priority_label = nations[player_index].defense_priority.label();
+    let title = format!("{} a {}", kind.label(), target_name);
+    let message = match kind {
+        AidKind::Military => format!(
+            "{player_name} invia aiuti militari a {target_name} (priorità {priority_label}): terra +{:.1}, aria +{:.1}, mare +{:.1}. Costo {cost:.1} mld $, relazioni +{relation_gain:.0}.",
+            forces_gain.land, forces_gain.air, forces_gain.sea
+        ),
+        AidKind::Financial => format!(
+            "{player_name} invia aiuti finanziari a {target_name}: +{cost:.1} mld $ alla cassa. Costo {cost:.1} mld $, relazioni +{relation_gain:.0}."
+        ),
+    };
+    let news = NewsDraft {
+        day,
+        category: "war",
+        severity: "info",
+        title,
+        body: message.clone(),
+        nation_iso: target_iso.to_string(),
+    };
+    Ok(AidReport {
+        message,
+        news,
+        relation_gain,
+        cost_b: cost,
+        forces_gain,
+        target_treasury_gain_b,
+    })
 }
 
 pub fn ceasefire_refusal(
@@ -1807,5 +2140,158 @@ mod tests {
         assert_eq!(old.occupation_kind(), Some(OccupationKind::Occupied));
         assert!(old.occupied);
         assert!(!old.is_annexed());
+    }
+
+    #[test]
+    fn defense_posture_and_priority_require_government_and_shift_profile() {
+        let mut nations = sample_nations();
+        let italy_before = find(&nations, "380").clone();
+        let profile_before = defense_profile(&italy_before);
+        assert!(
+            set_defense_posture(&mut nations, "380", false, DefensePosture::Readiness).is_err()
+        );
+        assert!(set_defense_priority(&mut nations, "380", false, DefensePriority::Air).is_err());
+        assert_eq!(
+            find(&nations, "380").defense_posture,
+            italy_before.defense_posture
+        );
+
+        let message =
+            set_defense_posture(&mut nations, "380", true, DefensePosture::Readiness).unwrap();
+        assert!(message.contains("Prontezza"));
+        let ready_profile = defense_profile(find(&nations, "380"));
+        assert!(ready_profile.readiness > profile_before.readiness);
+        let message = set_defense_priority(&mut nations, "380", true, DefensePriority::Air)
+            .expect("priority set");
+        assert!(message.contains("Aria"));
+        assert_eq!(find(&nations, "380").defense_priority, DefensePriority::Air);
+
+        let message = set_defense_posture(&mut nations, "380", true, DefensePosture::Deterrence)
+            .expect("posture reset");
+        assert!(message.contains("Deterrenza"));
+        assert!(defense_profile(find(&nations, "380")).deterrence >= profile_before.deterrence);
+    }
+
+    #[test]
+    fn aid_targets_list_conflict_nations_and_exclude_enemies() {
+        let nations = sample_nations();
+        let wars = ActiveWars::default();
+        let targets = aid_targets(&wars, &nations, "380");
+        assert!(targets
+            .iter()
+            .any(|target| target.iso_num == "804" && target.role == "Difensore"));
+        assert!(targets
+            .iter()
+            .any(|target| target.iso_num == "643" && target.role == "Aggressore"));
+        assert!(targets.iter().all(|target| target.iso_num != "380"));
+        let empty = ActiveWars { fronts: vec![] };
+        assert!(aid_targets(&empty, &nations, "380").is_empty());
+        // A belligerent player cannot send aid to its current enemy.
+        let at_war_targets = aid_targets(&wars, &nations, "643");
+        assert!(at_war_targets.iter().all(|target| target.iso_num != "804"));
+    }
+
+    #[test]
+    fn military_and_financial_aid_change_relations_treasury_and_forces() {
+        let mut nations = sample_nations();
+        let wars = ActiveWars::default();
+        let mut intel = IntelState::default();
+        intel.set_relation_pair("380", "804", 10.0);
+        let italy_before = find(&nations, "380").clone();
+        let ukraine_before = find(&nations, "804").clone();
+        set_defense_priority(&mut nations, "380", true, DefensePriority::Land).unwrap();
+
+        let report = send_aid(
+            &mut nations,
+            &wars,
+            &mut intel,
+            "380",
+            "804",
+            AidKind::Military,
+            true,
+            0,
+        )
+        .expect("military aid");
+        assert_eq!(report.cost_b, MILITARY_AID_COST_B);
+        assert_eq!(report.relation_gain, 7.0);
+        assert_eq!(report.forces_gain.land, 3.0);
+        assert!(report.news.title.contains("Aiuti militari"));
+        assert_eq!(
+            find(&nations, "380").treasury_b,
+            round2(italy_before.treasury_b - MILITARY_AID_COST_B)
+        );
+        assert_eq!(
+            find(&nations, "804").forces.land,
+            round2((ukraine_before.forces.land + 3.0).min(100.0))
+        );
+        assert_eq!(intel.relation("380", "804"), 17.0);
+
+        let italy_mid = find(&nations, "380").clone();
+        let ukraine_mid = find(&nations, "804").clone();
+        let report = send_aid(
+            &mut nations,
+            &wars,
+            &mut intel,
+            "380",
+            "804",
+            AidKind::Financial,
+            true,
+            0,
+        )
+        .expect("financial aid");
+        assert_eq!(report.cost_b, FINANCIAL_AID_COST_B);
+        assert_eq!(report.target_treasury_gain_b, FINANCIAL_AID_COST_B);
+        assert!(report.news.title.contains("Aiuti finanziari"));
+        assert_eq!(
+            find(&nations, "380").treasury_b,
+            round2(italy_mid.treasury_b - FINANCIAL_AID_COST_B)
+        );
+        assert_eq!(
+            find(&nations, "804").treasury_b,
+            round2(ukraine_mid.treasury_b + FINANCIAL_AID_COST_B)
+        );
+        assert_eq!(intel.relation("380", "804"), 22.0);
+
+        assert!(send_aid(
+            &mut nations,
+            &wars,
+            &mut intel,
+            "380",
+            "804",
+            AidKind::Military,
+            false,
+            0
+        )
+        .is_err());
+        assert!(send_aid(
+            &mut nations,
+            &wars,
+            &mut intel,
+            "380",
+            "250",
+            AidKind::Financial,
+            true,
+            0
+        )
+        .is_err());
+        find_mut(&mut nations, "380").treasury_b = 1.0;
+        assert!(send_aid(
+            &mut nations,
+            &wars,
+            &mut intel,
+            "380",
+            "804",
+            AidKind::Financial,
+            true,
+            0
+        )
+        .is_err());
+    }
+
+    fn find_mut<'a>(nations: &'a mut [NationEconomy], iso: &str) -> &'a mut NationEconomy {
+        nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == iso)
+            .expect(iso)
     }
 }

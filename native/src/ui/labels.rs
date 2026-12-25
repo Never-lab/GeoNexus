@@ -59,21 +59,30 @@ pub(crate) fn labels_by_iso(centroids: &Query<(&Nation, &NationCentroid)>) -> La
         .collect()
 }
 
-/// Shared viewport/shell gating: 40px margin inside the viewport rect and
-/// not over any shell rect (hud/dock/panel/rail/inspector/ticker).
-pub(crate) fn label_pos_visible(
+/// Maximum number of accepted labels on the globe: tighter when zoomed out
+/// (whole world visible) and looser when zoomed into a continent.
+pub(crate) fn globe_label_budget(camera_distance: f32) -> usize {
+    if camera_distance >= 5.5 {
+        18
+    } else if camera_distance >= 4.0 {
+        24
+    } else {
+        32
+    }
+}
+
+/// Shared viewport/shell gating: 40px margin inside the viewport rect and the
+/// full estimated label box must stay on screen and clear of every shell rect
+/// (not just its centre), so long names never sit under HUD/panels/dock.
+pub(crate) fn label_box_visible(
     rect: &egui::Rect,
     block: &ShellPointerBlock,
-    pos: egui::Pos2,
+    label_rect: &egui::Rect,
 ) -> bool {
-    if pos.x < rect.min.x + 40.0
-        || pos.y < rect.min.y + 40.0
-        || pos.x > rect.max.x - 40.0
-        || pos.y > rect.max.y - 40.0
-    {
+    let inner = rect.shrink(40.0);
+    if !inner.contains(label_rect.center()) || !rect.contains_rect(*label_rect) {
         return false;
     }
-    let point = Vec2::new(pos.x, pos.y);
     ![
         block.hud,
         block.dock,
@@ -84,7 +93,13 @@ pub(crate) fn label_pos_visible(
     ]
     .into_iter()
     .flatten()
-    .any(|shell_rect| shell_rect.contains(point))
+    .any(|shell_rect| {
+        let expanded = egui::Rect::from_min_max(
+            egui::pos2(shell_rect.min.x - 4.0, shell_rect.min.y - 4.0),
+            egui::pos2(shell_rect.max.x + 4.0, shell_rect.max.y + 4.0),
+        );
+        expanded.intersects(*label_rect)
+    })
 }
 
 /// Estimated label box for decluttering: centred on the projected point,
@@ -97,17 +112,12 @@ pub(crate) fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Re
 
 /// Greedy declutter: accept the label only if its estimated box, inflated
 /// by a 2px padding, intersects none of the already-accepted boxes.
-pub(crate) fn label_box_accepted(
-    accepted: &mut Vec<egui::Rect>,
-    pos: egui::Pos2,
-    name: &str,
-    font_size: f32,
-) -> bool {
-    let candidate = label_box(pos, name, font_size).expand(2.0);
+pub(crate) fn label_box_accepted(accepted: &mut Vec<egui::Rect>, label_rect: egui::Rect) -> bool {
+    let candidate = label_rect.expand(2.0);
     if accepted.iter().any(|b| candidate.intersects(*b)) {
         return false;
     }
-    accepted.push(label_box(pos, name, font_size));
+    accepted.push(label_rect);
     true
 }
 
@@ -142,7 +152,7 @@ pub(crate) fn map_label_metrics(
     ((2640.0 / ortho_height).clamp(8.0, 15.0), ortho_height)
 }
 
-/// Shared label paint: 1px shadow offset, then TEXT_PRIMARY, font scaled
+/// Shared label paint: dark halo + 1px shadow, then TEXT_PRIMARY, font scaled
 /// to the current zoom by the caller (see globe/flat formulas).
 pub(crate) fn paint_nation_label(
     painter: &egui::Painter,
@@ -151,13 +161,20 @@ pub(crate) fn paint_nation_label(
     font_size: f32,
 ) {
     let font = egui::FontId::proportional(font_size);
-    let shadow = egui::Color32::from_black_alpha(140); // ~0.55 alpha
+    let shadow = egui::Color32::from_black_alpha(155); // ~0.61 alpha
     painter.text(
         pos + egui::vec2(1.0, 1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
         shadow,
+    );
+    painter.text(
+        pos + egui::vec2(-1.0, -1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha(90),
     );
     painter.text(
         pos,
@@ -191,7 +208,9 @@ pub(crate) fn draw_globe_labels(
     // 66 anchors the old fixed 11px at dist 6.0 (world framing/start in
     // camera.rs); cap 15 from dist <= 4.4 (focus/regional framing ~3.65),
     // floor 8 would need dist > 8.25 (past the 7.0 max, kept as a guard).
-    let font_size = (66.0 / cam_pos.length()).clamp(8.0, 15.0);
+    let camera_distance = cam_pos.length();
+    let font_size = (66.0 / camera_distance).clamp(8.0, 15.0);
+    let budget = globe_label_budget(camera_distance);
 
     let wanted = label_candidates(economies, player, selected, hovered);
     let by_iso = labels_by_iso(centroids);
@@ -201,25 +220,31 @@ pub(crate) fn draw_globe_labels(
         egui::Id::new("globe-labels"),
     ));
     let mut accepted: Vec<egui::Rect> = Vec::new();
+    let mut drawn = 0usize;
     for iso in &wanted {
+        if drawn >= budget {
+            break;
+        }
         let Some((name, (lat, lon))) = by_iso.get(iso) else {
             continue;
         };
         let world = lat_lon_to_vec3(*lat, *lon, GLOBE_RADIUS + 0.02);
-        if world.normalize_or_zero().dot(cam_dir) <= 0.12 {
+        if world.normalize_or_zero().dot(cam_dir) <= 0.16 {
             continue;
         }
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
+        let label_rect = label_box(pos, name, font_size);
+        if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, pos, name, font_size) {
+        if !label_box_accepted(&mut accepted, label_rect) {
             continue;
         }
         paint_nation_label(&painter, name, pos, font_size);
+        drawn += 1;
     }
 }
 
@@ -268,10 +293,11 @@ pub(crate) fn draw_map_labels(
             continue;
         };
         let pos = egui::pos2(viewport.x, viewport.y);
-        if !label_pos_visible(&rect, block, pos) {
+        let label_rect = label_box(pos, name, font_size);
+        if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, pos, name, font_size) {
+        if !label_box_accepted(&mut accepted, label_rect) {
             continue;
         }
         paint_nation_label(&painter, name, pos, font_size);
@@ -288,10 +314,11 @@ pub(crate) fn draw_map_labels(
                 continue;
             };
             let pos = egui::pos2(viewport.x, viewport.y);
-            if !label_pos_visible(&rect, block, pos) {
+            let label_rect = label_box(pos, name, region_font);
+            if !label_box_visible(&rect, block, &label_rect) {
                 continue;
             }
-            if !label_box_accepted(&mut accepted, pos, name, region_font) {
+            if !label_box_accepted(&mut accepted, label_rect) {
                 continue;
             }
             paint_nation_label(&painter, name, pos, region_font);

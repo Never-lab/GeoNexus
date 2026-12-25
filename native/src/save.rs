@@ -1631,4 +1631,52 @@ mod b3_save_tests {
         assert_eq!(italy.causal_log.len(), 3);
         assert_eq!(italy.monthly_revenue_b, 88.01);
     }
+
+    #[test]
+    fn old_save_without_defense_fields_defaults_posture_and_priority() {
+        let mut save = sample_save();
+        for nation in &mut save.nations {
+            if nation.iso_num == "380" {
+                nation.defense_posture = crate::war::DefensePosture::Readiness;
+                nation.defense_priority = crate::war::DefensePriority::Sea;
+            }
+        }
+        let mut value = serde_json::to_value(&save).expect("encode");
+        let nations = value
+            .as_object_mut()
+            .expect("object")
+            .get_mut("nations")
+            .and_then(|value| value.as_array_mut())
+            .expect("nations");
+        for nation in nations {
+            let nation = nation.as_object_mut().expect("nation");
+            nation.remove("defense_posture").expect("posture field");
+            nation.remove("defense_priority").expect("priority field");
+        }
+        let loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
+        loaded.validate().expect("valid old save");
+        let italy = loaded
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(
+            italy.defense_posture,
+            <crate::war::DefensePosture as Default>::default()
+        );
+        assert_eq!(
+            italy.defense_priority,
+            <crate::war::DefensePriority as Default>::default()
+        );
+
+        let text = serde_json::to_string(&save).expect("encode current save");
+        let roundtrip: NativeSave = serde_json::from_str(&text).expect("decode current save");
+        let italy = roundtrip
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "380")
+            .expect("Italy");
+        assert_eq!(italy.defense_posture, crate::war::DefensePosture::Readiness);
+        assert_eq!(italy.defense_priority, crate::war::DefensePriority::Sea);
+    }
 }

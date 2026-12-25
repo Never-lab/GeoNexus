@@ -4,6 +4,8 @@ use super::*;
 pub(crate) struct ShellState<'w> {
     pub(crate) phase: ResMut<'w, PlayPhase>,
     pub(crate) view: ResMut<'w, MapView>,
+    pub(crate) marker_layer: ResMut<'w, crate::globe::PlantMarkerLayer>,
+    pub(crate) hovered_plant: Res<'w, HoveredPlantMarker>,
     pub(crate) focus: ResMut<'w, NationFocus>,
     pub(crate) gov_ui: ResMut<'w, GovernmentUiState>,
     pub(crate) provinces: Option<Res<'w, crate::map::ProvinceLabels>>,
@@ -189,6 +191,8 @@ pub(crate) fn draw_nation_panel(
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = &mut shell.phase;
     let view = &mut shell.view;
+    let marker_layer = &mut shell.marker_layer;
+    let hovered_plant = &shell.hovered_plant;
     let focus = &mut shell.focus;
     let overlay: &mut UiOverlayState = &mut shell.overlay;
     let settings: &mut GameSettings = &mut shell.settings;
@@ -292,6 +296,7 @@ pub(crate) fn draw_nation_panel(
                 &mut inspector_tab,
                 &mut notice,
                 &mut shell.start_menu,
+                &mut shell.economy_ui,
                 &mut app_exit,
             );
         }
@@ -534,7 +539,13 @@ pub(crate) fn draw_nation_panel(
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 7.0;
-                draw_map_legend(ui, *map_mode, hovered.map(|nation| nation.name.as_str()));
+                draw_view_legend(
+                    ui,
+                    **view,
+                    *map_mode,
+                    hovered.map(|nation| nation.name.as_str()),
+                    marker_layer.visible,
+                );
                 // Explicit LTR: the parent right-aligned top_down layout makes
                 // nested horizontal rows lay out right-to-left otherwise.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -573,6 +584,19 @@ pub(crate) fn draw_nation_panel(
                                     {
                                         sfx.play(SfxKind::UiClick);
                                         switch_map_view(view, MapView::Globe, focus);
+                                    }
+                                    if **view == MapView::Globe
+                                        && map_view_button(
+                                            ui,
+                                            "Centrali",
+                                            Icon::Zap,
+                                            marker_layer.visible,
+                                            "Marker centrali di giocatore/selezione: tipo e GW al passaggio",
+                                        )
+                                        .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        marker_layer.visible = !marker_layer.visible;
                                     }
                                 },
                             );
@@ -795,6 +819,7 @@ pub(crate) fn draw_nation_panel(
                                                 &mut notice,
                                                 &mut news,
                                                 &mut shell.gov_ui,
+                                                sfx,
                                             ),
                                             UiTab::Economy => draw_tab_economy(
                                                 ui,
@@ -825,6 +850,7 @@ pub(crate) fn draw_nation_panel(
                                                 &mut notice,
                                                 &mut news,
                                                 &mut shell.politics_ui,
+                                                sfx,
                                             ),
                                             UiTab::World => draw_tab_world(
                                                 ui,
@@ -847,6 +873,7 @@ pub(crate) fn draw_nation_panel(
                                                 &mut economies,
                                                 &mut notice,
                                                 &mut news,
+                                                sfx,
                                             ),
                                             UiTab::Intelligence => draw_tab_intelligence(
                                                 ui,
@@ -957,6 +984,7 @@ pub(crate) fn draw_nation_panel(
         hovered,
         hovered_economy.as_ref(),
         hovered_province.as_deref(),
+        hovered_plant.info.as_ref(),
         &world.3,
         &block,
     );
@@ -1076,6 +1104,7 @@ pub(crate) fn draw_nation_panel(
             &mut inspector_tab,
             &mut notice,
             &mut shell.start_menu,
+            &mut shell.economy_ui,
             &mut app_exit,
         );
     }

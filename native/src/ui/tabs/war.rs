@@ -4,6 +4,9 @@ pub(crate) enum WarUiAction {
     Directive(usize, CampaignDirective),
     Priority(usize, ReinforcementPriority),
     Treaty(usize, TreatyTerm),
+    Posture(DefensePosture),
+    Modernization(DefensePriority),
+    Aid(String, AidKind),
 }
 
 pub(crate) fn war_choice_button(
@@ -110,6 +113,7 @@ pub(crate) fn draw_tab_war(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
     news: &mut NewsLog,
+    sfx: &mut SfxRequests,
 ) {
     let player = player_iso();
     let government = world.5.player_government;
@@ -164,6 +168,109 @@ pub(crate) fn draw_tab_war(
                 .size(11.0)
                 .color(crate::theme::TEXT_MUTED),
             );
+        }
+    });
+
+    war_frame(ui, |ui| {
+        ui.label(
+            egui::RichText::new("Difesa in pace")
+                .size(12.5)
+                .strong()
+                .color(crate::theme::TEXT_PRIMARY),
+        );
+        if !government {
+            ui.label(
+                egui::RichText::new(
+                    "Sei all'opposizione: solo il Governo imposta postura, modernizzazione e aiuti.",
+                )
+                .size(11.0)
+                .color(crate::theme::ACCENT_AMBER),
+            );
+        }
+        if let Some(economy) = &player_economy {
+            let profile = crate::war::defense_profile(economy);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Deterrenza {:.0} · Prontezza {:.0} · Forze {:.0}/{:.0}/{:.0}",
+                    profile.deterrence,
+                    profile.readiness,
+                    economy.forces.land,
+                    economy.forces.air,
+                    economy.forces.sea
+                ))
+                .size(11.5)
+                .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                egui::RichText::new("Postura")
+                    .size(11.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for item in DefensePosture::ALL {
+                    if war_choice_button(
+                        ui,
+                        item.label(),
+                        item == economy.defense_posture,
+                        government,
+                    ) {
+                        action = Some(WarUiAction::Posture(item));
+                    }
+                }
+            });
+            ui.label(
+                egui::RichText::new(economy.defense_posture.hint())
+                    .size(10.0)
+                    .color(crate::theme::TEXT_MUTED),
+            );
+            ui.label(
+                egui::RichText::new("Priorità modernizzazione")
+                    .size(11.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for item in DefensePriority::ALL {
+                    if war_choice_button(
+                        ui,
+                        item.label(),
+                        item == economy.defense_priority,
+                        government,
+                    ) {
+                        action = Some(WarUiAction::Modernization(item));
+                    }
+                }
+            });
+            ui.label(
+                egui::RichText::new(
+                    "Aiuti a una nazione in conflitto: militari ($2.5B, forze al destinatario) o finanziari ($4.0B, cassa al destinatario); +relazioni.",
+                )
+                .size(10.5)
+                .color(crate::theme::TEXT_MUTED),
+            );
+            let targets = crate::war::aid_targets(&wars_snapshot, &nations, player);
+            if targets.is_empty() {
+                ui.label(
+                    egui::RichText::new("Nessuna nazione in conflitto disponibile per gli aiuti.")
+                        .size(11.0)
+                        .color(crate::theme::TEXT_MUTED),
+                );
+            }
+            for target in targets {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} · {}", target.name, target.role))
+                            .size(11.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                    );
+                    for kind in AidKind::ALL {
+                        let affordable = economy.treasury_b >= kind.cost_b();
+                        let label = format!("{} ({:.1}B $)", kind.label(), kind.cost_b());
+                        if war_choice_button(ui, &label, false, government && affordable) {
+                            action = Some(WarUiAction::Aid(target.iso_num.clone(), kind));
+                        }
+                    }
+                });
+            }
         }
     });
 
@@ -477,8 +584,31 @@ pub(crate) fn draw_tab_war(
                 clock.day,
             ) {
                 Ok(item) => {
+                    sfx.play(SfxKind::TreatySigned);
                     news.push(item.day, item.text());
                     Ok(item.body)
+                }
+                Err(message) => Err(message),
+            },
+            WarUiAction::Posture(posture) => {
+                crate::war::set_defense_posture(&mut nations, player, government, posture)
+            }
+            WarUiAction::Modernization(priority) => {
+                crate::war::set_defense_priority(&mut nations, player, government, priority)
+            }
+            WarUiAction::Aid(target, kind) => match crate::war::send_aid(
+                &mut nations,
+                &world.2,
+                &mut world.3,
+                player,
+                &target,
+                kind,
+                government,
+                clock.day,
+            ) {
+                Ok(report) => {
+                    news.push_draft(&report.news);
+                    Ok(report.message)
                 }
                 Err(message) => Err(message),
             },

@@ -57,6 +57,8 @@ pub(crate) fn laffer_row_metrics(
     }
 }
 
+type SliderPreview<'a> = &'a mut dyn FnMut(&mut egui::Ui, f64);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn economy_slider_row(
     ui: &mut egui::Ui,
@@ -69,6 +71,7 @@ pub(crate) fn economy_slider_row(
     value_text: String,
     value_color: egui::Color32,
     laffer_peak: Option<f64>,
+    preview: Option<SliderPreview<'_>>,
 ) -> Option<f64> {
     let metrics = laffer_row_metrics(value, min, max, laffer_peak);
     let mut next = value;
@@ -148,6 +151,9 @@ pub(crate) fn economy_slider_row(
                 .step_by(0.5)
                 .show_value(false),
         );
+        if let Some(preview) = preview {
+            preview(ui, next);
+        }
         if let Some(peak_pct) = metrics.peak_pct {
             let width = ui.available_width().max(1.0);
             let (track_rect, bar_response) =
@@ -492,36 +498,173 @@ pub(crate) fn draw_tab_economy(
             ];
             for (label, hint, current, min, max, field, _) in rows {
                 let laffer_peak = LAFFER_PEAKS.for_key(field);
-                let over = laffer_row_metrics(current, min, max, laffer_peak).over_laffer;
-                if let Some(next) = economy_slider_row(
+                let shown = economy_ui
+                    .draft
+                    .target(field)
+                    .map(|value| value.clamp(min, max))
+                    .unwrap_or(current);
+                let over = laffer_row_metrics(shown, min, max, laffer_peak).over_laffer;
+                let value_text = if (shown - current).abs() > 0.005 {
+                    format!("{shown:.1}% (bozza)")
+                } else {
+                    format!("{current:.1}%")
+                };
+                let mut draft = economy_ui.draft.clone();
+                let mut preview_cb = |ui: &mut egui::Ui, candidate: f64| {
+                    if !read_only {
+                        draft.set(field, candidate);
+                    }
+                    let line = preview_tax_change(economy, field, candidate)
+                        .map(|preview| {
+                            format!(
+                                "Gettito stimato: {} | Saldo {:+.2} mld $/mese | Consenso {:+.1} pt | Inflazione {:+.2} pt{}",
+                                format_billions(preview.revenue_b),
+                                preview.balance_delta_b,
+                                preview.approval_delta_pt,
+                                preview.inflation_delta_pt,
+                                if preview.over_laffer {
+                                    " | oltre soglia Laffer"
+                                } else {
+                                    ""
+                                }
+                            )
+                        })
+                        .or_else(|| {
+                            estimated_tax_revenue_b(economy, field).map(|revenue| {
+                                format!("Gettito stimato: {}", format_billions(revenue))
+                            })
+                        });
+                    if let Some(line) = line {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .size(10.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        );
+                    }
+                };
+                let _ = economy_slider_row(
                     ui,
                     label,
                     hint,
-                    current,
+                    shown,
                     min,
                     max,
                     !read_only,
-                    format!("{current:.1}%"),
+                    value_text,
                     if over {
                         crate::theme::LAFFER_OVER_VALUE
                     } else {
                         crate::theme::LAFFER_OK_VALUE
                     },
                     laffer_peak,
-                ) {
-                    notice.message = run_fiscal(
-                        &world.0,
-                        &world.2,
-                        &world.4,
-                        &world.5,
-                        clock,
-                        economies,
-                        field,
-                        next - current,
-                        true,
-                    );
-                    evaluate_mandate_after_fiscal(world, economies, clock, news);
+                    Some(&mut preview_cb),
+                );
+                if !read_only {
+                    economy_ui.draft = draft;
                 }
+            }
+            let changes = if economy_ui.draft.is_empty() {
+                Vec::new()
+            } else {
+                economy_ui.draft.changes(economy)
+            };
+            if !changes.is_empty() {
+                let cp_cost = maneuver_cp_cost(changes.len());
+                let total_balance: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.balance_delta_b)
+                    .sum();
+                let total_approval: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.approval_delta_pt)
+                    .sum();
+                let total_inflation: f64 = changes
+                    .iter()
+                    .map(|change| change.preview.inflation_delta_pt)
+                    .sum();
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Bozza Manovra Economica")
+                                .size(12.0)
+                                .strong()
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        for change in &changes {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{}: {:.1}% -> {:.1}% · Gettito {} · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt",
+                                    change.label,
+                                    change.from,
+                                    change.to,
+                                    format_billions(change.preview.revenue_b),
+                                    change.preview.balance_delta_b,
+                                    change.preview.approval_delta_pt,
+                                    change.preview.inflation_delta_pt
+                                ))
+                                .size(10.5)
+                                .color(crate::theme::TEXT_SECONDARY),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
+                                total_balance, total_approval, total_inflation, cp_cost
+                            ))
+                            .size(11.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        let can_confirm = !read_only && economy.political_capital >= cp_cost;
+                        ui.horizontal(|ui| {
+                            if theme::button_enabled(
+                                ui,
+                                "Conferma Manovra",
+                                ButtonVariant::Primary,
+                                ButtonSize::Small,
+                                can_confirm,
+                            )
+                            .clicked()
+                                && can_confirm
+                            {
+                                let mut nations = nation_slice(economies);
+                                match confirm_tax_maneuver(
+                                    &mut nations,
+                                    &world.0,
+                                    &world.2,
+                                    &world.4,
+                                    clock.day,
+                                    &economy_ui.draft,
+                                    !read_only,
+                                ) {
+                                    Ok(outcome) => {
+                                        news.push_draft(&outcome.news);
+                                        write_back(economies, &nations);
+                                        economy_ui.draft.clear();
+                                        notice.message = outcome.message;
+                                        evaluate_mandate_after_fiscal(
+                                            world, economies, clock, news,
+                                        );
+                                    }
+                                    Err(message) => notice.message = message,
+                                }
+                            }
+                            if theme::button(
+                                ui,
+                                "Annulla bozza",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
+                                economy_ui.draft.clear();
+                                notice.message = "Bozza della Manovra annullata.".into();
+                            }
+                        });
+                    });
             }
         }
         EconomySubTab::Spend => {
@@ -599,6 +742,7 @@ pub(crate) fn draw_tab_economy(
                     !read_only,
                     value_text,
                     crate::theme::ACCENT_EMERALD,
+                    None,
                     None,
                 ) {
                     notice.message = run_fiscal(

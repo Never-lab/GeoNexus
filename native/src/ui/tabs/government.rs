@@ -676,6 +676,7 @@ pub(crate) fn draw_tab_government(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     gov_ui: &mut GovernmentUiState,
+    sfx: &mut SfxRequests,
 ) {
     let Some(player) = player_nation(economies) else {
         ui.label("Economia del giocatore non ancora pronta");
@@ -690,6 +691,14 @@ pub(crate) fn draw_tab_government(
         .filter(|person| person.ministry.is_some() && person.in_scandal)
         .cloned()
         .collect();
+    let active_scandal_ids: Vec<String> = active_scandals
+        .iter()
+        .map(|person| person.id.clone())
+        .collect();
+    if !active_scandal_ids.is_empty() && active_scandal_ids != gov_ui.last_scandal_ids {
+        sfx.play(SfxKind::Scandal);
+    }
+    gov_ui.last_scandal_ids = active_scandal_ids;
     let vacant_count = mods.total_ministries.saturating_sub(mods.filled_ministries);
     let cabinet_count = mods.filled_ministries;
     let mut pending: Option<GovAction> = None;

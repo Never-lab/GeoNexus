@@ -983,3 +983,31 @@ fn active_pair_treaties_filters_pair_and_keeps_real_indices() {
         treaty_revoke_key(&diplomacy.treaties[2])
     );
 }
+
+#[test]
+fn label_box_is_rejected_over_shell_and_outside_margin() {
+    let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1000.0, 700.0));
+    let block = ShellPointerBlock {
+        dock: Some(UiRect {
+            min: Vec2::new(800.0, 600.0),
+            max: Vec2::new(990.0, 690.0),
+        }),
+        ..Default::default()
+    };
+    // Centre outside the dock rect but the label box overlaps its edge.
+    let overlapping =
+        egui::Rect::from_center_size(egui::pos2(760.0, 620.0), egui::vec2(120.0, 12.0));
+    assert!(!label_box_visible(&rect, &block, &overlapping));
+    let clear = egui::Rect::from_center_size(egui::pos2(500.0, 350.0), egui::vec2(100.0, 12.0));
+    assert!(label_box_visible(&rect, &block, &clear));
+    let edge = egui::Rect::from_center_size(egui::pos2(20.0, 350.0), egui::vec2(80.0, 12.0));
+    assert!(!label_box_visible(&rect, &block, &edge));
+}
+
+#[test]
+fn globe_label_budget_narrows_when_zoomed_out() {
+    assert_eq!(globe_label_budget(6.0), 18);
+    assert_eq!(globe_label_budget(4.5), 24);
+    assert_eq!(globe_label_budget(3.2), 32);
+    assert!(globe_label_budget(6.0) < globe_label_budget(3.2));
+}

@@ -279,7 +279,9 @@ pub(crate) fn draw_treaty_negotiator(
             news,
         );
         notice.message = message;
-        if !accepted {
+        if accepted {
+            sfx.play(SfxKind::TreatySigned);
+        } else {
             sfx.play(SfxKind::Alert);
         }
     }

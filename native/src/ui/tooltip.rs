@@ -39,34 +39,17 @@ pub(crate) fn tooltip_anchor(
     (pos, pivot)
 }
 
-/// Tooltip cursore sulla nazione hoverata. Niente input: Area su layer
-/// Tooltip, non interagibile e senza sense. Le metriche sono le stesse gia'
-/// mostrate per le nazioni in HUD/tab Economia/tab Energia/inspector Diplomacy.
-pub(crate) fn draw_hover_tooltip(
+/// Pointer anchor and viewport for the hover tooltip; None under modals,
+/// outside the viewport or when the pointer is over any shell rect.
+fn tooltip_placement(
     ctx: &egui::Context,
-    nation: Option<&Nation>,
-    economy: Option<&NationEconomy>,
-    hovered_province: Option<&str>,
-    intel: &IntelState,
     block: &ShellPointerBlock,
-) {
-    let Some(nation) = nation else {
-        return;
-    };
-    // Web clears the tooltip under any modal (pending/outcome included via
-    // `ShellPointerBlock::modal_open`).
-    if block.modal_open {
-        return;
-    }
-    let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) else {
-        return;
-    };
+) -> Option<(egui::Pos2, egui::Rect)> {
+    let pointer = ctx.input(|input| input.pointer.latest_pos())?;
     let screen = ctx.viewport_rect();
     if !screen.contains(pointer) {
-        return;
+        return None;
     }
-    // Stessi rect shell usati da picking (`ShellPointerBlock`, aggiornati
-    // sopra in questo stesso frame): niente tooltip sui pannelli.
     let point = Vec2::new(pointer.x, pointer.y);
     let shell_rects = [
         block.hud,
@@ -81,9 +64,91 @@ pub(crate) fn draw_hover_tooltip(
         .flatten()
         .any(|rect| rect.contains(point))
     {
+        return None;
+    }
+    Some((pointer, screen))
+}
+
+/// Tooltip cursore sulla nazione hoverata o sul marker di centrale. Niente
+/// input: Area su layer Tooltip, non interagibile e senza sense. Le metriche
+/// sono le stesse gia' mostrate per le nazioni in HUD/tab Economia/tab
+/// Energia/inspector Diplomacy.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_hover_tooltip(
+    ctx: &egui::Context,
+    nation: Option<&Nation>,
+    economy: Option<&NationEconomy>,
+    hovered_province: Option<&str>,
+    hovered_plant: Option<&crate::globe::PlantMarkerInfo>,
+    intel: &IntelState,
+    block: &ShellPointerBlock,
+) {
+    // Web clears the tooltip under any modal (pending/outcome included via
+    // `ShellPointerBlock::modal_open`).
+    if block.modal_open {
         return;
     }
+    let Some((pointer, screen)) = tooltip_placement(ctx, block) else {
+        return;
+    };
     let (pos, pivot) = tooltip_anchor(pointer, screen);
+    if let Some(plant) = hovered_plant {
+        let c = plant.kind.marker_color().to_srgba();
+        let swatch = egui::Color32::from_rgb(
+            (c.red * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.green * 255.0).round().clamp(0.0, 255.0) as u8,
+            (c.blue * 255.0).round().clamp(0.0, 255.0) as u8,
+        );
+        egui::Area::new(egui::Id::new("hover-tooltip"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .sense(egui::Sense::empty())
+            .fixed_pos(pos)
+            .pivot(pivot)
+            .constrain_to(screen)
+            .default_width(240.0)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
+                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(220.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 4.0, swatch);
+                            ui.label(
+                                egui::RichText::new(plant_marker_tooltip(plant))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} ({})",
+                                plant.nation_name, plant.iso_num
+                            ))
+                            .size(10.5)
+                            .color(crate::theme::TEXT_SECONDARY),
+                        );
+                        if plant.build_days_left > 0 {
+                            ui.label(
+                                egui::RichText::new("In costruzione")
+                                    .size(10.0)
+                                    .color(crate::theme::TEXT_WARN),
+                            );
+                        }
+                    });
+            });
+        return;
+    }
+    let Some(nation) = nation else {
+        return;
+    };
     egui::Area::new(egui::Id::new("hover-tooltip"))
         .order(egui::Order::Tooltip)
         .interactable(false)

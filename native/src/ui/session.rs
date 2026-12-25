@@ -93,6 +93,7 @@ pub(crate) fn process_save_outcome(
     inspector_tab: &mut InspectorTab,
     notice: &mut SaveNotice,
     menu: &mut StartMenuState,
+    economy_ui: &mut EconomyUiState,
     app_exit: &mut MessageWriter<AppExit>,
 ) {
     match outcome {
@@ -136,6 +137,7 @@ pub(crate) fn process_save_outcome(
                     economies,
                 ) {
                     Ok(()) => {
+                        economy_ui.draft.clear();
                         enter_loaded_world(overlay, time_speed);
                         *phase = PlayPhase::Running;
                         focus.hovered = None;
@@ -275,6 +277,7 @@ pub(crate) fn begin_run(
     politics_ui.last_vote = None;
     politics_ui.inspected_party = None;
     economy_ui.sub_tab = EconomySubTab::Taxes;
+    economy_ui.draft.clear();
     world_ui.search.clear();
     world_ui.filter = WorldFilter::Major;
     world_ui.world_limit = WORLD_PAGE;

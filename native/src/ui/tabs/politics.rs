@@ -754,6 +754,7 @@ pub(crate) fn draw_tab_politics(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     politics_ui: &mut PoliticsUiState,
+    sfx: &mut SfxRequests,
 ) {
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
     if !is_player {
@@ -1202,6 +1203,11 @@ pub(crate) fn draw_tab_politics(
                                 );
                                 match result {
                                     Ok(outcome) => {
+                                        if outcome.passed {
+                                            sfx.play(SfxKind::LawPassed);
+                                        } else {
+                                            sfx.play(SfxKind::LawRejected);
+                                        }
                                         let verdict = if outcome.passed {
                                             "APPROVATA"
                                         } else {

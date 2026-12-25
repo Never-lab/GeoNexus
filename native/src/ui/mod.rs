@@ -15,17 +15,18 @@ use crate::{
         TreatyKind, TREATY_ORDER,
     },
     economy::{
-        advance_world, format_billions, format_signed_billions, laffer_rate, world_isos,
+        advance_world, confirm_tax_maneuver, estimated_tax_revenue_b, format_billions,
+        format_signed_billions, laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos,
         ClimateState, GlobalMarket, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns,
-        LAFFER_PEAKS,
+        TaxManeuverDraft, LAFFER_PEAKS,
     },
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, ClockSpeed, GameClock, GameSpeed, MapMode, MapView, PlayPhase, FEATURED_NATIONS,
-        MAX_FRAME_SECS,
+        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapMode, MapView,
+        PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
-    globe::GLOBE_RADIUS,
+    globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,
     intel::IntelState,
     mandate::{self, MandateState},
@@ -38,7 +39,7 @@ use crate::{
         next_fullscreen_mode, speed_for_digit, tab_index_for_alt_digit, SettingsTab,
         TreatyNegotiatorTab, UiOverlayState,
     },
-    picking::{NationFocus, ShellPointerBlock, UiRect},
+    picking::{HoveredPlantMarker, NationFocus, ShellPointerBlock, UiRect},
     politicians::{ministry_meta, trait_meta},
     save::{
         delete_save_slot, read_save_entry, sanitize_slot, save_dir, save_path_for, write_save_slot,
@@ -47,7 +48,8 @@ use crate::{
     settings::{FpsMeter, GameSettings},
     theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton},
     war::{
-        self, ActiveWars, CampaignDirective, ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
+        self, ActiveWars, AidKind, CampaignDirective, DefensePosture, DefensePriority,
+        ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
     },
 };
 
@@ -152,6 +154,9 @@ pub struct GovernmentUiState {
     pub candidate_search: String,
     pub dossier_ministry: Ministry,
     pub reserve_ministry: Ministry,
+    /// Last active scandal ids seen by the Government panel (drives the
+    /// one-shot Scandal stinger when a new scandal breaks).
+    pub last_scandal_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -417,6 +422,7 @@ pub enum EconomySubTab {
 #[derive(Resource, Default)]
 pub struct EconomyUiState {
     pub sub_tab: EconomySubTab,
+    pub draft: TaxManeuverDraft,
 }
 
 impl Default for GovernmentUiState {
@@ -431,6 +437,7 @@ impl Default for GovernmentUiState {
             candidate_search: String::new(),
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
+            last_scandal_ids: Vec::new(),
         }
     }
 }
