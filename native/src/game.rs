@@ -28,8 +28,11 @@ pub enum GlobePresentation {
 }
 
 impl GlobePresentation {
+    #[allow(dead_code)]
     pub const ALL: [Self; 2] = [Self::Political, Self::Geographic];
 
+    // No dock toggle consumes this yet (presentation switching is resource-only).
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Political => "Politica",
@@ -88,12 +91,18 @@ impl MapMode {
     /// barra gradiente con gli stop reali di `countries::paint_color` per le
     /// viste tematiche. Etichette allineate con `legend()`.
     pub fn legend_model(self) -> MapLegendModel {
-        const POLITICAL_SAMPLE_ISOS: [&str; 4] = ["380", "840", "156", "643"];
+        // Real-world samples: HOI4 palette colour of each named nation.
+        const POLITICAL_SAMPLES: [(&str, &str); 4] = [
+            ("380", "Italia"),
+            ("840", "USA"),
+            ("156", "Cina"),
+            ("643", "Russia"),
+        ];
         match self {
             Self::Politica => discrete_legend(
-                POLITICAL_SAMPLE_ISOS
+                POLITICAL_SAMPLES
                     .into_iter()
-                    .map(|iso| (crate::countries::nation_rgb(iso), ""))
+                    .map(|(iso, label)| (crate::countries::nation_rgb(iso), label))
                     .collect(),
             ),
             Self::PilProCapite => gradient_legend(
@@ -733,11 +742,16 @@ mod tests {
     fn political_legend_samples_use_real_hoi4_palette() {
         let model = MapMode::Politica.legend_model();
         assert_eq!(model.kind, MapLegendKind::Discrete);
-        let isos = ["380", "840", "156", "643"];
-        assert_eq!(model.stops.len(), isos.len());
-        for (stop, iso) in model.stops.iter().zip(isos) {
+        let samples = [
+            ("380", "Italia"),
+            ("840", "USA"),
+            ("156", "Cina"),
+            ("643", "Russia"),
+        ];
+        assert_eq!(model.stops.len(), samples.len());
+        for (stop, (iso, label)) in model.stops.iter().zip(samples) {
             assert_eq!(stop.color, crate::countries::nation_rgb(iso));
-            assert!(stop.label.is_empty());
+            assert_eq!(stop.label, label);
         }
     }
 

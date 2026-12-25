@@ -167,6 +167,50 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
 
 ## Baseline storica e5deb6b (2026-12-24)
 
+### Giro 2026-12-25 — Polish UI/Globo/Mappa `#52`, `#53`, `#54` (prossima release)
+
+Sul branch `feat/52-53-54-polish-release` (base `main`/`upstream/main` `b8d61fa`),
+solo motore Rust (`native/`):
+
+- **Prerequisito**: `main` upstream non compilava (merge `d440146` aveva perso
+  `GlobePresentationAssets`, gli import di `GlobePresentation`/`VertexAttributeValues`
+  e la registrazione di `sync_globe_presentation`); ripristinati in `globe.rs`,
+  `countries.rs`, `game.rs` (commit `b0bcaf4`; lo smoke-avvio release ha poi
+  trovato anche il mancante `init_resource::<GlobePresentation>()` in
+  `GlobePlugin`, aggiunto subito dopo: senza, panic a runtime nei sistemi
+  `sync_globe_presentation`/`recolor_nations_by_mode`). Nessun toggle dock per
+  Politica/Geografica esiste ancora in UI: `label()`/`ALL` restano API
+  `#[allow(dead_code)]`.
+- **`#52` (stati bottoni egui)**: focus ring ottone in `theme::paint_button`
+  per tutti i bottoni themed; stati pressed+focus su rail flottante, pulsanti
+  velocità HUD e toggle Mappa/Globo 3D; i 6 `ui.button()` grezzi di Stato e
+  Governo (Dossier) ora usano `theme::button` Secondary/Small.
+- **`#53` (globo 3D)**: alphas dei due rims atmosferici interpolati sulla
+  distanza camera (`atmosphere_alphas_at_distance`: 0.38/0.07 a dist 3.2 →
+  0.65/0.16 a dist ≥6.0, applicati da `sync_atmosphere_alphas`); Blue Marble
+  caricato con sampler Repeat in U (niente più texel di bordo stirato alla
+  cucitura) e grain procedurale oceanico periodico (`sea_grain`); marker
+  centrali ingranditi in hover (×1.35) e tooltip con popolazione della
+  nazione proprietaria (anche nel tooltip nazione).
+- **`#54` (mappa 2D)**: fade progressivo delle etichette provincia allo zoom
+  ravvicinato (`province_label_fade` 1.0→0.45 tra altezze orto 120→40, con
+  gerarchia alfa effettivo sotto le nazioni verificata da test); campioni
+  discreti della legenda Politica etichettati (Italia/USA/Cina/Russia, colori
+  reali invariati). Legenda a gradiente/discreta, declutter e picking
+  provincia invariati.
+
+Gate Rust in `native/` sul branch (2026-12-25):
+
+- `cargo fmt --check` → exit 0
+- `cargo clippy --all-targets -- -D warnings` → exit 0 (0 warning)
+- `cargo test` → **377 passed, 0 failed** (373 baseline di `main` + 4 nuovi:
+  fade province, alphas atmosfera, `sea_grain` periodico, scala marker hover;
+  il conteggio include il test tooltip aggiornato con la popolazione)
+
+**Non verificati a schermo da Nicholas**: polish visivo di bottoni/rail/HUD,
+resa atmosfera alla cucitura e ai vari zoom, fade province in gameplay;
+nessuna issue (`#52`, `#53`, `#54`) è dichiarata "fatta" al posto di Nicholas.
+
 ### Giro 2026-12-25 (P3) — Bilanciamento Economia/Energia + Issue `#38`, `#37`, `#36`
 
 Sopra `895151b`, implementati sul motore nativo Rust (`native/`):

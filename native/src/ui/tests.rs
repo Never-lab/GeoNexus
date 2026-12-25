@@ -1059,6 +1059,31 @@ fn close_zoom_nation_label_fade_is_progressive_and_keeps_priority() {
 }
 
 #[test]
+fn close_zoom_province_label_fade_is_progressive_and_shallower_than_nations() {
+    assert_eq!(province_label_fade(240.0), 1.0);
+    assert_eq!(province_label_fade(120.0), 1.0);
+    let mid = province_label_fade(80.0);
+    assert!(mid < 1.0 && mid > PROVINCE_LABEL_MIN_FADE);
+    assert!((province_label_fade(40.0) - PROVINCE_LABEL_MIN_FADE).abs() < 1e-6);
+    let samples: Vec<f32> = [120.0, 100.0, 80.0, 60.0, 40.0]
+        .into_iter()
+        .map(province_label_fade)
+        .collect();
+    assert!(samples.windows(2).all(|pair| pair[1] <= pair[0]));
+    assert_eq!(province_label_fade(f32::MAX), 1.0);
+    // Hierarchy guard: effective alpha (fade x base token alpha) of province
+    // labels stays at or below the faded nation labels at every zoom, so
+    // provinces never outshine nations even at max zoom.
+    let province_base = f32::from(theme::MAP_LABEL_PROVINCE.to_array()[3]) / 255.0;
+    for height in [120.0, 100.0, 80.0, 60.0, 40.0] {
+        assert!(
+            province_label_fade(height) * province_base <= nation_label_fade(height, false) + 1e-6,
+            "height {height}: province effective alpha above nation"
+        );
+    }
+}
+
+#[test]
 fn label_declutter_prioritizes_nations_and_gives_provinces_more_padding() {
     let mut accepted = Vec::new();
     let nation_pos = egui::pos2(100.0, 100.0);

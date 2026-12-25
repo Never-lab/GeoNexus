@@ -143,6 +143,27 @@ pub(crate) fn province_labels_allowed(ortho_height: f32) -> bool {
     ortho_height < PROVINCE_ZOOM_GATE
 }
 
+/// Close-zoom fade of admin-1 province labels (#54): full opacity at the
+/// regional gate, fading linearly to `PROVINCE_LABEL_MIN_FADE` at max zoom
+/// (height 40). Without it province labels (base alpha 168) would outshine
+/// the faded nation labels (min 0.30) and invert the label hierarchy exactly
+/// where provinces overlap most.
+pub(crate) const PROVINCE_LABEL_FADE_START: f32 = 120.0;
+pub(crate) const PROVINCE_LABEL_FADE_END: f32 = 40.0;
+pub(crate) const PROVINCE_LABEL_MIN_FADE: f32 = 0.45;
+
+pub(crate) fn province_label_fade(ortho_height: f32) -> f32 {
+    if !ortho_height.is_finite() || ortho_height >= PROVINCE_LABEL_FADE_START {
+        return 1.0;
+    }
+    if ortho_height <= PROVINCE_LABEL_FADE_END {
+        return PROVINCE_LABEL_MIN_FADE;
+    }
+    let t = (PROVINCE_LABEL_FADE_START - ortho_height)
+        / (PROVINCE_LABEL_FADE_START - PROVINCE_LABEL_FADE_END);
+    (1.0 + (PROVINCE_LABEL_MIN_FADE - 1.0) * t).clamp(PROVINCE_LABEL_MIN_FADE, 1.0)
+}
+
 pub(crate) fn province_label_font(nation_font_size: f32) -> f32 {
     (nation_font_size * 0.8).max(7.0)
 }
@@ -247,34 +268,37 @@ pub(crate) fn paint_nation_label(
 }
 
 /// Province labels: smaller font, attenuated colour and softer shadow so the
-/// nation labels stay the visual hierarchy level above them.
+/// nation labels stay the visual hierarchy level above them. `alpha` is the
+/// progressive close-zoom fade from `province_label_fade`.
 pub(crate) fn paint_province_label(
     painter: &egui::Painter,
     name: &str,
     pos: egui::Pos2,
     font_size: f32,
+    alpha: f32,
 ) {
+    let alpha = alpha.clamp(0.0, 1.0);
     let font = egui::FontId::proportional(font_size);
     painter.text(
         pos + egui::vec2(1.0, 1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
-        egui::Color32::from_black_alpha(84),
+        egui::Color32::from_black_alpha((84.0 * alpha).round() as u8),
     );
     painter.text(
         pos + egui::vec2(-1.0, -1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
-        egui::Color32::from_black_alpha(90),
+        egui::Color32::from_black_alpha((90.0 * alpha).round() as u8),
     );
     painter.text(
         pos,
         egui::Align2::CENTER_CENTER,
         name,
         font,
-        crate::theme::MAP_LABEL_PROVINCE,
+        crate::theme::with_opacity(crate::theme::MAP_LABEL_PROVINCE, alpha),
     );
 }
 
@@ -410,6 +434,7 @@ pub(crate) fn draw_map_labels(
         return;
     };
     let region_font = province_label_font(font_size);
+    let region_fade = province_label_fade(ortho_height);
     for (name, lat, lon, _area) in &provinces.anchors {
         let projected = crate::map::flat_project(*lon as f64, *lat as f64);
         let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
@@ -425,7 +450,7 @@ pub(crate) fn draw_map_labels(
         if !label_box_accepted(&mut accepted, raw, PROVINCE_LABEL_PADDING) {
             continue;
         }
-        paint_province_label(&painter, name, pos, region_font);
+        paint_province_label(&painter, name, pos, region_font, region_fade);
     }
 }
 
