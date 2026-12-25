@@ -275,11 +275,12 @@ pub(crate) fn draw_hud_date_box(
         hour_color,
     );
     if paused {
+        // Pillola: dimensioni + padding orizzontale per hit area coerente.
+        let pill_min_x = hour_x + hour_galley.size().x + pill_gap;
+        // Assicuriamo che la pillola stia dentro il rect del contenuto.
+        let pill_clamped_x = pill_min_x.max(rect.left()).min(rect.right() - pill_size.x);
         let pill_rect = egui::Rect::from_min_size(
-            egui::pos2(
-                hour_x + hour_galley.size().x + pill_gap,
-                rect.center().y - pill_size.y * 0.5,
-            ),
+            egui::pos2(pill_clamped_x, rect.center().y - pill_size.y * 0.5),
             pill_size,
         );
         painter.rect_filled(
@@ -291,6 +292,16 @@ pub(crate) fn draw_hud_date_box(
             pill_rect.center() - pill_galley.size() * 0.5,
             pill_galley,
             crate::theme::HUD_PAUSE_PILL_TEXT,
+        );
+        // Hit area: estendiamo la sensitivity della risposta della pillola
+        // per coprire l'intera larghezza visiva (eventuale spillover DPI/font).
+        let _pill_resp = ui.interact(
+            egui::Rect::from_min_size(
+                egui::pos2(pill_min_x, rect.top() - 4.0),
+                egui::vec2(pill_size.x + 8.0, rect.height() + 8.0),
+            ),
+            egui::Id::new("hud_pause_pill"),
+            egui::Sense::click(),
         );
     }
     response.on_hover_text(if paused {
@@ -422,7 +433,7 @@ pub(crate) fn draw_speed_controls(
             // first end up on the right, so add 8x..1x then the pause button
             // to display pause, 1x, 2x, 4x, 8x left-to-right.
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
                 for candidate in GameSpeed::ALL
                     .into_iter()
                     .filter(|candidate| *candidate != GameSpeed::Paused)
