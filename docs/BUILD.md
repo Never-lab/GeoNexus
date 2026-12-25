@@ -53,21 +53,32 @@ python scripts/validate-agent-assets.py
 ### `.github/workflows/native.yml` — Native Rust
 
 Trigger: push su `main` e pull request sui path `native/**`, toolchain, `deny.toml`,
-workflow, manifest agenti e skill/regole; più `workflow_dispatch`.
+workflow (inclusa `native-release.yml`), manifest agenti e skill/regole; più
+`workflow_dispatch`. Un nuovo push sullo stesso ref annulla il run precedente
+(`concurrency`, `cancel-in-progress: true`).
+
+La toolchain CI è pinnata a `1.99.1` in entrambi i workflow
+(`dtolnay/rust-toolchain@master` + `toolchain: 1.99.1`, componenti `rustfmt`/`clippy`
+dove servono), allineata a `rust-toolchain.toml`: mai `@stable`, che installerebbe
+l'ultima stable invece della versione fissata. Se aggiorni `rust-toolchain.toml`,
+aggiorna anche i due workflow.
 
 | Job | Runner | Cosa fa |
 |---|---|---|
 | `native` | windows-latest | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build --release --locked` |
-| `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`): advisories, bans, licenses, sources |
+| `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`, nessun `--all-features` come in `deny.toml`): advisories, bans, licenses, sources |
 | `agent-assets` | ubuntu-latest | `python3 scripts/validate-agent-assets.py`: manifest `.agents/*.json`, frontmatter `SKILL.md` e regole |
 
 ### `.github/workflows/native-release.yml` — Native Release
 
-Trigger: tag `v*` e `workflow_dispatch`.
+Trigger: tag `v*` e `workflow_dispatch`. Run mai annullati a metà
+(`concurrency`, `cancel-in-progress: false`).
 
-1. Builda `native/target/release/geonexus-native.exe` con `--locked` e lo carica come
+1. Gate a blocco (`gate` su windows-latest: fmt, clippy, test; `deny` su ubuntu-latest):
+   se un gate è rosso, build e publish non partono.
+2. Builda `native/target/release/geonexus-native.exe` con `--locked` e lo carica come
    artefatto `geonexus-native-windows-x64` (conservazione 14 giorni).
-2. Su tag: verifica che il tag sia `v<versione di native/Cargo.toml>` e pubblica
+3. Su tag: verifica che il tag sia `v<versione di native/Cargo.toml>` e pubblica
    l'asset `GeoNexus-2026-<versione>-native-windows-x64.exe` nella GitHub Release
    (la crea se manca, altrimenti aggiorna l'asset).
 

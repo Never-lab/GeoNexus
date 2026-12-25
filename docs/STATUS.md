@@ -140,9 +140,12 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
 - In build release i file scrivibili (`saves/`, `_userdata/`) stanno accanto all'EXE
   (portable); in sviluppo restano in `native/saves` e `native/_userdata`.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,
-  validazione risorse agenti). Release nativa: `.github/workflows/native-release.yml`.
-  La vecchia workflow Electron (`build-windows.yml`) resta solo finché la release
-  nativa non la sostituisce (vedi LEGACY-TYPESCRIPT).
+  validazione risorse agenti); repo canonico di sviluppo e CI è
+  `andreimariocojocaru/GeoNexus` (Never-lab resta origine dei branch, il suo `main`
+  è fermo al pre-Rust). Release nativa: `.github/workflows/native-release.yml`, con
+  gli stessi gate (fmt/clippy/test + deny) a blocco di build e publish su tag.
+  La vecchia workflow Electron (`build-windows.yml`) è stata rimossa il 2026-12-24
+  (vedi LEGACY-TYPESCRIPT e BUILD).
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
   Actions mensile); nessun bot npm sul codice congelato.
 

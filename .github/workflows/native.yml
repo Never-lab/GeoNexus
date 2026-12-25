@@ -9,6 +9,7 @@ on:
       - "rust-toolchain.toml"
       - "deny.toml"
       - ".github/workflows/native.yml"
+      - ".github/workflows/native-release.yml"
       - ".github/dependabot.yml"
       - "scripts/validate-agent-assets.py"
       - "AGENTS.md"
@@ -21,6 +22,7 @@ on:
       - "rust-toolchain.toml"
       - "deny.toml"
       - ".github/workflows/native.yml"
+      - ".github/workflows/native-release.yml"
       - ".github/dependabot.yml"
       - "scripts/validate-agent-assets.py"
       - "AGENTS.md"
@@ -32,17 +34,26 @@ on:
 permissions:
   contents: read
 
+# One run per ref: a new push cancels the previous (still running) one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   native:
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: native
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Keep the pinned version in sync with rust-toolchain.toml at the repo root.
+      # (@stable would install the latest stable instead of the pinned one.)
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
@@ -63,15 +74,17 @@ jobs:
 
   deny:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      # No --all-features: deny.toml sets all-features = false, same as local `cargo deny check`.
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: native/Cargo.toml
-          arguments: --all-features
 
   agent-assets:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - name: Validate agent skills, rules and manifests
