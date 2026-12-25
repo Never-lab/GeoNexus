@@ -93,6 +93,29 @@ non la dichiara al posto suo.
   [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md). **Non è dichiarato
   "fatto"**: la verifica visiva e uditiva resta a Nicholas.
 
+## Issue #32 - Difesa in pace, Manovra economica e stinger audio
+
+Implementata sul branch `feat/issue-32-sistemi-profondita` (worktree issue-32,
+base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
+
+- **Difesa in pace** (`war.rs`, `draw_tab_war`): postura Deterrenza/Prontezza,
+  priorità di modernizzazione Terra/Aria/Mare, aiuti militari ($2.5B) e
+  finanziari ($4.0B) alle nazioni in conflitto con effetti su relazioni, cassa
+  e forze; comandi bloccati all'Opposizione. Campi `defense_posture` e
+  `defense_priority` su `NationEconomy` con `serde(default)` per i save vecchi.
+- **Manovra economica** (`economy.rs`, `draw_tab_economy`): ogni slider fiscale
+  mostra gettito stimato per singola imposta e variazione attesa di saldo,
+  consenso e inflazione; le modifiche si accumulano in bozza UI
+  (`TaxManeuverDraft`) e si confermano come Manovra con costo in CP (4 + 2 per
+  misura extra, max 14) e reazione parlamentare, oppure si annullano.
+- **Stinger audio** (`audio.rs`, `ui.rs`): 5 nuovi `SfxKind` PCM in memoria
+  (`LawPassed`, `LawRejected`, `TreatySigned`, `Scandal`, `CriticalAlert`) con
+  durate dedicate e test di determinismo/non silenzio; agganciati ad
+  approvazione/respingimento legge, firma trattato, scandalo e allerta critica.
+  SFX esistenti e relative durate invariati.
+- Test dedicati aggiunti (312 totali, 0 falliti). **Non dichiarata "fatta"**:
+  verifica runtime a schermo e audio su device reale resta di Nicholas.
+
 ## Build, release e dipendenze
 
 - Dipendenze Cargo dirette: tutte già alla latest stable al 2026-12-24
