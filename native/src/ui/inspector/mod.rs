@@ -1087,7 +1087,33 @@ pub(crate) fn draw_inspector(
                         );
                         ui.end_row();
                     });
-                ui.add_space(6.0);
+                    // Population and war economic effects
+                    let war_effect = if economy.war_count > 0.0 {
+                        "Guerra attiva".to_string()
+                    } else {
+                        "In pace".to_string()
+                    };
+                    ui.add_space(4.0);
+                    egui::Grid::new("inspector_economy_effects")
+                        .num_columns(2)
+                        .spacing([6.0, 6.0])
+                        .show(ui, |ui| {
+                            inspector_stat_tile(
+                                ui,
+                                tile_w,
+                                "Popolazione/PIL",
+                                &format!("{:.2} mld ab / {:.2} mld $", economy.population_m, economy.gdp_b / economy.population_m.max(0.2)),
+                                theme::TEXT_PRIMARY,
+                            );
+                            inspector_stat_tile(
+                                ui,
+                                tile_w,
+                                "Condizioni economiche",
+                                &war_effect,
+                                theme::TEXT_PRIMARY,
+                            );
+                        });
+                    ui.add_space(6.0);
                 egui::Frame::new()
                     .fill(theme::BG_CARD)
                     .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
