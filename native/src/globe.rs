@@ -1,6 +1,6 @@
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
+    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
     pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
@@ -14,10 +14,11 @@ use geo::Coord;
 
 use crate::{
     countries::{
-        lat_lon_to_vec3, load_countries, ribbon_mesh_from_segments, CountryShape, GlobeSurface, MapSurface,
+        lat_lon_to_vec3, load_countries, ribbon_mesh_from_segments, CountryShape, GlobeSurface,
+        MapSurface,
     },
     economy::{player_iso, NationEconomy, PlantInfo, PlantKind},
-    game::{MapView, PlayPhase},
+    game::{GlobePresentation, MapView, PlayPhase},
     map::{fbm_wrap, hash2i, ridged_wrap, BIOME_PATCHES, MOUNTAIN_BELTS},
     picking::{HoveredPlantMarker, Ocean},
 };
@@ -79,6 +80,16 @@ pub(crate) struct GlobeTextures {
     pub(crate) relief: Handle<Image>,
 }
 
+/// Mesh/material pairs swapped on the ocean entity by
+/// `sync_globe_presentation` when the dock toggles Politica/Geografica.
+#[derive(Resource)]
+pub(crate) struct GlobePresentationAssets {
+    pub(crate) political_mesh: Handle<Mesh>,
+    pub(crate) political_material: Handle<StandardMaterial>,
+    pub(crate) geographic_mesh: Handle<Mesh>,
+    pub(crate) geographic_material: Handle<StandardMaterial>,
+}
+
 impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
         // Embed the WGSL source in the binary: no assets folder needed at runtime.
@@ -90,7 +101,7 @@ impl Plugin for GlobePlugin {
             Startup,
             (setup_globe_textures, spawn_globe, setup_plant_marker_assets).chain(),
         )
-        .add_systems(Update, sync_plant_markers);
+        .add_systems(Update, (sync_plant_markers, sync_globe_presentation));
     }
 }
 

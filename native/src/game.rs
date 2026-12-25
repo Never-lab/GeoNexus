@@ -28,8 +28,11 @@ pub enum GlobePresentation {
 }
 
 impl GlobePresentation {
+    #[allow(dead_code)]
     pub const ALL: [Self; 2] = [Self::Political, Self::Geographic];
 
+    // No dock toggle consumes this yet (presentation switching is resource-only).
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Political => "Politica",
