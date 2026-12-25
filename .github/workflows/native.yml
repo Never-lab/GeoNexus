@@ -42,7 +42,7 @@ concurrency:
 jobs:
   native:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       # sccache reuses compiled artifacts across runs/jobs via the GitHub cache.
       SCCACHE_GHA_ENABLED: "true"
