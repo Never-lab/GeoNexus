@@ -261,6 +261,9 @@ pub struct WarFront {
     pub winner: String,
     #[serde(default)]
     pub loser: String,
+    /// Co-belligerent allies that entered in defense of `defender` (#8).
+    #[serde(default)]
+    pub allies: Vec<String>,
 }
 
 impl WarFront {
@@ -468,6 +471,22 @@ pub fn ally_defense_bonus(
         }
     }
     (f64::from(allies) * 0.03).min(0.18)
+}
+
+/// Direct combat contribution from declared co-belligerent allies on a war front (#8):
+/// +0.08 per active co-belligerent not under foreign control (cap +0.20).
+pub fn cobelligerent_defense_bonus(war: &WarFront, nations: &[NationEconomy]) -> f64 {
+    let active = war
+        .allies
+        .iter()
+        .filter(|iso| {
+            nations
+                .iter()
+                .find(|nation| &nation.iso_num == *iso)
+                .is_some_and(|nation| !nation.under_foreign_control())
+        })
+        .count();
+    (active as f64 * 0.08).min(0.20)
 }
 
 pub fn commit_of(war: &WarFront, iso: &str) -> ForceCommit {
@@ -715,12 +734,18 @@ pub fn front_brief(
         !player_is_attacker,
     );
     let enemy_power = if player_is_attacker {
-        foe.total * (1.0 + ally_defense_bonus(enemy_nation, nations, wars, intel))
+        foe.total
+            * (1.0
+                + ally_defense_bonus(enemy_nation, nations, wars, intel)
+                + cobelligerent_defense_bonus(&ready, nations))
     } else {
         foe.total
     };
     let own_power = if !player_is_attacker {
-        own.total * (1.0 + ally_defense_bonus(player_nation, nations, wars, intel))
+        own.total
+            * (1.0
+                + ally_defense_bonus(player_nation, nations, wars, intel)
+                + cobelligerent_defense_bonus(&ready, nations))
     } else {
         own.total
     };
@@ -1262,7 +1287,9 @@ pub fn advance_wars(
             side_combat_power(&nations[atk_i], &nations[def_i], war.attacker_commit, true).total;
         let def_power =
             side_combat_power(&nations[def_i], &nations[atk_i], war.defender_commit, false).total
-                * (1.0 + ally_defense_bonus(&nations[def_i], nations, &snapshot, intel));
+                * (1.0
+                    + ally_defense_bonus(&nations[def_i], nations, &snapshot, intel)
+                    + cobelligerent_defense_bonus(&war, nations));
         let pace = (land_mobility(nations[atk_i].infrastructure_quality)
             + land_mobility(nations[def_i].infrastructure_quality))
             / 2.0;
@@ -1388,6 +1415,7 @@ mod tests {
             capitulated: false,
             winner: String::new(),
             loser: String::new(),
+            allies: Vec::new(),
         }
     }
 

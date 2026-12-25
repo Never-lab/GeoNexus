@@ -451,10 +451,12 @@ fn enter_loaded_world_keeps_drawer_open_and_pause() {
     };
     let mut speed = ClockSpeed {
         speed: GameSpeed::X4,
+        hour: 9,
         carry_secs: 0.2,
     };
     enter_loaded_world(&mut overlay, &mut speed);
     assert_eq!(speed.speed, GameSpeed::Paused);
+    assert_eq!(speed.hour, 0);
     assert_eq!(speed.carry_secs, 0.0);
     assert!(overlay.drawer_open);
     assert!(!overlay.pause_open);
@@ -625,10 +627,11 @@ fn laffer_metrics_match_web_peaks_and_efficiency() {
     assert_eq!(at_peak.effective, 40.0);
     assert_eq!(at_peak.efficiency_pct, 100);
 
+    // Updated for #42 bell-shaped Laffer curve (50% over 40% peak -> 35.71% effective, 71% efficiency).
     let over = laffer_row_metrics(50.0, 10.0, 55.0, Some(40.0));
     assert!(over.over_laffer);
-    assert!((over.effective - 44.5).abs() < 1e-9);
-    assert_eq!(over.efficiency_pct, 89);
+    assert!((over.effective - 35.71).abs() < 1e-9);
+    assert_eq!(over.efficiency_pct, 71);
 
     let zero = laffer_row_metrics(0.0, 0.0, 15.0, Some(8.0));
     assert_eq!(zero.efficiency_pct, 100);

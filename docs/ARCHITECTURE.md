@@ -33,20 +33,20 @@ testati restano raggiungibili da `crate::ui`.
 | Modulo | Ruolo |
 |---|---|
 | `main.rs` | Entry point, plugin Bevy, tema iniziale, finestra |
-| `game.rs` | `PlayPhase`, `MapView`, `MapMode`, `GameClock` (giorno 0 = 1 gen 2026), `GameSpeed`/`ClockSpeed` (Pausa, 1x, 2x, 4x, 8x), calcolo date civili, `IconTempo` per navi/aerei |
-| `economy.rs` | `NationEconomy`, `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + chiusura mese), `KpiBreakdown`/`NationKpiBreakdowns`/`compute_nation_breakdowns`, `LAFFER_PEAKS`/`laffer_rate`, fisco, spesa, energia/impianti, ricerca, IA maggiore, sanzioni, effetto farfalla |
+| `game.rs` | `PlayPhase`, `MapView`, `MapMode`, `GameClock` (giorno 0 = 1 gen 2026), `GameSpeed`/`ClockSpeed` (orologio orario `00:00`–`23:00` via `advance_clock_hours` su Pausa, 1x, 2x, 4x, 8x), calcolo date civili, `IconTempo` per navi/aerei |
+| `economy.rs` | `NationEconomy`, `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + chiusura mese), `KpiBreakdown`/`NationKpiBreakdowns`/`compute_nation_breakdowns`, curva di Laffer a campana (`LAFFER_PEAKS`/`laffer_rate` + `extreme_tax_growth_drag`, #42), fisco e manovra, spesa, energia/impianti, ricerca selettiva (`active_research`, #10), IA maggiore con rappresaglia sanzioni (#6), effetto farfalla |
 | `blocs.rs` | `BlocId` (Occidentale, Orientale, Non allineato) e `review`: riallineamento geopolitico mensile da alleanze, relazioni, commercio, sanzioni e guerre |
 | `events.rs` | `EventState`/`PendingEvent` con scelte in sospeso; crisi dinamiche e tempesta solare (`solar_storm_days`, `resolve_choice`) |
 | `laws.rs` | Catalogo leggi, iter parlamentare, negoziazione, voti (`forecast_votes`, `VoteFactor`) |
 | `politics.rs` | Gruppi sociali, approvazione, scioperi, dinamiche politiche |
-| `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, direttive, scandali, missioni bilaterali |
+| `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, direttive, Rapporto Intelligence estero (`intelligence_report`, #9), scandali, missioni bilaterali |
 | `mandate.rs` | Mandato di governo e obiettivi |
 | `campaign.rs` | Campagna elettorale, carriera, elezioni |
-| `politicians.rs`, `politician_pools.rs` | Identità e roster deterministico dei politici |
+| `politicians.rs`, `politician_pools.rs` | Identità e roster deterministico dei politici su 17 culture (incluso pool `ROMANIA` dedicato, #22) |
 | `diplomacy.rs` | Trattati e proposte, negoziazione (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), vertici a 6 track (`SummitTrack`, `hold_summit`/`hold_summit_roll`), storico (`ExchangeRecord`/`exchange_log`), Federazione Europea, azioni diplomatiche |
-| `foreign.rs` | Azioni verso nazioni estere (guerra, pace, missioni, accordi) |
-| `intel.rs` | Agenzie, budget, posture, operazioni, sanzioni a strumenti (`SanctionInstrument`: commercio, finanza, energia), relazioni |
-| `war.rs` | Fronti, forze, direttive/priorità, briefing, trattati, occupazione/annessione |
+| `foreign.rs` | Azioni verso nazioni estere (alleanza con news #5, guerra con ingresso deterministico co-belligeranti #8, pace, missioni, accordi, sanzioni) |
+| `intel.rs` | Agenzie (`Agency::dossier`), budget, posture, operazioni, sanzioni a strumenti (`SanctionInstrument`: commercio, finanza, energia) e coda rappresaglia IA (`pending_sanction_retaliation`, #6), relazioni |
+| `war.rs` | Fronti (`WarFront.allies` co-belligeranti #8), difesa in pace, forze, direttive/priorità, briefing, trattati, occupazione/annessione |
 | `news.rs` | `NewsDraft`/`NewsItem` strutturati e `NewsLog` in memoria (categoria, gravità, titolo, corpo, nazione; max 100 voci) |
 | `save.rs` | `NativeSave`, salvataggi multi-slot JSON (`SaveFile`/`SaveMeta`/`SAVE_VERSION`), validazione, migrazione, reset apertura |
 
@@ -83,10 +83,13 @@ testati restano raggiungibili da `crate::ui`.
 
 ## Flusso di simulazione
 
-1. Il clock è `GameClock { day }`; il tempo continuo è in `ClockSpeed` (velocità +
-   residuo) e viene avanzato da `ui/clock.rs` in base a `GameSpeed::secs_per_day()`
-   (1x 0.85 s, 2x 0.42 s, 4x 0.185 s, 8x 0.075 s per giorno). In pausa il residuo è
-   congelato; i passi manuali avanzano di giorni interi.
+1. Il clock è `GameClock { day }`; il tempo continuo è in `ClockSpeed` (velocità,
+   ora `00..=23` e residuo sub-orario) e viene avanzato da `ui/clock.rs` tramite
+   `advance_clock_hours` in base a `GameSpeed::secs_per_hour()` (1x 0.30 s/ora =
+   7.2 s/giorno, 2x 0.15 s/ora = 3.6 s/giorno, 4x 0.075 s/ora = 1.8 s/giorno,
+   8x 0.035 s/ora = 0.84 s/giorno). Allo scoccare delle 24 ore scatta il giorno
+   successivo; in pausa il residuo è congelato e i passi manuali avanzano di giorni
+   interi.
 2. `advance_one_day`/`economy::advance_world` avanza il giorno: sanzioni, guerre,
    shock petrolio, clima, impianti, scioperi, economia giornaliera, intelligence,
    eventi, tempeste solari.
@@ -105,9 +108,10 @@ testati restano raggiungibili da `crate::ui`.
 - **Snapshot Day-0 e KPI**: `opening_snapshot`/`opening_news`/`opening_treaties`
   sincronizzano menu, HUD e reset con il primo giorno. `compute_nation_breakdowns`
   produce `NationKpiBreakdowns` (PIL, cassa, debito/spread, energia, consenso) con
-  `KpiFactor` e `KpiTone`; `LAFFER_PEAKS` e `laffer_rate` alimentano fisco, rendita
-  e badge/barra Laffer della UI. La ricerca ha tre linee (`research[3]` /
-  `research_done[3]`) avanzate a fine mese da `advance_research` con soglie
+  `KpiFactor` e `KpiTone`; `LAFFER_PEAKS` e `laffer_rate` (curva a campana #42)
+  alimentano fisco, rendita e badge/barra Laffer della UI. La ricerca ha tre linee
+  (`research[3]` / `research_done[3]`) con programma attivo selezionabile
+  (`active_research`, #10) avanzato a fine mese da `advance_research` con soglie
   100/120/90.
 - **Clima e risorse**: `ClimateState` (CO2, riscaldamento, emissioni di riferimento)
   viene aggiornato da `advance_climate`; `crop_conditions` deriva resa e stress

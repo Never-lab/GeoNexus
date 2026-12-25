@@ -950,6 +950,169 @@ pub fn recruit_technocrat(
     })
 }
 
+/// Issue #9: Intelligence report constants (Government panel action).
+pub const INTEL_REPORT_KEY: &str = "intel_report";
+pub const INTEL_REPORT_COST_CP: f64 = 8.0;
+pub const INTEL_REPORT_COOLDOWN_DAYS: u32 = 45;
+
+/// Issue #9: Request a foreign intelligence briefing directly from the Government panel,
+/// backed by the native Intelligence ministry (`Ministry::Intelligence`, `TraitId::Spymaster`)
+/// and `IntelState` data (stability, war status, sanctions, bloc, dossier level).
+pub fn intelligence_report(
+    nations: &mut [NationEconomy],
+    intel: &IntelState,
+    wars: &ActiveWars,
+    target_iso: &str,
+    government: bool,
+    day: u32,
+) -> Result<(String, Vec<NewsDraft>), String> {
+    if !government {
+        return Err(
+            "Sei all’opposizione: solo il Governo può richiedere un Rapporto Intelligence.".into(),
+        );
+    }
+    let player_iso_val = crate::economy::player_iso();
+    if target_iso == player_iso_val {
+        return Err("Seleziona una nazione estera per il Rapporto Intelligence.".into());
+    }
+    let Some(player_idx) = nations.iter().position(|n| n.iso_num == player_iso_val) else {
+        return Err("Nazione giocatore assente.".into());
+    };
+    let Some(target) = nations.iter().find(|n| n.iso_num == target_iso).cloned() else {
+        return Err("Nazione bersaglio non trovata.".into());
+    };
+    if let Some(last_day) = nations[player_idx]
+        .last_cabinet_action_day
+        .get(INTEL_REPORT_KEY)
+        .copied()
+    {
+        let elapsed = day.saturating_sub(last_day);
+        if elapsed < INTEL_REPORT_COOLDOWN_DAYS {
+            let remaining = INTEL_REPORT_COOLDOWN_DAYS - elapsed;
+            return Err(format!(
+                "Rapporto Intelligence in ricarica: disponibile tra {remaining} giorni."
+            ));
+        }
+    }
+    if nations[player_idx].political_capital < INTEL_REPORT_COST_CP {
+        return Err(format!(
+            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
+            currency_text(INTEL_REPORT_COST_CP),
+            floor_text(nations[player_idx].political_capital)
+        ));
+    }
+
+    ensure_roster(&mut nations[player_idx]);
+    nations[player_idx]
+        .last_cabinet_action_day
+        .insert(INTEL_REPORT_KEY.to_string(), day);
+    nations[player_idx].political_capital = round2(clamp(
+        nations[player_idx].political_capital - INTEL_REPORT_COST_CP,
+        0.0,
+        100.0,
+    ));
+
+    let minister = nations[player_idx]
+        .politicians
+        .iter()
+        .find(|p| p.ministry == Some(Ministry::Intelligence));
+    let (minister_name, minister_comp, has_spymaster) = match minister {
+        Some(m) => (
+            m.full_name(),
+            m.competence,
+            m.traits.contains(&TraitId::Spymaster),
+        ),
+        None => ("Dicastero vacante".to_string(), 0.0, false),
+    };
+    let quality_score = minister_comp + if has_spymaster { 15.0 } else { 0.0 };
+
+    let at_war = wars.involves(target_iso).is_some();
+    let sanctioned_by_us = intel.sanctions_against(player_iso_val, target_iso);
+    let sanctions_on_us = intel.sanctions_against(target_iso, player_iso_val);
+    let sanctions_label = match (sanctioned_by_us, sanctions_on_us) {
+        (true, true) => "Sanzioni bilaterali attive",
+        (true, false) => "Sotto nostre sanzioni",
+        (false, true) => "Ci sanziona",
+        (false, false) => "Nessuna sanzione bilaterale",
+    };
+    let bloc_label = target
+        .bloc
+        .map(crate::blocs::BlocId::label)
+        .unwrap_or("Non allineato");
+    let dossier_lvl = intel
+        .agency(player_iso_val)
+        .map_or(0.0, |agency| agency.dossier(target_iso));
+    let war_label = if at_war { "In guerra" } else { "In pace" };
+
+    let (tier_label, body) = if quality_score >= 82.0 {
+        let energy_pct = (target.energy_reserve_ratio * 100.0).round();
+        let vulnerability = if target.energy_reserve_ratio < 0.96 {
+            "rete elettrica in deficit critico"
+        } else if target.debt_to_gdp_pct > 120.0 {
+            "elevata esposizione del debito sovrano"
+        } else if target.unrest_pct > 45.0 {
+            "forti tensioni interne"
+        } else {
+            "assetto interno complessivamente solido"
+        };
+        (
+            "Approfondito",
+            format!(
+                "[Rapporto Approfondito · {minister_name}] {}: Stabilità {:.0}%, {}, {}, Blocco {}, Dossier {:.0}/100. Crescita PIL {:+.1}%, Debito/PIL {:.0}%, Rete elettrica {:.0}%, Forza militare {:.0}. Valutazione: {vulnerability}.",
+                target.name,
+                target.stability_pct,
+                war_label,
+                sanctions_label,
+                bloc_label,
+                dossier_lvl,
+                target.gdp_growth_pct,
+                target.debt_to_gdp_pct,
+                energy_pct,
+                target.military_strength
+            ),
+        )
+    } else if quality_score >= 58.0 {
+        (
+            "Standard",
+            format!(
+                "[Rapporto Standard · {minister_name}] {}: Stabilità {:.0}%, {}, {}, Blocco {}, Dossier {:.0}/100. Relazioni bilaterali {:+.0}.",
+                target.name,
+                target.stability_pct,
+                war_label,
+                sanctions_label,
+                bloc_label,
+                dossier_lvl,
+                intel.relation(player_iso_val, target_iso)
+            ),
+        )
+    } else {
+        let stab_band = if target.stability_pct >= 65.0 {
+            "Alta"
+        } else if target.stability_pct >= 40.0 {
+            "Media"
+        } else {
+            "Critica"
+        };
+        (
+            "Sommario",
+            format!(
+                "[Rapporto Sommario · {minister_name}] {}: Stabilità stimata {stab_band}, {}, {}, Blocco {}, Dossier {:.0}/100. Capacità analitica limitata: valuta un ministro Intelligence più competente o con tratto Maestro d’Intelligence.",
+                target.name, war_label, sanctions_label, bloc_label, dossier_lvl
+            ),
+        )
+    };
+
+    let news = NewsDraft {
+        day,
+        category: "intelligence",
+        severity: "info",
+        title: format!("Rapporto Intelligence ({tier_label}) su {}", target.name),
+        body: body.clone(),
+        nation_iso: target_iso.to_string(),
+    };
+    Ok((body, vec![news]))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn execute_cabinet_directive(
     nation: &mut NationEconomy,
@@ -2664,6 +2827,7 @@ mod tests {
             capitulated: false,
             winner: String::new(),
             loser: String::new(),
+            allies: Vec::new(),
         });
         assert!(send_ministerial_mission(
             &mut player,
@@ -2840,5 +3004,68 @@ mod tests {
         );
         assert!(!crate::economy::world_isos().next().is_none());
         let _ = (ClimateState::default(), italy.politicians.len());
+    }
+
+    #[test]
+    fn issue_9_intelligence_report_enforces_gates_and_scales_with_minister() {
+        let mut nations: Vec<NationEconomy> = crate::economy::world_isos()
+            .map(|iso| crate::economy::economy_for(iso).expect(iso))
+            .collect();
+        let intel = IntelState::default();
+        let wars = ActiveWars::default();
+
+        // Opposition blocked.
+        assert!(intelligence_report(&mut nations, &intel, &wars, "643", false, 10).is_err());
+
+        // Insufficient CP blocked.
+        let p_idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+        nations[p_idx].political_capital = 4.0;
+        assert!(intelligence_report(&mut nations, &intel, &wars, "643", true, 10).is_err());
+
+        // Strong minister with Spymaster -> Approfondito tier with detailed metrics.
+        nations[p_idx].political_capital = 50.0;
+        crate::economy::ensure_politicians(&mut nations[p_idx]);
+        if let Some(m) = nations[p_idx]
+            .politicians
+            .iter_mut()
+            .find(|p| p.ministry == Some(Ministry::Intelligence))
+        {
+            m.competence = 80.0;
+            if !m.traits.contains(&TraitId::Spymaster) {
+                m.traits.push(TraitId::Spymaster);
+            }
+        }
+        let (strong_msg, strong_news) =
+            intelligence_report(&mut nations, &intel, &wars, "643", true, 10)
+                .expect("strong report");
+        assert!(strong_msg.contains("Rapporto Approfondito"));
+        assert!(strong_msg.contains("Forza militare"));
+        assert_eq!(strong_news.len(), 1);
+        assert_eq!(strong_news[0].category, "intelligence");
+        assert_eq!(nations[p_idx].political_capital, 42.0);
+
+        // Cooldown blocks immediate re-use, allows after INTEL_REPORT_COOLDOWN_DAYS.
+        assert!(intelligence_report(&mut nations, &intel, &wars, "643", true, 25).is_err());
+
+        // Weak minister without Spymaster -> Sommario tier.
+        if let Some(m) = nations[p_idx]
+            .politicians
+            .iter_mut()
+            .find(|p| p.ministry == Some(Ministry::Intelligence))
+        {
+            m.competence = 35.0;
+            m.traits.clear();
+        }
+        let (weak_msg, _) = intelligence_report(
+            &mut nations,
+            &intel,
+            &wars,
+            "643",
+            true,
+            10 + INTEL_REPORT_COOLDOWN_DAYS,
+        )
+        .expect("weak report");
+        assert!(weak_msg.contains("Rapporto Sommario"));
+        assert!(!weak_msg.contains("Forza militare"));
     }
 }

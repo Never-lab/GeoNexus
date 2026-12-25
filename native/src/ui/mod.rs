@@ -23,7 +23,7 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
+        advance_clock_hours, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
         MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
     globe::{plant_marker_tooltip, GLOBE_RADIUS},
@@ -157,6 +157,8 @@ pub struct GovernmentUiState {
     /// Last active scandal ids seen by the Government panel (drives the
     /// one-shot Scandal stinger when a new scandal breaks).
     pub last_scandal_ids: Vec<String>,
+    pub intel_report_target: String,
+    pub last_intel_report: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -438,6 +440,8 @@ impl Default for GovernmentUiState {
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
             last_scandal_ids: Vec::new(),
+            intel_report_target: "643".to_string(),
+            last_intel_report: None,
         }
     }
 }
@@ -447,6 +451,7 @@ enum GovAction {
     Dismiss(Ministry),
     Recruit(Option<Ministry>),
     Directive(CabinetDirectiveId),
+    IntelReport(String),
     Scandal(String, ScandalChoice),
 }
 

@@ -259,7 +259,22 @@ pub fn act_detailed(
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 2.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, clamp(relation + 15.0, -100.0, 100.0));
-            completed("Alleanza firmata".into())
+            let player_name = nations[player_index].name.clone();
+            let target_name = nations[target_index].name.clone();
+            let news = NewsDraft {
+                day,
+                category: "diplomacy",
+                severity: "info",
+                title: format!("{player_name} e {target_name} firmano un patto di alleanza"),
+                body: format!(
+                    "Accordo strategico e commerciale siglato tra {player_name} e {target_name} (+15 relazioni, +2 stabilità)."
+                ),
+                nation_iso: target_iso.to_string(),
+            };
+            Ok(ActOutcome {
+                message: "Alleanza firmata".into(),
+                news: vec![news],
+            })
         }
         ForeignAction::Sanction => {
             let requested: Vec<SanctionInstrument> = match instruments {
@@ -444,6 +459,27 @@ pub fn act_detailed(
             nations[player_index].war_count += 1.0;
             nations[target_index].war_count += 1.0;
             intel.set_relation_pair(player, target_iso, -100.0);
+            // #8: Deterministic co-belligerent ally entry (Option A).
+            // Up to 2 strongest nations sharing a pact with the defender, with relation >= 50
+            // to the defender, not under foreign control, not already at war with the attacker,
+            // and not allied with the attacker join as declared co-belligerents on this front.
+            let joined_allies = select_defender_allies(player, target_iso, nations, wars, intel);
+            for ally_iso in &joined_allies {
+                cut_links(&mut nations[player_index], ally_iso);
+                if let Some(ally_index) = index_of(nations, ally_iso) {
+                    cut_links(&mut nations[ally_index], player);
+                }
+                let prev_rel = intel.relation(player, ally_iso);
+                intel.set_relation_pair(player, ally_iso, clamp(prev_rel - 45.0, -100.0, 100.0));
+                for treaty in &mut diplomacy.treaties {
+                    if treaty.active
+                        && ((treaty.a == player && treaty.b == *ally_iso)
+                            || (treaty.b == player && treaty.a == *ally_iso))
+                    {
+                        treaty.active = false;
+                    }
+                }
+            }
             wars.fronts.push(WarFront {
                 attacker: player.to_string(),
                 defender: target_iso.to_string(),
@@ -460,6 +496,7 @@ pub fn act_detailed(
                 capitulated: false,
                 winner: String::new(),
                 loser: String::new(),
+                allies: joined_allies.clone(),
             });
             for treaty in &mut diplomacy.treaties {
                 if treaty.active
@@ -470,10 +507,56 @@ pub fn act_detailed(
                 }
             }
             allocate_player_fronts(wars, player);
-            completed(format!(
-                "Stato di guerra dichiarato contro {}. Costo: {:.0} Capitale Politico. Dirigi la campagna dalla sezione Guerra.",
-                nations[target_index].name, WAR_DECLARE_COST
-            ))
+            let player_name = nations[player_index].name.clone();
+            let target_name = nations[target_index].name.clone();
+            let ally_names: Vec<String> = joined_allies
+                .iter()
+                .map(|iso| {
+                    nations
+                        .iter()
+                        .find(|nation| nation.iso_num == *iso)
+                        .map(|nation| nation.name.clone())
+                        .unwrap_or_else(|| iso.clone())
+                })
+                .collect();
+            let news = if ally_names.is_empty() {
+                NewsDraft {
+                    day,
+                    category: "war",
+                    severity: "critical",
+                    title: format!("{player_name} dichiara guerra a {target_name}"),
+                    body: format!(
+                        "Aperto il fronte contro {target_name}. Dirigi la campagna dalla sezione Guerra."
+                    ),
+                    nation_iso: target_iso.to_string(),
+                }
+            } else {
+                let joined_list = ally_names.join(", ");
+                NewsDraft {
+                    day,
+                    category: "war",
+                    severity: "critical",
+                    title: format!(
+                        "Guerra contro {target_name}: intervengono gli alleati ({joined_list})"
+                    ),
+                    body: format!(
+                        "A seguito dell’attacco di {player_name} a {target_name}, {joined_list} entrano in conflitto come co-belligeranti in difesa del patto, tagliando trattati e rapporti commerciali."
+                    ),
+                    nation_iso: target_iso.to_string(),
+                }
+            };
+            let ally_note = if ally_names.is_empty() {
+                String::new()
+            } else {
+                format!(" Co-belligeranti in difesa: {}.", ally_names.join(", "))
+            };
+            Ok(ActOutcome {
+                message: format!(
+                    "Stato di guerra dichiarato contro {target_name}. Costo: {:.0} Capitale Politico.{ally_note} Dirigi la campagna dalla sezione Guerra.",
+                    WAR_DECLARE_COST
+                ),
+                news: vec![news],
+            })
         }
         ForeignAction::ProposePeace => {
             if !at_war {
@@ -600,6 +683,44 @@ pub fn act_detailed(
             Ok(ActOutcome { message, news })
         }
     }
+}
+
+/// Deterministic rule for co-belligerent ally entry on `DeclareWar` (#8, Option A):
+/// up to 2 strongest nations sharing a pact with `target_iso`, with bilateral relation
+/// to `target_iso` >= 50, not under foreign control, not already at war with `player`,
+/// and not sharing an alliance with `player`.
+fn select_defender_allies(
+    player: &str,
+    target_iso: &str,
+    nations: &[NationEconomy],
+    wars: &ActiveWars,
+    intel: &IntelState,
+) -> Vec<String> {
+    let Some(player_nation) = nations.iter().find(|n| n.iso_num == player) else {
+        return Vec::new();
+    };
+    let Some(defender) = nations.iter().find(|n| n.iso_num == target_iso) else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(&str, f64)> = nations
+        .iter()
+        .filter(|other| {
+            other.iso_num != player
+                && other.iso_num != target_iso
+                && !other.under_foreign_control()
+                && defender.shares_alliance(other)
+                && !player_nation.shares_alliance(other)
+                && !wars.at_war(player, &other.iso_num)
+                && intel.relation(target_iso, &other.iso_num) >= 50.0
+        })
+        .map(|other| (other.iso_num.as_str(), other.military_strength))
+        .collect();
+    candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    candidates
+        .into_iter()
+        .take(2)
+        .map(|(iso, _)| iso.to_string())
+        .collect()
 }
 
 /// Recompute per-instrument pressure right after sanction/lift actions
@@ -1305,6 +1426,7 @@ mod b3_tests {
             capitulated: false,
             winner: String::new(),
             loser: String::new(),
+            allies: Vec::new(),
         });
         let err = act_detailed(
             ForeignAction::PushEuFederation,
@@ -1498,5 +1620,166 @@ mod b3_tests {
             ForeignAction::PushEuFederation.title(),
             "Vertice Federazione Europea"
         );
+    }
+
+    #[test]
+    fn issue_5_alliance_enforces_gates_and_emits_diplomacy_news() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let target = "392"; // Japan (shares G7 with Italy, does not start at +60)
+        let player_idx = index(&nations, "380");
+
+        // Gate 1: opposition rejected without mutating state.
+        let cp_before = nations[player_idx].political_capital;
+        assert!(act_detailed(
+            ForeignAction::Alliance,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            false,
+            10,
+            None,
+        )
+        .is_err());
+        assert_eq!(nations[player_idx].political_capital, cp_before);
+
+        // Gate 2: relation < +60 rejected without mutating CP or relations.
+        intel.set_relation_pair("380", target, 45.0);
+        let err = act_detailed(
+            ForeignAction::Alliance,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            10,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("+60"));
+        assert_eq!(nations[player_idx].political_capital, cp_before);
+        assert_eq!(intel.relation("380", target), 45.0);
+
+        // Gate 3: sanctions block alliance.
+        intel.set_relation_pair("380", target, 65.0);
+        intel.add_sanction("380", target);
+        assert!(act_detailed(
+            ForeignAction::Alliance,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            10,
+            None,
+        )
+        .is_err());
+        intel.remove_sanction("380", target);
+
+        // Gate 4: insufficient CP rejected.
+        nations[player_idx].political_capital = 10.0;
+        assert!(act_detailed(
+            ForeignAction::Alliance,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            10,
+            None,
+        )
+        .is_err());
+
+        // Success: -18 CP, +15 relation, trade partner added, +2 stability, 1 diplomacy news.
+        nations[player_idx].political_capital = 50.0;
+        nations[player_idx].remove_trade_partner(target);
+        let stab_before = nations[player_idx].stability_pct;
+        let outcome = act_detailed(
+            ForeignAction::Alliance,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            12,
+            None,
+        )
+        .expect("alliance succeeds");
+        assert_eq!(outcome.message, "Alleanza firmata");
+        assert_eq!(nations[player_idx].political_capital, 32.0);
+        assert_eq!(intel.relation("380", target), 80.0);
+        assert!(nations[player_idx].trades_with(target));
+        assert!(nations[player_idx].stability_pct >= stab_before);
+        assert_eq!(outcome.news.len(), 1);
+        assert_eq!(outcome.news[0].category, "diplomacy");
+        assert_eq!(outcome.news[0].severity, "info");
+        assert!(outcome.news[0].title.contains("Italia"));
+        assert!(outcome.news[0].title.contains("Giappone"));
+    }
+
+    #[test]
+    fn issue_8_declare_war_triggers_defender_allies_and_respects_gates() {
+        // Case 1: Attacking a BRICS+ member (Brazil "076") with strong ally relations
+        // brings up to 2 qualifying BRICS+ co-belligerents into WarFront.allies and emits news.
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        intel.set_relation_pair("076", "156", 70.0); // China
+        intel.set_relation_pair("076", "356", 65.0); // India
+        intel.set_relation_pair("076", "643", 55.0); // Russia
+        let outcome = act_detailed(
+            ForeignAction::DeclareWar,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            "076",
+            true,
+            15,
+            None,
+        )
+        .expect("declare war on Brazil");
+        let front = wars
+            .fronts
+            .iter()
+            .find(|f| f.attacker == "380" && f.defender == "076")
+            .expect("Brazil front");
+        assert!(
+            !front.allies.is_empty() && front.allies.len() <= 2,
+            "expected 1..=2 co-belligerents, got {:?}",
+            front.allies
+        );
+        assert!(front.allies.contains(&"156".to_string()));
+        assert_eq!(outcome.news.len(), 1);
+        assert_eq!(outcome.news[0].category, "war");
+        assert_eq!(outcome.news[0].severity, "critical");
+        assert!(outcome.news[0].title.contains("intervengono gli alleati"));
+
+        // Case 2: Non-aligned nation or low ally relations -> no co-belligerents join.
+        let (mut intel2, mut wars2, mut diplomacy2, mut nations2) = world();
+        let target = "756"; // Switzerland (neutral, no pact)
+        let outcome2 = act_detailed(
+            ForeignAction::DeclareWar,
+            &mut intel2,
+            &mut wars2,
+            &mut diplomacy2,
+            &mut nations2,
+            target,
+            true,
+            15,
+            None,
+        )
+        .expect("declare war on Switzerland");
+        let front2 = wars2
+            .fronts
+            .iter()
+            .find(|f| f.attacker == "380" && f.defender == target)
+            .expect("Switzerland front");
+        assert!(front2.allies.is_empty());
+        assert_eq!(outcome2.news.len(), 1);
+        assert!(!outcome2.news[0].title.contains("intervengono gli alleati"));
     }
 }

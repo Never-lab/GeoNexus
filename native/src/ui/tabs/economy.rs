@@ -211,7 +211,7 @@ pub(crate) fn economy_slider_row(
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(format!(
-                            "Rendimento decrescente: gettito effettivo {:.1}% ({}% resa) — evasione in aumento.",
+                            "Oltre il picco di Laffer: resa effettiva {:.1}% ({}% di efficienza) — evasione, contrazione economica e proteste.",
                             metrics.effective, metrics.efficiency_pct
                         ))
                         .size(11.0)
@@ -759,6 +759,148 @@ pub(crate) fn draw_tab_economy(
                     evaluate_mandate_after_fiscal(world, economies, clock, news);
                 }
             }
+            // Issue #10: selectable active national research program card.
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(crate::theme::BG_CARD)
+                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_LG))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("PROGRAMMA DI RICERCA ATTIVO")
+                            .size(10.5)
+                            .strong()
+                            .color(crate::theme::ACCENT_BRASS),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Solo il programma selezionato accumula punti ricerca ogni mese.",
+                        )
+                        .size(10.5)
+                        .color(crate::theme::TEXT_SECONDARY),
+                    );
+                    ui.add_space(4.0);
+                    let active_idx = economy.effective_active_research();
+                    let mut chosen_research: Option<usize> = None;
+                    for idx in 0..3 {
+                        let done = economy.research_done[idx];
+                        let is_active = !done && active_idx == Some(idx);
+                        let progress = economy.research[idx];
+                        let thresh = crate::economy::RESEARCH_THRESHOLDS[idx];
+                        let frac = (progress / thresh).clamp(0.0, 1.0) as f32;
+                        egui::Frame::new()
+                            .fill(if is_active {
+                                crate::theme::SELECTED_BG
+                            } else {
+                                crate::theme::BG_INPUT_DARK
+                            })
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                if is_active {
+                                    crate::theme::SELECTED_BORDER
+                                } else {
+                                    crate::theme::BORDER_SUBTLE
+                                },
+                            ))
+                            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM))
+                            .inner_margin(egui::Margin::symmetric(8, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(
+                                                crate::economy::RESEARCH_PROGRAM_NAMES[idx],
+                                            )
+                                            .size(11.5)
+                                            .strong()
+                                            .color(if is_active {
+                                                crate::theme::SELECTED_TEXT
+                                            } else {
+                                                crate::theme::TEXT_PRIMARY
+                                            }),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(
+                                                crate::economy::RESEARCH_PROGRAM_EFFECTS[idx],
+                                            )
+                                            .size(10.0)
+                                            .color(crate::theme::TEXT_MUTED),
+                                        );
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if done {
+                                                ui.label(
+                                                    egui::RichText::new("Completato")
+                                                        .size(10.5)
+                                                        .strong()
+                                                        .color(crate::theme::ACCENT_EMERALD),
+                                                );
+                                            } else if is_active {
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "Attivo · {:.0}/{:.0}",
+                                                        progress, thresh
+                                                    ))
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(crate::theme::ACCENT_BRASS),
+                                                );
+                                            } else {
+                                                let btn = ui
+                                                    .add_enabled(
+                                                        !read_only,
+                                                        egui::Button::new(format!(
+                                                            "Attiva ({:.0}/{:.0})",
+                                                            progress, thresh
+                                                        )),
+                                                    )
+                                                    .on_disabled_hover_text(
+                                                        "Solo il Governo può cambiare programma di ricerca",
+                                                    );
+                                                if btn.clicked() {
+                                                    chosen_research = Some(idx);
+                                                }
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(3.0);
+                                theme::meter(
+                                    ui,
+                                    frac,
+                                    if done {
+                                        crate::theme::ACCENT_EMERALD
+                                    } else if is_active {
+                                        crate::theme::ACCENT_BRASS
+                                    } else {
+                                        crate::theme::ACCENT_STEEL
+                                    },
+                                    0.0,
+                                    4.0,
+                                );
+                            });
+                        ui.add_space(3.0);
+                    }
+                    if let Some(next_idx) = chosen_research {
+                        let mut nations = nation_slice(economies);
+                        match crate::economy::set_player_active_research(
+                            &mut nations,
+                            next_idx,
+                            world.5.player_government,
+                        ) {
+                            Ok(msg) => {
+                                write_back(economies, &nations);
+                                notice.message = msg;
+                            }
+                            Err(err) => {
+                                notice.message = err;
+                            }
+                        }
+                    }
+                });
         }
         EconomySubTab::Chains => {
             ui.label(

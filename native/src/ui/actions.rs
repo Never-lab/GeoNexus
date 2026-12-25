@@ -216,7 +216,7 @@ pub(crate) fn run_foreign_action(
         Ok(outcome) => {
             news.push_drafts(&outcome.news);
             let extra = match action {
-                crate::foreign::ForeignAction::DeclareWar => {
+                crate::foreign::ForeignAction::DeclareWar if outcome.news.is_empty() => {
                     Some(crate::foreign::declare_war_news(day, player_iso(), target))
                 }
                 crate::foreign::ForeignAction::ProposePeace => {

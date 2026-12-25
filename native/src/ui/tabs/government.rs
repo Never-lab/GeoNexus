@@ -1483,6 +1483,149 @@ pub(crate) fn draw_tab_government(
                     });
                 ui.add_space(5.0);
             }
+            // Issue #9: Foreign Intelligence Report directly from the Government panel.
+            {
+                let intel_last_day = player
+                    .last_cabinet_action_day
+                    .get(cabinet::INTEL_REPORT_KEY)
+                    .copied();
+                let intel_cooldown = match intel_last_day.map(|last| day.saturating_sub(last)) {
+                    Some(elapsed) if elapsed < cabinet::INTEL_REPORT_COOLDOWN_DAYS => {
+                        cabinet::INTEL_REPORT_COOLDOWN_DAYS - elapsed
+                    }
+                    _ => 0,
+                };
+                let intel_on_cooldown = intel_cooldown > 0;
+                let intel_enough_cp = player.political_capital >= cabinet::INTEL_REPORT_COST_CP;
+                let mut foreign_targets: Vec<(String, String, f64)> = economies
+                    .iter()
+                    .filter(|(n, _)| n.iso_num != player_iso())
+                    .map(|(n, e)| (n.iso_num.clone(), n.name.clone(), e.gdp_b))
+                    .collect();
+                foreign_targets.sort_by(|a, b| b.2.total_cmp(&a.2));
+                if !foreign_targets
+                    .iter()
+                    .any(|(iso, _, _)| iso == &gov_ui.intel_report_target)
+                {
+                    if let Some((first_iso, _, _)) = foreign_targets.first() {
+                        gov_ui.intel_report_target = first_iso.clone();
+                    }
+                }
+                let selected_target_name = foreign_targets
+                    .iter()
+                    .find(|(iso, _, _)| iso == &gov_ui.intel_report_target)
+                    .map(|(_, name, _)| name.as_str())
+                    .unwrap_or("Seleziona nazione");
+                let can_report = is_gov
+                    && !intel_on_cooldown
+                    && intel_enough_cp
+                    && !gov_ui.intel_report_target.is_empty();
+                egui::Frame::new()
+                    .fill(crate::theme::BG_CARD)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if intel_on_cooldown {
+                            crate::theme::BORDER_SUBTLE
+                        } else {
+                            crate::theme::BORDER_STRONG
+                        },
+                    ))
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::same(9))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Rapporto Intelligence Estero")
+                                        .size(12.5)
+                                        .strong()
+                                        .color(crate::theme::TEXT_PRIMARY),
+                                );
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Briefing riservato dal Ministro Intelligence su stabilità, conflitti, sanzioni, blocco e dossier.",
+                                    )
+                                    .size(10.0)
+                                    .color(crate::theme::TEXT_SECONDARY),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:.0} CP",
+                                            cabinet::INTEL_REPORT_COST_CP
+                                        ))
+                                        .size(10.0)
+                                        .strong()
+                                        .color(if intel_enough_cp {
+                                            crate::theme::ACCENT_BRASS
+                                        } else {
+                                            crate::theme::LAFFER_OVER_VALUE
+                                        }),
+                                    );
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("gov_intel_report_target")
+                                .width(205.0)
+                                .selected_text(selected_target_name)
+                                .show_ui(ui, |ui| {
+                                    for (iso, name, _) in &foreign_targets {
+                                        ui.selectable_value(
+                                            &mut gov_ui.intel_report_target,
+                                            iso.clone(),
+                                            name,
+                                        );
+                                    }
+                                });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let btn_label = if intel_on_cooldown {
+                                        format!("Attendi {intel_cooldown}g")
+                                    } else {
+                                        "Richiedi Rapporto".to_string()
+                                    };
+                                    if ui
+                                        .add_enabled(can_report, egui::Button::new(btn_label))
+                                        .on_disabled_hover_text(if !is_gov {
+                                            "Azione riservata al Governo in carica (sei all’Opposizione)"
+                                        } else if intel_on_cooldown {
+                                            "Rapporto Intelligence in ricarica"
+                                        } else {
+                                            "Capitale Politico insufficiente"
+                                        })
+                                        .clicked()
+                                    {
+                                        pending = Some(GovAction::IntelReport(
+                                            gov_ui.intel_report_target.clone(),
+                                        ));
+                                    }
+                                },
+                            );
+                        });
+                        if let Some(report) = &gov_ui.last_intel_report {
+                            ui.add_space(4.0);
+                            egui::Frame::new()
+                                .fill(crate::theme::BG_INPUT_DARK)
+                                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
+                                .corner_radius(egui::CornerRadius::same(5))
+                                .inner_margin(egui::Margin::symmetric(7, 5))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(report)
+                                            .size(10.5)
+                                            .color(crate::theme::TEXT_PRIMARY),
+                                    );
+                                });
+                        }
+                    });
+                ui.add_space(5.0);
+            }
             // Recruit independent technocrat card.
             egui::Frame::new()
                 .fill(crate::theme::BG_CARD)
@@ -2484,6 +2627,25 @@ pub(crate) fn draw_tab_government(
             GovAction::Recruit(preferred) => run_recruit(&world.5, day, economies, preferred, news),
             GovAction::Directive(directive) => {
                 run_directive(&world.5, day, economies, directive, news)
+            }
+            GovAction::IntelReport(target_iso) => {
+                let mut nations = nation_slice(economies);
+                match cabinet::intelligence_report(
+                    &mut nations,
+                    &world.3,
+                    &world.2,
+                    &target_iso,
+                    world.5.player_government,
+                    day,
+                ) {
+                    Ok((report, drafts)) => {
+                        write_back(economies, &nations);
+                        news.push_drafts(&drafts);
+                        gov_ui.last_intel_report = Some(report.clone());
+                        report
+                    }
+                    Err(err) => err,
+                }
             }
             GovAction::Scandal(id, choice) => {
                 run_scandal(&world.5, day, economies, &id, choice, news)

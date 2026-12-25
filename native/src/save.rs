@@ -1007,6 +1007,7 @@ mod slot_tests {
         let mut clock = GameClock { day: 137 };
         let mut time_speed = ClockSpeed {
             speed: GameSpeed::X8,
+            hour: 14,
             carry_secs: 0.06,
         };
         let mut market = GlobalMarket {
@@ -1590,6 +1591,8 @@ mod b3_save_tests {
         assert!(italy.history.is_empty());
         assert!(italy.causal_log.is_empty());
         assert_eq!(italy.monthly_revenue_b, 0.0);
+        assert_eq!(italy.active_research, 0);
+        assert!(loaded.wars.fronts.iter().all(|f| f.allies.is_empty()));
         assert_eq!(italy.parties[0].display_color(), "#84cc16");
         assert!(loaded.intel.instruments_from("380", "250").is_empty());
     }
@@ -1600,6 +1603,12 @@ mod b3_save_tests {
         save.diplomacy.eu_federation_progress = 61.5;
         save.diplomacy.eu_federated = true;
         save.campaign.player_government = false;
+        if let Some(italy) = save.nations.iter_mut().find(|n| n.iso_num == "380") {
+            italy.active_research = 2;
+        }
+        if let Some(front) = save.wars.fronts.first_mut() {
+            front.allies = vec!["156".into()];
+        }
         save.intel.add_sanction("380", "250");
         save.intel.set_sanction_instruments(
             "380",
@@ -1630,6 +1639,11 @@ mod b3_save_tests {
         assert_eq!(italy.history.len(), 6);
         assert_eq!(italy.causal_log.len(), 3);
         assert_eq!(italy.monthly_revenue_b, 88.01);
+        assert_eq!(italy.active_research, 2);
+        assert_eq!(
+            loaded.wars.fronts.first().map(|f| f.allies.clone()),
+            Some(vec!["156".into()])
+        );
     }
 
     #[test]

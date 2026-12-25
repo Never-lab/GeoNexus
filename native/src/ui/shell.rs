@@ -423,7 +423,7 @@ pub(crate) fn draw_nation_panel(
                         }
                     }
                     draw_speed_controls(ui, &mut time_speed, overlay, sfx);
-                    draw_hud_date_box(ui, clock.day, time_speed.speed);
+                    draw_hud_date_box(ui, clock.day, time_speed.hour, time_speed.speed);
                 });
             });
             ui.painter().hline(

@@ -1,12 +1,10 @@
-# Stato GeoNexus — 2026-12-24
+# Stato GeoNexus — 2026-12-25
 
-Fotografia del progetto dopo il porting del motore in Rust. Base: `main` a
-`1019d7d` ("chore(repo): Rust-first skeleton, docs, agent skills and release
-pipeline") più il giro di lavorazione del 2026-12-24 sul working tree: allineamento
-al web `573eaa5`, audit UI nativo (pass A/B/C1/C2), negoziazione trattati, musica
-procedurale a due stem e fix dalla verifica runtime. Il codice TypeScript è
-congelato e non fa più parte del piano di sviluppo (vedi
-[LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
+Fotografia del progetto sul motore Rust nativo. Base: `main` a `a768268` (che include
+le PR #44–#48 su `#11`, `#13`, `#28`, `#30`, `#32`) più l'integrazione di
+`#42`, `#5`, `#6`, `#8`, `#9`, `#10`, `#22` e l'orologio a 24 ore con velocità
+rallentate (`00:00`–`23:00` → nuovo giorno). Il codice TypeScript è congelato e non
+fa più parte del piano di sviluppo (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## In una frase
 
@@ -22,11 +20,11 @@ procedurale in memoria.
 | Area | Stato attuale | Moduli principali |
 |---|---|---|
 | Simulazione mondo 2026 | 173 nazioni seminate da `native/assets/world_2026.json` (embedded nel binario); tick giornaliero e chiusura mensile | `economy.rs`, `game.rs`, `blocs.rs`, `events.rs` |
-| Economia e fisco | PIL, crescita, inflazione, disoccupazione, debito/PIL, spread, cassa, bilancio, 6 leve fiscali (UI Laffer con badge/barra/rendimento), spesa pubblica, inflazione/mercato, shock petrolio, clima e siccità, ricerca; snapshot Day-0 sincronizzato con news e breakdown KPI per HUD (`compute_nation_breakdowns`) | `economy.rs` |
+| Economia e fisco | PIL, crescita, inflazione, disoccupazione, debito/PIL, spread, cassa, bilancio, 6 leve fiscali con **curva di Laffer a campana** e reazione macro/sociale/elettorale (`#42`, deviazione intenzionale dal web) + Manovra economica (`#32`), spesa pubblica, **ricerca selettiva su 3 programmi** (`active_research`, `#10`, deviazione intenzionale dal web), inflazione/mercato, shock petrolio, clima e siccità, **rappresaglia IA a sanzioni** (`#6`); snapshot Day-0 sincronizzato con news e breakdown KPI per HUD (`compute_nation_breakdowns`) | `economy.rs` |
 | Energia | Riserva energetica, prezzo elettricità, centrali (Gas, Carbone, Solare, Eolico, Idro, Nucleare), dismissione/costruzione, UI KPI/mix/card impianti | `economy.rs` |
-| Politica e istituzioni | Governo/opposizione, leggi e parlamento (breakdown voti per partito e motivi), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, scandali, tecnocrati), politici e ritratti | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
-| Diplomazia e intelligence | 11 azioni diplomatiche, 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
-| Guerra | Fronti attivi (apertura Russia-Ucraina), dichiarazione/pace con costi in Capitale Politico, direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `economy.rs`, `countries.rs`, `ui/` |
+| Politica e istituzioni | Governo/opposizione, leggi e parlamento (breakdown voti per partito e motivi), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, **Rapporto Intelligence estero** `#9`, scandali, tecnocrati), politici e ritratti su 17 culture (**pool rumeno + roster seed Romania**, `#22`) | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
+| Diplomazia e intelligence | 11 azioni diplomatiche (**alleanza con news e test** `#5`), 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia) con **rappresaglia IA** (`#6`), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
+| Guerra | Fronti attivi (apertura Russia-Ucraina), difesa in pace (`#32`), dichiarazione/pace con costi in Capitale Politico, **co-belligeranti alleati** (`WarFront.allies`, `#8`), direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `foreign.rs`, `economy.rs`, `countries.rs`, `ui/` |
 | Mappa e globo | Globo 3D e mappa piatta HOI4 con confini 50m embedded, bordi ribbon, province admin-1, palette HOI4, 6 modi colore (Politica, PIL pro capite, Energia, Debito, Clima, Blocco), etichette con budget/declutter, atmosfera Fresnel WGSL a doppio rim, oceano e rilievi procedurali equirettangolari, marker 3D centrali con tooltip e toggle, legenda contestuale vista, graticola, stelle, camera orbitale con easing | `countries.rs`, `map.rs`, `globe.rs`, `camera.rs`, `picking.rs`, `view.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
 | Shell e UI | HUD 58px con 5 KPI cliccabili (breakdown in popover), data con pill `IN PAUSA`, clock Pausa/1x/2x/4x/8x con `selected-paused`, rail flottante a icone con scroll e badge, drawer flottante `clamp(460,34vw,540)`, inspector estero flottante con Negoziatore Trattati/Vertici/Storico, ticker full-width a 5 news cliccabili, tab Notizie a card+filtri, Overview con strip KPI e catena causa-effetto, tooltip clampato, modali theme (Pausa/Impostazioni/Salva-Carica/Crisi-Esito/Dossier/Nomina) con backdrop corretto, schermata iniziale a due viste | `ui/`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
@@ -158,6 +156,31 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
   Actions mensile); nessun bot npm sul codice congelato.
 
 ## Verifiche eseguite in questa sessione
+
+### Giro 2026-12-25 — Issue `#42`, `#5`, `#6`, `#8`, `#9`, `#10`, `#22` + Orologio a 24 ore
+
+Sopra `origin/main` (`a768268`, con PR `#44`–`#48` già integrate per `#11`, `#13`, `#28`, `#30`, `#32`), implementati e verificati:
+
+- **`#42` (Curva di Laffer a campana & tasse estreme)**: `economy.rs::laffer_rate` decresce oltre il picco su tutte e 5 le imposte (`income 40`, `corporate 32`, `vat 24`, `tariffs 22`, `wealth 8`); penalità macro (`extreme_tax_growth_drag`, disoccupazione), reazione sociale estesa a Pensionati/Giovani/Imprese, contraccolpo immediato su stangate in `nudge_player_tax`, spinta nei sondaggi per l'opposizione; deviazione intenzionale dalla formula lineare web annotata nei test.
+- **`#5` (Alleanza)**: `ForeignAction::Alliance` emette `NewsDraft` (`diplomacy`/`info`) e copre tutti i gate di rifiuto/successo con test dedicato.
+- **`#6` (Rappresaglia IA a sanzioni)**: `IntelState::pending_sanction_retaliation` + `economy.rs::run_major_ai` applicano controsanzioni reciproche, calo relazioni (-15), taglio partner e news `warning` sulle sanzioni imposte dal giocatore e bloccano nuovi accordi commerciali IA nello stesso mese con major amiche del bersaglio.
+- **`#8` (Alleati in guerra)**: ingresso deterministico fino a 2 co-belligeranti alleati del difensore su `DeclareWar` (`WarFront.allies` con `#[serde(default)]`, bonus difensivo `cobelligerent_defense_bonus`, taglio trattati/relazioni, news dedicata e visualizzazione in `ui/tabs/war.rs`).
+- **`#9` (Rapporto Intelligence dal pannello Governo)**: `cabinet::intelligence_report` (8 CP, cooldown 45 gg tracciato in `last_cabinet_action_day`, bloccato all'opposizione, 3 fasce di qualità legate a competenza ministro Intelligence e `Spymaster`) + card dedicata in `ui/tabs/government.rs`.
+- **`#10` (Ricerca selettiva)**: `NationEconomy::active_research` (`#[serde(default)]`) + selettore nel tab Economia → Spesa (`ui/tabs/economy.rs`); solo il programma attivo accumula punti ogni mese con passaggio automatico al completamento (deviazione intenzionale dal web annotata nei test).
+- **`#22` (Pool nomi rumeno)**: `CultureKey::Romania` / `politician_pools::ROMANIA` (17 culture) + aggiornamento dei 15 politici seed Romania (`642`) in `native/assets/world_2026.json` con nomi e città rumene autentiche.
+- **Orologio orario 24h & velocità realistiche**: `ClockSpeed.hour` (`00:00`–`23:00` → nuovo giorno) e `advance_clock_hours` in `game.rs`, mostrato nella barra HUD (`ui/hud.rs`) con ritmo `1x = 0.30s/ora (7.2s/g)`, `2x = 0.15s/ora (3.6s/g)`, `4x = 0.075s/ora (1.8s/g)`, `8x = 0.035s/ora (0.84s/g)`.
+
+Gate Rust eseguiti in `native/` il 2026-12-25:
+
+- `cargo fmt --check` → exit 0
+- `cargo clippy --all-targets -- -D warnings` → exit 0 (0 warning)
+- `cargo test` → **342 passed, 0 failed** (0 ignored)
+- `cargo build --release --locked` → exit 0 (`native/target/release/geonexus-native.exe`, asset embedded, collegamento Desktop verificato)
+- Nessuna modifica al TypeScript congelato, a `Cargo.toml`/`Cargo.lock` o agli asset agenti (Python non installato localmente, quindi `validate-agent-assets.py` non eseguito ma asset intatti).
+
+**Non verificati a schermo da Nicholas**: prova visiva/uditiva e gameplay live di tutte le modifiche e dell'orologio orario; nessuna issue è dichiarata "fatta" al posto di Nicholas.
+
+### Giro precedente 2026-12-24 (Blocco 5)
 
 Gate Rust in `native/`, eseguiti il 2026-12-24 sul working tree finale:
 

@@ -70,7 +70,7 @@ pub(crate) fn return_to_main_menu(
 /// but keep the command drawer open on the current tab so the load notice is
 /// visible (web load keeps the drawer; issue #29/A14).
 pub(crate) fn enter_loaded_world(overlay: &mut UiOverlayState, time_speed: &mut ClockSpeed) {
-    time_speed.set_speed(GameSpeed::Paused);
+    time_speed.reset_clock();
     overlay.close_all_overlays();
     overlay.drawer_open = true;
     overlay.pause_last_running_speed = GameSpeed::X1;

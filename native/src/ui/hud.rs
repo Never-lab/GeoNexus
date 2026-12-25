@@ -198,25 +198,50 @@ pub(crate) fn draw_hud_kpi_chip(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// HUD date box `.hud-date-box`: `01 Gen 2026`, amber paused state + IN PAUSA pill.
-pub(crate) fn draw_hud_date_box(ui: &mut egui::Ui, day: u32, speed: GameSpeed) -> egui::Response {
+/// HUD date + hour box `.hud-date-box`: `01 Gen 2026 · 14:00`, amber paused state + IN PAUSA pill.
+pub(crate) fn draw_hud_date_box(
+    ui: &mut egui::Ui,
+    day: u32,
+    hour: u8,
+    speed: GameSpeed,
+) -> egui::Response {
     let paused = speed == GameSpeed::Paused;
+    let clamped_hour = hour.min(23);
     let date_text = format_sim_date(day);
+    let hour_text = format!("{clamped_hour:02}:00");
     let date_galley = ui.painter().layout_no_wrap(
         date_text,
         egui::FontId::proportional(12.5),
         crate::theme::TEXT_PRIMARY,
     );
+    let hour_color = if paused {
+        crate::theme::TEXT_SECONDARY
+    } else {
+        crate::theme::ACCENT_BRASS
+    };
+    let hour_galley =
+        ui.painter()
+            .layout_no_wrap(hour_text.clone(), egui::FontId::monospace(12.0), hour_color);
     let pill_galley = ui.painter().layout_no_wrap(
         "IN PAUSA".to_string(),
         egui::FontId::proportional(9.0),
         crate::theme::HUD_PAUSE_PILL_TEXT,
     );
     let pill_size = egui::vec2(pill_galley.size().x + 10.0, pill_galley.size().y + 2.0);
-    let gap = if paused { 7.0 } else { 0.0 };
-    let content_w = date_galley.size().x + gap + if paused { pill_size.x } else { 0.0 };
-    let width = (content_w + 20.0).max(96.0);
-    let height = date_galley.size().y.max(pill_size.y) + 10.0;
+    let hour_gap = 7.0;
+    let pill_gap = if paused { 7.0 } else { 0.0 };
+    let content_w = date_galley.size().x
+        + hour_gap
+        + hour_galley.size().x
+        + pill_gap
+        + if paused { pill_size.x } else { 0.0 };
+    let width = (content_w + 20.0).max(138.0);
+    let height = date_galley
+        .size()
+        .y
+        .max(hour_galley.size().y)
+        .max(pill_size.y)
+        + 10.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect(
@@ -243,10 +268,16 @@ pub(crate) fn draw_hud_date_box(ui: &mut egui::Ui, day: u32, speed: GameSpeed) -
         date_galley.clone(),
         crate::theme::TEXT_PRIMARY,
     );
+    let hour_x = start_x + date_galley.size().x + hour_gap;
+    painter.galley(
+        egui::pos2(hour_x, rect.center().y - hour_galley.size().y * 0.5),
+        hour_galley.clone(),
+        hour_color,
+    );
     if paused {
         let pill_rect = egui::Rect::from_min_size(
             egui::pos2(
-                start_x + date_galley.size().x + gap,
+                hour_x + hour_galley.size().x + pill_gap,
                 rect.center().y - pill_size.y * 0.5,
             ),
             pill_size,
@@ -263,9 +294,12 @@ pub(crate) fn draw_hud_date_box(ui: &mut egui::Ui, day: u32, speed: GameSpeed) -
         );
     }
     response.on_hover_text(if paused {
-        "Simulazione in pausa — premi Play o Spazio per riprendere".to_string()
+        format!("Simulazione in pausa alle {hour_text} — premi Play o Spazio per riprendere")
     } else {
-        format!("Velocità {} attiva", speed.label())
+        format!(
+            "Velocità {} attiva · ore {hour_text} (24 ore = 1 giorno)",
+            speed.label()
+        )
     })
 }
 

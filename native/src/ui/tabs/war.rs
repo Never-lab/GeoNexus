@@ -310,13 +310,24 @@ pub(crate) fn draw_tab_war(
             } else {
                 war.attacker_progress
             };
+            let ally_suffix = if war.allies.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<&str> = war
+                    .allies
+                    .iter()
+                    .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso.as_str()))
+                    .collect();
+                format!(" (+{})", names.join(", "))
+            };
             let row = ui
                 .horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} vs {}{}",
+                            "{} vs {}{}{}",
                             attacker,
                             defender,
+                            ally_suffix,
                             if mine { " · tuo" } else { "" }
                         ))
                         .size(11.5)
@@ -393,6 +404,22 @@ pub(crate) fn draw_tab_war(
                 );
                 if enemy_header.clicked() {
                     focus.selected = Some(enemy.iso_num.clone());
+                }
+                if !war.allies.is_empty() {
+                    let ally_names: Vec<&str> = war
+                        .allies
+                        .iter()
+                        .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso.as_str()))
+                        .collect();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Co-belligeranti difensore: {}",
+                            ally_names.join(", ")
+                        ))
+                        .size(10.5)
+                        .strong()
+                        .color(crate::theme::ACCENT_AMBER),
+                    );
                 }
                 ui.label(
                     egui::RichText::new(format!(

@@ -2339,6 +2339,7 @@ mod tests {
             capitulated,
             winner: String::new(),
             loser: String::new(),
+            allies: Vec::new(),
         }
     }
 

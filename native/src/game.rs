@@ -273,11 +273,20 @@ pub enum GameSpeed {
     X8,
 }
 
-/// Secondi reali per giorno a ciascuna velocita' (come `SPEED_INTERVALS` web).
-pub const SECS_PER_DAY_X1: f32 = 0.85;
-pub const SECS_PER_DAY_X2: f32 = 0.42;
-pub const SECS_PER_DAY_X4: f32 = 0.185;
-pub const SECS_PER_DAY_X8: f32 = 0.075;
+/// Ore per giorno nella barra temporale HUD (00:00..23:00 → nuovo giorno).
+pub const HOURS_PER_DAY: u32 = 24;
+/// Secondi reali per ora a ciascuna velocità (ritmo stile Hearts of Iron IV:
+/// 1x = 0.30s/ora = 7.2s/giorno; 2x = 0.15s/ora = 3.6s/giorno;
+/// 4x = 0.075s/ora = 1.8s/giorno; 8x = 0.035s/ora = 0.84s/giorno).
+pub const SECS_PER_HOUR_X1: f32 = 0.30;
+pub const SECS_PER_HOUR_X2: f32 = 0.15;
+pub const SECS_PER_HOUR_X4: f32 = 0.075;
+pub const SECS_PER_HOUR_X8: f32 = 0.035;
+/// Secondi reali per giorno intero (24 ore) a ciascuna velocità.
+pub const SECS_PER_DAY_X1: f32 = SECS_PER_HOUR_X1 * HOURS_PER_DAY as f32;
+pub const SECS_PER_DAY_X2: f32 = SECS_PER_HOUR_X2 * HOURS_PER_DAY as f32;
+pub const SECS_PER_DAY_X4: f32 = SECS_PER_HOUR_X4 * HOURS_PER_DAY as f32;
+pub const SECS_PER_DAY_X8: f32 = SECS_PER_HOUR_X8 * HOURS_PER_DAY as f32;
 /// Tetto al delta accumulato per frame: un padre lungo (sospensione,
 /// hitch) non deve scaricare decine di giorni in un colpo solo.
 pub const MAX_FRAME_SECS: f32 = 1.0;
@@ -295,7 +304,18 @@ impl GameSpeed {
         }
     }
 
-    /// Secondi per giorno, `None` in pausa.
+    /// Secondi reali per ogni ora (00..23), `None` in pausa.
+    pub fn secs_per_hour(self) -> Option<f32> {
+        match self {
+            Self::Paused => None,
+            Self::X1 => Some(SECS_PER_HOUR_X1),
+            Self::X2 => Some(SECS_PER_HOUR_X2),
+            Self::X4 => Some(SECS_PER_HOUR_X4),
+            Self::X8 => Some(SECS_PER_HOUR_X8),
+        }
+    }
+
+    /// Secondi per giorno (24 ore), `None` in pausa.
     pub fn secs_per_day(self) -> Option<f32> {
         match self {
             Self::Paused => None,
@@ -307,38 +327,43 @@ impl GameSpeed {
     }
 }
 
-/// Stato del tempo continuo: velocita' scelta in HUD + residuo accumulato.
+/// Stato del tempo continuo: velocità scelta in HUD, ora corrente (0..=23) e
+/// residuo accumulato verso l'ora successiva.
 /// Default `Paused` = comportamento storico (solo step manuali da footer).
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct ClockSpeed {
     pub speed: GameSpeed,
+    pub hour: u8,
     pub carry_secs: f32,
 }
 
 impl ClockSpeed {
     pub fn set_speed(&mut self, speed: GameSpeed) {
-        // Cambio velocita' azzera il residuo: niente giorno immediato
-        // dal resto accumulato col vecchio intervallo.
+        // Cambio velocità azzera il residuo sub-orario mantenendo l'ora corrente
+        // così cambiare tra 1x e 2x o mettere pausa alle 14:00 non riporta a 00:00.
         self.speed = speed;
+        self.carry_secs = 0.0;
+    }
+
+    /// Azzera velocità, ora (00:00) e residuo (nuova partita / reset / load).
+    pub fn reset_clock(&mut self) {
+        self.speed = GameSpeed::Paused;
+        self.hour = 0;
         self.carry_secs = 0.0;
     }
 }
 
-/// Logica pura di accumulo: giorni interi maturati da `delta_secs` piu'
-/// il residuo `carry_secs`, e il nuovo residuo. In pausa (o con delta
-/// non valido) nessun giorno e il residuo resta invariato.
-/// Continuous simulation time in days: whole days elapsed plus the
-/// fraction of the current day accumulated in `ClockSpeed::carry_secs`.
-/// In pause the fraction is frozen (the world does not advance), so
-/// anything driven by this clock — trade ships/planes — stays still
-/// exactly when the simulation does, and speeds up with 2x/4x/8x.
-/// Manual day steps move it by whole days via `GameClock::day`.
+/// Continuous simulation time in days: whole days elapsed plus the current
+/// hour (`0..=23`) and sub-hour fraction in `ClockSpeed::carry_secs`.
+/// In pause the sub-hour fraction is frozen; manual day steps advance whole days.
 pub fn sim_days(clock: &GameClock, speed: &ClockSpeed) -> f64 {
-    let frac = match speed.speed.secs_per_day() {
-        Some(interval) if interval > 0.0 => (speed.carry_secs / interval) as f64,
+    let sub_hour = match speed.speed.secs_per_hour() {
+        Some(interval) if interval > 0.0 => (speed.carry_secs / interval).clamp(0.0, 1.0) as f64,
         _ => 0.0,
     };
-    clock.day as f64 + frac.clamp(0.0, 1.0)
+    let day_frac =
+        ((f64::from(speed.hour.min(23)) + sub_hour) / HOURS_PER_DAY as f64).clamp(0.0, 1.0);
+    clock.day as f64 + day_frac
 }
 
 /// How many *vehicle* days a span of `sim_delta_days` simulation days is
@@ -389,6 +414,31 @@ impl IconTempo {
     }
 }
 
+/// Avanza l'orologio orario (00:00..23:00 → nuovo giorno) in base a `delta_secs`
+/// e alla velocità attiva. Ritorna `(giorni_completati, prossima_ora, nuovo_residuo)`.
+pub fn advance_clock_hours(
+    delta_secs: f32,
+    speed: GameSpeed,
+    current_hour: u8,
+    carry_secs: f32,
+) -> (u32, u8, f32) {
+    let clamped_hour = current_hour.min((HOURS_PER_DAY - 1) as u8);
+    let Some(hour_interval) = speed.secs_per_hour() else {
+        return (0, clamped_hour, carry_secs);
+    };
+    if !delta_secs.is_finite() || delta_secs <= 0.0 {
+        return (0, clamped_hour, carry_secs);
+    }
+    let total = carry_secs.max(0.0) + delta_secs;
+    let whole_hours = (total / hour_interval).floor() as u32;
+    let next_carry = total - whole_hours as f32 * hour_interval;
+    let total_hours = u32::from(clamped_hour) + whole_hours;
+    let days = total_hours / HOURS_PER_DAY;
+    let next_hour = (total_hours % HOURS_PER_DAY) as u8;
+    (days, next_hour, next_carry)
+}
+
+#[allow(dead_code)]
 pub fn days_due(delta_secs: f32, speed: GameSpeed, carry_secs: f32) -> (u32, f32) {
     let Some(interval) = speed.secs_per_day() else {
         return (0, carry_secs);
@@ -483,36 +533,67 @@ mod tests {
 
     #[test]
     fn carry_accumulates_across_frames_until_a_full_day() {
-        let (days, carry) = days_due(0.02, GameSpeed::X8, 0.0);
+        let (days, carry) = days_due(0.2, GameSpeed::X8, 0.0);
         assert_eq!(days, 0);
-        assert!((carry - 0.02).abs() < 1e-6);
-        let (days, carry) = days_due(0.2, GameSpeed::X8, carry);
-        assert_eq!(days, 2); // 0.22s / 0.075s = 2 giorni, residuo 0.07s
-        assert!((carry - 0.07).abs() < 1e-5);
+        assert!((carry - 0.2).abs() < 1e-6);
+        let (days, carry) = days_due(1.6, GameSpeed::X8, carry);
+        assert_eq!(days, 2); // 1.8s / 0.84s = 2 giorni, residuo 0.12s
+        assert!((carry - 0.12).abs() < 1e-4);
     }
 
     #[test]
-    fn x1_interval_matches_web_speed_table() {
-        let (days, carry) = days_due(2.0, GameSpeed::X1, 0.0);
-        assert_eq!(days, 2); // 2.0s / 0.85s
-        assert!((carry - 0.3).abs() < 1e-5);
+    fn x1_interval_matches_hourly_speed_table() {
+        let (days, carry) = days_due(15.0, GameSpeed::X1, 0.0);
+        assert_eq!(days, 2); // 15.0s / 7.2s = 2 giorni, residuo 0.6s
+        assert!((carry - 0.6).abs() < 1e-4);
         assert_eq!(GameSpeed::X8.secs_per_day(), Some(SECS_PER_DAY_X8));
         assert_eq!(GameSpeed::Paused.secs_per_day(), None);
+        assert_eq!(GameSpeed::X1.secs_per_hour(), Some(SECS_PER_HOUR_X1));
+        assert!(GameSpeed::X2.secs_per_hour().unwrap() < GameSpeed::X1.secs_per_hour().unwrap());
+        assert!(GameSpeed::X4.secs_per_hour().unwrap() < GameSpeed::X2.secs_per_hour().unwrap());
+        assert!(GameSpeed::X8.secs_per_hour().unwrap() < GameSpeed::X4.secs_per_hour().unwrap());
+    }
+
+    #[test]
+    fn hourly_clock_ticks_0_to_23_and_rolls_over_day_faster_at_x2() {
+        // Paused never advances hours or days.
+        assert_eq!(
+            advance_clock_hours(10.0, GameSpeed::Paused, 7, 0.1),
+            (0, 7, 0.1)
+        );
+
+        // At 1x (0.30s/hour): 0.91s advances 3 hours (0 -> 3), 0 days.
+        let (days, hour, carry) = advance_clock_hours(0.91, GameSpeed::X1, 0, 0.0);
+        assert_eq!(days, 0);
+        assert_eq!(hour, 3);
+        assert!((carry - 0.01).abs() < 1e-4);
+
+        // At 2x (0.15s/hour): same 0.91s advances 6 hours (0 -> 6), twice as fast.
+        let (days2, hour2, _) = advance_clock_hours(0.91, GameSpeed::X2, 0, 0.0);
+        assert_eq!(days2, 0);
+        assert_eq!(hour2, 6);
+
+        // Crossing 23:00 -> rolls over to day +1 at 01:00.
+        let (days_roll, hour_roll, _) = advance_clock_hours(0.61, GameSpeed::X1, 23, 0.0);
+        assert_eq!(days_roll, 1);
+        assert_eq!(hour_roll, 1);
     }
 
     #[test]
     fn sim_days_freezes_in_pause_and_flows_at_speed() {
         let clock = GameClock { day: 10 };
-        // Paused: frozen at the whole day, carry ignored.
+        // Paused at hour 0: frozen at the whole day, carry ignored.
         let paused = ClockSpeed {
             speed: GameSpeed::Paused,
-            carry_secs: 0.4,
+            hour: 0,
+            carry_secs: 0.2,
         };
         assert_eq!(sim_days(&clock, &paused), 10.0);
-        // X1 with half a day accumulated in the carry.
+        // X1 at 12:00 with 0 sub-hour carry = exact half day (10.5).
         let x1 = ClockSpeed {
             speed: GameSpeed::X1,
-            carry_secs: SECS_PER_DAY_X1 * 0.5,
+            hour: 12,
+            carry_secs: 0.0,
         };
         assert!((sim_days(&clock, &x1) - 10.5).abs() < 1e-6);
         // Manual step: whole days move it even while paused.
@@ -523,9 +604,9 @@ mod tests {
     fn vehicle_days_delta_caps_the_8x_rush_but_not_1x_or_steps() {
         // 1x: icons advance in lockstep with the simulation.
         assert!((vehicle_days_delta(3.0, GameSpeed::X1) - 3.0).abs() < 1e-9);
-        // 8x the sim rate is 11.3x; icons take only 2.5x the 1x pace, so
-        // per real second they move 2.5/11.3 of the sim delta.
-        let at_x8 = vehicle_days_delta(11.3, GameSpeed::X8);
+        // 8x the sim rate is ~8.57x; icons take only 2.5x the 1x pace.
+        let ratio = (SECS_PER_DAY_X1 / SECS_PER_DAY_X8) as f64;
+        let at_x8 = vehicle_days_delta(ratio, GameSpeed::X8);
         assert!(at_x8 > 2.4 && at_x8 < 2.6, "x8 vehicle days: {at_x8}");
         // Paused manual step still counts a full day.
         assert_eq!(vehicle_days_delta(1.0, GameSpeed::Paused), 1.0);

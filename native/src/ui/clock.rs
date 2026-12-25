@@ -72,11 +72,19 @@ pub(crate) fn advance_continuous_time(
         return;
     }
     let delta = time.delta_secs().min(MAX_FRAME_SECS);
-    let (days, carry) = days_due(delta, time_speed.speed, time_speed.carry_secs);
+    let (days, next_hour, carry) = advance_clock_hours(
+        delta,
+        time_speed.speed,
+        time_speed.hour,
+        time_speed.carry_secs,
+    );
+    time_speed.hour = next_hour;
     time_speed.carry_secs = carry;
     for _ in 0..days {
         advance_one_day(&mut clock, &mut world, &mut economies, &mut news);
         if time_blocked(&world) || overlay.any_modal_open() {
+            time_speed.hour = 0;
+            time_speed.carry_secs = 0.0;
             break;
         }
     }

@@ -47,6 +47,9 @@ pub struct IntelState {
     /// Legacy saves lack it: a sanctioned pair without a list falls back to all three.
     #[serde(default)]
     sanction_instruments: HashMap<String, HashMap<String, Vec<SanctionInstrument>>>,
+    /// Player-sanctioned targets awaiting monthly AI retaliation (#6).
+    #[serde(default)]
+    pending_sanction_retaliation: Vec<String>,
     nation_order: Vec<String>,
     incidents: Vec<Incident>,
 }
@@ -356,6 +359,15 @@ impl IntelState {
             .entry(from.to_string())
             .or_default();
         row.insert(to.to_string(), instruments.to_vec());
+        if from == crate::economy::player_iso()
+            && !instruments.is_empty()
+            && !self
+                .pending_sanction_retaliation
+                .iter()
+                .any(|iso| iso == to)
+        {
+            self.pending_sanction_retaliation.push(to.to_string());
+        }
     }
 
     pub fn remove_sanction(&mut self, from: &str, to: &str) {
@@ -364,6 +376,26 @@ impl IntelState {
         }
         if let Some(row) = self.sanction_instruments.get_mut(from) {
             row.remove(to);
+        }
+        if from == crate::economy::player_iso() {
+            self.pending_sanction_retaliation.retain(|iso| iso != to);
+        }
+    }
+
+    pub fn pending_retaliation_targets(&self) -> &[String] {
+        &self.pending_sanction_retaliation
+    }
+
+    pub fn take_pending_retaliation(&mut self, iso: &str) -> bool {
+        if let Some(pos) = self
+            .pending_sanction_retaliation
+            .iter()
+            .position(|entry| entry == iso)
+        {
+            self.pending_sanction_retaliation.remove(pos);
+            true
+        } else {
+            false
         }
     }
 
@@ -487,6 +519,11 @@ impl Agency {
             })
             .collect()
     }
+
+    /// Current intelligence dossier level (`0..=100`) on `target` (#9).
+    pub fn dossier(&self, target: &str) -> f64 {
+        self.dossiers.get(target).copied().unwrap_or(0.0)
+    }
 }
 
 #[cfg(test)]
@@ -509,10 +546,6 @@ impl Agency {
 
     pub fn running_ops(&self) -> usize {
         self.operations.len()
-    }
-
-    pub fn dossier(&self, target: &str) -> f64 {
-        self.dossiers.get(target).copied().unwrap_or(0.0)
     }
 
     pub fn agent_skill(&self, id: &str) -> Option<(bool, f64, u32)> {
@@ -1945,6 +1978,7 @@ fn load_opening() -> Result<IntelState, String> {
         relations,
         sanctions_against,
         sanction_instruments: HashMap::new(),
+        pending_sanction_retaliation: Vec::new(),
         nation_order: file.nation_order,
         incidents: Vec::new(),
     })
@@ -2046,6 +2080,7 @@ mod tests {
             relations: HashMap::new(),
             sanctions_against: HashMap::new(),
             sanction_instruments: HashMap::new(),
+            pending_sanction_retaliation: Vec::new(),
             nation_order: Vec::new(),
             incidents: Vec::new(),
         };
