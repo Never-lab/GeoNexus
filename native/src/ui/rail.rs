@@ -26,7 +26,7 @@ pub(crate) fn rail_button(
         } else if hovered {
             (
                 theme::RAIL_HOVER_BG,
-                egui::Stroke::NONE,
+                egui::Stroke::new(1.0, theme::RAIL_HOVER_BORDER),
                 theme::TEXT_PRIMARY,
             )
         } else {

@@ -280,6 +280,8 @@ pub const SPEED_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(154, 1
 
 /// `.nav-rail-btn:hover` background rgba(42,50,61,0.78).
 pub const RAIL_HOVER_BG: Color32 = Color32::from_rgba_unmultiplied_const(42, 50, 61, 199);
+/// `.nav-rail-btn:hover` border rgba(170,180,192,0.50).
+pub const RAIL_HOVER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(170, 180, 192, 128);
 /// `.nav-rail-btn.active` background rgba(200,174,116,0.15).
 pub const RAIL_ACTIVE_BG: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 38);
 /// `.nav-rail-btn.active` border rgba(200,174,116,0.50).
