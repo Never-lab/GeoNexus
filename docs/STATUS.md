@@ -26,10 +26,10 @@ procedurale in memoria.
 | Energia | Riserva energetica, prezzo elettricità, centrali (Gas, Carbone, Solare, Eolico, Idro, Nucleare), dismissione/costruzione, UI KPI/mix/card impianti | `economy.rs` |
 | Politica e istituzioni | Governo/opposizione, leggi e parlamento (breakdown voti per partito e motivi), gruppi sociali, scioperi, elezioni, campagna, azioni parlamentari di opposizione (incluso Ostruzionismo), mandato, gabinetto (9 ministeri, 14 tratti, 4 direttive, scandali, tecnocrati), politici e ritratti | `politics.rs`, `laws.rs`, `cabinet.rs`, `campaign.rs`, `mandate.rs`, `politicians.rs`, `politician_pools.rs`, `portraits.rs` |
 | Diplomazia e intelligence | 11 azioni diplomatiche, 12 trattati in apertura + negoziazione (valutazione probabilità/fattori, proponi, rinnova, revoca), vertici ufficiali su 6 track con cooldown e storico (`exchange_log`), alleanze (UE, NATO, G7, BRICS+, ASEAN, MERCOSUR), proposta Federazione Europea, sanzioni (commercio/finanza/energia), agenzie e operazioni intelligence | `diplomacy.rs`, `foreign.rs`, `intel.rs`, `blocs.rs` |
-| Guerra | Fronti attivi (apertura Russia-Ucraina), dichiarazione/pace con costi in Capitale Politico, direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `economy.rs`, `countries.rs`, `ui.rs` |
+| Guerra | Fronti attivi (apertura Russia-Ucraina), dichiarazione/pace con costi in Capitale Politico, direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `economy.rs`, `countries.rs`, `ui/` |
 | Mappa e globo | Globo 3D e mappa piatta HOI4 con confini 50m embedded, bordi ribbon, province admin-1, palette HOI4, 6 modi colore (Politica, PIL pro capite, Energia, Debito, Clima, Blocco), etichette, atmosfera Fresnel WGSL, oceano, graticola, stelle, camera orbitale con easing | `countries.rs`, `map.rs`, `globe.rs`, `camera.rs`, `picking.rs`, `view.rs`, `globe.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
-| Shell e UI | HUD 58px con 5 KPI cliccabili (breakdown in popover), data con pill `IN PAUSA`, clock Pausa/1x/2x/4x/8x con `selected-paused`, rail flottante a icone con scroll e badge, drawer flottante `clamp(460,34vw,540)`, inspector estero flottante con Negoziatore Trattati/Vertici/Storico, ticker full-width a 5 news cliccabili, tab Notizie a card+filtri, Overview con strip KPI e catena causa-effetto, tooltip clampato, modali theme (Pausa/Impostazioni/Salva-Carica/Crisi-Esito/Dossier/Nomina) con backdrop corretto, schermata iniziale a due viste | `ui.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
+| Shell e UI | HUD 58px con 5 KPI cliccabili (breakdown in popover), data con pill `IN PAUSA`, clock Pausa/1x/2x/4x/8x con `selected-paused`, rail flottante a icone con scroll e badge, drawer flottante `clamp(460,34vw,540)`, inspector estero flottante con Negoziatore Trattati/Vertici/Storico, ticker full-width a 5 news cliccabili, tab Notizie a card+filtri, Overview con strip KPI e catena causa-effetto, tooltip clampato, modali theme (Pausa/Impostazioni/Salva-Carica/Crisi-Esito/Dossier/Nomina) con backdrop corretto, schermata iniziale a due viste | `ui/`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
 | Audio | Musica procedurale in PCM 48 kHz in memoria: 2 stem di 96 s (80 BPM) — base a 4 sezioni su progressione Dm–Bb–F–C–Gm–Dm–Bb–A e stem di tensione attivato da guerra/crisi con crossfade — più SFX UI/allerta invariati; nessun file audio, nessuna dipendenza | `audio.rs` |
 | Salvataggi e impostazioni | Save multi-slot validati in JSON; in sviluppo in `native/saves/` e `native/_userdata/`, nella build release accanto all'EXE; migrazione del vecchio slot singolo | `save.rs`, `settings.rs`, `overlay.rs` |
 
@@ -62,6 +62,11 @@ non la dichiara al posto suo.
   Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
   deviazioni sono tracciati in [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md).
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
+- UI nativa modulare (issue #13): il monolite `ui.rs` è stato diviso in
+  `native/src/ui/` (`mod.rs`, `shell.rs`, `start.rs`, `hud.rs`, `inspector/`,
+  `tabs/` per tab, `actions.rs`, `clock.rs`, `tests.rs`) senza cambiare
+  comportamento né API pubblica; gate verdi (304 test). La verifica visiva a
+  schermo resta manuale di Nicholas.
 
 ## Blocco 5 — allineamento web `573eaa5`, UI, trattati e musica
 

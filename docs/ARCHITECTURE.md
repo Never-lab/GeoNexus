@@ -20,8 +20,11 @@ React/Electron in `src/` ed `electron/` è congelato come riferimento storico
    `NationUiPlugin`;
 4. sul startup applica il tema egui (`theme::apply_theme`).
 
-`NationUiPlugin` (`ui.rs`) è il regista dell'interfaccia e delle azioni: legge lo
-stato, disegna la shell con egui e chiama le API pure del motore.
+`NationUiPlugin` (`ui/mod.rs`) è il regista dell'interfaccia e delle azioni: legge lo
+stato, disegna la shell con egui e chiama le API pure del motore. La UI è divisa
+nei moduli sotto `ui/` (shell, pannelli, tab, inspector, avvio, azioni) con la
+stessa API pubblica: `NationUiPlugin`, `UiTab`, gli stati risorsa e gli helper
+testati restano raggiungibili da `crate::ui`.
 
 ## Mappa dei moduli (`native/src/`)
 
@@ -66,9 +69,11 @@ stato, disegna la shell con egui e chiama le API pure del motore.
 
 | Modulo | Ruolo |
 |---|---|
-| `ui.rs` | Shell egui completa: menu iniziale, HUD, rail, drawer, inspector, ticker, tab, toast, tooltip, modali crisi/esito, collegamento a tutte le azioni; ≈10k righe |
+| `ui/` | Shell egui modulare (nessun file sopra ~2.500 righe): `mod.rs` (stati condivisi, `NationUiPlugin`, shortcut, riesportazioni), `shell.rs` (`draw_nation_panel`, geometria, `ShellState`), `labels.rs`, `tooltip.rs`, `hud.rs`, `ticker.rs`, `drawer.rs`, `rail.rs`, `map_controls.rs`, `widgets.rs`, `crisis.rs`, `start.rs`, `session.rs`, `actions.rs`, `clock.rs`, `tests.rs` (304 test) |
+| `ui/inspector/` | Inspector estero: `mod.rs` (helper, `draw_inspector`, trattati/vertici), `negotiator.rs` (Negoziatore Trattati), `diplomacy.rs`, `intel.rs` |
+| `ui/tabs/` | Un modulo per tab: `state.rs` (Stato/Overview), `government.rs`, `economy.rs`, `energy.rs`, `politics.rs`, `world.rs`, `war.rs`, `intelligence.rs`, `news.rs` |
 | `theme.rs` | Token war-room (colori, raggi, spaziature), `apply_theme`, API bottoni/input/meter |
-| `modals.rs` | Modali Pausa, Impostazioni, Salva/Carica, FPS badge; restituiscono esiti puri a `ui.rs` |
+| `modals.rs` | Modali Pausa, Impostazioni, Salva/Carica, FPS badge; restituiscono esiti puri a `ui/` |
 | `overlay.rs` | Stato overlay/modali e scorciatoie da tastiera condivise |
 | `icons.rs` | Icone vettoriali egui in griglia 24 (lucide-like) |
 | `portraits.rs` | Ritratti reali RGBA embedded + risoluzione stile web |
@@ -79,7 +84,7 @@ stato, disegna la shell con egui e chiama le API pure del motore.
 ## Flusso di simulazione
 
 1. Il clock è `GameClock { day }`; il tempo continuo è in `ClockSpeed` (velocità +
-   residuo) e viene avanzato da `ui.rs` in base a `GameSpeed::secs_per_day()`
+   residuo) e viene avanzato da `ui/clock.rs` in base a `GameSpeed::secs_per_day()`
    (1x 0.85 s, 2x 0.42 s, 4x 0.185 s, 8x 0.075 s per giorno). In pausa il residuo è
    congelato; i passi manuali avanzano di giorni interi.
 2. `advance_one_day`/`economy::advance_world` avanza il giorno: sanzioni, guerre,
@@ -89,7 +94,7 @@ stato, disegna la shell con egui e chiama le API pure del motore.
    applica modificatori (trattati, gabinetto), fa avanzare la ricerca, aggiorna il
    mercato globale, i blocchi, l'IA maggiore, la diplomazia e l'intelligence.
 4. Le azioni del giocatore (leggi, diplomazia, gabinetto, guerra, economia, energia,
-   intelligence, mandato) passano da `ui.rs` verso le funzioni pubbliche dei moduli;
+   intelligence, mandato) passano da `ui/actions.rs` verso le funzioni pubbliche dei moduli;
    gli esiti diventano `NewsDraft`/`NewsLog` e messaggi di UI (`SaveNotice`/toast).
 5. Le entità di rendering (`Nation`, `NationPaint`) leggono lo stato economico;
    `countries.rs` ricalcola i colori quando cambia il modo mappa o quando cambiano le

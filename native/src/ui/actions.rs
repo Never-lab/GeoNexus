@@ -1,0 +1,484 @@
+use super::*;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn answer_proposal(
+    diplomacy: &mut crate::diplomacy::DiplomacyState,
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    proposal_id: &str,
+    accept: bool,
+    news: &mut NewsLog,
+) {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    if let Ok(drafts) = crate::diplomacy::respond_with_news(
+        diplomacy,
+        intel,
+        wars,
+        &mut nations,
+        clock.day,
+        campaign.player_government,
+        proposal_id,
+        accept,
+    ) {
+        news.push_drafts(&drafts);
+    }
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+}
+
+pub(crate) fn nation_slice(economies: &Query<(&Nation, &mut NationEconomy)>) -> Vec<NationEconomy> {
+    economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect()
+}
+
+pub(crate) fn run_intel_budget(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    level: crate::intel::BudgetLevel,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::set_budget_level(intel, &nations, campaign.player_government, level) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+pub(crate) fn run_intel_posture(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    posture: crate::intel::Posture,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::set_posture(intel, &nations, campaign.player_government, posture) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+pub(crate) fn run_intel_sweep(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> String {
+    let mut nations = nation_slice(economies);
+    let message = match crate::intel::player_sweep(
+        intel,
+        &mut nations,
+        clock.day,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+pub(crate) fn run_intel_recruit(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> String {
+    let mut nations = nation_slice(economies);
+    let message = match crate::intel::recruit_agent(
+        intel,
+        &mut nations,
+        clock.day,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+pub(crate) fn run_intel_assign(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+    agent_id: &str,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::assign_agent(
+        intel,
+        &nations,
+        campaign.player_government,
+        target,
+        agent_id,
+    ) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+pub(crate) fn run_intel_exfil(
+    intel: &mut IntelState,
+    campaign: &CampaignState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+) -> String {
+    let nations = nation_slice(economies);
+    match crate::intel::exfiltrate_network(intel, &nations, campaign.player_government, target) {
+        Ok(message) | Err(message) => message,
+    }
+}
+
+pub(crate) fn run_intel_op(
+    intel: &mut IntelState,
+    wars: &ActiveWars,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+    kind: crate::intel::OpKind,
+) -> String {
+    let mut nations = nation_slice(economies);
+    let message = match crate::intel::launch_player_op(
+        intel,
+        &mut nations,
+        wars,
+        clock.day,
+        campaign.player_government,
+        target,
+        kind,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_foreign_action(
+    intel: &mut IntelState,
+    wars: &mut ActiveWars,
+    diplomacy: &mut DiplomacyState,
+    campaign: &CampaignState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    target: &str,
+    action: crate::foreign::ForeignAction,
+    day: u32,
+    news: &mut NewsLog,
+    instruments: Option<&[crate::intel::SanctionInstrument]>,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let result = crate::foreign::act_detailed(
+        action,
+        intel,
+        wars,
+        diplomacy,
+        &mut nations,
+        target,
+        campaign.player_government,
+        day,
+        instruments,
+    );
+    let message = match result {
+        Ok(outcome) => {
+            news.push_drafts(&outcome.news);
+            let extra = match action {
+                crate::foreign::ForeignAction::DeclareWar => {
+                    Some(crate::foreign::declare_war_news(day, player_iso(), target))
+                }
+                crate::foreign::ForeignAction::ProposePeace => {
+                    Some(crate::foreign::peace_news(day, player_iso(), target))
+                }
+                _ => None,
+            };
+            if let Some(item) = extra {
+                news.push_draft(&item);
+            }
+            outcome.message
+        }
+        Err(message) => message,
+    };
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+    message
+}
+
+pub(crate) fn evaluate_mandate_after_fiscal(
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    clock: &GameClock,
+    news: &mut NewsLog,
+) {
+    let had_outcome = world.7.outcome.is_some();
+    if let Some(nation) = player_nation(economies) {
+        mandate::evaluate(
+            &mut world.7,
+            &nation,
+            &world.5,
+            clock.day,
+            clock.is_month_end(),
+        );
+    }
+    push_outcome_if_new(news, world, had_outcome, clock.day);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_fiscal(
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    field: &str,
+    delta: f64,
+    tax: bool,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let result = if tax {
+        crate::economy::nudge_player_tax(
+            &mut nations,
+            market,
+            wars,
+            diplomacy,
+            clock.day,
+            field,
+            delta,
+            campaign.player_government,
+        )
+    } else {
+        crate::economy::nudge_player_budget(
+            &mut nations,
+            market,
+            wars,
+            diplomacy,
+            clock.day,
+            field,
+            delta,
+            campaign.player_government,
+        )
+    };
+    write_back(economies, &nations);
+    match result {
+        Ok(()) => "Bilancio aggiornato".into(),
+        Err(message) => message,
+    }
+}
+
+pub(crate) fn run_plant(
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    kind: &str,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let message = match crate::economy::build_player_plant(
+        &mut nations,
+        market,
+        wars,
+        diplomacy,
+        clock.day,
+        kind,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    write_back(economies, &nations);
+    message
+}
+
+pub(crate) fn write_back(
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    nations: &[NationEconomy],
+) {
+    for (_, mut economy) in economies.iter_mut() {
+        if let Some(next) = nations
+            .iter()
+            .find(|nation| nation.iso_num == economy.iso_num)
+        {
+            *economy = next.clone();
+        }
+    }
+}
+
+pub(crate) fn run_campaign_action(
+    campaign: &mut CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    action: crate::campaign::CampaignAction,
+) -> String {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            return match crate::campaign::execute(campaign, &mut economy, clock.day, action) {
+                Ok(message) | Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+pub(crate) fn run_cabinet(
+    campaign: &CampaignState,
+    day: u32,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    ministry: Option<crate::cabinet::Ministry>,
+    politician_id: Option<String>,
+    news: &mut NewsLog,
+) -> String {
+    let Some(ministry) = ministry else {
+        return "Dicastero assente".into();
+    };
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            let result = if let Some(id) = politician_id {
+                crate::cabinet::appoint(
+                    &mut economy,
+                    ministry,
+                    &id,
+                    campaign.player_government,
+                    day,
+                )
+            } else {
+                crate::cabinet::dismiss(&mut economy, ministry, campaign.player_government, day)
+            };
+            return match result {
+                Ok((message, drafts)) => {
+                    news.push_drafts(&drafts);
+                    message
+                }
+                Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+pub(crate) fn run_decommission(
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    campaign: &CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    index: usize,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let message = match crate::economy::decommission_player_plant(
+        &mut nations,
+        market,
+        wars,
+        diplomacy,
+        clock.day,
+        index,
+        campaign.player_government,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    write_back(economies, &nations);
+    message
+}
+
+pub(crate) fn run_opposition_action(
+    campaign: &mut CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
+    action: crate::politics::OppositionAction,
+) -> String {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            return match crate::politics::perform_opposition_detailed(
+                &mut economy,
+                campaign,
+                clock.day,
+                action,
+            ) {
+                Ok(outcome) => {
+                    news.push_drafts(&outcome.news);
+                    outcome.message
+                }
+                Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+pub(crate) fn run_snap_election(
+    campaign: &mut CampaignState,
+    clock: &GameClock,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> String {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            return match crate::campaign::call_snap_election(campaign, &mut economy, clock.day) {
+                Ok(()) => "Elezioni anticipate convocate".into(),
+                Err(message) => message,
+            };
+        }
+    }
+    "Nazione non trovata".into()
+}
+
+pub(crate) fn acknowledge_player(
+    mandate: &mut MandateState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) {
+    for (nation, mut economy) in economies.iter_mut() {
+        if nation.iso_num == player_iso() {
+            mandate::acknowledge(mandate, &mut economy);
+            break;
+        }
+    }
+}

@@ -1,0 +1,985 @@
+use super::*;
+
+#[test]
+fn start_menu_defaults_to_main_view_and_government_role() {
+    let menu = StartMenuState::default();
+    assert_eq!(menu.view, StartMenuView::Main);
+    assert!(menu.role_government);
+    assert!(menu.search.is_empty());
+    assert_eq!(StartMenuView::default(), StartMenuView::Main);
+}
+
+#[test]
+fn start_menu_nation_filter_matches_web_contract() {
+    let briefs = crate::economy::world_briefs();
+    let featured = filter_menu_nations(&briefs, "");
+    assert_eq!(featured.len(), FEATURED_NATIONS.len());
+    for (index, iso) in FEATURED_NATIONS.iter().enumerate() {
+        assert_eq!(featured[index].iso_num, *iso);
+    }
+    let italy = filter_menu_nations(&briefs, "italia");
+    assert_eq!(italy.first().map(|b| b.iso_num.as_str()), Some("380"));
+    assert!(!filter_menu_nations(&briefs, "europa").is_empty());
+    let all = filter_menu_nations(&briefs, "a");
+    assert!(all.len() <= 18);
+    assert!(all.windows(2).all(|pair| pair[0].gdp_b >= pair[1].gdp_b));
+}
+
+#[test]
+fn hud_kpi_states_match_web_thresholds_on_day0_and_edges() {
+    let mut italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    assert_eq!(hud_chip_state(HudKpi::Gdp, &italy), HudChipState::Neutral);
+    assert_eq!(hud_chip_state(HudKpi::Treasury, &italy), HudChipState::Warn);
+    assert_eq!(
+        hud_chip_state(HudKpi::DebtSpread, &italy),
+        HudChipState::Neutral
+    );
+    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Ok);
+    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Ok);
+
+    italy.monthly_balance_b = -4.0;
+    assert_eq!(
+        hud_chip_state(HudKpi::Treasury, &italy),
+        HudChipState::Neutral
+    );
+    italy.monthly_balance_b = -4.01;
+    assert_eq!(hud_chip_state(HudKpi::Treasury, &italy), HudChipState::Warn);
+
+    italy.spread_bps = 220.0;
+    assert_eq!(
+        hud_chip_state(HudKpi::DebtSpread, &italy),
+        HudChipState::Neutral
+    );
+    italy.spread_bps = 220.01;
+    assert_eq!(
+        hud_chip_state(HudKpi::DebtSpread, &italy),
+        HudChipState::Danger
+    );
+
+    italy.energy_reserve_ratio = 0.96;
+    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Ok);
+    italy.energy_reserve_ratio = 0.959;
+    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Danger);
+
+    italy.approval_pct = 48.0;
+    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Ok);
+    italy.approval_pct = 47.99;
+    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Warn);
+    italy.approval_pct = 38.0;
+    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Warn);
+    italy.approval_pct = 37.99;
+    assert_eq!(
+        hud_chip_state(HudKpi::Approval, &italy),
+        HudChipState::Danger
+    );
+}
+
+#[test]
+fn hud_kpi_content_and_tabs_match_web() {
+    let italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    assert_eq!(HudKpi::Gdp.tab(), UiTab::Economy);
+    assert_eq!(HudKpi::Treasury.tab(), UiTab::Economy);
+    assert_eq!(HudKpi::DebtSpread.tab(), UiTab::Economy);
+    assert_eq!(HudKpi::Energy.tab(), UiTab::Energy);
+    assert_eq!(HudKpi::Approval.tab(), UiTab::Politics);
+
+    let (main, extra) = hud_kpi_content(HudKpi::Gdp, &italy);
+    assert_eq!(main, format_billions(italy.gdp_b));
+    let (growth, growth_color) = extra.expect("gdp growth sub-value");
+    assert_eq!(
+        growth,
+        format!(
+            "{}{:.1}%",
+            if italy.gdp_growth_pct >= 0.0 { "+" } else { "" },
+            italy.gdp_growth_pct
+        )
+    );
+    assert_eq!(
+        growth_color,
+        parse_hex_color(
+            if italy.gdp_growth_pct >= 0.0 {
+                "#74a882"
+            } else {
+                "#c76868"
+            },
+            crate::theme::ACCENT_EMERALD
+        )
+    );
+    let (debt, spread) = hud_kpi_content(HudKpi::DebtSpread, &italy);
+    assert_eq!(debt, format!("{:.0}%", italy.debt_to_gdp_pct));
+    assert_eq!(
+        spread.expect("spread").0,
+        format!("{:.0}", italy.spread_bps.round())
+    );
+    let (energy, _) = hud_kpi_content(HudKpi::Energy, &italy);
+    assert_eq!(
+        energy,
+        format!("{:.0}%", (italy.energy_reserve_ratio * 100.0).round())
+    );
+
+    let snapshot = crate::economy::opening_snapshot("380", true);
+    let wars = crate::war::ActiveWars::default();
+    let diplomacy = crate::diplomacy::DiplomacyState::default();
+    let breakdowns =
+        crate::economy::compute_nation_breakdowns(&italy, &snapshot.nations, &wars, &diplomacy, 0);
+    for kpi in HudKpi::ALL {
+        let breakdown = kpi.breakdown(&breakdowns);
+        assert!(!breakdown.title.is_empty());
+        assert!(!breakdown.factors.is_empty());
+    }
+}
+
+fn causal_base() -> CausalInputs {
+    CausalInputs {
+        energy_ratio: 1.05,
+        oil_shortage_pct: 0.0,
+        electricity_price_idx: 105.0,
+        inflation_pct: 2.0,
+        approval_pct: 55.0,
+        unrest_pct: 20.0,
+        active_strikes: 0,
+        energy_supply_gw: 45.0,
+        energy_demand_gw: 43.0,
+        vat_tax: 22.0,
+    }
+}
+
+#[test]
+fn causal_chain_thresholds_match_web_overview() {
+    let nodes = causal_chain_nodes(&causal_base());
+    assert_eq!(nodes.len(), 5);
+    assert!(nodes.iter().all(|node| node.level == CausalLevel::Ok));
+    assert_eq!(
+        causal_footer_text(&nodes),
+        "Filiera nazionale in equilibrio: nessun collo di bottiglia critico rilevato."
+    );
+
+    let mut input = causal_base();
+    input.energy_ratio = 1.019;
+    assert_eq!(causal_chain_nodes(&input)[0].level, CausalLevel::Warn);
+    input.energy_ratio = 1.02;
+    assert_eq!(causal_chain_nodes(&input)[0].level, CausalLevel::Ok);
+    input.energy_ratio = 0.959;
+    assert_eq!(causal_chain_nodes(&input)[0].level, CausalLevel::Critical);
+    input.energy_ratio = 1.05;
+    input.oil_shortage_pct = 3.0;
+    assert_eq!(causal_chain_nodes(&input)[0].level, CausalLevel::Ok);
+    input.oil_shortage_pct = 3.01;
+    assert_eq!(causal_chain_nodes(&input)[0].level, CausalLevel::Warn);
+    input.oil_shortage_pct = 12.01;
+    assert_eq!(causal_chain_nodes(&input)[0].level, CausalLevel::Critical);
+
+    let mut input = causal_base();
+    input.electricity_price_idx = 109.4;
+    assert_eq!(causal_chain_nodes(&input)[1].level, CausalLevel::Ok);
+    input.electricity_price_idx = 110.0;
+    assert_eq!(causal_chain_nodes(&input)[1].level, CausalLevel::Warn);
+    input.electricity_price_idx = 127.9;
+    assert_eq!(causal_chain_nodes(&input)[1].level, CausalLevel::Critical);
+
+    let mut input = causal_base();
+    input.inflation_pct = 3.19;
+    assert_eq!(causal_chain_nodes(&input)[2].level, CausalLevel::Ok);
+    input.inflation_pct = 3.2;
+    assert_eq!(causal_chain_nodes(&input)[2].level, CausalLevel::Warn);
+    input.inflation_pct = 5.0;
+    assert_eq!(causal_chain_nodes(&input)[2].level, CausalLevel::Critical);
+
+    let mut input = causal_base();
+    input.approval_pct = 50.0;
+    assert_eq!(causal_chain_nodes(&input)[3].level, CausalLevel::Ok);
+    input.approval_pct = 49.99;
+    assert_eq!(causal_chain_nodes(&input)[3].level, CausalLevel::Warn);
+    input.approval_pct = 41.99;
+    assert_eq!(causal_chain_nodes(&input)[3].level, CausalLevel::Critical);
+
+    let mut input = causal_base();
+    input.unrest_pct = 33.9;
+    assert_eq!(causal_chain_nodes(&input)[4].level, CausalLevel::Ok);
+    input.unrest_pct = 34.0;
+    assert_eq!(causal_chain_nodes(&input)[4].level, CausalLevel::Warn);
+    input.unrest_pct = 50.0;
+    assert_eq!(causal_chain_nodes(&input)[4].level, CausalLevel::Critical);
+    input.unrest_pct = 20.0;
+    input.active_strikes = 1;
+    let strike_node = &causal_chain_nodes(&input)[4];
+    assert_eq!(strike_node.level, CausalLevel::Critical);
+    assert_eq!(strike_node.value, "1 attivo");
+    input.active_strikes = 2;
+    assert_eq!(causal_chain_nodes(&input)[4].value, "2 attivi");
+}
+
+#[test]
+fn causal_chain_matches_italy_day0_values() {
+    let italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let inputs = causal_inputs(&italy);
+    let nodes = causal_chain_nodes(&inputs);
+    let values: Vec<&str> = nodes.iter().map(|node| node.value.as_str()).collect();
+    assert_eq!(values, vec!["98%", "idx 121", "2.1%", "50%", "24%"]);
+    // Live Italia Day-0 has oil shortage > 12%, so Gas & Rete is critical
+    // (web rule: energy < 0.96 || oilShortage > 12) while the displayed
+    // coverage value stays 98%.
+    assert!(inputs.oil_shortage_pct > 12.0);
+    assert!(nodes[0].hint.contains("Carenza gas"));
+    let levels: Vec<CausalLevel> = nodes.iter().map(|node| node.level).collect();
+    assert_eq!(
+        levels,
+        vec![
+            CausalLevel::Critical,
+            CausalLevel::Warn,
+            CausalLevel::Ok,
+            CausalLevel::Warn,
+            CausalLevel::Ok
+        ]
+    );
+    assert_eq!(causal_bottlenecks(&nodes).len(), 3);
+    assert_eq!(
+        causal_footer_text(&nodes),
+        "Pressione attiva su: Gas & Rete (98%) · Bollette (idx 121) · Famiglie (50%)"
+    );
+    let tabs: Vec<UiTab> = nodes.iter().map(|node| node.tab).collect();
+    assert_eq!(
+        tabs,
+        vec![
+            UiTab::Energy,
+            UiTab::Energy,
+            UiTab::Economy,
+            UiTab::Politics,
+            UiTab::Politics
+        ]
+    );
+}
+
+#[test]
+fn overview_kpi_cards_thresholds_and_titles() {
+    let mut economy = crate::economy::opening_nation_for("380", "380").expect("italy");
+    let card = |cards: &[OverviewKpiCard], label: &str| {
+        cards
+            .iter()
+            .find(|card| card.label == label)
+            .cloned()
+            .expect("card")
+    };
+    let bad = parse_hex_color("#e07b7b", crate::theme::TEXT_DANGER);
+    let warn = parse_hex_color("#dec084", crate::theme::TEXT_WARN);
+    let good = parse_hex_color("#98c4a3", crate::theme::TEXT_OK);
+
+    economy.inflation_pct = 5.0;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Inflazione").color, bad);
+    assert_eq!(
+        card(&overview_kpi_cards(&economy), "Inflazione").value,
+        "5.0%"
+    );
+    economy.inflation_pct = 3.2;
+    assert_eq!(
+        card(&overview_kpi_cards(&economy), "Inflazione").color,
+        warn
+    );
+    economy.inflation_pct = 3.19;
+    assert_eq!(
+        card(&overview_kpi_cards(&economy), "Inflazione").color,
+        good
+    );
+
+    economy.unemployment_pct = 10.0;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Disoccup.").color, bad);
+    economy.unemployment_pct = 7.5;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Disoccup.").color, warn);
+    economy.unemployment_pct = 7.49;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Disoccup.").color, good);
+
+    economy.stability_pct = 44.9;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Stabilità").color, bad);
+    economy.stability_pct = 45.0;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Stabilità").color, warn);
+    economy.stability_pct = 65.0;
+    assert_eq!(card(&overview_kpi_cards(&economy), "Stabilità").color, good);
+
+    economy.monthly_balance_b = 0.0;
+    assert_eq!(
+        card(&overview_kpi_cards(&economy), "Saldo / mese").color,
+        good
+    );
+    economy.monthly_balance_b = -5.0;
+    assert_eq!(
+        card(&overview_kpi_cards(&economy), "Saldo / mese").color,
+        warn
+    );
+    economy.monthly_balance_b = -5.01;
+    assert_eq!(
+        card(&overview_kpi_cards(&economy), "Saldo / mese").color,
+        bad
+    );
+    let cards = overview_kpi_cards(&economy);
+    assert_eq!(
+        card(&cards, "Saldo / mese").value,
+        format_signed_billions(-5.01)
+    );
+    assert!(card(&cards, "Saldo / mese").title.contains("Entrate +"));
+}
+
+#[test]
+fn tooltip_anchor_flips_with_available_space_and_clamps_in_viewport() {
+    let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1280.0, 720.0));
+    let (pos, pivot) = tooltip_anchor(egui::pos2(100.0, 100.0), viewport);
+    assert_eq!(pivot, egui::Align2::LEFT_TOP);
+    assert_eq!(pos, egui::pos2(114.0, 114.0));
+    let (pos, pivot) = tooltip_anchor(egui::pos2(1200.0, 100.0), viewport);
+    assert_eq!(pivot, egui::Align2::RIGHT_TOP);
+    assert_eq!(pos, egui::pos2(1186.0, 114.0));
+    let (pos, pivot) = tooltip_anchor(egui::pos2(100.0, 700.0), viewport);
+    assert_eq!(pivot, egui::Align2::LEFT_BOTTOM);
+    assert_eq!(pos, egui::pos2(114.0, 686.0));
+    let (pos, pivot) = tooltip_anchor(egui::pos2(1200.0, 700.0), viewport);
+    assert_eq!(pivot, egui::Align2::RIGHT_BOTTOM);
+    assert_eq!(pos, egui::pos2(1186.0, 686.0));
+
+    // Real Area with constrain_to clamps the measured tooltip in the viewport.
+    let ctx = egui::Context::default();
+    let small = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(420.0, 300.0));
+    let pointer = egui::pos2(410.0, 290.0);
+    let (pos, pivot) = tooltip_anchor(pointer, small);
+    let mut last_rect = egui::Rect::NOTHING;
+    for _ in 0..2 {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(small),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                let area = egui::Area::new(egui::Id::new("tooltip-clamp-test"))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
+                    .fixed_pos(pos)
+                    .pivot(pivot)
+                    .constrain_to(small)
+                    .show(&ctx, |ui| {
+                        ui.set_width(220.0);
+                        ui.label("Tooltip di prova\nRiga 2\nRiga 3\nRiga 4\nRiga 5");
+                    });
+                last_rect = area.response.rect;
+            },
+        );
+        output.textures_delta.clear();
+    }
+    assert!(
+        last_rect.min.x >= small.min.x - 0.5
+            && last_rect.min.y >= small.min.y - 0.5
+            && last_rect.max.x <= small.max.x + 0.5
+            && last_rect.max.y <= small.max.y + 0.5,
+        "tooltip rect {last_rect:?} not clamped inside {small:?}"
+    );
+}
+
+#[test]
+fn drawer_footer_blocked_covers_phase_modals_events_and_outcome() {
+    let overlay = UiOverlayState::default();
+    assert!(!drawer_footer_blocked(
+        PlayPhase::Running,
+        &overlay,
+        false,
+        false
+    ));
+    assert!(drawer_footer_blocked(
+        PlayPhase::Menu,
+        &overlay,
+        false,
+        false
+    ));
+    assert!(drawer_footer_blocked(
+        PlayPhase::Running,
+        &overlay,
+        true,
+        false
+    ));
+    assert!(drawer_footer_blocked(
+        PlayPhase::Running,
+        &overlay,
+        false,
+        true
+    ));
+    let modal = UiOverlayState {
+        pause_open: true,
+        ..Default::default()
+    };
+    assert!(drawer_footer_blocked(
+        PlayPhase::Running,
+        &modal,
+        false,
+        false
+    ));
+    let modal = UiOverlayState {
+        settings_open: true,
+        ..Default::default()
+    };
+    assert!(drawer_footer_blocked(
+        PlayPhase::Running,
+        &modal,
+        false,
+        false
+    ));
+    let modal = UiOverlayState {
+        save_load_open: true,
+        ..Default::default()
+    };
+    assert!(drawer_footer_blocked(
+        PlayPhase::Running,
+        &modal,
+        false,
+        false
+    ));
+    let modal = UiOverlayState {
+        treaty_negotiator_iso: Some("076".into()),
+        ..Default::default()
+    };
+    assert!(drawer_footer_blocked(
+        PlayPhase::Running,
+        &modal,
+        false,
+        false
+    ));
+}
+
+#[test]
+fn enter_loaded_world_keeps_drawer_open_and_pause() {
+    let mut overlay = UiOverlayState {
+        pause_open: true,
+        save_load_open: true,
+        drawer_open: false,
+        ..Default::default()
+    };
+    let mut speed = ClockSpeed {
+        speed: GameSpeed::X4,
+        carry_secs: 0.2,
+    };
+    enter_loaded_world(&mut overlay, &mut speed);
+    assert_eq!(speed.speed, GameSpeed::Paused);
+    assert_eq!(speed.carry_secs, 0.0);
+    assert!(overlay.drawer_open);
+    assert!(!overlay.pause_open);
+    assert!(!overlay.save_load_open);
+    assert!(!overlay.settings_open);
+    assert_eq!(overlay.pause_last_running_speed, GameSpeed::X1);
+}
+
+#[test]
+fn switch_map_view_clears_hover_but_keeps_selection() {
+    let mut view = MapView::Globe;
+    let mut focus = NationFocus {
+        hovered: Some("276".into()),
+        hovered_province: Some("Bayern".into()),
+        selected: Some("380".into()),
+    };
+    switch_map_view(&mut view, MapView::Map, &mut focus);
+    assert_eq!(view, MapView::Map);
+    assert_eq!(focus.hovered, None);
+    assert_eq!(focus.hovered_province, None);
+    assert_eq!(focus.selected.as_deref(), Some("380"));
+}
+
+#[test]
+fn floating_shell_geometry_matches_web_clamps_and_offsets() {
+    assert_eq!(drawer_width(1000.0), 460.0);
+    assert!((drawer_width(1400.0) - 476.0).abs() < 0.01);
+    assert_eq!(drawer_width(1600.0), 540.0);
+    assert_eq!(drawer_width(1920.0), 540.0);
+    assert_eq!(inspector_width(900.0), 324.0);
+    assert_eq!(inspector_width(1000.0), 356.0);
+    assert_eq!(inspector_width(1920.0), 356.0);
+    assert_eq!(rail_area_offset(), [12.0, 70.0]);
+    assert_eq!(drawer_area_offset(), [94.0, 70.0]);
+    assert_eq!(dock_area_offset(), [-14.0, -48.0]);
+    assert_eq!(inspector_area_offset(), [-14.0, 70.0]);
+    assert_eq!(rail_max_height(660.0), 526.0);
+    assert_eq!(rail_max_height(900.0), 766.0);
+    assert_eq!(drawer_height(900.0), 782.0);
+    assert_eq!(inspector_max_height(900.0), 682.0);
+    assert_eq!(drawer_footer_height(0.0), 51.0);
+    assert_eq!(drawer_footer_height(14.0), 71.0);
+}
+
+#[test]
+fn rail_icons_and_alerts_match_web_items() {
+    assert_eq!(rail_icon(UiTab::State), Icon::Activity);
+    assert_eq!(rail_icon(UiTab::Government), Icon::Landmark);
+    assert_eq!(rail_icon(UiTab::Economy), Icon::BarChart3);
+    assert_eq!(rail_icon(UiTab::Energy), Icon::Zap);
+    assert_eq!(rail_icon(UiTab::Politics), Icon::Scale);
+    assert_eq!(rail_icon(UiTab::World), Icon::Globe);
+    assert_eq!(rail_icon(UiTab::War), Icon::Swords);
+    assert_eq!(rail_icon(UiTab::Intelligence), Icon::Eye);
+    assert_eq!(rail_icon(UiTab::News), Icon::Newspaper);
+    assert_eq!(drawer_icon(UiTab::Government), Icon::Briefcase);
+    assert_eq!(drawer_icon(UiTab::State), Icon::Activity);
+    let alerts = RailAlerts {
+        government: true,
+        energy: true,
+        politics: true,
+        world_proposals: 2,
+        war: true,
+    };
+    assert!(alerts.alert_for(UiTab::Government));
+    assert!(alerts.alert_for(UiTab::Energy));
+    assert!(alerts.alert_for(UiTab::Politics));
+    assert!(alerts.alert_for(UiTab::World));
+    assert!(alerts.alert_for(UiTab::War));
+    assert!(!alerts.alert_for(UiTab::State));
+    assert!(!alerts.alert_for(UiTab::Economy));
+    assert!(!alerts.alert_for(UiTab::Intelligence));
+    assert!(!alerts.alert_for(UiTab::News));
+    assert_eq!(
+        alerts.tooltip_for(UiTab::World),
+        "Mondo — 2 proposte diplomatiche in arrivo"
+    );
+    let single = RailAlerts {
+        world_proposals: 1,
+        ..Default::default()
+    };
+    assert_eq!(
+        single.tooltip_for(UiTab::World),
+        "Mondo — 1 proposta diplomatica in arrivo"
+    );
+    let quiet = RailAlerts::default();
+    assert_eq!(quiet.tooltip_for(UiTab::World), "Mondo, Trattati & Vertici");
+    assert_eq!(quiet.tooltip_for(UiTab::News), "Notizie");
+}
+
+#[test]
+fn floating_shell_widgets_paint_headless_in_middle_order() {
+    let ctx = egui::Context::default();
+    theme::apply_theme(&ctx);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let area = egui::Area::new(egui::Id::new("shell-test"))
+            .order(egui::Order::Middle)
+            .anchor(egui::Align2::LEFT_TOP, rail_area_offset())
+            .show(ui.ctx(), |ui| {
+                draw_map_legend(ui, MapMode::Politica, Some("Italia"));
+                let map = map_view_button(
+                    ui,
+                    "Mappa",
+                    Icon::Map,
+                    true,
+                    "Mappa tattica piana stile Hearts of Iron IV",
+                );
+                assert!(map.rect.width() > 13.0);
+                let mut mode = MapMode::Politica;
+                assert!(!map_mode_combo(ui, &mut mode));
+                let rail = rail_button(ui, UiTab::World, true, true, "Mondo");
+                assert_eq!(rail.rect.size(), egui::vec2(58.0, 52.0));
+            });
+        assert!(area.response.rect.is_positive());
+    });
+    output.textures_delta.clear();
+}
+
+#[test]
+fn news_category_labels_and_filter_order_match_web() {
+    assert_eq!(news_category_label("war"), "Guerra");
+    assert_eq!(news_category_label("energy"), "Energia");
+    assert_eq!(news_category_label("economy"), "Economia");
+    assert_eq!(news_category_label("politics"), "Politica");
+    assert_eq!(news_category_label("diplomacy"), "Diplomazia");
+    assert_eq!(news_category_label("intelligence"), "Intel");
+    assert_eq!(news_category_label("general"), "Generale");
+
+    let mut news = NewsLog::default();
+    for category in ["energy", "war", "politics", "energy", "general"] {
+        news.push_draft(&crate::news::NewsDraft {
+            day: 1,
+            category,
+            severity: "info",
+            title: "Titolo".into(),
+            body: "Corpo".into(),
+            nation_iso: String::new(),
+        });
+    }
+    assert_eq!(
+        news_filter_categories(&news),
+        vec!["war", "energy", "politics", "general"]
+    );
+}
+
+#[test]
+fn laffer_metrics_match_web_peaks_and_efficiency() {
+    assert_eq!(LAFFER_PEAKS.for_key("income"), Some(40.0));
+    assert_eq!(LAFFER_PEAKS.for_key("corporate"), Some(32.0));
+    assert_eq!(LAFFER_PEAKS.for_key("vat"), Some(24.0));
+    assert_eq!(LAFFER_PEAKS.for_key("tariffs"), Some(22.0));
+    assert_eq!(LAFFER_PEAKS.for_key("wealth"), Some(8.0));
+    assert_eq!(LAFFER_PEAKS.for_key("excise"), None);
+
+    let peak_pct = |key: &str, min: f64, max: f64| {
+        laffer_row_metrics(min, min, max, LAFFER_PEAKS.for_key(key))
+            .peak_pct
+            .expect("peak pct")
+    };
+    assert!((peak_pct("income", 10.0, 55.0) - 66.6667).abs() < 0.01);
+    assert!((peak_pct("corporate", 8.0, 45.0) - 64.8649).abs() < 0.01);
+    assert!((peak_pct("vat", 5.0, 30.0) - 76.0).abs() < 0.001);
+    assert!((peak_pct("tariffs", 0.0, 40.0) - 55.0).abs() < 0.001);
+    assert!((peak_pct("wealth", 0.0, 15.0) - 53.3333).abs() < 0.01);
+
+    let at_peak = laffer_row_metrics(40.0, 10.0, 55.0, Some(40.0));
+    assert!(!at_peak.over_laffer);
+    assert_eq!(at_peak.effective, 40.0);
+    assert_eq!(at_peak.efficiency_pct, 100);
+
+    let over = laffer_row_metrics(50.0, 10.0, 55.0, Some(40.0));
+    assert!(over.over_laffer);
+    assert!((over.effective - 44.5).abs() < 1e-9);
+    assert_eq!(over.efficiency_pct, 89);
+
+    let zero = laffer_row_metrics(0.0, 0.0, 15.0, Some(8.0));
+    assert_eq!(zero.efficiency_pct, 100);
+
+    let excise = laffer_row_metrics(18.0, 0.0, 45.0, None);
+    assert!(!excise.over_laffer);
+    assert_eq!(excise.peak_pct, None);
+    assert_eq!(excise.effective, 18.0);
+    assert_eq!(excise.efficiency_pct, 100);
+}
+
+#[test]
+fn vote_transparency_helpers_match_web() {
+    assert!(!can_topple_government(42.0, 45.0));
+    assert!(can_topple_government(41.9, 80.0));
+    assert!(can_topple_government(80.0, 44.9));
+
+    let forecast = crate::laws::VoteForecast {
+        law_id: "test",
+        yes_seats: 55,
+        no_seats: 45,
+        abstain_seats: 0,
+        will_pass: true,
+        party_votes: vec![
+            crate::laws::PartyVote {
+                party_id: "a".into(),
+                party_name: "Alfa".into(),
+                short_name: "AL".into(),
+                color: "#ffffff".into(),
+                seats: 10,
+                stance: crate::laws::VoteStance::No,
+                score: -0.4,
+                factors: vec![crate::laws::VoteFactor {
+                    label: "Ideologia",
+                    delta: -0.5,
+                }],
+                primary_reason: "Ideologia (-0.50)".into(),
+            },
+            crate::laws::PartyVote {
+                party_id: "b".into(),
+                party_name: "Beta".into(),
+                short_name: "BE".into(),
+                color: "#ffffff".into(),
+                seats: 40,
+                stance: crate::laws::VoteStance::Yes,
+                score: 0.3,
+                factors: vec![
+                    crate::laws::VoteFactor {
+                        label: "Ideologia",
+                        delta: 0.4,
+                    },
+                    crate::laws::VoteFactor {
+                        label: "Coalizione",
+                        delta: 0.45,
+                    },
+                ],
+                primary_reason: "Coalizione (+0.45)".into(),
+            },
+            crate::laws::PartyVote {
+                party_id: "c".into(),
+                party_name: "Gamma".into(),
+                short_name: "GA".into(),
+                color: "#ffffff".into(),
+                seats: 25,
+                stance: crate::laws::VoteStance::Abstain,
+                score: 0.01,
+                factors: vec![],
+                primary_reason: "Equilibrio in aula".into(),
+            },
+        ],
+    };
+    let ordered: Vec<&str> = sorted_party_votes(&forecast)
+        .iter()
+        .map(|vote| vote.party_id.as_str())
+        .collect();
+    assert_eq!(ordered, vec!["b", "c", "a"]);
+
+    let tooltip = vote_tooltip(
+        "Beta",
+        40,
+        forecast
+            .party_votes
+            .iter()
+            .find(|vote| vote.party_id == "b"),
+    );
+    assert_eq!(
+        tooltip,
+        "Beta (SÌ, score +0.30): Ideologia +0.40 · Coalizione +0.45"
+    );
+    assert_eq!(vote_tooltip("Alfa", 10, None), "Alfa (10 seggi)");
+    assert_eq!(signed_score(0.3), "+0.30");
+    assert_eq!(signed_score(-0.4), "-0.40");
+}
+
+#[test]
+fn world_pagination_starts_at_sixty_and_reveals_more() {
+    let state = WorldUiState::default();
+    assert_eq!(state.world_limit, WORLD_PAGE);
+    assert_eq!(WORLD_PAGE, 60);
+    assert_eq!(world_visible_count(173, 60), 60);
+    assert_eq!(world_visible_count(30, 60), 30);
+    assert_eq!(world_visible_count(173, 120), 120);
+    assert_eq!(world_next_limit(60, 173), 120);
+    assert_eq!(world_next_limit(120, 173), 173);
+    assert_eq!(world_next_limit(173, 173), 173);
+}
+
+#[test]
+fn plant_lines_parse_mix_and_energy_stats() {
+    let building = parse_plant_line("0 solare 1.2 GW cantiere 90g").expect("building line");
+    assert_eq!(building.index, 0);
+    assert_eq!(building.kind, "solare");
+    assert_eq!(building.capacity_gw, 1.2);
+    assert_eq!(building.build_days_left, Some(90));
+    assert_eq!(building.label, "Parco Solare · 1.2 GW · cantiere 90g");
+
+    let operational = parse_plant_line("3 nucleare 3.2 GW").expect("operational line");
+    assert_eq!(operational.index, 3);
+    assert_eq!(operational.build_days_left, None);
+    assert_eq!(operational.label, "Centrale Nucleare · 3.2 GW");
+
+    let lines = vec![
+        "0 solare 1.2 GW".to_string(),
+        "1 solare 0.8 GW cantiere 30g".to_string(),
+        "2 gas 1.8 GW".to_string(),
+        "3 nucleare 3.2 GW".to_string(),
+    ];
+    let mix = energy_mix(&lines);
+    assert_eq!(mix.len(), 3);
+    assert_eq!(mix[0].0, "nucleare");
+    assert!((mix[0].1 - 3.2).abs() < 1e-9);
+    assert_eq!(mix[1].0, "gas");
+    assert!((mix[1].1 - 1.8).abs() < 1e-9);
+    assert_eq!(mix[2].0, "solare");
+    assert!((mix[2].1 - 1.2).abs() < 1e-9);
+
+    let italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let stats = energy_stats(&italy);
+    assert_eq!(stats.coverage_pct, 98);
+    assert!((stats.supply_gw - italy.energy_supply_gw()).abs() < 1e-9);
+    assert!((stats.demand_gw - italy.energy_demand_gw()).abs() < 1e-9);
+    assert!((stats.margin_gw - (stats.supply_gw - stats.demand_gw)).abs() < 1e-9);
+    assert!((stats.price_idx - italy.electricity_price_idx).abs() < 1e-9);
+}
+
+#[test]
+fn campaign_metadata_and_aula_summary_cover_engine_actions() {
+    for action in crate::campaign::CampaignAction::ALL {
+        let meta = campaign_action_ui(action);
+        assert!(!meta.title.is_empty());
+        assert!(!meta.description.is_empty());
+        assert!(!meta.summary.is_empty());
+        assert!(meta.cooldown_days > 0);
+        assert!(meta.political_cost >= 0.0);
+        assert!(meta.funds_cost_m >= 0.0);
+    }
+    let summary = aula_opposition_summary();
+    assert!(summary.contains("Ostruzionismo Parlamentare"));
+    assert!(summary.contains("Contro-manovra"));
+    assert!(summary.contains("Mozione di sfiducia"));
+
+    assert_eq!(ministry_icon("crown"), Icon::Crown);
+    assert_eq!(ministry_icon("landmark"), Icon::Landmark);
+    assert_eq!(ministry_icon("globe"), Icon::Globe);
+    assert_eq!(ministry_icon("shield"), Icon::Shield);
+    assert_eq!(ministry_icon("shield-alert"), Icon::AlertTriangle);
+    assert_eq!(ministry_icon("zap"), Icon::Zap);
+    assert_eq!(ministry_icon("heart-pulse"), Icon::Activity);
+    assert_eq!(ministry_icon("scale"), Icon::Scale);
+    assert_eq!(ministry_icon("eye"), Icon::Eye);
+}
+
+#[test]
+fn government_modal_guards_and_esc_target_order() {
+    let mut gov = GovernmentUiState::default();
+    assert!(!government_modal_open(&gov));
+    let overlay = UiOverlayState::default();
+    assert_eq!(esc_modal_target(&overlay, &gov), EscModalTarget::None);
+
+    gov.replace_ministry = Some(Ministry::Economy);
+    assert!(government_modal_open(&gov));
+    assert_eq!(esc_modal_target(&overlay, &gov), EscModalTarget::Appoint);
+
+    let mut overlay_negotiator = UiOverlayState::default();
+    overlay_negotiator.open_treaty_negotiator("076", TreatyNegotiatorTab::Treaties);
+    assert_eq!(
+        esc_modal_target(&overlay_negotiator, &gov),
+        EscModalTarget::Negotiator
+    );
+
+    gov.replace_ministry = None;
+    gov.dossier = Some("politico_1".into());
+    assert!(government_modal_open(&gov));
+    assert_eq!(esc_modal_target(&overlay, &gov), EscModalTarget::Dossier);
+
+    gov.dossier = None;
+    assert!(!government_modal_open(&gov));
+}
+
+#[test]
+fn summit_availability_tooltip_and_error_mapping() {
+    let foreign = SummitTrack::Foreign.meta();
+    assert_eq!(foreign.political_cost, 6.0);
+    let ready = summit_availability(foreign, 0, true, true, true, 50.0, 10.0);
+    assert!(ready.enabled);
+    assert!(!ready.host_missing && !ready.guest_missing);
+    assert_eq!(ready.cost_label, "6CP");
+
+    let cooling = summit_availability(foreign, 12, true, true, true, 50.0, 10.0);
+    assert!(!cooling.enabled);
+    assert_eq!(cooling.cost_label, "12g");
+
+    let no_host = summit_availability(foreign, 0, false, true, true, 50.0, 10.0);
+    assert!(!no_host.enabled && no_host.host_missing);
+    let no_guest = summit_availability(foreign, 0, true, false, true, 50.0, 10.0);
+    assert!(!no_guest.enabled && no_guest.guest_missing);
+    let poor = summit_availability(foreign, 0, true, true, true, 2.0, 10.0);
+    assert!(!poor.enabled);
+    let opposition = summit_availability(foreign, 0, true, true, false, 50.0, 10.0);
+    assert!(!opposition.enabled);
+
+    let energy = SummitTrack::Energy.meta();
+    assert!(energy.treasury_cost_b > 0.0);
+    let floor = -30.0 + energy.treasury_cost_b;
+    assert!(
+        summit_availability(energy, 0, true, true, true, 50.0, floor).enabled,
+        "treasury exactly at -30 must be allowed"
+    );
+    assert!(
+        !summit_availability(energy, 0, true, true, true, 50.0, floor - 0.1).enabled,
+        "treasury below -30 must block the summit"
+    );
+
+    let hog = SummitTrack::HeadsOfGovernment.meta();
+    let tooltip = summit_tooltip(hog, false, false);
+    assert!(tooltip.starts_with("Vertice Capi di Governo (10 CP"));
+    assert!(tooltip.contains(&format_billions(hog.treasury_cost_b)));
+    assert!(tooltip.contains("—"));
+    assert!(tooltip.contains("[Dicastero vacante]"));
+    assert!(tooltip.contains("[Controparte assente]"));
+    let clean_tooltip = summit_tooltip(foreign, true, true);
+    assert!(!clean_tooltip.contains("[Dicastero vacante]"));
+    assert!(!clean_tooltip.contains("[Controparte assente]"));
+
+    assert_eq!(
+        map_summit_error("vertice in ricarica"),
+        "Vertice in ricarica"
+    );
+    assert_eq!(
+        map_summit_error("capitale insufficiente"),
+        "Capitale Politico insufficiente"
+    );
+    assert_eq!(
+        map_summit_error("cassa insufficiente"),
+        "Fondi in cassa insufficienti"
+    );
+    assert_eq!(
+        map_summit_error("dicastero vacante"),
+        "Dicastero vacante: nomina un ministro"
+    );
+    assert_eq!(
+        map_summit_error("guerra"),
+        "Impossibile tenere vertici durante una guerra"
+    );
+    assert_eq!(map_summit_error("altro"), "altro");
+}
+
+#[test]
+fn treaty_probability_outcome_and_history_helpers() {
+    assert_eq!(treaty_probability_colors(70).0, theme::TEXT_OK);
+    assert_eq!(treaty_probability_colors(69).0, theme::TEXT_WARN);
+    assert_eq!(treaty_probability_colors(40).0, theme::TEXT_WARN);
+    assert_eq!(treaty_probability_colors(39).0, theme::TEXT_DANGER);
+
+    assert_eq!(exchange_outcome_style("breakthrough").0, "Svolta");
+    assert_eq!(exchange_outcome_style("positive").0, "Intesa");
+    assert_eq!(exchange_outcome_style("stalled").0, "Cauti");
+
+    let record = ExchangeRecord {
+        id: "ex_1".into(),
+        day: 12,
+        date_str: "13 Gen 2026".into(),
+        host_iso: "380".into(),
+        guest_iso: "076".into(),
+        track: SummitTrack::Foreign,
+        host_official_id: "h".into(),
+        guest_official_id: "g".into(),
+        host_official_name: "Host".into(),
+        guest_official_name: "Guest".into(),
+        outcome: "positive".into(),
+        headline: "Intesa".into(),
+        effects_summary: "+10 Relazioni".into(),
+    };
+    assert!(exchange_matches_target(&record, "076"));
+    assert!(exchange_matches_target(&record, "380"));
+    assert!(!exchange_matches_target(&record, "250"));
+}
+
+#[test]
+fn active_pair_treaties_filters_pair_and_keeps_real_indices() {
+    let diplomacy = DiplomacyState {
+        treaties: vec![
+            Treaty {
+                kind: TreatyKind::PreferentialTrade,
+                a: "380".into(),
+                b: "076".into(),
+                level: 2,
+                expires_day: 720,
+                active: true,
+            },
+            Treaty {
+                kind: TreatyKind::DefensePact,
+                a: "076".into(),
+                b: "380".into(),
+                level: 1,
+                expires_day: 1080,
+                active: false,
+            },
+            Treaty {
+                kind: TreatyKind::NonAggression,
+                a: "380".into(),
+                b: "250".into(),
+                level: 1,
+                expires_day: 540,
+                active: true,
+            },
+        ],
+        proposals: Vec::new(),
+        exchanges: 0,
+        exchange_log: Vec::new(),
+        summit_cooldowns: Default::default(),
+        eu_federation_progress: 22.0,
+        eu_federated: false,
+    };
+    let rows = active_pair_treaties(&diplomacy, "380", "076");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, 0);
+    assert_eq!(rows[0].1.kind, TreatyKind::PreferentialTrade);
+    let reversed = active_pair_treaties(&diplomacy, "076", "380");
+    assert_eq!(reversed.len(), 1);
+    assert_eq!(reversed[0].0, 0);
+    assert_eq!(
+        crate::diplomacy::get_treaties_between(&diplomacy, "380", "076").len(),
+        1
+    );
+    assert_eq!(
+        treaty_revoke_key(&diplomacy.treaties[0]),
+        "PreferentialTrade|380|076"
+    );
+    assert_ne!(
+        treaty_revoke_key(&diplomacy.treaties[0]),
+        treaty_revoke_key(&diplomacy.treaties[2])
+    );
+}

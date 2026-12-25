@@ -1,0 +1,499 @@
+use super::*;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_inspector_diplomacy(
+    ui: &mut egui::Ui,
+    nation: &Nation,
+    selected_economy: &Option<NationEconomy>,
+    clock: &GameClock,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    notice: &mut SaveNotice,
+    news: &mut NewsLog,
+    world_ui: &mut WorldUiState,
+    overlay: &mut UiOverlayState,
+    sfx: &mut SfxRequests,
+) {
+    let player_econ = player_nation(economies);
+    if let Some(economy) = selected_economy {
+        if let Some(bloc) = economy.bloc {
+            ui.label(
+                egui::RichText::new(format!("Blocco {}", bloc.label()))
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        }
+    }
+    ui.label(
+        egui::RichText::new(format!(
+            "Relazioni {:.0}",
+            world.3.relation(player_iso(), &nation.iso_num)
+        ))
+        .size(11.5)
+        .strong()
+        .color(theme::TEXT_PRIMARY),
+    );
+    if let Some(economy) = selected_economy {
+        let labels = economy.sanction_labels();
+        if !labels.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Sanzionata: {}", labels.join(", ")))
+                    .size(10.5)
+                    .color(theme::ACCENT_CRIMSON),
+            );
+        }
+        if let Some(head) = cabinet::head_of_government(&economy.politicians) {
+            ui.label(
+                egui::RichText::new(format!("Capo del Governo: {}", head.full_name()))
+                    .size(10.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        }
+        let map = cabinet::cabinet_map(&economy.politicians);
+        let mut counterparts = Vec::new();
+        for (label, ministry) in [
+            ("Esteri", Ministry::Foreign),
+            ("Economia", Ministry::Economy),
+            ("Difesa", Ministry::Defense),
+        ] {
+            let index = cabinet::MINISTRY_ORDER
+                .iter()
+                .position(|candidate| *candidate == ministry)
+                .unwrap_or(0);
+            if let Some(person) = map[index] {
+                counterparts.push(format!("{label}: {}", person.full_name()));
+            }
+        }
+        if !counterparts.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Controparti: {}", counterparts.join(" · ")))
+                    .size(10.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+        }
+    }
+    if let Some(player_econ) = player_econ.as_ref() {
+        ui.add_space(4.0);
+        draw_eu_federation_card(ui, &world.4, player_econ);
+    }
+    let incoming: Vec<_> = world
+        .4
+        .proposals
+        .iter()
+        .filter(|proposal| proposal.to_iso == player_iso() && proposal.from_iso == nation.iso_num)
+        .cloned()
+        .collect();
+    if !incoming.is_empty() {
+        ui.add_space(6.0);
+        inspector_section_heading(ui, Icon::Globe, "PROPOSTE DIPLOMATICHE IN ARRIVO");
+        ui.add_space(3.0);
+        for proposal in incoming {
+            let mut answer: Option<bool> = None;
+            egui::Frame::new()
+                .fill(theme::BG_CARD)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_MD))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&proposal.title)
+                                .size(11.0)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)
+                            .clicked()
+                        {
+                            answer = Some(true);
+                        }
+                        if theme::button(ui, "Rifiuta", ButtonVariant::Secondary, ButtonSize::Small)
+                            .clicked()
+                        {
+                            answer = Some(false);
+                        }
+                    });
+                });
+            if let Some(accept) = answer {
+                sfx.play(SfxKind::UiClick);
+                answer_proposal(
+                    &mut world.4,
+                    &mut world.3,
+                    &world.2,
+                    &world.5,
+                    clock,
+                    economies,
+                    &proposal.id,
+                    accept,
+                    news,
+                );
+            }
+            ui.add_space(4.0);
+        }
+    }
+    let government = world.5.player_government;
+    let target = nation.iso_num.clone();
+    let player_iso_value = player_iso();
+    let player_cp = player_econ
+        .as_ref()
+        .map(|economy| economy.political_capital)
+        .unwrap_or(0.0);
+    let at_war = world.2.at_war(player_iso_value, &target);
+    let target_annexed = selected_economy
+        .as_ref()
+        .is_some_and(|economy| economy.is_annexed());
+    let player_war = world.2.fronts.iter().find(|war| {
+        (war.attacker == player_iso_value && war.defender == target)
+            || (war.defender == player_iso_value && war.attacker == target)
+    });
+    let war_capitulated = player_war.is_some_and(|war| war.is_capitulated());
+    if let Some(war) = player_war {
+        let progress = war::player_front_progress(war, player_iso_value);
+        ui.label(
+            egui::RichText::new(format!(
+                "Guerra: {} · progresso {:+.0}% · intensità {:.0}%",
+                war::front_label(progress),
+                progress,
+                war.intensity
+            ))
+            .size(10.5)
+            .color(theme::ACCENT_CRIMSON_TEXT),
+        );
+    }
+    opposition_notice(ui, government);
+
+    // Vertici tra Funzionari (web ForeignNationCard:673-759).
+    if !at_war && !target_annexed {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            crate::icons::icon(ui, Icon::Users, 12.0, theme::TEXT_MUTED);
+            section_heading(ui, "VERTICI TRA FUNZIONARI");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::button(ui, "Storico", ButtonVariant::Ghost, ButtonSize::Small)
+                    .on_hover_text("Apri lo storico dei vertici con questa nazione")
+                    .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    overlay.open_treaty_negotiator(target.clone(), TreatyNegotiatorTab::History);
+                }
+            });
+        });
+        ui.add_space(3.0);
+        let gap = 6.0;
+        let button_w = ((ui.available_width() - gap) / 2.0).max(90.0);
+        let mut clicked_track: Option<SummitTrack> = None;
+        egui::Grid::new("inspector_summit_tracks")
+            .num_columns(2)
+            .spacing([gap, 5.0])
+            .show(ui, |ui| {
+                for (index, track) in SummitTrack::ORDER.into_iter().enumerate() {
+                    let meta = track.meta();
+                    let cd_left = summit_cooldown_remaining(&world.4, &target, track, clock.day);
+                    let host_present = player_econ
+                        .as_ref()
+                        .and_then(|economy| summit_official(economy, track, false))
+                        .is_some();
+                    let guest_present = selected_economy
+                        .as_ref()
+                        .and_then(|economy| summit_official(economy, track, true))
+                        .is_some();
+                    let availability = summit_availability(
+                        meta,
+                        cd_left,
+                        host_present,
+                        guest_present,
+                        government,
+                        player_cp,
+                        player_econ
+                            .as_ref()
+                            .map(|economy| economy.treasury_b)
+                            .unwrap_or(0.0),
+                    );
+                    let tooltip = summit_tooltip(meta, host_present, guest_present);
+                    let response = summit_track_button(
+                        ui,
+                        meta.short_label,
+                        &availability.cost_label,
+                        button_w,
+                        availability.enabled,
+                    )
+                    .on_hover_text(tooltip);
+                    if response.clicked() && availability.enabled {
+                        clicked_track = Some(track);
+                    }
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+        if let Some(track) = clicked_track {
+            notice.message = perform_hold_summit(
+                &mut world.4,
+                &mut world.3,
+                &world.2,
+                economies,
+                clock.day,
+                &target,
+                track,
+                false,
+                news,
+                sfx,
+            );
+        }
+    }
+
+    // Trattati Bilaterali (web ForeignNationCard:581-669).
+    ui.add_space(6.0);
+    inspector_section_heading(ui, Icon::FileText, "TRATTATI BILATERALI");
+    ui.add_space(3.0);
+    draw_active_treaties_list(
+        ui, world, clock, economies, notice, news, sfx, world_ui, &target, government,
+    );
+    ui.add_space(5.0);
+    let negotiator = themed_tooltip(
+        theme::button_sized_surface(
+            ui,
+            "Negozia Trattato Bilaterale",
+            ButtonVariant::Primary,
+            ButtonSize::Small,
+            egui::vec2(ui.available_width().max(120.0), 30.0),
+            ButtonSurface::Standard,
+            !at_war,
+        ),
+        !at_war,
+        &format!("Apri il negoziatore trattati con {}", nation.name),
+    );
+    if negotiator.clicked() && !at_war {
+        sfx.play(SfxKind::UiClick);
+        overlay.open_treaty_negotiator(target.clone(), TreatyNegotiatorTab::Treaties);
+    }
+
+    // Relazioni, Sanzioni & Guerra (web ForeignNationCard:761-838).
+    ui.add_space(8.0);
+    let section_title = if government {
+        "RELAZIONI, SANZIONI & GUERRA".to_string()
+    } else {
+        "RELAZIONI, SANZIONI & GUERRA (SOLO GOVERNO)".to_string()
+    };
+    inspector_section_heading(ui, Icon::Scale, &section_title);
+    ui.add_space(3.0);
+    let is_sanctioned = world.3.sanctions_against(player_iso_value, &target);
+    let active_instruments = world.3.instruments_from(player_iso_value, &target);
+    if is_sanctioned {
+        let labels = active_instruments
+            .iter()
+            .map(|instrument| instrument.label())
+            .collect::<Vec<_>>()
+            .join(", ");
+        ui.label(
+            egui::RichText::new(format!("Sanzioni attive: {labels}"))
+                .size(10.5)
+                .strong()
+                .color(theme::ACCENT_CRIMSON),
+        );
+    }
+    let open_instruments: Vec<crate::intel::SanctionInstrument> =
+        crate::intel::SanctionInstrument::ALL
+            .into_iter()
+            .filter(|instrument| !active_instruments.contains(instrument))
+            .collect();
+    let sanction_cost = if is_sanctioned { 4 } else { 8 };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+        for instrument in open_instruments {
+            let label = format!("Sanz. {}", instrument.label());
+            let tooltip = format!(
+                "Impone sanzioni {} contro {} ({} CP)",
+                instrument.plural_label(),
+                nation.name,
+                sanction_cost
+            );
+            let response = theme::button_enabled(
+                ui,
+                &label,
+                ButtonVariant::Secondary,
+                ButtonSize::Small,
+                government,
+            );
+            let response = themed_tooltip(response, government, &tooltip);
+            if response.clicked() && government {
+                sfx.play(SfxKind::UiClick);
+                let selected = [instrument];
+                notice.message = run_foreign_action(
+                    &mut world.3,
+                    &mut world.2,
+                    &mut world.4,
+                    &world.5,
+                    economies,
+                    &target,
+                    crate::foreign::ForeignAction::Sanction,
+                    clock.day,
+                    news,
+                    Some(&selected),
+                );
+            }
+        }
+        if is_sanctioned {
+            let response = theme::button_enabled(
+                ui,
+                "Revoca Sanzioni",
+                ButtonVariant::Secondary,
+                ButtonSize::Small,
+                government,
+            );
+            let response = themed_tooltip(response, government, "Revoca le sanzioni attive (5 CP)");
+            if response.clicked() && government {
+                sfx.play(SfxKind::UiClick);
+                notice.message = run_foreign_action(
+                    &mut world.3,
+                    &mut world.2,
+                    &mut world.4,
+                    &world.5,
+                    economies,
+                    &target,
+                    crate::foreign::ForeignAction::LiftSanction,
+                    clock.day,
+                    news,
+                    None,
+                );
+            }
+        }
+    });
+    let both_eu = player_econ
+        .as_ref()
+        .is_some_and(|economy| economy.has_alliance("UE"))
+        && selected_economy
+            .as_ref()
+            .is_some_and(|economy| economy.has_alliance("UE"));
+    if both_eu && !world.4.eu_federated {
+        ui.add_space(4.0);
+        let response = theme::button_sized_surface(
+            ui,
+            "Vertice Federazione Europea",
+            ButtonVariant::Secondary,
+            ButtonSize::Small,
+            egui::vec2(ui.available_width(), 30.0),
+            ButtonSurface::Standard,
+            government,
+        );
+        let response = themed_tooltip(
+            response,
+            government,
+            "Costo 14 CP · relazioni minime +55 · entrambe le nazioni in UE",
+        );
+        if response.clicked() && government {
+            sfx.play(SfxKind::UiClick);
+            notice.message = run_foreign_action(
+                &mut world.3,
+                &mut world.2,
+                &mut world.4,
+                &world.5,
+                economies,
+                &target,
+                crate::foreign::ForeignAction::PushEuFederation,
+                clock.day,
+                news,
+                None,
+            );
+        }
+    }
+    ui.add_space(5.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+        for action in crate::foreign::ForeignAction::ALL
+            .into_iter()
+            .filter(|action| {
+                !matches!(
+                    action,
+                    crate::foreign::ForeignAction::Sanction
+                        | crate::foreign::ForeignAction::LiftSanction
+                        | crate::foreign::ForeignAction::PushEuFederation
+                        | crate::foreign::ForeignAction::TradeDeal
+                        | crate::foreign::ForeignAction::EnergyDeal
+                ) && !(matches!(action, crate::foreign::ForeignAction::DeclareWar) && at_war)
+                    && !(matches!(action, crate::foreign::ForeignAction::ProposePeace) && !at_war)
+            })
+        {
+            let (label, enabled, tooltip) = match action {
+                crate::foreign::ForeignAction::DeclareWar => {
+                    let mut label = format!("Dichiara Guerra · {:.0} CP", war::WAR_DECLARE_COST);
+                    if player_cp < war::WAR_DECLARE_COST {
+                        label.push_str(&format!(" (ne hai {:.0})", player_cp));
+                    }
+                    (
+                        label,
+                        government && player_cp >= war::WAR_DECLARE_COST,
+                        format!(
+                            "Dichiara guerra a {} ({} CP)",
+                            nation.name,
+                            war::WAR_DECLARE_COST
+                        ),
+                    )
+                }
+                crate::foreign::ForeignAction::ProposePeace => {
+                    let label = if war_capitulated {
+                        "Trattato dalla sezione Guerra".to_string()
+                    } else {
+                        format!("Chiedi cessate il fuoco · {:.0} CP", war::PEACE_COST)
+                    };
+                    (
+                        label,
+                        government && !war_capitulated,
+                        format!(
+                            "Chiedi cessate il fuoco con {} ({} CP)",
+                            nation.name,
+                            war::PEACE_COST
+                        ),
+                    )
+                }
+                other => {
+                    let tooltip = match other {
+                        crate::foreign::ForeignAction::Improve => {
+                            "Migliora le relazioni bilaterali (5 CP)".to_string()
+                        }
+                        crate::foreign::ForeignAction::Denounce => {
+                            "Condanna pubblica: relazioni -22, stabilità +1 (4 CP)".to_string()
+                        }
+                        crate::foreign::ForeignAction::Aid => {
+                            "Invia aiuti economici: $4B, relazioni +24 (4 CP)".to_string()
+                        }
+                        crate::foreign::ForeignAction::Alliance => {
+                            "Proponi alleanza: relazioni min +60 (18 CP)".to_string()
+                        }
+                        _ => other.title().to_string(),
+                    };
+                    (other.title().to_string(), government, tooltip)
+                }
+            };
+            let response = theme::button_enabled(
+                ui,
+                &label,
+                ButtonVariant::Secondary,
+                ButtonSize::Small,
+                enabled,
+            );
+            let response = themed_tooltip(response, enabled, &tooltip);
+            if response.clicked() && enabled {
+                sfx.play(SfxKind::UiClick);
+                notice.message = run_foreign_action(
+                    &mut world.3,
+                    &mut world.2,
+                    &mut world.4,
+                    &world.5,
+                    economies,
+                    &target,
+                    action,
+                    clock.day,
+                    news,
+                    None,
+                );
+            }
+        }
+    });
+}

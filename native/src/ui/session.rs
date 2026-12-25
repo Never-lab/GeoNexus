@@ -1,0 +1,329 @@
+use super::*;
+
+/// Reset the live world resources + economy entities to the opening 2026
+/// state via the pure `save::reset_opening_world` helper.
+pub(crate) fn reset_live_world(
+    clock: &mut GameClock,
+    time_speed: &mut ClockSpeed,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
+    player_iso: &str,
+    role_government: bool,
+) {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    crate::save::reset_opening_world_as(
+        player_iso,
+        role_government,
+        clock,
+        time_speed,
+        &mut world.0,
+        &mut world.1,
+        &mut world.2,
+        &mut world.3,
+        &mut world.4,
+        &mut world.5,
+        &mut world.6,
+        &mut world.7,
+        news,
+        &mut nations,
+    );
+    write_back(economies, &nations);
+}
+
+/// Back to the initial menu (web `handleReturnToMainMenu`): closes overlays,
+/// clears hover/selection, pauses the clock and switches phase. The live world
+/// is reset to the fresh opening 2026 state so the menu shows day-0 values and
+/// the next "Inizia Simulazione 2026" never inherits the previous game.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn return_to_main_menu(
+    overlay: &mut UiOverlayState,
+    clock: &mut GameClock,
+    time_speed: &mut ClockSpeed,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
+    focus: &mut NationFocus,
+    phase: &mut PlayPhase,
+    tab: &mut UiTab,
+    inspector_tab: &mut InspectorTab,
+    menu: &mut StartMenuState,
+) {
+    reset_live_world(clock, time_speed, world, economies, news, "380", true);
+    overlay.reset_for_main_menu();
+    focus.hovered = None;
+    focus.hovered_province = None;
+    focus.selected = Some(player_iso().to_string());
+    *phase = PlayPhase::Menu;
+    *tab = UiTab::State;
+    *inspector_tab = InspectorTab::Overview;
+    menu.role_government = world.5.player_government;
+    menu.view = StartMenuView::Main;
+    menu.search.clear();
+    overlay.refresh_saves();
+}
+
+/// Apply a successfully loaded save: pause the clock, close the modal stack
+/// but keep the command drawer open on the current tab so the load notice is
+/// visible (web load keeps the drawer; issue #29/A14).
+pub(crate) fn enter_loaded_world(overlay: &mut UiOverlayState, time_speed: &mut ClockSpeed) {
+    time_speed.set_speed(GameSpeed::Paused);
+    overlay.close_all_overlays();
+    overlay.drawer_open = true;
+    overlay.pause_last_running_speed = GameSpeed::X1;
+}
+
+/// Apply a Save/Load modal outcome: capture+write, read+apply, delete or
+/// back to the main menu. Errors stay in the modal notice (and footer).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn process_save_outcome(
+    outcome: SaveOutcome,
+    overlay: &mut UiOverlayState,
+    clock: &mut GameClock,
+    time_speed: &mut ClockSpeed,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
+    focus: &mut NationFocus,
+    phase: &mut PlayPhase,
+    tab: &mut UiTab,
+    inspector_tab: &mut InspectorTab,
+    notice: &mut SaveNotice,
+    menu: &mut StartMenuState,
+    app_exit: &mut MessageWriter<AppExit>,
+) {
+    match outcome {
+        SaveOutcome::None => {}
+        SaveOutcome::Close => overlay.close_save_load(),
+        SaveOutcome::Save(raw_slot) => {
+            let snapshot = NativeSave::capture(
+                clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5, &world.6,
+                &world.7, news, economies,
+            );
+            match write_save_slot(&save_dir(), &raw_slot, &snapshot) {
+                Ok(meta) => {
+                    let message = format!("Partita salvata nello slot \"{}\".", meta.slot);
+                    overlay.save_notice = message.clone();
+                    overlay.save_notice_is_error = false;
+                    notice.message = message;
+                }
+                Err(err) => {
+                    let message = format!("Errore salvataggio: {err}");
+                    overlay.save_notice = message.clone();
+                    overlay.save_notice_is_error = true;
+                    notice.message = message;
+                }
+            }
+            overlay.refresh_saves();
+        }
+        SaveOutcome::Load(raw_slot) => {
+            let path = save_path_for(&save_dir(), &sanitize_slot(&raw_slot));
+            match read_save_entry(&path) {
+                Ok((meta, save)) => match save.apply(
+                    clock,
+                    &mut world.0,
+                    &mut world.1,
+                    &mut world.2,
+                    &mut world.3,
+                    &mut world.4,
+                    &mut world.5,
+                    &mut world.6,
+                    &mut world.7,
+                    news,
+                    economies,
+                ) {
+                    Ok(()) => {
+                        enter_loaded_world(overlay, time_speed);
+                        *phase = PlayPhase::Running;
+                        focus.hovered = None;
+                        focus.hovered_province = None;
+                        focus.selected = Some(player_iso().to_string());
+                        *inspector_tab = InspectorTab::Overview;
+                        menu.role_government = world.5.player_government;
+                        menu.view = StartMenuView::Main;
+                        menu.search.clear();
+                        let message = format!("Partita \"{}\" caricata (in pausa).", meta.slot);
+                        overlay.save_notice = message.clone();
+                        overlay.save_notice_is_error = false;
+                        notice.message = message;
+                        overlay.refresh_saves();
+                    }
+                    Err(err) => {
+                        let message = format!("Impossibile caricare \"{raw_slot}\": {err}");
+                        overlay.save_notice = message.clone();
+                        overlay.save_notice_is_error = true;
+                        notice.message = message;
+                    }
+                },
+                Err(err) => {
+                    let message = format!("Impossibile caricare \"{raw_slot}\": {err}");
+                    overlay.save_notice = message.clone();
+                    overlay.save_notice_is_error = true;
+                    notice.message = message;
+                }
+            }
+        }
+        SaveOutcome::Delete(slot) => {
+            match delete_save_slot(&save_dir(), &slot) {
+                Ok(()) => {
+                    let message = format!("Salvataggio \"{slot}\" eliminato.");
+                    overlay.save_notice = message.clone();
+                    overlay.save_notice_is_error = false;
+                    notice.message = message;
+                }
+                Err(err) => {
+                    let message = format!("Impossibile eliminare \"{slot}\": {err}");
+                    overlay.save_notice = message.clone();
+                    overlay.save_notice_is_error = true;
+                    notice.message = message;
+                }
+            }
+            overlay.refresh_saves();
+        }
+        SaveOutcome::ReturnToMenu => {
+            return_to_main_menu(
+                overlay,
+                clock,
+                time_speed,
+                world,
+                economies,
+                news,
+                focus,
+                phase,
+                tab,
+                inspector_tab,
+                menu,
+            );
+        }
+    }
+    let _ = app_exit;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn begin_run(
+    iso: &str,
+    role_government: bool,
+    focus: &mut NationFocus,
+    phase: &mut PlayPhase,
+    view: &mut MapView,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
+    politics_ui: &mut PoliticsUiState,
+    economy_ui: &mut EconomyUiState,
+    world_ui: &mut WorldUiState,
+    tab: &mut UiTab,
+    inspector_tab: &mut InspectorTab,
+    clock: &mut GameClock,
+    time_speed: &mut ClockSpeed,
+) {
+    // Web handleStartGame always creates `createInitialWorldState(iso, role)`:
+    // reset the live world first so a new game never inherits the previous one,
+    // even if this is reached without the menu-return reset.
+    if !world_isos().any(|known| known == iso) {
+        return;
+    }
+    reset_live_world(
+        clock,
+        time_speed,
+        world,
+        economies,
+        news,
+        iso,
+        role_government,
+    );
+    if !set_player_iso(iso) {
+        return;
+    }
+    for (_, mut economy) in economies.iter_mut() {
+        crate::economy::reseat_player_party_for_role(&mut economy, iso, role_government);
+    }
+    let mut nations: Vec<NationEconomy> = if economies.iter().next().is_some() {
+        economies
+            .iter()
+            .map(|(_, economy)| economy.clone())
+            .collect()
+    } else {
+        crate::economy::opening_snapshot(iso, role_government).nations
+    };
+    if let Some(player_nation) = nations.iter_mut().find(|nation| nation.iso_num == iso) {
+        world
+            .5
+            .initialize_role(player_nation, role_government, clock.day);
+        for (_, mut economy) in economies.iter_mut() {
+            if economy.iso_num == iso {
+                *economy = player_nation.clone();
+            }
+        }
+    }
+    crate::diplomacy::reseat_opening(&mut world.4, &world.3, &world.2, &nations);
+    crate::war::allocate_player_fronts(&mut world.2, iso);
+    // Fresh world opening: seed EU state (22%, not federated) on a new game.
+    world.4.eu_federation_progress = crate::diplomacy::opening_eu_progress();
+    world.4.eu_federated = false;
+    focus.selected = Some(iso.to_string());
+    politics_ui.tab = if role_government {
+        PoliticsSubTab::Situation
+    } else {
+        PoliticsSubTab::Elections
+    };
+    politics_ui.use_concessions = false;
+    politics_ui.category = None;
+    politics_ui.last_vote = None;
+    politics_ui.inspected_party = None;
+    economy_ui.sub_tab = EconomySubTab::Taxes;
+    world_ui.search.clear();
+    world_ui.filter = WorldFilter::Major;
+    world_ui.world_limit = WORLD_PAGE;
+    *tab = if role_government {
+        UiTab::State
+    } else {
+        UiTab::Politics
+    };
+    *inspector_tab = InspectorTab::Overview;
+    *phase = PlayPhase::Running;
+    // Wave 2: start on globe with ships visible (per spec visualization)
+    *view = MapView::Globe;
+    let nation_name = crate::economy::nation_name(iso).unwrap_or(iso).to_string();
+    if role_government {
+        news.push_draft(&crate::news::NewsDraft {
+            day: clock.day,
+            category: "politics",
+            severity: "info",
+            title: format!("Simulazione avviata: {nation_name} (Governo)"),
+            body: "Hai assunto la guida dell’esecutivo: bilancio, tasse, energia, leggi e diplomazia sono ora nelle tue mani.".into(),
+            nation_iso: iso.to_string(),
+        });
+    } else {
+        let party = nations
+            .iter()
+            .find(|nation| nation.iso_num == iso)
+            .and_then(|nation| nation.parties.iter().find(|party| party.is_player_party))
+            .map(|party| party.name.clone())
+            .unwrap_or_else(|| "il tuo partito".into());
+        news.push_draft(&crate::news::NewsDraft {
+            day: clock.day,
+            category: "politics",
+            severity: "info",
+            title: format!(
+                "Nuova sfida politica in {nation_name}: Nuovo Leader scende in campo!"
+            ),
+            body: format!(
+                "Aperta la corsa alle elezioni tra 180 giorni: {party} presenta il programma elettorale per conquistare la guida del Paese."
+            ),
+            nation_iso: iso.to_string(),
+        });
+    }
+}
+
+pub(crate) fn player_nation(
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+) -> Option<NationEconomy> {
+    economies
+        .iter()
+        .find(|(nation, _)| nation.iso_num == player_iso())
+        .map(|(_, economy)| economy.clone())
+}
