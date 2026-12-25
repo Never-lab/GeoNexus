@@ -23,8 +23,8 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapMode, MapView,
-        PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
+        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
+        MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
     globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,
@@ -1794,10 +1794,21 @@ fn label_candidates(
     selected: Option<&str>,
     hovered: Option<&str>,
 ) -> Vec<String> {
-    let mut ranked: Vec<(String, f64)> = economies
+    let ranked: Vec<(String, f64)> = economies
         .iter()
         .map(|(nation, economy)| (nation.iso_num.clone(), economy.gdp_b))
         .collect();
+    label_candidate_order(ranked, player, selected, hovered)
+}
+
+/// Pure ordering behind `label_candidates`: player, selected and hovered
+/// first (priority labels), then the top 40 by GDP descending, deduplicated.
+fn label_candidate_order(
+    mut ranked: Vec<(String, f64)>,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+) -> Vec<String> {
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut wanted: Vec<String> = Vec::new();
     let push = |iso: &str, wanted: &mut Vec<String>| {
@@ -1816,6 +1827,17 @@ fn label_candidates(
         push(iso, &mut wanted);
     }
     wanted
+}
+
+/// True for labels that must stay readable at any zoom (player, selected,
+/// hovered), exempt from the close-zoom fade.
+fn is_priority_label(
+    iso: &str,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+) -> bool {
+    iso == player || selected == Some(iso) || hovered == Some(iso)
 }
 
 type LabelsByIso = std::collections::BTreeMap<String, (String, (f32, f32))>;
@@ -1875,6 +1897,40 @@ fn label_box_visible(
     })
 }
 
+/// Anti-collision padding for nation labels vs the wider province padding
+/// that enforces the visual hierarchy between the two label levels.
+const NATION_LABEL_PADDING: f32 = 2.0;
+const PROVINCE_LABEL_PADDING: f32 = 6.0;
+/// Flat-map ortho height below which admin-1 province labels are shown.
+const PROVINCE_ZOOM_GATE: f32 = 120.0;
+/// Close-zoom fade of non-priority nation labels: full opacity at the
+/// regional gate, fading linearly down to `NATION_LABEL_MIN_FADE` at max
+/// zoom (height 40) so dense areas like Switzerland/Balkans do not become a
+/// wall of text. Priority labels (player/selected/hovered) stay opaque.
+const NATION_LABEL_FADE_START: f32 = 120.0;
+const NATION_LABEL_FADE_END: f32 = 40.0;
+const NATION_LABEL_MIN_FADE: f32 = 0.30;
+
+fn province_labels_allowed(ortho_height: f32) -> bool {
+    ortho_height < PROVINCE_ZOOM_GATE
+}
+
+fn province_label_font(nation_font_size: f32) -> f32 {
+    (nation_font_size * 0.8).max(7.0)
+}
+
+fn nation_label_fade(ortho_height: f32, priority: bool) -> f32 {
+    if priority || !ortho_height.is_finite() || ortho_height >= NATION_LABEL_FADE_START {
+        return 1.0;
+    }
+    if ortho_height <= NATION_LABEL_FADE_END {
+        return NATION_LABEL_MIN_FADE;
+    }
+    let t = (NATION_LABEL_FADE_START - ortho_height)
+        / (NATION_LABEL_FADE_START - NATION_LABEL_FADE_END);
+    (1.0 + (NATION_LABEL_MIN_FADE - 1.0) * t).clamp(NATION_LABEL_MIN_FADE, 1.0)
+}
+
 /// Estimated label box for decluttering: centred on the projected point,
 /// width ~0.62 * font_size * chars (average glyph advance estimate, no text
 /// layout pass), height = font_size.
@@ -1884,9 +1940,14 @@ fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
 }
 
 /// Greedy declutter: accept the label only if its estimated box, inflated
-/// by a 2px padding, intersects none of the already-accepted boxes.
-fn label_box_accepted(accepted: &mut Vec<egui::Rect>, label_rect: egui::Rect) -> bool {
-    let candidate = label_rect.expand(2.0);
+/// by `padding`, intersects none of the already-accepted boxes. Provinces
+/// pass a larger padding than nations.
+fn label_box_accepted(
+    accepted: &mut Vec<egui::Rect>,
+    label_rect: egui::Rect,
+    padding: f32,
+) -> bool {
+    let candidate = label_rect.expand(padding);
     if accepted.iter().any(|b| candidate.intersects(*b)) {
         return false;
     }
@@ -1925,17 +1986,48 @@ fn map_label_metrics(
     ((2640.0 / ortho_height).clamp(8.0, 15.0), ortho_height)
 }
 
-/// Shared label paint: dark halo + 1px shadow, then TEXT_PRIMARY, font scaled
-/// to the current zoom by the caller (see globe/flat formulas).
-fn paint_nation_label(painter: &egui::Painter, name: &str, pos: egui::Pos2, font_size: f32) {
+/// Shared nation label paint: dark halo + 1px shadow, then TEXT_PRIMARY,
+/// font scaled to the current zoom by the caller. `alpha` fades decluttered
+/// non-priority labels at close zoom; 1.0 is full opacity.
+fn paint_nation_label(
+    painter: &egui::Painter,
+    name: &str,
+    pos: egui::Pos2,
+    font_size: f32,
+    alpha: f32,
+) {
+    let alpha = alpha.clamp(0.0, 1.0);
     let font = egui::FontId::proportional(font_size);
-    let shadow = egui::Color32::from_black_alpha(155); // ~0.61 alpha
+    let shadow = egui::Color32::from_black_alpha((155.0 * alpha).round() as u8);
     painter.text(
         pos + egui::vec2(1.0, 1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
         shadow,
+    );
+    painter.text(
+        pos + egui::vec2(-1.0, -1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha((90.0 * alpha).round() as u8),
+    );
+    let [r, g, b, _] = crate::theme::TEXT_PRIMARY.to_array();
+    let color = egui::Color32::from_rgba_unmultiplied(r, g, b, (255.0 * alpha).round() as u8);
+    painter.text(pos, egui::Align2::CENTER_CENTER, name, font, color);
+}
+
+/// Province labels: smaller font, attenuated colour and softer shadow so the
+/// nation labels stay the visual hierarchy level above them.
+fn paint_province_label(painter: &egui::Painter, name: &str, pos: egui::Pos2, font_size: f32) {
+    let font = egui::FontId::proportional(font_size);
+    painter.text(
+        pos + egui::vec2(1.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha(84),
     );
     painter.text(
         pos + egui::vec2(-1.0, -1.0),
@@ -1949,7 +2041,7 @@ fn paint_nation_label(painter: &egui::Painter, name: &str, pos: egui::Pos2, font
         egui::Align2::CENTER_CENTER,
         name,
         font,
-        crate::theme::TEXT_PRIMARY,
+        crate::theme::MAP_LABEL_PROVINCE,
     );
 }
 
@@ -2008,10 +2100,10 @@ fn draw_globe_labels(
         if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, label_rect) {
+        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
             continue;
         }
-        paint_nation_label(&painter, name, pos, font_size);
+        paint_nation_label(&painter, name, pos, font_size, 1.0);
         drawn += 1;
     }
 }
@@ -2065,32 +2157,42 @@ fn draw_map_labels(
         if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, label_rect) {
+        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
             continue;
         }
-        paint_nation_label(&painter, name, pos, font_size);
+        let fade = nation_label_fade(
+            ortho_height,
+            is_priority_label(iso, player, selected, hovered),
+        );
+        paint_nation_label(&painter, name, pos, font_size, fade);
     }
 
-    // Regional labels (admin-1), gated to regional zoom like the web map.
-    if ortho_height < 120.0 {
-        let Some(provinces) = provinces else { return };
-        let region_font = (font_size * 0.8).max(7.0);
-        for (name, lat, lon, _area) in &provinces.anchors {
-            let projected = crate::map::flat_project(*lon as f64, *lat as f64);
-            let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
-            let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
-                continue;
-            };
-            let pos = egui::pos2(viewport.x, viewport.y);
-            let label_rect = label_box(pos, name, region_font);
-            if !label_box_visible(&rect, block, &label_rect) {
-                continue;
-            }
-            if !label_box_accepted(&mut accepted, label_rect) {
-                continue;
-            }
-            paint_nation_label(&painter, name, pos, region_font);
+    // Regional labels (admin-1), gated to regional zoom like the web map:
+    // smaller font, attenuated colour and wider anti-collision padding;
+    // never over accepted nation boxes nor outside viewport/shell.
+    if !province_labels_allowed(ortho_height) {
+        return;
+    }
+    let Some(provinces) = provinces else {
+        return;
+    };
+    let region_font = province_label_font(font_size);
+    for (name, lat, lon, _area) in &provinces.anchors {
+        let projected = crate::map::flat_project(*lon as f64, *lat as f64);
+        let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
+        let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+            continue;
+        };
+        let pos = egui::pos2(viewport.x, viewport.y);
+        let raw = label_box(pos, name, region_font);
+        let padded = raw.expand(PROVINCE_LABEL_PADDING);
+        if !label_box_visible(&rect, block, &padded) {
+            continue;
         }
+        if !label_box_accepted(&mut accepted, raw, PROVINCE_LABEL_PADDING) {
+            continue;
+        }
+        paint_province_label(&painter, name, pos, region_font);
     }
 }
 
@@ -13788,24 +13890,103 @@ fn draw_tab_rail(
     });
 }
 
-/// `.map-legend`: chrome chip with bold mode label + active legend, truncated
-/// to ~360px with the full text in a tooltip. Shared by the contextual view
-/// legend and the map-only wrapper (legacy test entry point).
+fn legend_color(rgb: [u8; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+/// Gradient bar painted by sampling the pure stop interpolation from
+/// `game::legend_gradient_color` in thin strips, with a subtle border.
+fn paint_legend_gradient(painter: &egui::Painter, rect: egui::Rect, stops: &[MapLegendStop]) {
+    const STRIPS: usize = 32;
+    let strip_w = rect.width() / STRIPS as f32;
+    for index in 0..STRIPS {
+        let t = (index as f32 + 0.5) / STRIPS as f32;
+        let color = legend_color(crate::game::legend_gradient_color(stops, t));
+        let x0 = (rect.left() + index as f32 * strip_w - 0.5).max(rect.left());
+        let x1 = (rect.left() + (index + 1) as f32 * strip_w + 0.5).min(rect.right());
+        let strip =
+            egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
+        painter.rect_filled(strip, egui::CornerRadius::same(0), color);
+    }
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(2),
+        egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// `.map-legend`: compact chrome chip with bold mode label + visual legend
+/// (discrete swatches for Politica/Blocco, real-stop gradient bar for the
+/// thematic views) and the full contextual text in the tooltip. Shared by the
+/// contextual view legend and the map-only wrapper for tests.
 fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
+    const LABEL_FONT: f32 = 10.5;
+    const LEGEND_FONT: f32 = 9.5;
+    const GAP: f32 = 6.0;
+    const GROUP_GAP: f32 = 7.0;
+    const SWATCH: f32 = 10.0;
+    const SWATCH_GAP: f32 = 3.0;
+    const BAR_HEIGHT: f32 = 7.0;
+    const BAR_LABEL_GAP: f32 = 3.0;
+    const LABEL_GAP: f32 = 4.0;
+
     let label = format!("{}:", mode.label());
+    let model = mode.legend_model();
+    let full = format!("{label} {detail}");
     let label_galley = ui.painter().layout_no_wrap(
         label.clone(),
-        egui::FontId::proportional(10.5),
+        egui::FontId::proportional(LABEL_FONT),
         theme::MAP_LEGEND_LABEL,
     );
-    let gap = 4.0;
-    let max_detail_w = (360.0 - 22.0 - label_galley.size().x - gap).max(40.0);
-    let detail_galley = truncate_galley(ui, detail, 10.5, theme::TEXT_SECONDARY, max_detail_w);
+    let legend_font = egui::FontId::proportional(LEGEND_FONT);
+    let label_galleys: Vec<Option<std::sync::Arc<egui::Galley>>> = model
+        .stops
+        .iter()
+        .map(|stop| {
+            if stop.label.is_empty() {
+                None
+            } else {
+                Some(ui.painter().layout_no_wrap(
+                    stop.label.to_string(),
+                    legend_font.clone(),
+                    theme::TEXT_SECONDARY,
+                ))
+            }
+        })
+        .collect();
+    let legend_size = match model.kind {
+        MapLegendKind::Discrete => {
+            let mut width = 0.0;
+            for (index, (stop, galley)) in model.stops.iter().zip(&label_galleys).enumerate() {
+                if index > 0 {
+                    width += GROUP_GAP;
+                }
+                width += SWATCH;
+                if !stop.label.is_empty() {
+                    if let Some(galley) = galley {
+                        width += SWATCH_GAP + galley.size().x;
+                    }
+                }
+            }
+            egui::vec2(width.max(SWATCH), SWATCH)
+        }
+        MapLegendKind::Gradient => {
+            let labeled: Vec<&std::sync::Arc<egui::Galley>> =
+                label_galleys.iter().flatten().collect();
+            let labels_w: f32 = labeled.iter().map(|galley| galley.size().x).sum::<f32>()
+                + LABEL_GAP * labeled.len().saturating_sub(1) as f32;
+            let labels_h = labeled
+                .iter()
+                .map(|galley| galley.size().y)
+                .fold(0.0_f32, f32::max);
+            egui::vec2(labels_w.max(84.0), BAR_HEIGHT + BAR_LABEL_GAP + labels_h)
+        }
+    };
     let content_size = egui::vec2(
-        label_galley.size().x + gap + detail_galley.size().x,
-        label_galley.size().y.max(detail_galley.size().y),
+        label_galley.size().x + GAP + legend_size.x,
+        label_galley.size().y.max(legend_size.y),
     );
-    let full = format!("{label} {detail}");
     egui::Frame::new()
         .fill(theme::BG_CHROME)
         .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
@@ -13815,20 +13996,74 @@ fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
         .show(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(content_size, egui::Sense::hover());
             let painter = ui.painter();
-            let y = rect.center().y;
+            let cy = rect.center().y;
             painter.galley(
-                egui::pos2(rect.left(), y - label_galley.size().y * 0.5),
+                egui::pos2(rect.left(), cy - label_galley.size().y * 0.5),
                 label_galley.clone(),
                 theme::MAP_LEGEND_LABEL,
             );
-            painter.galley(
-                egui::pos2(
-                    rect.left() + label_galley.size().x + gap,
-                    y - detail_galley.size().y * 0.5,
-                ),
-                detail_galley.clone(),
-                theme::TEXT_SECONDARY,
-            );
+            let legend_left = rect.left() + label_galley.size().x + GAP;
+            match model.kind {
+                MapLegendKind::Discrete => {
+                    let mut x = legend_left;
+                    for (index, (stop, galley)) in
+                        model.stops.iter().zip(&label_galleys).enumerate()
+                    {
+                        if index > 0 {
+                            x += GROUP_GAP;
+                        }
+                        let swatch_rect = egui::Rect::from_min_size(
+                            egui::pos2(x, cy - SWATCH * 0.5),
+                            egui::vec2(SWATCH, SWATCH),
+                        );
+                        painter.rect_filled(
+                            swatch_rect,
+                            egui::CornerRadius::same(2),
+                            legend_color(stop.color),
+                        );
+                        painter.rect_stroke(
+                            swatch_rect,
+                            egui::CornerRadius::same(2),
+                            egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+                            egui::StrokeKind::Inside,
+                        );
+                        x += SWATCH;
+                        if let Some(galley) = galley {
+                            x += SWATCH_GAP;
+                            painter.galley(
+                                egui::pos2(x, cy - galley.size().y * 0.5),
+                                galley.clone(),
+                                theme::TEXT_SECONDARY,
+                            );
+                            x += galley.size().x;
+                        }
+                    }
+                }
+                MapLegendKind::Gradient => {
+                    let legend_top = cy - legend_size.y * 0.5;
+                    let bar_rect = egui::Rect::from_min_size(
+                        egui::pos2(legend_left, legend_top),
+                        egui::vec2(legend_size.x, BAR_HEIGHT),
+                    );
+                    paint_legend_gradient(painter, bar_rect, &model.stops);
+                    let labels = label_galleys.iter().flatten();
+                    let count = label_galleys.iter().flatten().count();
+                    let labels_top = bar_rect.bottom() + BAR_LABEL_GAP;
+                    for (slot, galley) in labels.enumerate() {
+                        let anchor = if count <= 1 {
+                            0.0
+                        } else {
+                            slot as f32 / (count - 1) as f32
+                        };
+                        let x = bar_rect.left() + (bar_rect.width() - galley.size().x) * anchor;
+                        painter.galley(
+                            egui::pos2(x, labels_top),
+                            galley.clone(),
+                            theme::TEXT_SECONDARY,
+                        );
+                    }
+                }
+            }
             response.on_hover_text(full);
         });
 }
@@ -18113,5 +18348,134 @@ mod tests {
             treaty_revoke_key(&diplomacy.treaties[0]),
             treaty_revoke_key(&diplomacy.treaties[2])
         );
+    }
+
+    #[test]
+    fn label_priority_order_puts_player_selected_hovered_first() {
+        let ranked = vec![
+            ("840".to_string(), 100.0),
+            ("156".to_string(), 90.0),
+            ("380".to_string(), 80.0),
+            ("643".to_string(), 70.0),
+        ];
+        let order = label_candidate_order(ranked, "380", Some("643"), Some("840"));
+        assert_eq!(&order[..3], &["380", "643", "840"]);
+        assert_eq!(order[3], "156");
+        assert_eq!(order.iter().filter(|iso| iso.as_str() == "380").count(), 1);
+        // Artificial list larger than the top-40 window still starts with priority.
+        let many: Vec<(String, f64)> = (0..60)
+            .map(|index| (format!("{index:03}"), 1000.0 - index as f64))
+            .collect();
+        let selected = label_candidate_order(many, "380", Some("999"), Some("998"));
+        assert_eq!(&selected[..3], &["380", "999", "998"]);
+        assert_eq!(selected.len(), 43);
+    }
+
+    #[test]
+    fn close_zoom_nation_label_fade_is_progressive_and_keeps_priority() {
+        assert_eq!(nation_label_fade(240.0, false), 1.0);
+        assert_eq!(nation_label_fade(120.0, false), 1.0);
+        let mid = nation_label_fade(80.0, false);
+        assert!(mid < 1.0 && mid > NATION_LABEL_MIN_FADE);
+        assert!((nation_label_fade(40.0, false) - NATION_LABEL_MIN_FADE).abs() < 1e-6);
+        let samples: Vec<f32> = [120.0, 100.0, 80.0, 60.0, 40.0]
+            .into_iter()
+            .map(|height| nation_label_fade(height, false))
+            .collect();
+        assert!(samples.windows(2).all(|pair| pair[1] <= pair[0]));
+        for height in [240.0, 120.0, 80.0, 40.0] {
+            assert_eq!(nation_label_fade(height, true), 1.0);
+        }
+        assert_eq!(nation_label_fade(f32::MAX, false), 1.0);
+        assert!(is_priority_label("380", "380", None, None));
+        assert!(is_priority_label("643", "380", Some("643"), None));
+        assert!(is_priority_label("840", "380", None, Some("840")));
+        assert!(!is_priority_label("156", "380", Some("643"), Some("840")));
+    }
+
+    #[test]
+    fn label_declutter_prioritizes_nations_and_gives_provinces_more_padding() {
+        let mut accepted = Vec::new();
+        let nation_pos = egui::pos2(100.0, 100.0);
+        assert!(label_box_accepted(
+            &mut accepted,
+            label_box(nation_pos, "Nazione", 12.0),
+            NATION_LABEL_PADDING
+        ));
+        // Same spot: province label rejected, never over a nation box.
+        assert!(!label_box_accepted(
+            &mut accepted,
+            label_box(nation_pos, "P", 9.0),
+            PROVINCE_LABEL_PADDING
+        ));
+        // Nearby outside the nation box: accepted with nation padding,
+        // rejected with the wider province padding.
+        let near = egui::pos2(132.0, 100.0);
+        let mut probe = accepted.clone();
+        assert!(label_box_accepted(
+            &mut probe,
+            label_box(near, "P", 9.0),
+            NATION_LABEL_PADDING
+        ));
+        assert!(!label_box_accepted(
+            &mut accepted,
+            label_box(near, "P", 9.0),
+            PROVINCE_LABEL_PADDING
+        ));
+    }
+
+    #[test]
+    fn province_labels_gate_smaller_font_and_keep_clear_of_viewport_shell() {
+        assert!(province_labels_allowed(119.9));
+        assert!(!province_labels_allowed(120.0));
+        assert!(!province_labels_allowed(240.0));
+        for nation_font in [8.0, 11.0, 15.0] {
+            assert!(province_label_font(nation_font) < nation_font);
+        }
+        assert!(theme::MAP_LABEL_PROVINCE.to_array()[3] < theme::TEXT_PRIMARY.to_array()[3]);
+        let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1280.0, 720.0));
+        let block = ShellPointerBlock {
+            hud: Some(UiRect {
+                min: Vec2::new(0.0, 0.0),
+                max: Vec2::new(300.0, 60.0),
+            }),
+            dock: None,
+            panel: None,
+            rail: None,
+            inspector: None,
+            ticker: None,
+            modal_open: false,
+        };
+        let clear = egui::Rect::from_center_size(egui::pos2(640.0, 360.0), egui::vec2(80.0, 12.0));
+        assert!(label_box_visible(&viewport, &block, &clear));
+        let under_shell =
+            egui::Rect::from_center_size(egui::pos2(150.0, 55.0), egui::vec2(80.0, 12.0));
+        assert!(!label_box_visible(&viewport, &block, &under_shell));
+        let offscreen =
+            egui::Rect::from_center_size(egui::pos2(1275.0, 360.0), egui::vec2(80.0, 12.0));
+        assert!(!label_box_visible(&viewport, &block, &offscreen));
+    }
+
+    #[test]
+    fn map_legend_chips_paint_compactly_in_every_mode() {
+        for mode in MapMode::ALL {
+            let ctx = egui::Context::default();
+            theme::apply_theme(&ctx);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let area = egui::Area::new(egui::Id::new("legend-test"))
+                    .order(egui::Order::Middle)
+                    .show(ui.ctx(), |ui| {
+                        ui.spacing_mut().item_spacing.y = 7.0;
+                        draw_map_legend(ui, mode, None);
+                        draw_map_legend(ui, mode, Some("Italia"));
+                    });
+                assert!(
+                    area.response.rect.width() <= 360.0,
+                    "{mode:?} legend chip too wide: {}",
+                    area.response.rect.width()
+                );
+            });
+            output.textures_delta.clear();
+        }
     }
 }

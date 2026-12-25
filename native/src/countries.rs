@@ -68,7 +68,7 @@ struct NationMetrics {
 
 /// Fallback per nazioni senza economia (o con valori non finiti) nei modi
 /// non-Politica: grigio neutro #6a7078.
-const NO_DATA_COLOR: [u8; 3] = [0x6a, 0x70, 0x78];
+pub(crate) const NO_DATA_COLOR: [u8; 3] = [0x6a, 0x70, 0x78];
 
 fn srgb(rgb: [u8; 3]) -> Color {
     Color::srgb(
@@ -78,37 +78,61 @@ fn srgb(rgb: [u8; 3]) -> Color {
     )
 }
 
+/// Soglie e colori reali delle fasce tematiche: unica fonte per
+/// `paint_color` e per la legenda del dock (`game::MapMode::legend_model`).
+pub(crate) const GDP_PER_CAPITA_THRESHOLDS: [f64; 2] = [10.0, 30.0];
+pub(crate) const GDP_PER_CAPITA_COLORS: [[u8; 3]; 3] = [
+    [0x8a, 0x4a, 0x3a], // <10k #8a4a3a
+    [0xb0, 0x8d, 0x4f], // 10-30k #b08d4f
+    [0x4f, 0x7d, 0x8a], // >=30k #4f7d8a
+];
+pub(crate) const ENERGY_THRESHOLDS: [f64; 2] = [0.97, 1.0];
+pub(crate) const ENERGY_COLORS: [[u8; 3]; 3] = [
+    [0x9c, 0x3d, 0x34], // <0.97 #9c3d34
+    [0xc1, 0x9a, 0x3f], // 0.97-1.0 #c19a3f
+    [0x4f, 0x7d, 0x5a], // >=1.0 #4f7d5a
+];
+pub(crate) const DEBT_THRESHOLDS: [f64; 2] = [60.0, 100.0];
+pub(crate) const DEBT_COLORS: [[u8; 3]; 3] = [
+    [0x4f, 0x7d, 0x8a], // <60 #4f7d8a
+    [0xc1, 0x9a, 0x3f], // 60-100 #c19a3f
+    [0x9c, 0x3d, 0x34], // >100 #9c3d34
+];
+pub(crate) const DROUGHT_THRESHOLDS: [f64; 2] = [0.2, 0.5];
+pub(crate) const DROUGHT_COLORS: [[u8; 3]; 3] = [
+    [0x4f, 0x7d, 0x5a], // <0.2 #4f7d5a
+    [0xc1, 0x9a, 0x3f], // 0.2-0.5 #c19a3f
+    [0x9c, 0x3d, 0x34], // >0.5 #9c3d34
+];
+pub(crate) const BLOC_WESTERN_COLOR: [u8; 3] = [0x3a, 0x6e, 0xa5];
+pub(crate) const BLOC_EASTERN_COLOR: [u8; 3] = [0xa5, 0x3a, 0x3a];
+pub(crate) const BLOC_NONALIGNED_COLOR: [u8; 3] = [0x8a, 0x8f, 0x98];
+
+/// Fascia 0 (< soglia bassa), 1 (tra le soglie), 2 (oltre la soglia alta).
+/// `upper_inclusive` replica i confini chiusi di debito e siccita' (<= soglia).
+fn band_index(value: f64, thresholds: [f64; 2], upper_inclusive: bool) -> usize {
+    if value < thresholds[0] {
+        0
+    } else if value < thresholds[1] || (upper_inclusive && value <= thresholds[1]) {
+        1
+    } else {
+        2
+    }
+}
+
 /// Bande PIL pro capite ($k): <10, 10-30, >=30.
 fn gdp_per_capita_color(k: f64) -> Color {
-    if k < 10.0 {
-        srgb([0x8a, 0x4a, 0x3a]) // #8a4a3a
-    } else if k < 30.0 {
-        srgb([0xb0, 0x8d, 0x4f]) // #b08d4f
-    } else {
-        srgb([0x4f, 0x7d, 0x8a]) // #4f7d8a
-    }
+    srgb(GDP_PER_CAPITA_COLORS[band_index(k, GDP_PER_CAPITA_THRESHOLDS, false)])
 }
 
 /// Bande riserva energia (ratio): <0.97, 0.97-1.0, >=1.0.
 fn energy_color(ratio: f64) -> Color {
-    if ratio < 0.97 {
-        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
-    } else if ratio < 1.0 {
-        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
-    } else {
-        srgb([0x4f, 0x7d, 0x5a]) // #4f7d5a
-    }
+    srgb(ENERGY_COLORS[band_index(ratio, ENERGY_THRESHOLDS, false)])
 }
 
 /// Bande debito/PIL (%): <60, 60-100, >100.
 fn debt_color(pct: f64) -> Color {
-    if pct < 60.0 {
-        srgb([0x4f, 0x7d, 0x8a]) // #4f7d8a
-    } else if pct <= 100.0 {
-        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
-    } else {
-        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
-    }
+    srgb(DEBT_COLORS[band_index(pct, DEBT_THRESHOLDS, true)])
 }
 
 /// Colore di una nazione nel modo dato. In `Politica` ignora le metriche e
@@ -147,21 +171,31 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
 
 /// Bands for drought severity (0..1): <0.2 normal, 0.2-0.5 dry, >0.5 severe.
 fn drought_color(severity: f64) -> Color {
-    if severity < 0.2 {
-        srgb([0x4f, 0x7d, 0x5a]) // #4f7d5a
-    } else if severity <= 0.5 {
-        srgb([0xc1, 0x9a, 0x3f]) // #c19a3f
-    } else {
-        srgb([0x9c, 0x3d, 0x34]) // #9c3d34
+    srgb(DROUGHT_COLORS[band_index(severity, DROUGHT_THRESHOLDS, true)])
+}
+
+/// RGB reale del blocco (condiviso con la legenda in `game.rs`).
+pub(crate) fn bloc_rgb(bloc: BlocId) -> [u8; 3] {
+    match bloc {
+        BlocId::Western => BLOC_WESTERN_COLOR,
+        BlocId::Eastern => BLOC_EASTERN_COLOR,
+        BlocId::Nonaligned => BLOC_NONALIGNED_COLOR,
     }
 }
 
 fn bloc_color(bloc: BlocId) -> Color {
-    match bloc {
-        BlocId::Western => srgb([0x3a, 0x6e, 0xa5]), // #3a6ea5
-        BlocId::Eastern => srgb([0xa5, 0x3a, 0x3a]), // #a53a3a
-        BlocId::Nonaligned => srgb([0x8a, 0x8f, 0x98]), // #8a8f98
-    }
+    srgb(bloc_rgb(bloc))
+}
+
+/// RGB reale del colore politico HOI4 di una nazione, per i campioni della
+/// legenda `Politica` (stessa palette di `paint_color`).
+pub(crate) fn nation_rgb(iso_num: &str) -> [u8; 3] {
+    let c = nation_color(iso_num).to_srgba();
+    [
+        (c.red * 255.0).round() as u8,
+        (c.green * 255.0).round() as u8,
+        (c.blue * 255.0).round() as u8,
+    ]
 }
 
 /// Country that supplies the political color: its controller when occupied
@@ -1272,6 +1306,72 @@ mod tests {
             paint_color(MapMode::Clima, "380", Some(metrics)),
             [0x4f, 0x7d, 0x5a],
         );
+    }
+
+    #[test]
+    fn legend_stops_match_real_paint_colors() {
+        let metrics = |gdp, energy, debt, drought, bloc| NationMetrics {
+            gdp_per_capita_k: gdp,
+            energy_reserve_ratio: energy,
+            debt_to_gdp_pct: debt,
+            drought_severity: drought,
+            bloc,
+        };
+        let assert_stops = |mode: MapMode, samples: &[NationMetrics]| {
+            let model = mode.legend_model();
+            assert_eq!(model.stops.len(), samples.len(), "{mode:?}");
+            for (stop, metrics) in model.stops.iter().zip(samples) {
+                assert_color(paint_color(mode, "380", Some(*metrics)), stop.color);
+            }
+        };
+        assert_stops(
+            MapMode::PilProCapite,
+            &[
+                metrics(5.0, 1.0, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(40.0, 1.0, 10.0, 0.0, Some(BlocId::Western)),
+            ],
+        );
+        assert_stops(
+            MapMode::Energia,
+            &[
+                metrics(20.0, 0.9, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 0.985, 10.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.05, 10.0, 0.0, Some(BlocId::Western)),
+            ],
+        );
+        assert_stops(
+            MapMode::Debito,
+            &[
+                metrics(20.0, 1.0, 30.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 80.0, 0.0, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 120.0, 0.0, Some(BlocId::Western)),
+            ],
+        );
+        assert_stops(
+            MapMode::Clima,
+            &[
+                metrics(20.0, 1.0, 10.0, 0.1, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 10.0, 0.35, Some(BlocId::Western)),
+                metrics(20.0, 1.0, 10.0, 0.8, Some(BlocId::Western)),
+            ],
+        );
+        let bloc_legend = MapMode::Blocco.legend_model();
+        for bloc in [BlocId::Western, BlocId::Eastern, BlocId::Nonaligned] {
+            let stop = bloc_legend
+                .stops
+                .iter()
+                .find(|stop| stop.label == bloc.label())
+                .expect("bloc stop");
+            let m = metrics(20.0, 1.0, 10.0, 0.0, Some(bloc));
+            assert_color(paint_color(MapMode::Blocco, "380", Some(m)), stop.color);
+        }
+        let missing = bloc_legend
+            .stops
+            .iter()
+            .find(|stop| stop.label == "N/D")
+            .expect("no-data stop");
+        assert_color(paint_color(MapMode::Blocco, "380", None), missing.color);
     }
 
     #[test]

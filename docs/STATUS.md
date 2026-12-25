@@ -57,6 +57,11 @@ non la dichiara al posto suo.
 
 - Restyle UI e ritratti reali (23 JPG 320x320 convertiti in RGBA 160x160 e
   embedded) sono nel commit `de7edab`.
+- **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli
+  stop reali di `countries.rs`, gerarchia etichette nazione/province e fade
+  progressivo allo zoom ravvicinato implementati sul branch
+  `feat/issue-28-mappa-2d`; in attesa di verifica visiva di Nicholas (non
+  dichiarato fatto).
 - Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
   i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
   Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
