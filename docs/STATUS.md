@@ -139,5 +139,6 @@ limite e verifica uditiva su device reale della nuova musica/SFX.
   sulla logica pura; la verifica grafica è manuale con screenshot.
 - Il frontend TypeScript è congelato e non va più esteso; la riforma del reparto
   documentazione sostituisce i vecchi documenti come fonte di verità.
-- Alcune issue GitHub aperte sono scritte per il vecchio stack TypeScript: vanno
-  rivalutate sul motore nativo o chiuse (vedi ROADMAP).
+- Le issue GitHub aperte sono state riadattate al motore Rust il 2026-12-25
+  (`native/`, base `e5deb6b`); #7 e #12 sono state chiuse perché già risolte nel
+  nativo (vedi ROADMAP).

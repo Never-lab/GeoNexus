@@ -1,4 +1,4 @@
-# Roadmap e lavoro aperto — 2026-12-24
+# Roadmap e lavoro aperto — 2026-12-25
 
 Solo fatti tracciati: issue GitHub aperte, verifiche in attesa, residui dichiarati
 nel track e nell'audit UI. Le priorità P1/P2/P3 sono quelle messe nelle issue, non
@@ -15,38 +15,39 @@ inventate qui.
 - **Apertura del repo in Antigravity** da parte del collega: preferenze
   Settings → Customizations con `AGENTS.md`, 6 skill e 5 regole caricate.
 
-## Issue GitHub aperte (estratto dal repo upstream)
+## Issue GitHub (adattate al motore Rust il 2026-12-25)
 
-### Rilevanti per il motore nativo
+Tutte le issue aperte sono state riscritte sul motore Rust (`native/`, base
+`e5deb6b`) con file/simboli nativi, criteri di accettazione e verifica `cargo`.
+#7 (pace legata all'andamento della guerra) e #12 (RNG deterministico) erano già
+risolte nel nativo e sono state chiuse con evidenza; le issue chiuse restano
+storiche.
 
-| Issue | Priorità/label | Tema |
-|---|---|---|
-| #42 | P1 · bug, codice | Bilanciamento fiscale: vera curva di Laffer e reazione a tasse estreme (exploit IRPEF 55%) |
-| #30 | P2 · enhancement, ui | Globo 3D: allineamento qualità visiva alla mappa 2D (rilievi, etichette, legenda, marker) |
-| #28 | P2 · enhancement, ui | Mappa 2D: legende con campioni colore, viste tematiche, gerarchia etichette province |
-| #38 | P3 · enhancement, funzioni | Posta in gioco e ritmo macro: Contratto di Governo, crisi, dipendenza energetica, briefing trimestrale |
-| #37 | P3 · enhancement, funzioni | Parlamento dinamico: iter legislativo, franchi tiratori, coalizione, abrogazione |
-| #36 | P3 · enhancement, funzioni | Trade-off su Decreti di Gabinetto, Vertici Esteri e rigenerazione Capitale Politico |
-| #32 | P3 · enhancement, funzioni | Profondità sistemi: pannello Difesa in pace, manovra economica collegata al Parlamento, stinger audio |
-| #22 | enhancement, codice | Nomi in base alla nazione |
+### Aperte (18)
 
-### Ombrello e vecchio stack
+- Funzioni (#18): #5 alleanza (resta news + test), #6 reazione IA a sanzioni,
+  #8 alleati in guerra, #9 rapporto Intelligence dal pannello Governo, #10 ricerca
+  indirizzabile.
+- Codice/documentazione (#19): #11 allineare `ARCHITECTURE.md` al Blocco 5,
+  #13 spezzare `native/src/ui.rs` in moduli.
+- UI (#20): #28 mappa 2D (legenda con campioni + etichette), #30 globo 3D
+  (qualità + marker centrali), #32 difesa in pace/manovra/stinger audio.
+- P3: #36 trade-off decreti/vertici/CP, #37 parlamento dinamico, #38 posta in
+  gioco macro; P1: #42 curva di Laffer e tasse estreme; #22 pool nomi rumeno.
 
-- #19 (codice), #20 (ui), #18 (funzioni): issue ombrello dei blocchi; parte del
-  contenuto è stata coperta dai Blocchi 1-4 nativi, da riconciliare lato GitHub.
-- #5, #6, #7, #8, #9, #10, #12, #13: scritte per il vecchio stack TypeScript
-  (`simulation.ts`, `diplomacy.ts`, ecc.). Da riadattare al nativo o chiudere come
-  obsolete.
-- #11 (documentation): "L'architettura non descrive clima, sanzioni, blocchi,
-  ricerca e tempesta" — indirizzata dalla riscrittura di questo giro
-  (`docs/ARCHITECTURE.md`); da chiudere lato GitHub.
-- #14, #15, #16, #17, #23: già chiuse su upstream (memoria di sessione 2026-12-24).
+### Chiuse in questo giro
 
-## Blocco 5 — allineamento al web `573eaa5` (working tree)
+- #7 — pace legata all'andamento della guerra: `war.rs::ceasefire_refusal` +
+  `foreign.rs::ProposePeace` + test.
+- #12 — RNG deterministico: `advance_world(..., rng)` iniettato, test con closure
+  fisse, `intel.rs` con hash/seeded, `ui.rs::live_roll` xorshift.
+- #14, #15, #16, #17, #23: già chiuse su upstream.
+
+## Blocco 5 — allineamento al web `573eaa5` (commit `e5deb6b`)
 
 - Inventario e gap: `docs/track/blocco5-573eaa5-inventario.md` (50 concetti,
   27 gap: 9 P0, 14 P1, 4 P2; stato implementazione in §5).
-- Implementato nel working tree sopra `1019d7d` (non committato; gate: 304 test
+- Implementato e committato in `e5deb6b` sopra `1019d7d` (gate: 304 test
   verdi): snapshot Day-0/Day-1 sincronizzato (oil shock 5, 5 news live, trattati
   opening raw, history/causal log), breakdown KPI/Laffer e fattori voto,
   `OppositionAction::Obstruction` + news, sync trattati Trade/Energy, `NewsLog`
