@@ -149,6 +149,7 @@ impl Plugin for GlobePlugin {
         bevy::asset::embedded_asset!(app, "shaders/atmosphere.wgsl");
         bevy::asset::embedded_asset!(app, "assets/earth/world.topo.bathy.200401.3x5400x2700.png");
         app.add_plugins(MaterialPlugin::<AtmosphereMaterial>::default());
+        app.init_resource::<GlobePresentation>();
         app.init_resource::<PlantMarkerLayer>();
         app.add_systems(
             Startup,

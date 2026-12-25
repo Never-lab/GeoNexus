@@ -175,7 +175,10 @@ solo motore Rust (`native/`):
 - **Prerequisito**: `main` upstream non compilava (merge `d440146` aveva perso
   `GlobePresentationAssets`, gli import di `GlobePresentation`/`VertexAttributeValues`
   e la registrazione di `sync_globe_presentation`); ripristinati in `globe.rs`,
-  `countries.rs`, `game.rs` (commit `b0bcaf4`). Nessun toggle dock per
+  `countries.rs`, `game.rs` (commit `b0bcaf4`; lo smoke-avvio release ha poi
+  trovato anche il mancante `init_resource::<GlobePresentation>()` in
+  `GlobePlugin`, aggiunto subito dopo: senza, panic a runtime nei sistemi
+  `sync_globe_presentation`/`recolor_nations_by_mode`). Nessun toggle dock per
   Politica/Geografica esiste ancora in UI: `label()`/`ALL` restano API
   `#[allow(dead_code)]`.
 - **`#52` (stati bottoni egui)**: focus ring ottone in `theme::paint_button`
