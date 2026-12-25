@@ -21,10 +21,21 @@ pub(crate) fn label_candidates(
     selected: Option<&str>,
     hovered: Option<&str>,
 ) -> Vec<String> {
-    let mut ranked: Vec<(String, f64)> = economies
+    let ranked: Vec<(String, f64)> = economies
         .iter()
         .map(|(nation, economy)| (nation.iso_num.clone(), economy.gdp_b))
         .collect();
+    label_candidate_order(ranked, player, selected, hovered)
+}
+
+/// Pure ordering behind `label_candidates`: player, selected and hovered
+/// first (priority labels), then the top 40 by GDP descending, deduplicated.
+pub(crate) fn label_candidate_order(
+    mut ranked: Vec<(String, f64)>,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+) -> Vec<String> {
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut wanted: Vec<String> = Vec::new();
     let push = |iso: &str, wanted: &mut Vec<String>| {
@@ -43,6 +54,17 @@ pub(crate) fn label_candidates(
         push(iso, &mut wanted);
     }
     wanted
+}
+
+/// True for labels that must stay readable at any zoom (player, selected,
+/// hovered), exempt from the close-zoom fade.
+pub(crate) fn is_priority_label(
+    iso: &str,
+    player: &str,
+    selected: Option<&str>,
+    hovered: Option<&str>,
+) -> bool {
+    iso == player || selected == Some(iso) || hovered == Some(iso)
 }
 
 pub(crate) type LabelsByIso = std::collections::BTreeMap<String, (String, (f32, f32))>;
@@ -105,15 +127,55 @@ pub(crate) fn label_box_visible(
 /// Estimated label box for decluttering: centred on the projected point,
 /// width ~0.62 * font_size * chars (average glyph advance estimate, no text
 /// layout pass), height = font_size.
+pub(crate) const NATION_LABEL_PADDING: f32 = 2.0;
+pub(crate) const PROVINCE_LABEL_PADDING: f32 = 6.0;
+/// Flat-map ortho height below which admin-1 province labels are shown.
+pub(crate) const PROVINCE_ZOOM_GATE: f32 = 120.0;
+/// Close-zoom fade of non-priority nation labels: full opacity at the
+/// regional gate, fading linearly down to `NATION_LABEL_MIN_FADE` at max
+/// zoom (height 40) so dense areas like Switzerland/Balkans do not become a
+/// wall of text. Priority labels (player/selected/hovered) stay opaque.
+pub(crate) const NATION_LABEL_FADE_START: f32 = 120.0;
+pub(crate) const NATION_LABEL_FADE_END: f32 = 40.0;
+pub(crate) const NATION_LABEL_MIN_FADE: f32 = 0.30;
+
+pub(crate) fn province_labels_allowed(ortho_height: f32) -> bool {
+    ortho_height < PROVINCE_ZOOM_GATE
+}
+
+pub(crate) fn province_label_font(nation_font_size: f32) -> f32 {
+    (nation_font_size * 0.8).max(7.0)
+}
+
+pub(crate) fn nation_label_fade(ortho_height: f32, priority: bool) -> f32 {
+    if priority || !ortho_height.is_finite() || ortho_height >= NATION_LABEL_FADE_START {
+        return 1.0;
+    }
+    if ortho_height <= NATION_LABEL_FADE_END {
+        return NATION_LABEL_MIN_FADE;
+    }
+    let t = (NATION_LABEL_FADE_START - ortho_height)
+        / (NATION_LABEL_FADE_START - NATION_LABEL_FADE_END);
+    (1.0 + (NATION_LABEL_MIN_FADE - 1.0) * t).clamp(NATION_LABEL_MIN_FADE, 1.0)
+}
+
+/// Estimated label box for decluttering: centred on the projected point,
+/// width ~0.62 * font_size * chars (average glyph advance estimate, no text
+/// layout pass), height = font_size.
 pub(crate) fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
     let width = 0.62 * font_size * name.chars().count() as f32;
     egui::Rect::from_center_size(pos, egui::vec2(width, font_size))
 }
 
 /// Greedy declutter: accept the label only if its estimated box, inflated
-/// by a 2px padding, intersects none of the already-accepted boxes.
-pub(crate) fn label_box_accepted(accepted: &mut Vec<egui::Rect>, label_rect: egui::Rect) -> bool {
-    let candidate = label_rect.expand(2.0);
+/// by `padding`, intersects none of the already-accepted boxes. Provinces
+/// pass a larger padding than nations.
+pub(crate) fn label_box_accepted(
+    accepted: &mut Vec<egui::Rect>,
+    label_rect: egui::Rect,
+    padding: f32,
+) -> bool {
+    let candidate = label_rect.expand(padding);
     if accepted.iter().any(|b| candidate.intersects(*b)) {
         return false;
     }
@@ -152,22 +214,53 @@ pub(crate) fn map_label_metrics(
     ((2640.0 / ortho_height).clamp(8.0, 15.0), ortho_height)
 }
 
-/// Shared label paint: dark halo + 1px shadow, then TEXT_PRIMARY, font scaled
-/// to the current zoom by the caller (see globe/flat formulas).
+/// Shared nation label paint: dark halo + 1px shadow, then TEXT_PRIMARY,
+/// font scaled to the current zoom by the caller. `alpha` fades decluttered
+/// non-priority labels at close zoom; 1.0 is full opacity.
 pub(crate) fn paint_nation_label(
     painter: &egui::Painter,
     name: &str,
     pos: egui::Pos2,
     font_size: f32,
+    alpha: f32,
 ) {
+    let alpha = alpha.clamp(0.0, 1.0);
     let font = egui::FontId::proportional(font_size);
-    let shadow = egui::Color32::from_black_alpha(155); // ~0.61 alpha
+    let shadow = egui::Color32::from_black_alpha((155.0 * alpha).round() as u8);
     painter.text(
         pos + egui::vec2(1.0, 1.0),
         egui::Align2::CENTER_CENTER,
         name,
         font.clone(),
         shadow,
+    );
+    painter.text(
+        pos + egui::vec2(-1.0, -1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha((90.0 * alpha).round() as u8),
+    );
+    let [r, g, b, _] = crate::theme::TEXT_PRIMARY.to_array();
+    let color = egui::Color32::from_rgba_unmultiplied(r, g, b, (255.0 * alpha).round() as u8);
+    painter.text(pos, egui::Align2::CENTER_CENTER, name, font, color);
+}
+
+/// Province labels: smaller font, attenuated colour and softer shadow so the
+/// nation labels stay the visual hierarchy level above them.
+pub(crate) fn paint_province_label(
+    painter: &egui::Painter,
+    name: &str,
+    pos: egui::Pos2,
+    font_size: f32,
+) {
+    let font = egui::FontId::proportional(font_size);
+    painter.text(
+        pos + egui::vec2(1.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        name,
+        font.clone(),
+        egui::Color32::from_black_alpha(84),
     );
     painter.text(
         pos + egui::vec2(-1.0, -1.0),
@@ -181,7 +274,7 @@ pub(crate) fn paint_nation_label(
         egui::Align2::CENTER_CENTER,
         name,
         font,
-        crate::theme::TEXT_PRIMARY,
+        crate::theme::MAP_LABEL_PROVINCE,
     );
 }
 
@@ -240,10 +333,10 @@ pub(crate) fn draw_globe_labels(
         if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, label_rect) {
+        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
             continue;
         }
-        paint_nation_label(&painter, name, pos, font_size);
+        paint_nation_label(&painter, name, pos, font_size, 1.0);
         drawn += 1;
     }
 }
@@ -297,32 +390,42 @@ pub(crate) fn draw_map_labels(
         if !label_box_visible(&rect, block, &label_rect) {
             continue;
         }
-        if !label_box_accepted(&mut accepted, label_rect) {
+        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
             continue;
         }
-        paint_nation_label(&painter, name, pos, font_size);
+        let fade = nation_label_fade(
+            ortho_height,
+            is_priority_label(iso, player, selected, hovered),
+        );
+        paint_nation_label(&painter, name, pos, font_size, fade);
     }
 
-    // Regional labels (admin-1), gated to regional zoom like the web map.
-    if ortho_height < 120.0 {
-        let Some(provinces) = provinces else { return };
-        let region_font = (font_size * 0.8).max(7.0);
-        for (name, lat, lon, _area) in &provinces.anchors {
-            let projected = crate::map::flat_project(*lon as f64, *lat as f64);
-            let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
-            let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
-                continue;
-            };
-            let pos = egui::pos2(viewport.x, viewport.y);
-            let label_rect = label_box(pos, name, region_font);
-            if !label_box_visible(&rect, block, &label_rect) {
-                continue;
-            }
-            if !label_box_accepted(&mut accepted, label_rect) {
-                continue;
-            }
-            paint_nation_label(&painter, name, pos, region_font);
+    // Regional labels (admin-1), gated to regional zoom like the web map:
+    // smaller font, attenuated colour and wider anti-collision padding;
+    // never over accepted nation boxes nor outside viewport/shell.
+    if !province_labels_allowed(ortho_height) {
+        return;
+    }
+    let Some(provinces) = provinces else {
+        return;
+    };
+    let region_font = province_label_font(font_size);
+    for (name, lat, lon, _area) in &provinces.anchors {
+        let projected = crate::map::flat_project(*lon as f64, *lat as f64);
+        let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
+        let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+            continue;
+        };
+        let pos = egui::pos2(viewport.x, viewport.y);
+        let raw = label_box(pos, name, region_font);
+        let padded = raw.expand(PROVINCE_LABEL_PADDING);
+        if !label_box_visible(&rect, block, &padded) {
+            continue;
         }
+        if !label_box_accepted(&mut accepted, raw, PROVINCE_LABEL_PADDING) {
+            continue;
+        }
+        paint_province_label(&painter, name, pos, region_font);
     }
 }
 

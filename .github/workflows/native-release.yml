@@ -9,16 +9,64 @@ on:
 permissions:
   contents: read
 
+# Never cancel a publish already in flight.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  # Same gates as native.yml: a tag must not publish code that main CI rejected.
+  gate:
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: native
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Keep the pinned version in sync with rust-toolchain.toml at the repo root.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: native/Cargo.toml
+
+  build:
+    needs: [gate, deny]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keep the pinned version in sync with rust-toolchain.toml at the repo root.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -48,6 +96,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -66,7 +115,7 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           version="$(python3 -c "import tomllib; print(tomllib.load(open('native/Cargo.toml','rb'))['package']['version'])")"
           if [ "$tag" != "v$version" ]; then
-            echo "Tag $tag does not match native/Cargo.toml version $version"
+            echo "Tag $tag does not match native/Cargo.toml version $version (bump [package] version in native/Cargo.toml, then re-tag)"
             exit 1
           fi
           exe="$(find release -name 'geonexus-native.exe' | head -n 1)"

@@ -1011,3 +1011,125 @@ fn globe_label_budget_narrows_when_zoomed_out() {
     assert_eq!(globe_label_budget(3.2), 32);
     assert!(globe_label_budget(6.0) < globe_label_budget(3.2));
 }
+
+#[test]
+fn label_priority_order_puts_player_selected_hovered_first() {
+    let ranked = vec![
+        ("840".to_string(), 100.0),
+        ("156".to_string(), 90.0),
+        ("380".to_string(), 80.0),
+        ("643".to_string(), 70.0),
+    ];
+    let order = label_candidate_order(ranked, "380", Some("643"), Some("840"));
+    assert_eq!(&order[..3], &["380", "643", "840"]);
+    assert_eq!(order[3], "156");
+    assert_eq!(order.iter().filter(|iso| iso.as_str() == "380").count(), 1);
+    // Artificial list larger than the top-40 window still starts with priority.
+    let many: Vec<(String, f64)> = (0..60)
+        .map(|index| (format!("{index:03}"), 1000.0 - index as f64))
+        .collect();
+    let selected = label_candidate_order(many, "380", Some("999"), Some("998"));
+    assert_eq!(&selected[..3], &["380", "999", "998"]);
+    assert_eq!(selected.len(), 43);
+}
+
+#[test]
+fn close_zoom_nation_label_fade_is_progressive_and_keeps_priority() {
+    assert_eq!(nation_label_fade(240.0, false), 1.0);
+    assert_eq!(nation_label_fade(120.0, false), 1.0);
+    let mid = nation_label_fade(80.0, false);
+    assert!(mid < 1.0 && mid > NATION_LABEL_MIN_FADE);
+    assert!((nation_label_fade(40.0, false) - NATION_LABEL_MIN_FADE).abs() < 1e-6);
+    let samples: Vec<f32> = [120.0, 100.0, 80.0, 60.0, 40.0]
+        .into_iter()
+        .map(|height| nation_label_fade(height, false))
+        .collect();
+    assert!(samples.windows(2).all(|pair| pair[1] <= pair[0]));
+    for height in [240.0, 120.0, 80.0, 40.0] {
+        assert_eq!(nation_label_fade(height, true), 1.0);
+    }
+    assert_eq!(nation_label_fade(f32::MAX, false), 1.0);
+    assert!(is_priority_label("380", "380", None, None));
+    assert!(is_priority_label("643", "380", Some("643"), None));
+    assert!(is_priority_label("840", "380", None, Some("840")));
+    assert!(!is_priority_label("156", "380", Some("643"), Some("840")));
+}
+
+#[test]
+fn label_declutter_prioritizes_nations_and_gives_provinces_more_padding() {
+    let mut accepted = Vec::new();
+    let nation_pos = egui::pos2(100.0, 100.0);
+    assert!(label_box_accepted(
+        &mut accepted,
+        label_box(nation_pos, "Nazione", 12.0),
+        NATION_LABEL_PADDING
+    ));
+    // Same spot: province label rejected, never over a nation box.
+    assert!(!label_box_accepted(
+        &mut accepted,
+        label_box(nation_pos, "P", 9.0),
+        PROVINCE_LABEL_PADDING
+    ));
+    // Nearby outside the nation box: accepted with nation padding,
+    // rejected with the wider province padding.
+    let near = egui::pos2(132.0, 100.0);
+    let mut probe = accepted.clone();
+    assert!(label_box_accepted(
+        &mut probe,
+        label_box(near, "P", 9.0),
+        NATION_LABEL_PADDING
+    ));
+    assert!(!label_box_accepted(
+        &mut accepted,
+        label_box(near, "P", 9.0),
+        PROVINCE_LABEL_PADDING
+    ));
+}
+
+#[test]
+fn province_labels_gate_smaller_font_and_keep_clear_of_viewport_shell() {
+    assert!(province_labels_allowed(119.9));
+    assert!(!province_labels_allowed(120.0));
+    assert!(!province_labels_allowed(240.0));
+    for nation_font in [8.0, 11.0, 15.0] {
+        assert!(province_label_font(nation_font) < nation_font);
+    }
+    assert!(theme::MAP_LABEL_PROVINCE.to_array()[3] < theme::TEXT_PRIMARY.to_array()[3]);
+    let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1280.0, 720.0));
+    let block = ShellPointerBlock {
+        hud: Some(UiRect {
+            min: Vec2::new(0.0, 0.0),
+            max: Vec2::new(300.0, 60.0),
+        }),
+        ..Default::default()
+    };
+    let clear = egui::Rect::from_center_size(egui::pos2(640.0, 360.0), egui::vec2(80.0, 12.0));
+    assert!(label_box_visible(&viewport, &block, &clear));
+    let under_shell = egui::Rect::from_center_size(egui::pos2(150.0, 55.0), egui::vec2(80.0, 12.0));
+    assert!(!label_box_visible(&viewport, &block, &under_shell));
+    let offscreen = egui::Rect::from_center_size(egui::pos2(1275.0, 360.0), egui::vec2(80.0, 12.0));
+    assert!(!label_box_visible(&viewport, &block, &offscreen));
+}
+
+#[test]
+fn map_legend_chips_paint_compactly_in_every_mode() {
+    for mode in MapMode::ALL {
+        let ctx = egui::Context::default();
+        crate::theme::apply_theme(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let area = egui::Area::new(egui::Id::new("legend-test"))
+                .order(egui::Order::Middle)
+                .show(ui.ctx(), |ui| {
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    draw_map_legend(ui, mode, None);
+                    draw_map_legend(ui, mode, Some("Italia"));
+                });
+            assert!(
+                area.response.rect.width() <= 360.0,
+                "{mode:?} legend chip too wide: {}",
+                area.response.rect.width()
+            );
+        });
+        output.textures_delta.clear();
+    }
+}

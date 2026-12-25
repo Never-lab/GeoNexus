@@ -57,6 +57,11 @@ non la dichiara al posto suo.
 
 - Restyle UI e ritratti reali (23 JPG 320x320 convertiti in RGBA 160x160 e
   embedded) sono nel commit `de7edab`.
+- **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli
+  stop reali di `countries.rs`, gerarchia etichette nazione/province e fade
+  progressivo allo zoom ravvicinato implementati sul branch
+  `feat/issue-28-mappa-2d`; in attesa di verifica visiva di Nicholas (non
+  dichiarato fatto).
 - Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
   i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
   Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
@@ -72,7 +77,7 @@ non la dichiara al posto suo.
 - UI nativa modulare (issue #13): il monolite `ui.rs` è stato diviso in
   `native/src/ui/` (`mod.rs`, `shell.rs`, `start.rs`, `hud.rs`, `inspector/`,
   `tabs/` per tab, `actions.rs`, `clock.rs`, `tests.rs`) senza cambiare
-  comportamento né API pubblica; gate verdi (322 test). La verifica visiva a
+  comportamento né API pubblica; gate verdi (333 test). La verifica visiva a
   schermo resta manuale di Nicholas.
 
 ## Blocco 5 — allineamento web `573eaa5`, UI, trattati e musica
@@ -140,9 +145,12 @@ base `8e37663`), **in attesa della verifica visiva/uditiva di Nicholas**:
 - In build release i file scrivibili (`saves/`, `_userdata/`) stanno accanto all'EXE
   (portable); in sviluppo restano in `native/saves` e `native/_userdata`.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,
-  validazione risorse agenti). Release nativa: `.github/workflows/native-release.yml`.
-  La vecchia workflow Electron (`build-windows.yml`) resta solo finché la release
-  nativa non la sostituisce (vedi LEGACY-TYPESCRIPT).
+  validazione risorse agenti); repo canonico di sviluppo e CI è
+  `andreimariocojocaru/GeoNexus` (Never-lab resta origine dei branch, il suo `main`
+  è fermo al pre-Rust). Release nativa: `.github/workflows/native-release.yml`, con
+  gli stessi gate (fmt/clippy/test + deny) a blocco di build e publish su tag.
+  La vecchia workflow Electron (`build-windows.yml`) è stata rimossa il 2026-12-24
+  (vedi LEGACY-TYPESCRIPT e BUILD).
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
   Actions mensile); nessun bot npm sul codice congelato.
 

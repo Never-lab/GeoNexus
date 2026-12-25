@@ -23,8 +23,8 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapMode, MapView,
-        PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
+        days_due, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
+        MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
     globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,

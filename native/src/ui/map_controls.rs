@@ -1,23 +1,102 @@
 use super::*;
 
-/// `.map-legend`: chrome chip with bold mode label + active legend, truncated
-/// to ~360px with the full text in a tooltip. Shared by the contextual view
-/// legend and the map-only wrapper (legacy test entry point).
+fn legend_color(rgb: [u8; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+/// Gradient bar painted by sampling the pure stop interpolation from
+/// `game::legend_gradient_color` in thin strips, with a subtle border.
+fn paint_legend_gradient(painter: &egui::Painter, rect: egui::Rect, stops: &[MapLegendStop]) {
+    const STRIPS: usize = 32;
+    let strip_w = rect.width() / STRIPS as f32;
+    for index in 0..STRIPS {
+        let t = (index as f32 + 0.5) / STRIPS as f32;
+        let color = legend_color(crate::game::legend_gradient_color(stops, t));
+        let x0 = (rect.left() + index as f32 * strip_w - 0.5).max(rect.left());
+        let x1 = (rect.left() + (index + 1) as f32 * strip_w + 0.5).min(rect.right());
+        let strip =
+            egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom()));
+        painter.rect_filled(strip, egui::CornerRadius::same(0), color);
+    }
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(2),
+        egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// `.map-legend`: compact chrome chip with bold mode label + visual legend
+/// (discrete swatches for Politica/Blocco, real-stop gradient bar for the
+/// thematic views) and the full contextual text in the tooltip. Shared by the
+/// contextual view legend and the map-only wrapper for tests.
 pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
+    const LABEL_FONT: f32 = 10.5;
+    const LEGEND_FONT: f32 = 9.5;
+    const GAP: f32 = 6.0;
+    const GROUP_GAP: f32 = 7.0;
+    const SWATCH: f32 = 10.0;
+    const SWATCH_GAP: f32 = 3.0;
+    const BAR_HEIGHT: f32 = 7.0;
+    const BAR_LABEL_GAP: f32 = 3.0;
+    const LABEL_GAP: f32 = 4.0;
+
     let label = format!("{}:", mode.label());
+    let model = mode.legend_model();
+    let full = format!("{label} {detail}");
     let label_galley = ui.painter().layout_no_wrap(
         label.clone(),
-        egui::FontId::proportional(10.5),
+        egui::FontId::proportional(LABEL_FONT),
         theme::MAP_LEGEND_LABEL,
     );
-    let gap = 4.0;
-    let max_detail_w = (360.0 - 22.0 - label_galley.size().x - gap).max(40.0);
-    let detail_galley = truncate_galley(ui, detail, 10.5, theme::TEXT_SECONDARY, max_detail_w);
+    let legend_font = egui::FontId::proportional(LEGEND_FONT);
+    let label_galleys: Vec<Option<std::sync::Arc<egui::Galley>>> = model
+        .stops
+        .iter()
+        .map(|stop| {
+            if stop.label.is_empty() {
+                None
+            } else {
+                Some(ui.painter().layout_no_wrap(
+                    stop.label.to_string(),
+                    legend_font.clone(),
+                    theme::TEXT_SECONDARY,
+                ))
+            }
+        })
+        .collect();
+    let legend_size = match model.kind {
+        MapLegendKind::Discrete => {
+            let mut width = 0.0;
+            for (index, (stop, galley)) in model.stops.iter().zip(&label_galleys).enumerate() {
+                if index > 0 {
+                    width += GROUP_GAP;
+                }
+                width += SWATCH;
+                if !stop.label.is_empty() {
+                    if let Some(galley) = galley {
+                        width += SWATCH_GAP + galley.size().x;
+                    }
+                }
+            }
+            egui::vec2(width.max(SWATCH), SWATCH)
+        }
+        MapLegendKind::Gradient => {
+            let labeled: Vec<&std::sync::Arc<egui::Galley>> =
+                label_galleys.iter().flatten().collect();
+            let labels_w: f32 = labeled.iter().map(|galley| galley.size().x).sum::<f32>()
+                + LABEL_GAP * labeled.len().saturating_sub(1) as f32;
+            let labels_h = labeled
+                .iter()
+                .map(|galley| galley.size().y)
+                .fold(0.0_f32, f32::max);
+            egui::vec2(labels_w.max(84.0), BAR_HEIGHT + BAR_LABEL_GAP + labels_h)
+        }
+    };
     let content_size = egui::vec2(
-        label_galley.size().x + gap + detail_galley.size().x,
-        label_galley.size().y.max(detail_galley.size().y),
+        label_galley.size().x + GAP + legend_size.x,
+        label_galley.size().y.max(legend_size.y),
     );
-    let full = format!("{label} {detail}");
     egui::Frame::new()
         .fill(theme::BG_CHROME)
         .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
@@ -27,20 +106,74 @@ pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
         .show(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(content_size, egui::Sense::hover());
             let painter = ui.painter();
-            let y = rect.center().y;
+            let cy = rect.center().y;
             painter.galley(
-                egui::pos2(rect.left(), y - label_galley.size().y * 0.5),
+                egui::pos2(rect.left(), cy - label_galley.size().y * 0.5),
                 label_galley.clone(),
                 theme::MAP_LEGEND_LABEL,
             );
-            painter.galley(
-                egui::pos2(
-                    rect.left() + label_galley.size().x + gap,
-                    y - detail_galley.size().y * 0.5,
-                ),
-                detail_galley.clone(),
-                theme::TEXT_SECONDARY,
-            );
+            let legend_left = rect.left() + label_galley.size().x + GAP;
+            match model.kind {
+                MapLegendKind::Discrete => {
+                    let mut x = legend_left;
+                    for (index, (stop, galley)) in
+                        model.stops.iter().zip(&label_galleys).enumerate()
+                    {
+                        if index > 0 {
+                            x += GROUP_GAP;
+                        }
+                        let swatch_rect = egui::Rect::from_min_size(
+                            egui::pos2(x, cy - SWATCH * 0.5),
+                            egui::vec2(SWATCH, SWATCH),
+                        );
+                        painter.rect_filled(
+                            swatch_rect,
+                            egui::CornerRadius::same(2),
+                            legend_color(stop.color),
+                        );
+                        painter.rect_stroke(
+                            swatch_rect,
+                            egui::CornerRadius::same(2),
+                            egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+                            egui::StrokeKind::Inside,
+                        );
+                        x += SWATCH;
+                        if let Some(galley) = galley {
+                            x += SWATCH_GAP;
+                            painter.galley(
+                                egui::pos2(x, cy - galley.size().y * 0.5),
+                                galley.clone(),
+                                theme::TEXT_SECONDARY,
+                            );
+                            x += galley.size().x;
+                        }
+                    }
+                }
+                MapLegendKind::Gradient => {
+                    let legend_top = cy - legend_size.y * 0.5;
+                    let bar_rect = egui::Rect::from_min_size(
+                        egui::pos2(legend_left, legend_top),
+                        egui::vec2(legend_size.x, BAR_HEIGHT),
+                    );
+                    paint_legend_gradient(painter, bar_rect, &model.stops);
+                    let labels = label_galleys.iter().flatten();
+                    let count = label_galleys.iter().flatten().count();
+                    let labels_top = bar_rect.bottom() + BAR_LABEL_GAP;
+                    for (slot, galley) in labels.enumerate() {
+                        let anchor = if count <= 1 {
+                            0.0
+                        } else {
+                            slot as f32 / (count - 1) as f32
+                        };
+                        let x = bar_rect.left() + (bar_rect.width() - galley.size().x) * anchor;
+                        painter.galley(
+                            egui::pos2(x, labels_top),
+                            galley.clone(),
+                            theme::TEXT_SECONDARY,
+                        );
+                    }
+                }
+            }
             response.on_hover_text(full);
         });
 }
