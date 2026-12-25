@@ -236,7 +236,7 @@ fn spawn_globe(
     mut atmosphere_materials: ResMut<Assets<AtmosphereMaterial>>,
     asset_server: Res<AssetServer>,
 ) {
-    let political_mesh = meshes.add(ocean_mesh());
+    let political_mesh = meshes.add(political_ocean_mesh());
     let political_material = materials.add(StandardMaterial {
         // Bevy 0.20.1 multiplies vertex COLOR by base_color: white preserves
         // the linear gradient in ocean_mesh without double-darkening it.
@@ -462,10 +462,9 @@ fn ocean_srgb_at_abs_latitude(abs_lat_deg: f32) -> [f32; 3] {
     ]
 }
 
-/// Linear RGBA for the ocean gradient at `abs_lat_deg` (kept as a pure
-/// anchor helper for the ocean-gradient test; the baked texture consumes the
-/// sRGB helper above).
-#[cfg(test)]
+/// Linear RGBA for the ocean gradient at `abs_lat_deg`: consumed by the
+/// political ocean mesh vertex colours (and asserted by the gradient test);
+/// the baked texture consumes the sRGB helper above instead.
 fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
     let c = ocean_srgb_at_abs_latitude(abs_lat_deg);
     let linear = Color::srgb(c[0], c[1], c[2]).to_linear();
@@ -521,6 +520,28 @@ fn uv_sphere_mesh(radius: f32, lon_segments: u32, lat_segments: u32) -> Mesh {
 
 fn ocean_mesh() -> Mesh {
     uv_sphere_mesh(GLOBE_RADIUS, 128, 64)
+}
+
+/// Political-mode ocean mesh: same UV sphere plus per-vertex latitude
+/// gradient colours. The political material is textureless white and relies
+/// on vertex COLOR (see `spawn_globe`); without this attribute the swapped
+/// ocean renders white once `sync_globe_presentation` is active.
+fn political_ocean_mesh() -> Mesh {
+    let mut mesh = ocean_mesh();
+    let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION).cloned()
+    else {
+        unreachable!("uv_sphere_mesh must provide Float32x3 positions");
+    };
+    let colors: Vec<[f32; 4]> = positions
+        .iter()
+        .map(|position| {
+            let sin_lat = (position[1] / GLOBE_RADIUS).clamp(-1.0, 1.0);
+            ocean_color_at_abs_latitude(sin_lat.asin().to_degrees().abs())
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
 }
 
 /// Remap the UV sphere onto the game's +Y/equirectangular convention:
@@ -1514,6 +1535,30 @@ mod tests {
                 assert!((-0.5..=0.5).contains(&grain), "grain {grain} out of range");
             }
         }
+    }
+
+    #[test]
+    fn political_ocean_mesh_carries_latitude_gradient_vertex_colors() {
+        let mesh = political_ocean_mesh();
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("positions missing");
+        };
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("political ocean mesh must carry vertex colors or it renders white");
+        };
+        assert_eq!(colors.len(), positions.len());
+        let equator = ocean_color_at_abs_latitude(0.0);
+        let pole = ocean_color_at_abs_latitude(90.0);
+        assert!(
+            equator[2] > pole[2],
+            "equator ocean should be lighter than pole"
+        );
+        assert!(colors.iter().all(|c| c[3] == 1.0));
+        assert!(colors.contains(&equator));
+        assert!(colors.contains(&pole));
     }
 
     #[test]
