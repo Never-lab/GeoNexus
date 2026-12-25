@@ -840,7 +840,14 @@ pub(crate) fn draw_tab_government(
                                             .strong()
                                             .color(crate::theme::TEXT_PRIMARY),
                                     );
-                                    if ui.button("Dossier").clicked() {
+                                    if theme::button(
+                                        ui,
+                                        "Dossier",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                    )
+                                    .clicked()
+                                    {
                                         gov_ui.dossier = Some(pm.id.clone());
                                     }
                                 });
@@ -1147,7 +1154,7 @@ pub(crate) fn draw_tab_government(
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {
-                                if ui.button("Dossier").clicked() {
+                                if theme::button(ui, "Dossier", ButtonVariant::Secondary, ButtonSize::Small).clicked() {
                                     gov_ui.dossier = Some(person.id.clone());
                                 }
                                 if ui
@@ -1286,7 +1293,7 @@ pub(crate) fn draw_tab_government(
                                             person.id.clone(),
                                         ));
                                     }
-                                    if ui.button("Dossier").clicked() {
+                                    if theme::button(ui, "Dossier", ButtonVariant::Secondary, ButtonSize::Small).clicked() {
                                         gov_ui.dossier = Some(person.id.clone());
                                     }
                                 },
@@ -1893,7 +1900,14 @@ pub(crate) fn draw_tab_government(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("Apri Dossier").clicked() {
+                                    if theme::button(
+                                        ui,
+                                        "Apri Dossier",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                    )
+                                    .clicked()
+                                    {
                                         gov_ui.dossier = Some(person.id.clone());
                                     }
                                 },

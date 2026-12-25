@@ -216,12 +216,19 @@ pub(crate) fn map_view_button(
     let size = egui::vec2(20.0 + 13.0 + 5.0 + probe.size().x, 28.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = response.hovered();
+        let hovered = response.hovered() || response.has_focus();
+        let pressed = response.is_pointer_button_down_on();
         let (fill, stroke, color) = if active {
             (
                 theme::SELECTED_BG,
                 egui::Stroke::new(1.0, theme::SELECTED_BORDER),
                 theme::SELECTED_TEXT,
+            )
+        } else if pressed {
+            (
+                theme::BUTTON_BG_PRESSED,
+                egui::Stroke::new(1.0, theme::BORDER_MEDIUM),
+                theme::TEXT_PRIMARY,
             )
         } else if hovered {
             (

@@ -1173,7 +1173,14 @@ pub(crate) fn draw_tab_state(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
-    if ui.button("La tua nazione").clicked() {
+    if theme::button(
+        ui,
+        "La tua nazione",
+        ButtonVariant::Secondary,
+        ButtonSize::Small,
+    )
+    .clicked()
+    {
         focus.selected = Some(player_iso().to_string());
     }
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
@@ -1230,7 +1237,14 @@ pub(crate) fn draw_tab_state(
                             });
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Apri Governo").clicked() {
+                            if theme::button(
+                                ui,
+                                "Apri Governo",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
                                 *tab = UiTab::Government;
                             }
                             let summary = if mods.active_scandals > 0 {

@@ -1190,6 +1190,16 @@ fn paint_button(
             egui::StrokeKind::Inside,
         );
     }
+    // Keyboard-focus ring (#52): brass outline just outside the button so
+    // tab/arrow navigation stays visible without shifting the layout.
+    if enabled && response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(1.5),
+            CornerRadius::same(size.radius().saturating_add(2)),
+            Stroke::new(1.5, SELECTED_BORDER),
+            egui::StrokeKind::Inside,
+        );
+    }
 
     let base_label_color = label_override.unwrap_or(match (command, variant) {
         (true, ButtonVariant::Secondary | ButtonVariant::Base | ButtonVariant::Ghost) => {

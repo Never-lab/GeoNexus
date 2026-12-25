@@ -321,7 +321,8 @@ pub(crate) fn speed_button(
     tooltip: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
-    let hovered = response.hovered();
+    let hovered = response.hovered() || response.has_focus();
+    let pressed = response.is_pointer_button_down_on();
     let (fill, content_color, border) = match style {
         SpeedButtonStyle::PausedMain => (
             crate::theme::SPEED_PAUSED_BG,
@@ -360,6 +361,24 @@ pub(crate) fn speed_button(
         );
     } else if fill != egui::Color32::TRANSPARENT {
         painter.rect_filled(rect, egui::CornerRadius::same(4), fill);
+    }
+    // Pressed (#52): darken the surface while the pointer is down; the 1px
+    // content shift of `theme::paint_button` is not applied to these compact
+    // icon buttons. Focus: brass outline inside the rect.
+    if pressed {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(4),
+            crate::theme::BUTTON_BG_PRESSED,
+        );
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::same(4),
+            egui::Stroke::new(1.0, crate::theme::SELECTED_BORDER),
+            egui::StrokeKind::Inside,
+        );
     }
     if let Some(glyph) = glyph {
         let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0));
