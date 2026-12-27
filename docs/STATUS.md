@@ -1,15 +1,13 @@
-# Stato GeoNexus — 2026-12-26
+# Stato GeoNexus — 2026-12-27
 
-Fotografia del progetto sul motore Rust nativo. Base: `main` a `3754cc5` (con
+Fotografia del progetto sul motore Rust nativo. Base: `main` a `d5e3369` (con
 PR #44–#48, PR #68, PR #72 per `#58`/`#59`/`#60`, `#42`, `#5`, `#6`, `#8`, `#9`,
 `#10`, `#22`, P3 `#38`/`#37`/`#36`, orologio 24h, issue `#69`, `#55`, `#61`,
-`#11`, 47 ritratti HD) più working tree non committato con **63 ritratti HD PNG**
-(downsampling anti-sgranatura Lanczos-2, leader mondiali unici e Chiara Bellini
-768×768 corretta), mappa 2D in italiano con rilievo oro-champagne, **Satellite
-ISS puro**, ottimizzazioni FPS hot-path, fix bug slider Economia / pulsanti doppi
-Guerra, slot regionali cliccabili su mappa in Energia e restyle Politica +
-Intelligence. Il codice TypeScript è congelato e non fa più parte del piano di
-sviluppo (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
+`#11`, 63 ritratti HD anti-sgranatura Lanczos-2, Satellite ISS puro, ottimizzazioni
+FPS e fix `planes.rs`) più etichette del globo 3D incollate/curvate lungo la
+superficie sferica con culling rigoroso dell'emisfero frontale e camera
+sincronizzata senza lag. Il codice TypeScript è congelato e non fa più parte
+del piano di sviluppo (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## In una frase
 
@@ -258,20 +256,24 @@ Sopra `origin/main` (`5b0f3cb`), solo motore Rust (`native/`) e `docs/`:
       - **Ottimizzazione FPS hot-path** (`view.rs`, `theme.rs`, `picking.rs`, `ui/labels.rs`, `ui/shell.rs`, `ui/tabs/war.rs`, `ui/tabs/energy.rs`, `ui/tabs/world.rs`, `portraits.rs`): guardia `Changed<Visibility>` in `sync_view_visibility` (~400 entità/frame), `theme::apply_theme` una-tantum, guardia cursore/camera fermo in `update_hovered_province`, eliminati i deep-clone da 173 `NationEconomy`/frame in Guerra/Energia/Mondo/HUD KPI, single-shaping su etichette nazioni/mari/città con cache ancore/candidati e cache roster ritratti.
       - **Fix bug Economia, Guerra, Energia, Politica e Intelligence** (`ui/tabs/economy.rs`, `ui/tabs/war.rs`, `ui/tabs/energy.rs`, `ui/plants.rs`, `ui/tabs/politics.rs`, `ui/tabs/intelligence.rs`, `artwork.rs`, `native/assets/art_rgba/`): eliminato il rimbalzo layout degli slider Tasse/Spesa sul picco di Laffer (padding/bordi/altezza hint costanti + `draft.set` solo su `response.changed()`); rimosso il branch duplicato non cliccabile in `war_choice_button` (niente più doppie `Prontezza`/`Aria`/`Mare`); `Costruisci` in Energia entra sempre nella selezione interattiva con **pill cliccabili `used/max` su tutte le regioni della nazione sulla mappa**; aggiunte 5 illustrazioni AI (`pol_banner`, `pol_rally`, `pol_tv`, `pol_social`, `pol_parliament`) e testi ingranditi in Politica (Aula, Leggi, Gruppi Sociali, Campagna); aggiunte spiegazioni chiare in italiano su Budget Operativo, Postura di Controspionaggio (`Passiva`/`Vigilante`/`Allerta`), Rastrella, Recluta e Operazioni Coperte in Intelligence con font ingranditi.
 
-Gate Rust eseguiti in `native/` il 2026-12-26:
+    - **Etichette globo 3D incollate alla superficie & culling emisfero frontale (2026-12-27, post-`d5e3369`)**:
+      - **Culling basato sulla normale reale della superficie** (`ui/labels.rs::globe_surface_facing`, `globe_limb_alpha`, `globe_feature_limb_alpha`): sostituita la soglia statica `dot <= 0.22` (che lasciava visibili paesi oltre/sul bordo dell'orizzonte come Canada, Stati Uniti e Cina guardando l'Europa) con l'incidenza reale $\hat{n}\cdot\text{normalize}(C-P)$ (`0.0` all'orizzonte, fade smoothstep tra `0.54..0.72` per nazioni e `0.48..0.66` per mari/città). Guardando l'Europa sono visibili solo Europa e vicini; ruotando verso Americhe o Asia appaiono dolcemente solo i paesi di quella faccia.
+      - **Testo curvato e incollato all'arco geodetico 3D** (`globe_tangent_frame`, `sphere_arc_point`, `paint_nation_label_globe_curved`): orientamento calcolato sulla tangente 3D proiettata del globo e posizionamento carattere-per-carattere lungo l'arco di cerchio massimo per le nazioni estese, con ritiro automatico degli estremi vicino al bordo.
+      - **Zero lag di 1 frame in rotazione/pan** (`camera.rs::sync_camera_mode`, `orbit_camera`): `GlobalTransform` aggiornato sincronamente con `Transform` prima di `EguiPrimaryContextPass`.
+
+Gate Rust eseguiti in `native/` il 2026-12-27:
 
 - `cargo fmt --check` → exit 0
 - `cargo clippy --all-targets -- -D warnings` → exit 0 (0 warning)
-- `cargo test` → **387 passed, 0 failed, 0 ignored** (inclusa decodifica di tutti i 63 PNG HD, Lanczos-2 mip downsampler, 14 artwork AI, nomi italiani mappa, zero-duplicati su tutte le 173 nazioni e unicità dei leader confinanti)
-- `cargo build --release --locked` → exit 0 (`native/target/release/geonexus-native.exe`, 168.877.056 byte / 161,05 MB, asset embedded; collegamento Desktop verificato)
-- Smoke-avvio live EXE release (6 s, `RUST_BACKTRACE=1`): finestra `GeoNexus - Italy` aperta regolarmente (`ExitedEarly6s=False`), soli log `INFO` Bevy/Vulkan su `stderr`, zero errori o panic.
+- `cargo test` → **387 passed, 0 failed, 0 ignored** (inclusi `globe_tangent_frame` ortonormale + derivate, visibilità Europa vs Canada/USA/Cina/Brasile e rotazione su Americhe/Asia, 63 PNG HD, Lanczos-2, 14 artwork AI e zero-duplicati su 173 nazioni)
+- `cargo build --release --locked` → exit 0 (`native/target/release/geonexus-native.exe`, 168.883.200 byte / 161,06 MB, asset embedded; collegamento Desktop verificato)
+- Smoke-avvio live EXE release (6 s, `RUST_BACKTRACE=1`): finestra `GeoNexus - Italy` aperta regolarmente (`ExitedEarly6s=False`), zero errori o panic su `stderr`.
 - Nessuna modifica al TypeScript congelato (`src/`, `electron/`, `package*.json`)
   né a `native/Cargo.toml`/`native/Cargo.lock`.
 
-**Non verificati a schermo**: FPS reali in gioco, nitidezza visiva dei ritratti,
-resa della mappa/Satellite ISS puro, interazione slider Economia / slot mappa Energia
-/ pulsanti Guerra e audio dal vivo restano a verifica manuale; nessuna issue è
-dichiarata "fatta".
+**Non verificati a schermo**: resa visiva in rotazione continua del globo 3D,
+FPS reali in partita, nitidezza percepita dei ritratti, interazione diretta UI
+e audio dal vivo restano a verifica manuale; nessuna issue è dichiarata "fatta".
 
 ### Giro 2026-12-25 — Polish UI/Globo/Mappa `#52`, `#53`, `#54` (prossima release)
 

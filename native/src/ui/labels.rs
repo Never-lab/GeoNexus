@@ -614,6 +614,70 @@ pub(crate) fn globe_label_budget(camera_distance: f32) -> usize {
     }
 }
 
+/// Cosine of the incidence angle between the outward unit normal at `world`
+/// on the globe sphere and the vector from `world` toward `cam_pos`:
+///   - `> 0.0`: in front of the sphere's geometric horizon (visible)
+///   - `= 0.0`: exact horizon limb of the globe
+///   - `< 0.0`: occluded on the back side of the Earth
+///   - `= 1.0`: directly facing the camera at the center of view
+pub(crate) fn globe_surface_facing(world: Vec3, cam_pos: Vec3) -> f32 {
+    let normal = world.normalize_or_zero();
+    let to_cam = (cam_pos - world).normalize_or_zero();
+    normal.dot(to_cam)
+}
+
+/// Smoothstep visibility factor for 3D globe country labels so nations glide
+/// out cleanly well before reaching the curved hemisphere limb:
+///   - `facing <= 0.54` -> `0.0` (hidden — e.g. USA/Canada/China when viewing Europe)
+///   - `facing >= 0.72` -> `1.0` (full opacity in the front facing zone)
+pub(crate) fn globe_limb_alpha(facing: f32) -> f32 {
+    const CULL: f32 = 0.54;
+    const FULL: f32 = 0.72;
+    if !facing.is_finite() || facing <= CULL {
+        return 0.0;
+    }
+    if facing >= FULL {
+        return 1.0;
+    }
+    let t = (facing - CULL) / (FULL - CULL);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Smoothstep visibility factor for 3D globe ocean/sea & city labels.
+fn globe_feature_limb_alpha(facing: f32) -> f32 {
+    const CULL: f32 = 0.48;
+    const FULL: f32 = 0.66;
+    if !facing.is_finite() || facing <= CULL {
+        return 0.0;
+    }
+    if facing >= FULL {
+        return 1.0;
+    }
+    let t = (facing - CULL) / (FULL - CULL);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Orthonormal local tangent frame `(normal, east, north)` on the 3D globe at
+/// `(lat, lon)`, matching the exact partial derivatives of `lat_lon_to_vec3`.
+pub(crate) fn globe_tangent_frame(lat: f32, lon: f32) -> (Vec3, Vec3, Vec3) {
+    let phi = (90.0 - lat).to_radians();
+    let theta = (lon + 180.0).to_radians();
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let (sin_theta, cos_theta) = theta.sin_cos();
+    let normal = Vec3::new(-sin_phi * cos_theta, cos_phi, sin_phi * sin_theta).normalize_or_zero();
+    let east = Vec3::new(sin_theta, 0.0, cos_theta).normalize_or_zero();
+    let north = Vec3::new(cos_phi * cos_theta, sin_phi, -cos_phi * sin_theta).normalize_or_zero();
+    (normal, east, north)
+}
+
+/// Point on a great-circle arc starting at `normal` moving along unit tangent
+/// `tangent_dir` by signed angle `arc_rad` on a sphere of radius `radius`.
+#[inline]
+fn sphere_arc_point(normal: Vec3, tangent_dir: Vec3, arc_rad: f32, radius: f32) -> Vec3 {
+    let (s, c) = arc_rad.sin_cos();
+    (normal * c + tangent_dir * s) * radius
+}
+
 /// Shared viewport/shell gating: margin inside the viewport rect and the full
 /// estimated label box must stay on screen and clear of every shell rect.
 pub(crate) fn label_box_visible(
@@ -981,6 +1045,139 @@ pub(crate) fn paint_nation_label_hoi4(
     paint_centered_rotated_galley(painter, pos, galley, fg, angle);
 }
 
+/// Paint a country name **glued directly along its 3D great-circle arc** on
+/// the globe sphere: every character is projected from its exact 3D `(x, y, z)`
+/// point on the landmass and rotated to the local projected surface tangent so
+/// wide nations (`ITALIA`, `FRANCIA`, `RUSSIA`, `STATI UNITI`, `CINA`, `BRASILE`)
+/// curve organically with the Earth as the player spins the globe.
+#[allow(clippy::too_many_arguments)]
+fn paint_nation_label_globe_curved(
+    painter: &egui::Painter,
+    camera: &Camera,
+    cam_transform: &GlobalTransform,
+    cam_pos: Vec3,
+    normal: Vec3,
+    axis_dir: Vec3,
+    used_half_arc_rad: f32,
+    radius: f32,
+    name: &str,
+    font_size: f32,
+    extra_spacing: f32,
+    base_alpha: f32,
+    highlighted: bool,
+) {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.is_empty() {
+        return;
+    }
+    let font_id = crate::theme::font_carto_country(painter.ctx(), font_size);
+    // Measure each glyph once so kerning & proportional width (I vs M/W) are exact.
+    let mut glyphs: Vec<(Option<std::sync::Arc<egui::Galley>>, f32)> =
+        Vec::with_capacity(chars.len());
+    let mut total_w = 0.0f32;
+    for (idx, ch) in chars.iter().enumerate() {
+        if idx > 0 {
+            total_w += extra_spacing;
+        }
+        if ch.is_whitespace() {
+            let space_w = (font_size * 0.34).max(3.0);
+            glyphs.push((None, space_w));
+            total_w += space_w;
+        } else {
+            let mut buf = [0u8; 4];
+            let s = ch.encode_utf8(&mut buf);
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                s,
+                0.0,
+                egui::TextFormat {
+                    font_id: font_id.clone(),
+                    color: egui::Color32::PLACEHOLDER,
+                    ..Default::default()
+                },
+            );
+            let galley = painter.layout_job(job);
+            let w = galley.size().x.max(font_size * 0.28);
+            glyphs.push((Some(galley), w));
+            total_w += w;
+        }
+    }
+    if total_w <= 1e-3 {
+        return;
+    }
+
+    let depth = (font_size * 0.14).clamp(1.6, 3.8);
+    let outline_r = (font_size * 0.06).clamp(0.85, 1.5);
+    let mut cursor = 0.0f32;
+    for (idx, (galley_opt, w)) in glyphs.into_iter().enumerate() {
+        if idx > 0 {
+            cursor += extra_spacing;
+        }
+        let center_x = cursor + w * 0.5;
+        cursor += w;
+        let Some(galley) = galley_opt else {
+            continue;
+        };
+        // Normalized position along [-1, +1] mapped onto the 3D great-circle arc.
+        let t = (center_x / total_w) * 2.0 - 1.0;
+        let arc = t * used_half_arc_rad;
+        let p_3d = sphere_arc_point(normal, axis_dir, arc, radius);
+        let char_facing = globe_surface_facing(p_3d, cam_pos);
+        let char_limb = globe_feature_limb_alpha(char_facing);
+        let alpha = (base_alpha * char_limb).clamp(0.0, 1.0);
+        if alpha <= 0.03 {
+            continue;
+        }
+        let Ok(vp) = camera.world_to_viewport(cam_transform, p_3d) else {
+            continue;
+        };
+        let pos = egui::pos2(vp.x, vp.y);
+        // Compute exact local projected tangent on the 3D sphere at this character.
+        let eps = 0.014f32;
+        let p_prev = sphere_arc_point(normal, axis_dir, arc - eps, radius);
+        let p_next = sphere_arc_point(normal, axis_dir, arc + eps, radius);
+        let angle = match (
+            camera.world_to_viewport(cam_transform, p_prev),
+            camera.world_to_viewport(cam_transform, p_next),
+        ) {
+            (Ok(a), Ok(b)) if (b - a).length_squared() > 1e-4 => (b.y - a.y).atan2(b.x - a.x),
+            _ => 0.0,
+        };
+
+        let deep_shadow = egui::Color32::from_rgba_unmultiplied(10, 9, 14, (185.0 * alpha) as u8);
+        let mid_bronze = egui::Color32::from_rgba_unmultiplied(54, 38, 16, (195.0 * alpha) as u8);
+        let outline_color =
+            egui::Color32::from_rgba_unmultiplied(14, 12, 16, (195.0 * alpha) as u8);
+        let fg = if highlighted {
+            egui::Color32::from_rgba_unmultiplied(255, 228, 138, (255.0 * alpha).round() as u8)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(248, 224, 164, (248.0 * alpha).round() as u8)
+        };
+        paint_centered_rotated_galley(
+            painter,
+            pos + egui::vec2(depth * 0.72, depth * 0.96),
+            galley.clone(),
+            deep_shadow,
+            angle,
+        );
+        paint_centered_rotated_galley(
+            painter,
+            pos + egui::vec2(depth * 0.38, depth * 0.50),
+            galley.clone(),
+            mid_bronze,
+            angle,
+        );
+        paint_centered_rotated_galley(
+            painter,
+            pos + egui::vec2(-outline_r, -outline_r * 0.7),
+            galley.clone(),
+            outline_color,
+            angle,
+        );
+        paint_centered_rotated_galley(painter, pos, galley, fg, angle);
+    }
+}
+
 /// Hearts of Iron IV-style italic serif ocean & sea label engraved gently over water
 /// (single text shaping reused for shadow + foreground for high FPS).
 fn paint_sea_label(
@@ -1129,7 +1326,6 @@ pub(crate) fn draw_globe_labels(
     if cam_pos.length_squared() == 0.0 {
         return;
     }
-    let cam_dir = cam_pos.normalize();
     let camera_distance = cam_pos.length();
     let base_font = (58.0 / camera_distance).clamp(9.5, 14.0);
     let budget = globe_label_budget(camera_distance);
@@ -1142,7 +1338,8 @@ pub(crate) fn draw_globe_labels(
         egui::Id::new("globe-labels"),
     ));
 
-    // 1. Oceans & Seas (HOI4 engraved italic serif) underneath country & city labels.
+    // 1. Oceans & Seas (HOI4 engraved italic serif) glued to the facing hemisphere.
+    const SEA_R: f32 = GLOBE_RADIUS + 0.016;
     let mut sea_accepted: Vec<egui::Rect> = Vec::new();
     for sea in WORLD_SEA_LABELS {
         let allowed = match sea.tier {
@@ -1153,28 +1350,35 @@ pub(crate) fn draw_globe_labels(
         if !allowed {
             continue;
         }
-        let world = lat_lon_to_vec3(sea.lat, sea.lon, GLOBE_RADIUS + 0.016);
-        if world.normalize_or_zero().dot(cam_dir) <= 0.28 {
+        let (normal, east, north) = globe_tangent_frame(sea.lat, sea.lon);
+        let world = normal * SEA_R;
+        let facing = globe_surface_facing(world, cam_pos);
+        let limb_alpha = globe_feature_limb_alpha(facing);
+        if limb_alpha <= 0.02 {
             continue;
         }
         let Ok(vp) = camera.world_to_viewport(cam_transform, world) else {
             continue;
         };
         let pos = egui::pos2(vp.x, vp.y);
-        let half_lon = (sea.span_deg * 0.45).clamp(1.0, 22.0);
-        let span_px = match (
-            camera.world_to_viewport(
-                cam_transform,
-                lat_lon_to_vec3(sea.lat, sea.lon - half_lon, GLOBE_RADIUS + 0.016),
-            ),
-            camera.world_to_viewport(
-                cam_transform,
-                lat_lon_to_vec3(sea.lat, sea.lon + half_lon, GLOBE_RADIUS + 0.016),
-            ),
-        ) {
-            (Ok(a), Ok(b)) => (b - a).length(),
-            _ => 90.0,
+        let (s_ang, c_ang) = sea.angle_deg.to_radians().sin_cos();
+        let mut axis_dir = (east * c_ang - north * s_ang).normalize_or_zero();
+        let half_arc = (sea.span_deg * 0.38).clamp(1.2, 16.0).to_radians();
+        let p_left = sphere_arc_point(normal, axis_dir, -half_arc, SEA_R);
+        let p_right = sphere_arc_point(normal, axis_dir, half_arc, SEA_R);
+        let (Ok(mut vp_l), Ok(mut vp_r)) = (
+            camera.world_to_viewport(cam_transform, p_left),
+            camera.world_to_viewport(cam_transform, p_right),
+        ) else {
+            continue;
         };
+        if vp_r.x < vp_l.x {
+            axis_dir = -axis_dir;
+            std::mem::swap(&mut vp_l, &mut vp_r);
+        }
+        let _ = axis_dir;
+        let diff = vp_r - vp_l;
+        let span_px = diff.length();
         let min_span = match sea.tier {
             1 => 56.0,
             2 => 44.0,
@@ -1184,7 +1388,7 @@ pub(crate) fn draw_globe_labels(
             continue;
         }
         let (font_size, spacing) = sea_label_style(sea.name, span_px, sea.tier);
-        let angle = sea.angle_deg.to_radians();
+        let angle = diff.y.atan2(diff.x);
         let box_rect = label_box_angled(pos, sea.name, font_size, spacing, angle);
         if !wide_label_visible(&rect, block, &box_rect) {
             continue;
@@ -1198,11 +1402,20 @@ pub(crate) fn draw_globe_labels(
             _ => 0.62,
         };
         paint_sea_label(
-            &painter, sea.name, pos, font_size, spacing, angle, tier_alpha,
+            &painter,
+            sea.name,
+            pos,
+            font_size,
+            spacing,
+            angle,
+            tier_alpha * limb_alpha,
         );
     }
 
-    // 2. Country names (HOI4 bold uppercase serif stretched across each nation).
+    // 2. Country names glued onto the curved 3D globe surface — strictly
+    // culled to the front-facing zone so distant hemisphere nations (e.g. USA,
+    // Canada, China while viewing Europe) never stick out on the side limb.
+    const COUNTRY_R: f32 = GLOBE_RADIUS + 0.02;
     let mut accepted: Vec<egui::Rect> = Vec::new();
     let mut drawn = 0usize;
     for iso in wanted.iter() {
@@ -1213,8 +1426,11 @@ pub(crate) fn draw_globe_labels(
             continue;
         };
         let (lat, lon) = anchor.lat_lon;
-        let world = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.02);
-        if world.normalize_or_zero().dot(cam_dir) <= 0.22 {
+        let (normal, east, north) = globe_tangent_frame(lat, lon);
+        let world = normal * COUNTRY_R;
+        let center_facing = globe_surface_facing(world, cam_pos);
+        let limb_alpha = globe_limb_alpha(center_facing);
+        if limb_alpha <= 0.02 {
             continue;
         }
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
@@ -1222,26 +1438,51 @@ pub(crate) fn draw_globe_labels(
         };
         let pos = egui::pos2(viewport.x, viewport.y);
         let display_name = anchor.display_name.as_str();
-        let half_span = (anchor.major_span * 0.45).clamp(0.7, 26.0);
+
+        // Compute the country's real 3D geodesic axis on the sphere surface.
         let (s_ang, c_ang) = anchor.label_angle.sin_cos();
-        let d_lon = half_span * c_ang;
-        let d_lat = -half_span * s_ang;
-        let span_px = match (
-            camera.world_to_viewport(
-                cam_transform,
-                lat_lon_to_vec3(lat - d_lat, lon - d_lon, GLOBE_RADIUS + 0.02),
-            ),
-            camera.world_to_viewport(
-                cam_transform,
-                lat_lon_to_vec3(lat + d_lat, lon + d_lon, GLOBE_RADIUS + 0.02),
-            ),
-        ) {
-            (Ok(a), Ok(b)) => (b - a).length(),
-            _ => base_font * display_name.chars().count() as f32 * 0.75,
+        let mut axis_dir = (east * c_ang - north * s_ang).normalize_or_zero();
+        let mut half_arc_rad = (anchor.major_span * 0.42).clamp(0.8, 22.0).to_radians();
+
+        // Pull wide continental spans inward if either end approaches the limb
+        // so labels stay strictly pasted over their landmass and never overhang space.
+        for _ in 0..3 {
+            let fl = globe_surface_facing(
+                sphere_arc_point(normal, axis_dir, -half_arc_rad, COUNTRY_R),
+                cam_pos,
+            );
+            let fr = globe_surface_facing(
+                sphere_arc_point(normal, axis_dir, half_arc_rad, COUNTRY_R),
+                cam_pos,
+            );
+            if fl >= 0.34 && fr >= 0.34 {
+                break;
+            }
+            half_arc_rad *= 0.68;
+        }
+
+        let p_left = sphere_arc_point(normal, axis_dir, -half_arc_rad, COUNTRY_R);
+        let p_right = sphere_arc_point(normal, axis_dir, half_arc_rad, COUNTRY_R);
+        let (Ok(mut vp_left), Ok(mut vp_right)) = (
+            camera.world_to_viewport(cam_transform, p_left),
+            camera.world_to_viewport(cam_transform, p_right),
+        ) else {
+            continue;
         };
-        let (font_size, spacing) = country_label_style(display_name, base_font, span_px);
-        let angle = anchor.label_angle * 0.75;
-        let label_rect = label_box_angled(pos, display_name, font_size, spacing, angle);
+        if vp_right.x < vp_left.x {
+            axis_dir = -axis_dir;
+            std::mem::swap(&mut vp_left, &mut vp_right);
+        }
+        let diff = vp_right - vp_left;
+        let span_px = diff.length();
+        if span_px < 18.0 {
+            continue;
+        }
+        let screen_angle = diff.y.atan2(diff.x);
+        let (raw_font, spacing) = country_label_style(display_name, base_font, span_px);
+        // Subtle spherical foreshortening scale so side-angled nations sit naturally.
+        let font_size = (raw_font * center_facing.powf(0.22)).clamp(9.2, 36.0);
+        let label_rect = label_box_angled(pos, display_name, font_size, spacing, screen_angle);
         if !wide_label_visible(&rect, block, &label_rect) {
             continue;
         }
@@ -1249,21 +1490,42 @@ pub(crate) fn draw_globe_labels(
             continue;
         }
         let highlighted = is_priority_label(iso, player, selected, hovered);
-        let fade = globe_nation_label_fade(camera_distance, highlighted);
-        paint_nation_label_hoi4(
-            &painter,
-            display_name,
-            pos,
-            font_size,
-            spacing,
-            angle,
-            fade,
-            highlighted,
-        );
+        let fade = globe_nation_label_fade(camera_distance, highlighted) * limb_alpha;
+        if half_arc_rad >= 0.085 && display_name.chars().count() >= 3 {
+            let chars_f = display_name.chars().count() as f32;
+            let est_w = chars_f * font_size * 0.64 + spacing * (chars_f - 1.0).max(0.0);
+            let used_half_arc = half_arc_rad * (est_w / span_px.max(1.0)).clamp(0.22, 0.96);
+            paint_nation_label_globe_curved(
+                &painter,
+                camera,
+                cam_transform,
+                cam_pos,
+                normal,
+                axis_dir,
+                used_half_arc,
+                COUNTRY_R,
+                display_name,
+                font_size,
+                spacing,
+                fade,
+                highlighted,
+            );
+        } else {
+            paint_nation_label_hoi4(
+                &painter,
+                display_name,
+                pos,
+                font_size,
+                spacing,
+                screen_angle,
+                fade,
+                highlighted,
+            );
+        }
         drawn += 1;
     }
 
-    // 3. Major cities (capoluoghi, <= 5 per nation) with red dot & crisp serif font.
+    // 3. Major cities (capoluoghi, <= 5 per nation) strictly on the facing hemisphere.
     if camera_distance >= GLOBE_CITY_ZOOM_GATE {
         return;
     }
@@ -1287,7 +1549,8 @@ pub(crate) fn draw_globe_labels(
             continue;
         }
         let world = lat_lon_to_vec3(city.lat, city.lon, GLOBE_RADIUS + 0.025);
-        if world.normalize_or_zero().dot(cam_dir) <= 0.30 {
+        let limb_alpha = globe_feature_limb_alpha(globe_surface_facing(world, cam_pos));
+        if limb_alpha <= 0.04 {
             continue;
         }
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
@@ -1306,7 +1569,7 @@ pub(crate) fn draw_globe_labels(
         if !label_box_accepted(&mut city_accepted, city_rect, CITY_LABEL_PADDING) {
             continue;
         }
-        paint_city_marker(&painter, city, pos, city_font, city_alpha);
+        paint_city_marker(&painter, city, pos, city_font, city_alpha * limb_alpha);
     }
 }
 

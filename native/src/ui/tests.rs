@@ -1188,6 +1188,121 @@ fn hoi4_cartographic_fonts_seas_and_city_labels_render_cleanly() {
     assert_eq!(hoi4_country_label("642", "Romania"), "ROMANIA");
     assert_eq!(hoi4_country_label("304", "Greenland"), "GROENLANDIA");
 
+    // 3D globe tangent frame is orthonormal and matches lat_lon_to_vec3 derivatives.
+    for &(lat, lon) in &[
+        (42.6f32, 12.6f32),
+        (39.2, -98.5),
+        (-10.5, -52.5),
+        (35.8, 103.5),
+    ] {
+        let (n, e, no) = globe_tangent_frame(lat, lon);
+        assert!((n.length() - 1.0).abs() < 1e-4);
+        assert!((e.length() - 1.0).abs() < 1e-4);
+        assert!((no.length() - 1.0).abs() < 1e-4);
+        assert!(n.dot(e).abs() < 1e-4);
+        assert!(n.dot(no).abs() < 1e-4);
+        assert!(e.dot(no).abs() < 1e-4);
+        let p0 = lat_lon_to_vec3(lat, lon, 1.0);
+        let p_east = lat_lon_to_vec3(lat, lon + 0.1, 1.0);
+        let p_north = lat_lon_to_vec3(lat + 0.1, lon, 1.0);
+        assert!((p_east - p0).normalize().dot(e) > 0.99);
+        assert!((p_north - p0).normalize().dot(no) > 0.99);
+    }
+
+    // 3D globe facing-hemisphere culling: viewing Europe shows Europe & nearby
+    // nations at full opacity while completely hiding distant limb nations
+    // (Canada, USA, China, Brazil), and rotating to America/Asia flips visibility.
+    let r = GLOBE_RADIUS + 0.02;
+    let cam_europe = lat_lon_to_vec3(47.0, 5.0, 5.1);
+    for (name, lat, lon) in [
+        ("Italia", 42.6, 12.6),
+        ("Francia", 46.6, 2.4),
+        ("Germania", 51.2, 10.4),
+        ("Spagna", 40.2, -3.7),
+        ("Regno Unito", 54.3, -2.5),
+        ("Turchia", 39.1, 35.2),
+    ] {
+        let alpha = globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(lat, lon, r),
+            cam_europe,
+        ));
+        assert!(
+            alpha >= 0.99,
+            "{name} should be visible from Europe, got {alpha}"
+        );
+    }
+    for (name, lat, lon) in [
+        ("Canada", 57.5, -104.0),
+        ("Stati Uniti", 39.2, -98.5),
+        ("Cina", 35.8, 103.5),
+        ("Brasile", -10.5, -52.5),
+    ] {
+        let alpha = globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(lat, lon, r),
+            cam_europe,
+        ));
+        assert_eq!(
+            alpha, 0.0,
+            "{name} must be hidden when viewing Europe, got {alpha}"
+        );
+    }
+
+    let cam_america = lat_lon_to_vec3(42.0, -98.0, 4.5);
+    assert!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(39.2, -98.5, r),
+            cam_america
+        )) >= 0.99
+    );
+    assert!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(57.5, -104.0, r),
+            cam_america
+        )) >= 0.99
+    );
+    assert_eq!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(42.6, 12.6, r),
+            cam_america
+        )),
+        0.0
+    );
+    assert_eq!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(35.8, 103.5, r),
+            cam_america
+        )),
+        0.0
+    );
+
+    let cam_china = lat_lon_to_vec3(35.0, 105.0, 4.5);
+    assert!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(35.8, 103.5, r),
+            cam_china
+        )) >= 0.99
+    );
+    assert!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(36.5, 138.2, r),
+            cam_china
+        )) >= 0.70
+    );
+    assert_eq!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(42.6, 12.6, r),
+            cam_china
+        )),
+        0.0
+    );
+    assert_eq!(
+        globe_limb_alpha(globe_surface_facing(
+            lat_lon_to_vec3(39.2, -98.5, r),
+            cam_china
+        )),
+        0.0
+    );
+
     let (small_f, small_s) = country_label_style("ITALIA", 11.0, 75.0);
     let (wide_f, wide_s) = country_label_style("RUSSIA", 11.0, 420.0);
     assert!(wide_f >= small_f);

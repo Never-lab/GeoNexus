@@ -155,6 +155,7 @@ fn sync_camera_mode(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut camera: Single<(
         &mut Transform,
+        &mut GlobalTransform,
         &mut Projection,
         &OrbitCamera,
         &mut MapCamera,
@@ -163,7 +164,7 @@ fn sync_camera_mode(
     if !phase.is_changed() && !view.is_changed() {
         return;
     }
-    let (transform, projection, orbit, map) = &mut *camera;
+    let (transform, camera_global, projection, orbit, map) = &mut *camera;
     if showing_map(*phase, *view) {
         let viewport = windows.iter().next().map_or(Vec2::new(1600.0, 900.0), |w| {
             Vec2::new(w.width(), w.height())
@@ -186,6 +187,9 @@ fn sync_camera_mode(
         **projection = Projection::Perspective(PerspectiveProjection::default());
         **transform = orbit_transform(orbit);
     }
+    // Keep GlobalTransform synchronous with Transform before EguiPrimaryContextPass
+    // projects country/city/plant labels on the same frame.
+    **camera_global = GlobalTransform::from(**transform);
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -215,7 +219,7 @@ fn orbit_camera(
         &mut OrbitCamera,
         &mut MapCamera,
         &Camera,
-        &GlobalTransform,
+        &mut GlobalTransform,
     )>,
     input: CameraInput,
     mut last_map_click: Local<Option<(f64, Vec2)>>,
@@ -295,7 +299,9 @@ fn orbit_camera(
                         now - last_time <= 0.35 && last_pos.distance(cursor) <= 8.0
                     });
                     if double {
-                        if let Ok(world) = map_camera.viewport_to_world_2d(camera_global, cursor) {
+                        if let Ok(world) =
+                            map_camera.viewport_to_world_2d(camera_global.as_ref(), cursor)
+                        {
                             map.initial_frame_set = true;
                             map.height = zoom_in_height(map.height).min(max_fit_h);
                             map.center = world;
@@ -317,7 +323,9 @@ fn orbit_camera(
                 // Web wheel zooms on the cursor: keep the world point under
                 // the pointer fixed while the visible height changes.
                 if let Some(cursor) = cursor {
-                    if let Ok(world) = map_camera.viewport_to_world_2d(camera_global, cursor) {
+                    if let Ok(world) =
+                        map_camera.viewport_to_world_2d(camera_global.as_ref(), cursor)
+                    {
                         map.center = zoom_keep_world(map.center, world, old_height, new_height);
                     }
                 }
@@ -338,6 +346,7 @@ fn orbit_camera(
             logical_viewport_aspect(Some(viewport)),
         );
         **transform = map_transform(map);
+        **camera_global = GlobalTransform::from(**transform);
         return;
     }
 
@@ -398,6 +407,7 @@ fn orbit_camera(
     }
 
     **transform = orbit_transform(orbit);
+    **camera_global = GlobalTransform::from(**transform);
 }
 
 fn showing_map(phase: PlayPhase, view: MapView) -> bool {
