@@ -1064,12 +1064,14 @@ fn setup_plant_marker_assets(
     // cylinders/blocks that previously dominated the map).
     let meshes = PlantKind::ALL.map(|kind| {
         let mesh: Mesh = match kind {
-            PlantKind::Gas => Cylinder::new(0.0055, 0.020).into(),
-            PlantKind::Coal => Cuboid::new(0.015, 0.014, 0.015).into(),
-            PlantKind::Solar => Cuboid::new(0.018, 0.006, 0.014).into(),
-            PlantKind::Wind => Cylinder::new(0.0038, 0.024).into(),
-            PlantKind::Hydro => Cuboid::new(0.017, 0.010, 0.011).into(),
-            PlantKind::Nuclear => Cylinder::new(0.0085, 0.018).into(),
+            // Piccoli dischi piatti (quasi punti) per non invadere la scena 3D;
+            // il dettaglio visivo è affidato ai badge 2D di `ui/plants.rs`.
+            PlantKind::Gas => Cuboid::new(0.002, 0.001, 0.002).into(),
+            PlantKind::Coal => Cuboid::new(0.004, 0.001, 0.004).into(),
+            PlantKind::Solar => Cuboid::new(0.004, 0.001, 0.004).into(),
+            PlantKind::Wind => Cuboid::new(0.002, 0.001, 0.002).into(),
+            PlantKind::Hydro => Cuboid::new(0.004, 0.001, 0.004).into(),
+            PlantKind::Nuclear => Cuboid::new(0.002, 0.001, 0.002).into(),
         };
         meshes.add(mesh)
     });

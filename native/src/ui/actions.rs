@@ -1,4 +1,5 @@
 use super::*;
+use crate::countries::CountryLandIndex;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn answer_proposal(
@@ -271,7 +272,7 @@ pub(crate) fn run_plant(
     kind: &str,
 ) -> String {
     run_plant_at(
-        market, wars, diplomacy, campaign, clock, economies, kind, None, None,
+        market, wars, diplomacy, campaign, clock, economies, kind, None, None, None,
     )
 }
 
@@ -286,9 +287,10 @@ pub(crate) fn run_plant_at(
     kind: &str,
     lat: Option<f32>,
     lon: Option<f32>,
+    land_index: Option<&CountryLandIndex>,
 ) -> String {
     run_plant_in_region(
-        market, wars, diplomacy, campaign, clock, economies, kind, None, None, lat, lon,
+        market, wars, diplomacy, campaign, clock, economies, kind, None, None, lat, lon, land_index,
     )
 }
 
@@ -305,6 +307,7 @@ pub(crate) fn run_plant_in_region(
     region_max_slots: Option<u8>,
     lat: Option<f32>,
     lon: Option<f32>,
+    land_index: Option<&CountryLandIndex>,
 ) -> String {
     let mut nations: Vec<NationEconomy> = economies
         .iter()
@@ -322,6 +325,7 @@ pub(crate) fn run_plant_in_region(
         lat,
         lon,
         campaign.player_government,
+        land_index,
     ) {
         Ok(message) | Err(message) => message,
     };

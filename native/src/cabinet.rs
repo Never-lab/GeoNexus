@@ -2345,8 +2345,17 @@ mod tests {
         let wars = ActiveWars::default();
         let diplomacy = crate::diplomacy::DiplomacyState::default();
         let mut nations = vec![italy.clone()];
-        build_player_plant(&mut nations, &market, &wars, &diplomacy, 0, "solar", true)
-            .expect("solar");
+        build_player_plant(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            "solar",
+            true,
+            None,
+        )
+        .expect("solar");
         let mut italy = nations.remove(0);
         let before = italy.plant_build_days();
         assert!(before.contains(&90));

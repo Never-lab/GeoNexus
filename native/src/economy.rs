@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::{
-    countries::Nation,
+    countries::{CountryLandIndex, Nation},
     diplomacy::{self, DiplomacyState, Treaty, TreatyKind},
     game::GameClock,
     intel::{self, IntelState},
@@ -4390,7 +4390,7 @@ pub(crate) struct PlantInfo {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize)]
-struct PlantSeed {
+pub(crate) struct PlantSeed {
     kind: PlantKind,
     capacity_gw: f64,
     #[serde(default)]
@@ -4989,6 +4989,7 @@ pub fn decommission_player_plant(
 }
 
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn build_player_plant(
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
@@ -4997,9 +4998,10 @@ pub fn build_player_plant(
     day: u32,
     kind: &str,
     government: bool,
+    land_index: Option<&CountryLandIndex>,
 ) -> Result<String, String> {
     build_player_plant_at(
-        nations, market, wars, diplomacy, day, kind, None, None, government,
+        nations, market, wars, diplomacy, day, kind, None, None, government, land_index,
     )
 }
 
@@ -5081,6 +5083,17 @@ impl NationEconomy {
     pub fn plant_region(&self, index: usize) -> Option<&str> {
         self.plant_regions.get(&index).map(String::as_str)
     }
+
+    /// Restituisce la centrale già presente alle coordinate `(lat, lon)` (con
+    /// tolleranza di 0,01° ≈ 1 km), se presente nella nazione. Usato per
+    /// impedire sovrapposizioni durante il posizionamento interattivo (#69).
+    pub fn plant_at(&self, lat: f32, lon: f32) -> Option<&PlantSeed> {
+        const TOL: f32 = 0.01;
+        self.plants.iter().find(|p| {
+            p.lat.is_some_and(|la| (la - lat).abs() <= TOL)
+                && p.lon.is_some_and(|lo| (lo - lon).abs() <= TOL)
+        })
+    }
 }
 
 /// Invest treasury & political capital to unlock +1 regional energy slot
@@ -5137,9 +5150,10 @@ pub fn build_player_plant_at(
     lat: Option<f32>,
     lon: Option<f32>,
     government: bool,
+    land_index: Option<&CountryLandIndex>,
 ) -> Result<String, String> {
     build_player_plant_in_region(
-        nations, market, wars, diplomacy, day, kind, None, None, lat, lon, government,
+        nations, market, wars, diplomacy, day, kind, None, None, lat, lon, government, land_index,
     )
 }
 
@@ -5156,6 +5170,7 @@ pub fn build_player_plant_in_region(
     lat: Option<f32>,
     lon: Option<f32>,
     government: bool,
+    land_index: Option<&CountryLandIndex>,
 ) -> Result<String, String> {
     if !government {
         return Err("Solo il governo autorizza le centrali".into());
@@ -5198,6 +5213,29 @@ pub fn build_player_plant_in_region(
         }
         _ => (None, None),
     };
+    // Blocca la sovrapposizione: non si possono costruire due centrali nello
+    // stesso sito geografico.
+    if let (Some(la), Some(lo)) = coords {
+        if let Some(existing) = nations[index].plant_at(la, lo) {
+            return Err(format!(
+                "Sito già occupato da una centrale {} ({:.1} GW)",
+                existing.kind.label_it(),
+                existing.capacity_gw
+            ));
+        }
+    }
+    // Blocca il posizionamento fuori dalla terraferma nazionale quando le
+    // coordinate sono specificate e l'indice terra è disponibile (#69).
+    if let (Some(la), Some(lo)) = coords {
+        if let Some(land) = land_index {
+            if !land.contains_point(player, lo as f64, la as f64) {
+                return Err(
+                    "Sito fuori dalla terraferma nazionale: scegli un punto sul tuo territorio."
+                        .into(),
+                );
+            }
+        }
+    }
     let month = crate::game::GameClock { day }.month_index();
     let grid = grid_snapshot(nations);
     let mods = treaty_mods(player, &grid, wars, diplomacy);
@@ -6325,6 +6363,7 @@ mod tests {
             Some(45.46),
             Some(9.19),
             true,
+            None,
         )
         .expect("build solar at Milan");
         assert!(msg.contains("sito selezionato"), "{msg}");
@@ -6336,6 +6375,178 @@ mod tests {
         assert_eq!(last.kind, PlantKind::Solar);
         assert!((last.lat.unwrap() - 45.46).abs() < 1e-4);
         assert!((last.lon.unwrap() - 9.19).abs() < 1e-4);
+    }
+
+    #[test]
+    fn plant_at_finds_existing_plant_at_same_coordinates() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+
+        build_player_plant_at(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            "solar",
+            Some(45.46),
+            Some(9.19),
+            true,
+            None,
+        )
+        .expect("build solar at Milan");
+
+        let player = nations
+            .iter()
+            .find(|n| n.iso_num == player_iso())
+            .expect("player");
+        assert!(
+            player.plant_at(45.46, 9.19).is_some(),
+            "solar found at Milan"
+        );
+        assert!(
+            player.plant_at(45.47, 9.19).is_none(),
+            "no plant 0.01° away"
+        );
+        assert!(
+            player.plant_at(45.46, 9.20).is_none(),
+            "no plant 0.01° away lon"
+        );
+        assert!(
+            player.plant_at(40.71, -74.01).is_none(),
+            "no plant in New York"
+        );
+    }
+
+    #[test]
+    fn build_player_plant_rejects_duplicate_coordinates() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+
+        build_player_plant_at(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            "solar",
+            Some(45.46),
+            Some(9.19),
+            true,
+            None,
+        )
+        .expect("build solar at Milan");
+
+        let err = build_player_plant_at(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            "hydro",
+            Some(45.46),
+            Some(9.19),
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("Sito già occupato"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn build_player_plant_accepts_different_coordinates() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+
+        build_player_plant_at(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            "solar",
+            Some(45.46),
+            Some(9.19),
+            true,
+            None,
+        )
+        .expect("build solar at Milan");
+
+        let before = nations
+            .iter()
+            .find(|n| n.iso_num == player_iso())
+            .expect("player")
+            .plant_count();
+
+        build_player_plant_at(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            "wind",
+            Some(46.0),
+            Some(8.0),
+            true,
+            None,
+        )
+        .expect("build wind at different coords");
+
+        let player = nations
+            .iter()
+            .find(|n| n.iso_num == player_iso())
+            .expect("player");
+        assert_eq!(
+            player.plant_count(),
+            before + 1,
+            "one more plant at different site"
+        );
+        assert!(
+            player.plant_at(46.0, 8.0).is_some(),
+            "wind found at different coords"
+        );
+        assert_eq!(
+            player.plant_at(46.0, 8.0).expect("wind").kind,
+            PlantKind::Wind
+        );
+    }
+
+    #[test]
+    fn build_player_plant_rejects_offshore_coordinates() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        let land_index = CountryLandIndex::default();
+
+        let err = build_player_plant_at(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            "solar",
+            Some(45.46),
+            Some(9.19),
+            true,
+            Some(&land_index),
+        )
+        .unwrap_err();
+        assert!(err.contains("terraferma"), "unexpected error: {err}");
     }
 
     #[test]
@@ -6712,7 +6923,17 @@ mod tests {
         let mut nations: Vec<NationEconomy> = world_isos()
             .map(|iso| economy_for(iso).expect(iso))
             .collect();
-        build_player_plant(&mut nations, &market, &wars, &diplomacy, 0, "solar", true).unwrap();
+        build_player_plant(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            "solar",
+            true,
+            None,
+        )
+        .unwrap();
         let italy = nation(&nations, "380");
         assert_eq!(italy.treasury_b, 16.64);
         assert_eq!(italy.debt_to_gdp_pct, 137.0);
@@ -6721,10 +6942,17 @@ mod tests {
         assert_eq!(italy.building_plants(), 1);
         assert_eq!(italy.energy_reserve_ratio, 0.93);
         assert_eq!(italy.electricity_price_idx, 141.48);
-        assert!(
-            build_player_plant(&mut nations, &market, &wars, &diplomacy, 0, "nuclear", true,)
-                .is_err()
-        );
+        assert!(build_player_plant(
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            "nuclear",
+            true,
+            None,
+        )
+        .is_err());
         decommission_player_plant(&mut nations, &market, &wars, &diplomacy, 0, 6, true).unwrap();
         let italy = nation(&nations, "380");
         assert_eq!(italy.treasury_b, 17.52);
