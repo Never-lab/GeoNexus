@@ -412,8 +412,13 @@ sono nel working tree e non committate. Ultima verifica indipendente sul branch:
 
 ## Limiti noti
 
-- Nessun test automatico di UI, rendering o audio: i test sono unitari sul motore e
-  sulla logica pura; la verifica grafica è manuale con screenshot.
+- Test headless di rendering/grafica: `native/src/render_headless.rs` verifica che
+  componenti rendering (Nation, NationPaint, NationCentroid), colori nazioni,
+  mesh bordi ribbon e picking siano costruibili, deterministici e finiti senza
+  GPU né display. I test sono unitari sul motore e sulla logica pura.
+- Nessun test automatico di rendering visivo/UI/audio: il render graph wgpu,
+  FPS, memoria, transizione Globo↔Mappa a schermo, picking visivo e nitidezza
+  resta verificato manuale con screenshot.
 - Il frontend TypeScript è congelato e non va più esteso; la riforma del reparto
   documentazione sostituisce i vecchi documenti come fonte di verità.
 - Le issue GitHub aperte sono state riadattate al motore Rust il 2026-12-25

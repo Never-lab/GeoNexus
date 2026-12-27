@@ -28,6 +28,7 @@ mod politician_pools;
 mod politicians;
 mod politics;
 mod portraits;
+mod render_headless;
 mod routes;
 mod save;
 mod sea;
