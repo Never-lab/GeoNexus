@@ -305,14 +305,14 @@ pub(crate) fn draw_hemicycle(
                     to_screen(180.0, 141.0),
                     egui::Align2::CENTER_CENTER,
                     verdict,
-                    egui::FontId::proportional((15.5 * scale).max(7.0)),
+                    crate::theme::font_ui_regular(ui.ctx(), (15.5 * scale).max(7.0)),
                     color,
                 );
                 painter.text(
                     to_screen(180.0, 157.0),
                     egui::Align2::CENTER_CENTER,
                     "STIMA ESITO AULA",
-                    egui::FontId::proportional((9.2 * scale).max(5.0)),
+                    crate::theme::font_ui_regular(ui.ctx(), (9.2 * scale).max(5.0)),
                     color,
                 );
             } else {
@@ -320,14 +320,14 @@ pub(crate) fn draw_hemicycle(
                     to_screen(180.0, 141.0),
                     egui::Align2::CENTER_CENTER,
                     total_seats.to_string(),
-                    egui::FontId::proportional((20.0 * scale).max(8.0)),
+                    crate::theme::font_ui_regular(ui.ctx(), (20.0 * scale).max(8.0)),
                     crate::theme::TEXT_PRIMARY,
                 );
                 painter.text(
                     to_screen(180.0, 157.0),
                     egui::Align2::CENTER_CENTER,
                     "SEGGI TOTALI",
-                    egui::FontId::proportional((9.2 * scale).max(5.0)),
+                    crate::theme::font_ui_regular(ui.ctx(), (9.2 * scale).max(5.0)),
                     crate::theme::TEXT_MUTED,
                 );
             }

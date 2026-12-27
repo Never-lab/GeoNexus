@@ -199,7 +199,7 @@ pub(crate) fn summit_track_button(
         let label_color = theme::with_opacity(theme::TEXT_PRIMARY, alpha);
         let label_galley = painter.layout_no_wrap(
             label.to_string(),
-            egui::FontId::proportional(10.5),
+            crate::theme::font_ui_regular(ui.ctx(), 10.5),
             label_color,
         );
         painter.galley(
@@ -217,7 +217,7 @@ pub(crate) fn summit_track_button(
         };
         let cost_galley = painter.layout_no_wrap(
             cost_text.to_string(),
-            egui::FontId::proportional(9.5),
+            crate::theme::font_ui_regular(ui.ctx(), 9.5),
             theme::with_opacity(cost_color, alpha),
         );
         painter.galley(

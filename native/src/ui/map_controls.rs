@@ -46,10 +46,10 @@ pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
     let full = format!("{label} {detail}");
     let label_galley = ui.painter().layout_no_wrap(
         label.clone(),
-        egui::FontId::proportional(LABEL_FONT),
+        crate::theme::font_ui_regular(ui.ctx(), LABEL_FONT),
         theme::MAP_LEGEND_LABEL,
     );
-    let legend_font = egui::FontId::proportional(LEGEND_FONT);
+    let legend_font = crate::theme::font_ui_regular(ui.ctx(), LEGEND_FONT);
     let label_galleys: Vec<Option<std::sync::Arc<egui::Galley>>> = model
         .stops
         .iter()
@@ -209,7 +209,7 @@ pub(crate) fn map_view_button(
     active: bool,
     tooltip: &str,
 ) -> egui::Response {
-    let font = egui::FontId::proportional(11.5);
+    let font = crate::theme::font_ui_regular(ui.ctx(), 11.5);
     let probe = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), theme::TEXT_SECONDARY);

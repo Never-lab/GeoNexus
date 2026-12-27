@@ -87,7 +87,7 @@ pub(crate) fn draw_treaty_negotiator(
                                 "NEGOZIATORE TRATTATI",
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: egui::FontId::proportional(10.0),
+                                    font_id: crate::theme::font_ui_regular(ui.ctx(), 10.0),
                                     color: theme::ACCENT_BRASS,
                                     extra_letter_spacing: 0.8,
                                     ..Default::default()

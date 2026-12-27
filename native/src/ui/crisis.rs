@@ -10,13 +10,13 @@ pub(crate) fn crisis_choice_button(
     let painter = ui.painter();
     let label_galley = painter.layout(
         choice.label.clone(),
-        egui::FontId::proportional(13.5),
+        crate::theme::font_ui_regular(ui.ctx(), 13.5),
         egui::Color32::from_rgb(243, 238, 226),
         wrap,
     );
     let desc_galley = painter.layout(
         choice.description.clone(),
-        egui::FontId::proportional(12.0),
+        crate::theme::font_ui_regular(ui.ctx(), 12.0),
         egui::Color32::from_rgb(158, 168, 179),
         wrap,
     );
@@ -25,7 +25,7 @@ pub(crate) fn crisis_choice_button(
     } else {
         Some(painter.layout(
             choice.preview.clone(),
-            egui::FontId::proportional(11.0),
+            crate::theme::font_ui_regular(ui.ctx(), 11.0),
             accent,
             wrap,
         ))
@@ -156,7 +156,7 @@ pub(crate) fn draw_crisis_modal(
                                 kicker,
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: egui::FontId::proportional(10.0),
+                                    font_id: crate::theme::font_ui_regular(ui.ctx(), 10.0),
                                     color: accent,
                                     extra_letter_spacing: 0.8,
                                     ..Default::default()
@@ -284,7 +284,7 @@ pub(crate) fn draw_outcome_modal(
                                 kicker,
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: egui::FontId::proportional(10.5),
+                                    font_id: crate::theme::font_ui_regular(ui.ctx(), 10.5),
                                     color: accent,
                                     extra_letter_spacing: 0.84,
                                     ..Default::default()

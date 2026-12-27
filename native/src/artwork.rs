@@ -204,7 +204,7 @@ pub fn draw_header_banner(
         egui::pos2(rect.left() + 21.0, rect.bottom() - 24.0),
         egui::Align2::LEFT_TOP,
         subtitle,
-        egui::FontId::proportional(12.5),
+        crate::theme::font_ui_regular(ui.ctx(), 12.5),
         crate::theme::TEXT_SECONDARY,
     );
     painter.rect_stroke(

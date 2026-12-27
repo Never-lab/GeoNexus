@@ -444,6 +444,8 @@ pub const FONT_FAMILY_CARTO_SEA: &str = "hoi4_sea";
 pub const FONT_FAMILY_CARTO_CITY: &str = "hoi4_city";
 /// Custom egui font family for bold geometric-square UI headings, KPIs & rail.
 pub const FONT_FAMILY_UI_BOLD: &str = "ui_bold";
+/// Custom egui font family for regular geometric-square UI body text (Inter Regular).
+pub const FONT_FAMILY_UI_REGULAR: &str = "ui_regular";
 
 fn resolved_carto_family(ctx: &egui::Context, family: &'static str) -> egui::FontFamily {
     let target = egui::FontFamily::Name(family.into());
@@ -473,6 +475,10 @@ pub fn font_carto_city(ctx: &egui::Context, size: f32) -> egui::FontId {
 
 pub fn font_ui_bold(ctx: &egui::Context, size: f32) -> egui::FontId {
     egui::FontId::new(size, resolved_carto_family(ctx, FONT_FAMILY_UI_BOLD))
+}
+
+pub fn font_ui_regular(ctx: &egui::Context, size: f32) -> egui::FontId {
+    egui::FontId::new(size, resolved_carto_family(ctx, FONT_FAMILY_UI_REGULAR))
 }
 
 struct CartoFontBlobs {
@@ -553,6 +559,7 @@ pub fn ensure_cartographic_fonts(ctx: &egui::Context) {
     };
 
     register(FONT_FAMILY_UI_BOLD, "ui_geometric_bold", &blobs.ui_bold);
+    register(FONT_FAMILY_UI_REGULAR, "ui_geometric_body", &blobs.ui_body);
     register(
         FONT_FAMILY_CARTO_COUNTRY,
         "carto_country_serif",
@@ -595,6 +602,10 @@ pub fn apply_theme(ctx: &egui::Context) {
         scroll.floating_allocated_width = 6.0;
         style.spacing.scroll = scroll;
         // Enlarged, high-legibility grand-strategy typography scale across all panels.
+        // `Proportional` family was already swapped to Inter-Regular by
+        // `ensure_cartographic_fonts` above, so `FontId::proportional` resolves
+        // to Inter without another `ctx.fonts()` read-lock (avoids RwLock
+        // deadlock with the `set_fonts` write-lock just acquired).
         style
             .text_styles
             .insert(egui::TextStyle::Small, egui::FontId::proportional(12.5));
