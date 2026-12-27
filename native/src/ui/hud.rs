@@ -736,7 +736,7 @@ pub(crate) fn draw_hud_kpi_popover(
                         let label_max = (row_w - delta_galley.size().x - 8.0).max(60.0);
                         let label_galley = ui.painter().layout(
                             factor.label.clone(),
-                            egui::FontId::proportional(12.5),
+                            crate::theme::font_ui_regular(ctx, 12.5),
                             label_color,
                             label_max,
                         );
@@ -772,7 +772,7 @@ pub(crate) fn draw_hud_kpi_popover(
                     ui.add_space(5.0);
                     let foot_galley = ui.painter().layout_no_wrap(
                         "Clicca la scheda per aprire · Clicca ? per spiegazione".to_string(),
-                        egui::FontId::proportional(11.0),
+                        crate::theme::font_ui_regular(ctx, 11.0),
                         foot_color,
                     );
                     let (foot_rect, _) = ui.allocate_exact_size(

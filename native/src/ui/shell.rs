@@ -893,7 +893,7 @@ pub(crate) fn draw_nation_panel(
                                 ui.painter()
                                     .layout(
                                         notice.message.clone(),
-                                        egui::FontId::proportional(11.5),
+                                        crate::theme::font_ui_regular(ui.ctx(), 11.5),
                                         theme::TEXT_SECONDARY,
                                         (width - 32.0).max(60.0),
                                     )

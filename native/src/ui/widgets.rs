@@ -49,7 +49,7 @@ pub(crate) fn truncate_galley(
     color: egui::Color32,
     max_width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let font = egui::FontId::proportional(size);
+    let font = crate::theme::font_ui_regular(ui.ctx(), size);
     let painter = ui.painter();
     let full = painter.layout_no_wrap(text.to_string(), font.clone(), color);
     if full.size().x <= max_width || text.is_empty() {
@@ -73,7 +73,7 @@ pub(crate) fn section_heading(ui: &mut egui::Ui, text: &str) {
         text,
         0.0,
         egui::TextFormat {
-            font_id: egui::FontId::proportional(11.0),
+            font_id: crate::theme::font_ui_regular(ui.ctx(), 11.0),
             color: theme::TEXT_MUTED,
             extra_letter_spacing: 0.77,
             ..Default::default()
@@ -105,14 +105,14 @@ pub(crate) fn mini_stat(
         egui::pos2(rect.left() + 7.0, rect.top() + 5.0),
         egui::Align2::LEFT_TOP,
         label,
-        egui::FontId::proportional(9.5),
+        crate::theme::font_ui_regular(ui.ctx(), 9.5),
         egui::Color32::from_rgb(124, 134, 145),
     );
     painter.text(
         egui::pos2(rect.left() + 7.0, rect.top() + 21.0),
         egui::Align2::LEFT_TOP,
         value,
-        egui::FontId::proportional(11.0),
+        crate::theme::font_ui_regular(ui.ctx(), 11.0),
         color,
     );
 }

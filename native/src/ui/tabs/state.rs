@@ -220,12 +220,12 @@ pub(crate) fn draw_sparkline_card(
             };
             let value_galley = ui.painter().layout_no_wrap(
                 fmt(latest),
-                egui::FontId::proportional(14.0),
+                crate::theme::font_ui_regular(ui.ctx(), 14.0),
                 crate::theme::TEXT_PRIMARY,
             );
             let delta_galley = ui.painter().layout_no_wrap(
                 delta_text,
-                egui::FontId::proportional(11.0),
+                crate::theme::font_ui_regular(ui.ctx(), 11.0),
                 delta_color,
             );
             let right_w = value_galley.size().x + 6.0 + delta_galley.size().x;
@@ -337,7 +337,7 @@ pub(crate) fn draw_sparkline_card(
                 let (label_rect, _) =
                     ui.allocate_exact_size(egui::vec2(label_w, 13.0), egui::Sense::hover());
                 let painter = ui.painter();
-                let font = egui::FontId::proportional(10.0);
+                let font = crate::theme::font_ui_regular(ui.ctx(), 10.0);
                 let left = painter.layout_no_wrap(
                     labels[0].clone(),
                     font.clone(),
@@ -1127,7 +1127,7 @@ pub(crate) fn draw_mandate_objectives(ui: &mut egui::Ui, objectives: &[crate::ma
                 let painter = ui.painter();
                 let text_galley = painter.layout_no_wrap(
                     progress_text,
-                    egui::FontId::proportional(10.5),
+                    crate::theme::font_ui_regular(ui.ctx(), 10.5),
                     crate::theme::TEXT_MUTED,
                 );
                 let meter_w = (ui.available_width() - text_galley.size().x - 8.0).max(40.0);

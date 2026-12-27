@@ -393,7 +393,7 @@ pub(crate) fn draw_tab_world(
                         .painter()
                         .layout_no_wrap(
                             rel_text.clone(),
-                            egui::FontId::proportional(13.0),
+                            crate::theme::font_ui_regular(ui.ctx(), 13.0),
                             rel_color,
                         )
                         .size()

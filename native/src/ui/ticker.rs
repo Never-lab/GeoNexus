@@ -28,7 +28,7 @@ pub(crate) fn draw_news_ticker(
     );
     let label_galley = painter.layout_no_wrap(
         "LIVE".to_string(),
-        egui::FontId::proportional(10.5),
+        crate::theme::font_ui_regular(ui.ctx(), 10.5),
         crate::theme::ACCENT_BRASS,
     );
     let label_w = 13.0 * 2.0 + label_galley.size().x;
@@ -65,14 +65,14 @@ pub(crate) fn draw_news_ticker(
             egui::pos2(viewport.left(), viewport.center().y),
             egui::Align2::LEFT_CENTER,
             "Nessuna notizia",
-            egui::FontId::proportional(11.5),
+            crate::theme::font_ui_regular(ui.ctx(), 11.5),
             crate::theme::TEXT_MUTED,
         );
         return;
     }
     let sep_galley = painter.layout_no_wrap(
         "•".to_string(),
-        egui::FontId::proportional(12.0),
+        crate::theme::font_ui_regular(ui.ctx(), 12.0),
         egui::Color32::from_rgba_unmultiplied(200, 174, 116, 102),
     );
     let gap = 10.0;
@@ -82,7 +82,7 @@ pub(crate) fn draw_news_ticker(
             let date = format!("[{}]", format_sim_date(item.day));
             let date_galley = painter.layout_no_wrap(
                 date,
-                egui::FontId::proportional(10.5),
+                crate::theme::font_ui_regular(ui.ctx(), 10.5),
                 crate::theme::TEXT_MUTED,
             );
             16.0 + 6.0 + 6.0 + date_galley.size().x + 6.0
@@ -93,7 +93,7 @@ pub(crate) fn draw_news_ticker(
         .map(|item| {
             let galley = painter.layout_no_wrap(
                 item.title.clone(),
-                egui::FontId::proportional(11.5),
+                crate::theme::font_ui_regular(ui.ctx(), 11.5),
                 crate::theme::TEXT_SECONDARY,
             );
             galley.size().x.min(350.0)
@@ -114,7 +114,7 @@ pub(crate) fn draw_news_ticker(
         let date_text = format!("[{}]", format_sim_date(item.day));
         let date_galley = painter.layout_no_wrap(
             date_text,
-            egui::FontId::proportional(10.5),
+            crate::theme::font_ui_regular(ui.ctx(), 10.5),
             crate::theme::TEXT_MUTED,
         );
         let severity_color = match item.severity.as_str() {

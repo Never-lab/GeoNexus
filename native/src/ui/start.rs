@@ -55,7 +55,7 @@ pub(crate) fn nation_pick_card(
     let meta = crate::economy::format_billions(brief.gdp_b);
     let meta_galley = ui.painter().layout_no_wrap(
         meta,
-        egui::FontId::proportional(12.0),
+        crate::theme::font_ui_regular(ui.ctx(), 12.0),
         theme::TEXT_SECONDARY,
     );
     painter.galley(
@@ -88,7 +88,7 @@ pub(crate) fn role_card(
             title,
             0.0,
             egui::TextFormat {
-                font_id: egui::FontId::proportional(13.0),
+                font_id: crate::theme::font_ui_regular(ui.ctx(), 13.0),
                 color: theme::TEXT_PRIMARY,
                 ..Default::default()
             },
@@ -98,7 +98,7 @@ pub(crate) fn role_card(
     };
     let desc_galley = ui.painter().layout(
         desc.to_string(),
-        egui::FontId::proportional(11.5),
+        crate::theme::font_ui_regular(ui.ctx(), 11.5),
         theme::TEXT_SECONDARY,
         wrap_desc,
     );
@@ -200,8 +200,11 @@ pub(crate) fn start_load_button(
     } else {
         theme::TEXT_SECONDARY
     };
-    let count_galley =
-        painter.layout_no_wrap(count_text, egui::FontId::proportional(11.0), count_color);
+    let count_galley = painter.layout_no_wrap(
+        count_text,
+        crate::theme::font_ui_regular(ui.ctx(), 11.0),
+        count_color,
+    );
     let pill = egui::vec2((count_galley.size().x + 16.0).max(22.0), 20.0);
     let pill_rect = egui::Rect::from_center_size(
         egui::pos2(rect.right() - pad_x - pill.x * 0.5, rect.center().y),
@@ -606,7 +609,7 @@ pub(crate) fn draw_start_main_panel(
                                     "COMANDO STRATEGICO · 1 GENNAIO 2026",
                                     0.0,
                                     egui::TextFormat {
-                                        font_id: egui::FontId::proportional(10.5),
+                                        font_id: crate::theme::font_ui_regular(ui.ctx(), 10.5),
                                         color: theme::ACCENT_BRASS,
                                         extra_letter_spacing: 1.58,
                                         ..Default::default()
@@ -982,7 +985,7 @@ pub(crate) fn draw_start_new_game(
                                             "1 GENNAIO 2026",
                                             0.0,
                                             egui::TextFormat {
-                                                font_id: egui::FontId::proportional(10.5),
+                                                font_id: crate::theme::font_ui_regular(ui.ctx(), 10.5),
                                                 color: theme::ACCENT_BRASS,
                                                 extra_letter_spacing: 1.26,
                                                 ..Default::default()

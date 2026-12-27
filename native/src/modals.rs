@@ -657,7 +657,11 @@ fn tab_button(
     } else {
         theme::TEXT_SECONDARY
     };
-    let galley = painter.layout_no_wrap(label.to_string(), FontId::proportional(12.0), color);
+    let galley = painter.layout_no_wrap(
+        label.to_string(),
+        theme::font_ui_regular(ui.ctx(), 12.0),
+        color,
+    );
     let group_w = 14.0 + 7.0 + galley.size().x;
     let x = rect.center().x - group_w * 0.5;
     let icon_rect =
@@ -1127,7 +1131,7 @@ fn option_card(
     let painter = ui.painter();
     let tag_galley = painter.layout_no_wrap(
         tag.to_uppercase(),
-        FontId::proportional(9.5),
+        theme::font_ui_regular(ui.ctx(), 9.5),
         if active {
             Color32::from_rgb(229, 212, 166)
         } else {
@@ -1136,7 +1140,7 @@ fn option_card(
     );
     let desc_galley = painter.layout(
         desc.to_string(),
-        FontId::proportional(11.0),
+        theme::font_ui_regular(ui.ctx(), 11.0),
         Color32::from_rgb(158, 168, 179),
         (width - 22.0).max(40.0),
     );
@@ -1170,7 +1174,7 @@ fn option_card(
         origin + egui::vec2(11.0, 10.0),
         egui::Align2::LEFT_TOP,
         label,
-        FontId::proportional(12.5),
+        theme::font_ui_regular(ui.ctx(), 12.5),
         theme::TEXT_PRIMARY,
     );
     if is_quality {
@@ -1496,7 +1500,7 @@ fn segment_button(ui: &mut egui::Ui, label: &str, width: f32, active: bool) -> b
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        FontId::proportional(11.5),
+        theme::font_ui_regular(ui.ctx(), 11.5),
         color,
     );
     response
@@ -1538,7 +1542,7 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
     let painter = ui.painter();
     let detail_galley = painter.layout(
         detail.to_string(),
-        FontId::proportional(11.0),
+        theme::font_ui_regular(ui.ctx(), 11.0),
         Color32::from_rgb(158, 168, 179),
         (width - 24.0).max(60.0),
     );
@@ -1555,7 +1559,7 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
         + (keys.len().saturating_sub(1) as f32) * 4.0;
     let action_galley = painter.layout_no_wrap(
         action.to_string(),
-        FontId::proportional(12.5),
+        theme::font_ui_regular(ui.ctx(), 12.5),
         theme::TEXT_PRIMARY,
     );
     let row_height = action_galley.size().y.max(
