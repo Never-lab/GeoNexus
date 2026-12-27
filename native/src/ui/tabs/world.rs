@@ -103,6 +103,15 @@ pub(crate) fn draw_tab_world(
         .filter(|proposal| proposal.to_iso == player_iso)
         .cloned()
         .collect();
+    crate::artwork::draw_header_banner(
+        ui,
+        crate::artwork::ArtKey::WorldBanner,
+        112.0,
+        "MONDO & NAZIONI",
+        "173 stati sovrani, relazioni e scenari internazionali",
+        crate::theme::ACCENT_STEEL,
+    );
+    ui.add_space(6.0);
     if !incoming.is_empty() {
         egui::Frame::new()
             .fill(egui::Color32::from_rgba_unmultiplied(201, 157, 80, 36))

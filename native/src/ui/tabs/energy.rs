@@ -310,6 +310,15 @@ pub(crate) fn draw_tab_energy(
         return;
     };
     let stats = energy_stats(economy);
+    crate::artwork::draw_header_banner(
+        ui,
+        crate::artwork::ArtKey::EnergyBanner,
+        112.0,
+        "BILANCIO ENERGETICO",
+        "Centrali, rete elettrica e mix di fonti",
+        crate::theme::ACCENT_EMERALD,
+    );
+    ui.add_space(6.0);
     let coverage_color = if stats.coverage_pct < 96 {
         crate::theme::TEXT_DANGER
     } else if stats.coverage_pct < 104 {

@@ -1169,6 +1169,15 @@ pub(crate) fn draw_tab_state(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
+    crate::artwork::draw_header_banner(
+        ui,
+        crate::artwork::ArtKey::StartBanner,
+        112.0,
+        "GEONEXUS 2026 — PANORAMICA",
+        "Stato della nazione, economia e crisi in corso",
+        crate::theme::ACCENT_BRASS,
+    );
+    ui.add_space(6.0);
     if theme::button(
         ui,
         "La tua nazione",
