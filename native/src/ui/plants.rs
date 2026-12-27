@@ -595,6 +595,7 @@ pub(crate) fn draw_plant_placement_overlay(
             Some(reg_max),
             Some(lat),
             Some(lon),
+            land_index,
         );
         placement.pending_kind = None;
         overlay.drawer_open = true;
@@ -692,6 +693,7 @@ pub(crate) fn draw_plant_placement_overlay(
                     reg_max,
                     Some(lat),
                     Some(lon),
+                    land_index,
                 );
                 placement.pending_kind = None;
                 overlay.drawer_open = true;
