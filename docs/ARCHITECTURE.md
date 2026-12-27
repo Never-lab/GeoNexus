@@ -226,8 +226,12 @@ un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runti
 
 - Unit test dentro i moduli Rust (motore, parsing, formule, salvataggi, UI pura,
   geometria, audio synth); si eseguono con `cargo test` in `native/`.
-- Nessun test automatico di rendering/UI/hardware: la verifica visiva/uditiva è
-  manuale (screenshot in `docs/`).
+- Test headless di rendering/grafica (`native/src/render_headless.rs`): verificano
+  che componenti rendering (Nation, NationPaint, NationCentroid), colori nazioni,
+  mesh bordi ribbon e picking siano costruibili, deterministici e finiti senza
+  GPU né display.
+- Nessun test automatico di rendering visivo/UI/hardware: la verifica visiva/
+  uditiva è manuale (screenshot in `docs/`).
 - Per l'upgrade visuale non sono ancora verificati a schermo/runtime
   l'aspetto della GUI, il passaggio Globo↔Mappa, orientamento/cucitura della
   texture, picking, FPS o memoria.
