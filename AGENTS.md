@@ -38,6 +38,12 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
    `release/`, `dist/`, `node_modules/`, segreti o `.env`.
 10. **MUST** cambiare poco e in modo veritiero: niente refactor fuori perimetro,
     niente dati inventati, niente claim senza fonte o comando reale.
+11. **MUST** a fine sessione: chiudi le liste di lavoro aperte in `claude-mem`
+    (`work_state_write` con `status: done` per i task completati e allega i
+    `work_product` con link ai PR/file prodotti). Se il task ha insegnato
+    qualcosa di non ovvio sul progetto, scrivi una nota in
+    `docs/apprendimenti/YYYY-MM-DD-<tema>.md` (solo locale, non committare,
+    non pushare).
 
 ## Comandi rapidi (da `native/`)
 
@@ -59,6 +65,10 @@ Validazione risorse agenti (dalla radice): `python scripts/validate-agent-assets
   `dependency-radar` per valutare crate/repo, `issue-pr-flow` per issue/PR.
 - Regole con trigger Antigravity: `docs/rules/*.md`, caricate via
   `.agents/rules.json`. Non violarle e non duplicarle altrove.
+  - `docs/rules/illustrazioni-arte.md`: direzione artistica unica per tutte le
+    illustrazioni, banner e loghi (stile War Room 2026, palette da `theme.rs`,
+    gestione unica via `artwork.rs`). Vincolante su `native/assets/art_rgba/`
+    e `native/src/artwork.rs`.
 - Manifest: `.agents/skills.json`, `.agents/rules.json`.
 
 ## File chiave
@@ -66,6 +76,7 @@ Validazione risorse agenti (dalla radice): `python scripts/validate-agent-assets
 | Cosa | File |
 |---|---|
 | Stato attuale | `docs/STATUS.md` |
+| Direzione artistica | `docs/ART-DIRECTION.md` |
 | Architettura | `docs/ARCHITECTURE.md` |
 | Build/CI/release | `docs/BUILD.md` |
 | Regole di contribuzione | `docs/CONTRIBUTING.md` |
