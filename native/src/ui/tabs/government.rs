@@ -726,6 +726,15 @@ pub(crate) fn draw_tab_government(
         sfx.play(SfxKind::Scandal);
     }
     gov_ui.last_scandal_ids = active_scandal_ids;
+    crate::artwork::draw_header_banner(
+        ui,
+        crate::artwork::ArtKey::GovernmentBanner,
+        112.0,
+        "GOVERNO & GABINETTO",
+        "Ministeri, direttive e coesione di coalizione",
+        crate::theme::ACCENT_BRASS,
+    );
+    ui.add_space(6.0);
     let vacant_count = mods.total_ministries.saturating_sub(mods.filled_ministries);
     let cabinet_count = mods.filled_ministries;
     let mut pending: Option<GovAction> = None;

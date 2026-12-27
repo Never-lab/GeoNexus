@@ -17,6 +17,12 @@ pub enum ArtKey {
     WarBanner,
     IntelBanner,
     PolBanner,
+    EconomyBanner,
+    EnergyBanner,
+    WorldBanner,
+    DiplomacyBanner,
+    GovernmentBanner,
+    StartBanner,
     PolRally,
     PolTv,
     PolSocial,
@@ -32,10 +38,16 @@ pub enum ArtKey {
 
 impl ArtKey {
     #[cfg(test)]
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 20] = [
         Self::WarBanner,
         Self::IntelBanner,
         Self::PolBanner,
+        Self::EconomyBanner,
+        Self::EnergyBanner,
+        Self::WorldBanner,
+        Self::DiplomacyBanner,
+        Self::GovernmentBanner,
+        Self::StartBanner,
         Self::PolRally,
         Self::PolTv,
         Self::PolSocial,
@@ -63,7 +75,15 @@ impl ArtKey {
 
     pub fn dimensions(self) -> [usize; 2] {
         match self {
-            Self::WarBanner | Self::IntelBanner | Self::PolBanner => [BANNER_W, BANNER_H],
+            Self::WarBanner
+            | Self::IntelBanner
+            | Self::PolBanner
+            | Self::EconomyBanner
+            | Self::EnergyBanner
+            | Self::WorldBanner
+            | Self::DiplomacyBanner
+            | Self::GovernmentBanner
+            | Self::StartBanner => [BANNER_W, BANNER_H],
             _ => [THUMB_W, THUMB_H],
         }
     }
@@ -73,6 +93,12 @@ impl ArtKey {
             Self::WarBanner => "war_banner",
             Self::IntelBanner => "intel_banner",
             Self::PolBanner => "pol_banner",
+            Self::EconomyBanner => "economy_banner",
+            Self::EnergyBanner => "energy_banner",
+            Self::WorldBanner => "world_banner",
+            Self::DiplomacyBanner => "diplomacy_banner",
+            Self::GovernmentBanner => "government_banner",
+            Self::StartBanner => "start_banner",
             Self::PolRally => "pol_rally",
             Self::PolTv => "pol_tv",
             Self::PolSocial => "pol_social",
@@ -92,6 +118,12 @@ impl ArtKey {
             Self::WarBanner => include_bytes!("../assets/art_rgba/war_banner.rgba"),
             Self::IntelBanner => include_bytes!("../assets/art_rgba/intel_banner.rgba"),
             Self::PolBanner => include_bytes!("../assets/art_rgba/pol_banner.rgba"),
+            Self::EconomyBanner => include_bytes!("../assets/art_rgba/economy_banner.rgba"),
+            Self::EnergyBanner => include_bytes!("../assets/art_rgba/energy_banner.rgba"),
+            Self::WorldBanner => include_bytes!("../assets/art_rgba/world_banner.rgba"),
+            Self::DiplomacyBanner => include_bytes!("../assets/art_rgba/diplomacy_banner.rgba"),
+            Self::GovernmentBanner => include_bytes!("../assets/art_rgba/government_banner.rgba"),
+            Self::StartBanner => include_bytes!("../assets/art_rgba/start_banner.rgba"),
             Self::PolRally => include_bytes!("../assets/art_rgba/pol_rally.rgba"),
             Self::PolTv => include_bytes!("../assets/art_rgba/pol_tv.rgba"),
             Self::PolSocial => include_bytes!("../assets/art_rgba/pol_social.rgba"),

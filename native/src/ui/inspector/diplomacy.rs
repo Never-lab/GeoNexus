@@ -14,6 +14,15 @@ pub(crate) fn draw_inspector_diplomacy(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
+    crate::artwork::draw_header_banner(
+        ui,
+        crate::artwork::ArtKey::DiplomacyBanner,
+        112.0,
+        "DIPLOMAZIA & TRATTATI",
+        "Alleanze, vertici, sanzioni e relazioni bilaterali",
+        crate::theme::ACCENT_STEEL,
+    );
+    ui.add_space(6.0);
     let player_econ = player_nation(economies);
     if let Some(economy) = selected_economy {
         if let Some(bloc) = economy.bloc {

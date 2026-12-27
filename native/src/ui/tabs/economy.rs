@@ -365,6 +365,15 @@ pub(crate) fn draw_tab_economy(
         return;
     };
     let read_only = !world.5.player_government;
+    crate::artwork::draw_header_banner(
+        ui,
+        crate::artwork::ArtKey::EconomyBanner,
+        112.0,
+        "MINISTERO DELL'ECONOMIA",
+        "PIL, debito, entrate, spesa e manovra di bilancio",
+        crate::theme::ACCENT_BRASS,
+    );
+    ui.add_space(6.0);
     if economy_ui.sub_tab != EconomySubTab::Chains {
         // Ministry of Finance strategic overview: Sovereign Credit Rating,
         // Macro Regime, visual Entrate vs Spese+Interessi budget bar.
