@@ -483,76 +483,22 @@ struct CartoFontBlobs {
     city: Option<std::sync::Arc<[u8]>>,
 }
 
-fn load_first_existing_font(candidates: &[&str]) -> Option<std::sync::Arc<[u8]>> {
-    let win_dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
-    let win_fonts = std::path::PathBuf::from(win_dir).join("Fonts");
-    for name in candidates {
-        let paths = [
-            win_fonts.join(name),
-            std::path::PathBuf::from("C:\\Windows\\Fonts").join(name),
-            std::path::PathBuf::from("/usr/share/fonts/truetype/liberation").join(name),
-            std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu").join(name),
-            std::path::PathBuf::from("/System/Library/Fonts/Supplemental").join(name),
-        ];
-        for path in paths {
-            if let Ok(bytes) = std::fs::read(&path) {
-                if bytes.len() > 1024 {
-                    return Some(std::sync::Arc::from(bytes));
-                }
-            }
-        }
-    }
-    None
+/// Carica un font embeddato nel binario tramite `include_bytes!`.
+/// Nessuna lettura dai font di sistema Windows/Linux/macOS.
+fn embedded_font(bytes: &'static [u8]) -> Option<std::sync::Arc<[u8]>> {
+    Some(std::sync::Arc::from(bytes))
 }
 
 fn carto_font_blobs() -> &'static CartoFontBlobs {
     static BLOBS: std::sync::OnceLock<CartoFontBlobs> = std::sync::OnceLock::new();
     BLOBS.get_or_init(|| CartoFontBlobs {
-        // Slightly squared geometric DIN-style UI font (Bahnschrift / Franklin Gothic Medium)
-        // for crisp, modern Hearts of Iron IV-inspired legibility across every panel.
-        ui_body: load_first_existing_font(&[
-            "bahnschrift.ttf",
-            "framd.ttf",
-            "segoeui.ttf",
-            "LiberationSans-Regular.ttf",
-            "DejaVuSans.ttf",
-        ]),
-        // Bold slightly-squared editorial sans for KPIs, nav rail, headers & buttons.
-        ui_bold: load_first_existing_font(&[
-            "framd.ttf",
-            "segoeuib.ttf",
-            "tahomabd.ttf",
-            "arialbd.ttf",
-            "LiberationSans-Bold.ttf",
-            "DejaVuSans-Bold.ttf",
-        ]),
-        // Bold condensed/chiseled grand-strategy display font for 3D embossed country names.
-        country: load_first_existing_font(&[
-            "georgiab.ttf",
-            "palab.ttf",
-            "framd.ttf",
-            "constanb.ttf",
-            "LiberationSerif-Bold.ttf",
-            "DejaVuSerif-Bold.ttf",
-        ]),
-        // Classic engraved italic serif for ocean & sea labels.
-        sea: load_first_existing_font(&[
-            "palabi.ttf",
-            "palai.ttf",
-            "georgiai.ttf",
-            "constani.ttf",
-            "LiberationSerif-Italic.ttf",
-            "DejaVuSerif-Italic.ttf",
-        ]),
-        // Crisp high-legibility screen serif for major cities (capoluoghi).
-        city: load_first_existing_font(&[
-            "georgiab.ttf",
-            "georgia.ttf",
-            "constanb.ttf",
-            "pala.ttf",
-            "LiberationSerif-Regular.ttf",
-            "DejaVuSerif.ttf",
-        ]),
+        // UI: Inter (sans geometrico, licenza SIL OFL) — embeddato nel binario.
+        ui_body: embedded_font(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+        ui_bold: embedded_font(include_bytes!("../assets/fonts/Inter-Bold.ttf")),
+        // Cartografia: Noto Serif (serif, licenza SIL OFL) — embeddato nel binario.
+        country: embedded_font(include_bytes!("../assets/fonts/NotoSerif-Bold.ttf")),
+        sea: embedded_font(include_bytes!("../assets/fonts/NotoSerif-Regular.ttf")),
+        city: embedded_font(include_bytes!("../assets/fonts/NotoSerif-Regular.ttf")),
     })
 }
 

@@ -420,33 +420,23 @@ pub(crate) fn draw_nation_panel(
                 });
             });
 
-            // Center the 5 big KPI chips (PIL, Cassa, Debito/Spread, Energia, Consenso)
-            // cleanly in the middle of the top HUD bar between left nation chip and right controls.
+            // KPI chips in alto a sinistra, subito dopo il chip nazione:
+            // il centro della barra HUD resta libero per la mappa.
             if let Some(economy) = &player {
                 let avail_w = (right_start_x - left_end_x).max(260.0);
-                let center_rect = egui::Rect::from_min_max(
+                let kpi_rect = egui::Rect::from_min_size(
                     egui::pos2(left_end_x, hud_rect.top() + 4.0),
-                    egui::pos2(left_end_x + avail_w, hud_rect.bottom() - 4.0),
+                    egui::vec2(avail_w, hud_rect.height() - 8.0),
                 );
                 let mut hovered_chip: Option<HudKpi> = None;
                 let mut hovered_anchor: Option<egui::Rect> = None;
                 let mut clicked_chip: Option<HudKpi> = None;
                 let mut toggled_guide: Option<(HudKpi, egui::Rect)> = None;
 
-                // Estimate total strip width (~580px) to horizontally center inside center_rect.
-                let strip_w = 576.0f32.min(avail_w);
-                let strip_x = center_rect.left() + ((avail_w - strip_w) * 0.5).max(0.0);
-                let kpi_rect = egui::Rect::from_min_size(
-                    egui::pos2(strip_x, center_rect.top()),
-                    egui::vec2(
-                        avail_w - (strip_x - center_rect.left()),
-                        center_rect.height(),
-                    ),
-                );
                 ui.scope_builder(
                     egui::UiBuilder::new()
                         .max_rect(kpi_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        .layout(egui::Layout::left_to_right(egui::Align::TOP)),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         for kpi in HudKpi::ALL {
