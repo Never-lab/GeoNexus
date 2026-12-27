@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "native/src/ui.rs, native/src/theme.rs, native/src/modals.rs, native/src/icons.rs"
+globs: "native/src/ui/**/*.rs, native/src/theme.rs"
 description: "UI nativa: token dal tema war-room, niente colori hardcoded fuori palette, widget coerenti, testi italiani, verifica a schermo manuale."
 ---
 

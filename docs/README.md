@@ -53,6 +53,11 @@ necessariamente lo stato attuale. Portano un banner in testa.
 - [GRAFICA-STATO-2026-12-24.md](GRAFICA-STATO-2026-12-24.md)
 - [GRAPH.md](GRAPH.md) — come rigenerare il grafo (risorsa di sviluppo)
 
+## Immagini storiche
+
+Screenshot di sessioni chiuse (2026-12-24 / 2026-12-27): vedi [`_storico/`](_storico/).
+
+
 ## Regole di manutenzione della documentazione
 
 1. Ogni modifica di stato aggiorna `STATUS.md` e, se è un porting, la riga nel track.
