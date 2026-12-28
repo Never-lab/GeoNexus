@@ -5,6 +5,7 @@ use crate::campaign::CampaignState;
 use crate::diplomacy::DiplomacyState;
 use crate::economy::{refresh_nation, NationEconomy, SocialGroupId};
 use crate::intel::IntelState;
+use crate::news::NewsDraft;
 use crate::war::ActiveWars;
 
 /// Monthly crises and the solar storm. The player must answer before the clock moves.
@@ -15,6 +16,12 @@ pub struct EventState {
     pub solar_storm_days: u32,
     pub recent_ids: Vec<String>,
     pub pending: Option<PendingEvent>,
+    /// Active "news with teeth" alerts. At most one: a high-severity crisis
+    /// condition raises a news alert with a deadline; if the condition is not
+    /// addressed by `deadline` the foreshadowed crisis fires. `serde(default)`
+    /// keeps old saves loading with no alerts.
+    #[serde(default)]
+    pub alerts: Vec<CrisisAlert>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +39,16 @@ pub struct PendingChoice {
     pub label: String,
     pub description: String,
     pub preview: String,
+}
+
+/// A high-severity news alert foreshadowing a crisis: while the underlying
+/// condition stays true the player has until `deadline` to address it,
+/// otherwise the crisis fires (see `update_crisis_alerts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CrisisAlert {
+    pub template_id: String,
+    pub since_day: u32,
+    pub deadline: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +165,126 @@ pub fn resolve_choice(
     }
     events.pending = None;
     events.last_event_day = day;
+}
+
+/// Days an alert gives the player to address the underlying condition before
+/// the foreshadowed crisis fires.
+pub const CRISIS_ALERT_WINDOW_DAYS: u32 = 30;
+
+/// Daily "news with teeth" pass. A high-severity crisis condition raises a
+/// news alert with a deadline: if the player does not resolve the condition
+/// within `CRISIS_ALERT_WINDOW_DAYS`, the foreshadowed crisis fires through
+/// the existing `PendingEvent` machinery. Pure over `player` (no global state)
+/// so it is unit-testable. Returns the news drafts to publish.
+pub fn update_crisis_alerts(
+    events: &mut EventState,
+    player: &NationEconomy,
+    day: u32,
+    player_government: bool,
+) -> Vec<NewsDraft> {
+    let mut drafts = Vec::new();
+    // Never alert or escalate on top of an already-open crisis.
+    if events.pending.is_some() {
+        return drafts;
+    }
+    let role = if player_government {
+        Role::Government
+    } else {
+        Role::Opposition
+    };
+    // Resolve or escalate the single active alert, if any.
+    if let Some(alert) = events.alerts.first().cloned() {
+        match TEMPLATES
+            .iter()
+            .find(|template| template.id == alert.template_id)
+        {
+            Some(template) => {
+                let still_true = template
+                    .condition
+                    .is_some_and(|condition| condition(player));
+                if !still_true {
+                    // Condition addressed in time: the alert stands down.
+                    events.alerts.remove(0);
+                    drafts.push(NewsDraft {
+                        day,
+                        category: alert_category(template.id),
+                        severity: "info",
+                        title: format!("Allerta rientrata — {}", (template.title)(player)),
+                        body: "La condizione che generava il rischio è stata risolta: la crisi è evitata.".to_string(),
+                        nation_iso: player.iso_num.clone(),
+                    });
+                    return drafts;
+                } else if day >= alert.deadline {
+                    // Deadline passed unaddressed: the crisis fires now.
+                    events.pending = Some(build_event(template, player));
+                    push_recent_id(events, template.id);
+                    events.alerts.remove(0);
+                    drafts.push(NewsDraft {
+                        day,
+                        category: alert_category(template.id),
+                        severity: "critical",
+                        title: format!("Crisi — {}", (template.title)(player)),
+                        body: "L'allerta è scaduta senza interventi: la crisi è scattata. Gestiscila dalla finestra di crisi.".to_string(),
+                        nation_iso: player.iso_num.clone(),
+                    });
+                }
+            }
+            // Alert references an unknown template: drop it.
+            None => {
+                events.alerts.remove(0);
+            }
+        }
+    }
+    // Raise a new alert when none is active and a fresh crisis condition is true.
+    if events.alerts.is_empty() && events.pending.is_none() {
+        if let Some(template) = TEMPLATES.iter().find(|template| {
+            matches!(template.priority, Priority::Crisis)
+                && same_role(template.role, role)
+                && template
+                    .condition
+                    .is_some_and(|condition| condition(player))
+                && !events.recent_ids.iter().any(|id| id == template.id)
+        }) {
+            events.alerts.push(CrisisAlert {
+                template_id: template.id.into(),
+                since_day: day,
+                deadline: day + CRISIS_ALERT_WINDOW_DAYS,
+            });
+            drafts.push(NewsDraft {
+                day,
+                category: alert_category(template.id),
+                severity: "warning",
+                title: format!("Allerta — {}", (template.title)(player)),
+                body: format!(
+                    "Gli indicatori segnalano un rischio concreto: se la condizione persiste per altri {} giorni la crisi scatterà. Intervieni per evitarla.",
+                    CRISIS_ALERT_WINDOW_DAYS
+                ),
+                nation_iso: player.iso_num.clone(),
+            });
+        }
+    }
+    drafts
+}
+
+fn push_recent_id(events: &mut EventState, template_id: &str) {
+    events.recent_ids.retain(|id| id != template_id);
+    events.recent_ids.push(template_id.to_string());
+    if events.recent_ids.len() > 12 {
+        let drop = events.recent_ids.len() - 12;
+        events.recent_ids.drain(0..drop);
+    }
+}
+
+/// News category for a crisis template id (drives the News tab filter).
+fn alert_category(template_id: &str) -> &'static str {
+    match template_id {
+        "gov_blackout_risk" | "gov_gas_corridor_shock" | "gov_summer_drought" => "energy",
+        "gov_spread_storm"
+        | "gov_excessive_deficit"
+        | "gov_rating_agency_warning"
+        | "gov_inflation_cart" => "economy",
+        _ => "politics",
+    }
 }
 
 fn solar_storm(
@@ -2362,5 +2499,104 @@ mod tests {
         assert_eq!(nations[italy].electricity_price_idx, 139.64);
         assert_eq!(nations[italy].gdp_growth_pct, 1.13);
         assert!(nations[italy].grid_shock);
+    }
+}
+
+#[cfg(test)]
+mod crisis_alert_tests {
+    use super::*;
+    use crate::economy::economy_for;
+
+    /// Italy tuned so only `gov_spread_storm` (spread >= 165) is true among the
+    /// earlier crisis templates: healthy grid reserve, normal electricity price.
+    /// Drought stays at the seed default (0.0), so `gov_summer_drought` is false.
+    /// Makes the "raise" path deterministic.
+    fn italy_spread_crisis() -> NationEconomy {
+        let mut nation = economy_for("380").expect("italy");
+        nation.spread_bps = 200.0;
+        nation.energy_reserve_ratio = 1.05;
+        nation.electricity_price_idx = 100.0;
+        nation
+    }
+
+    fn alert_for(template_id: &str, since_day: u32, deadline: u32) -> EventState {
+        EventState {
+            alerts: vec![CrisisAlert {
+                template_id: template_id.into(),
+                since_day,
+                deadline,
+            }],
+            ..EventState::default()
+        }
+    }
+
+    #[test]
+    fn alert_raises_with_deadline_and_warning_news() {
+        let nation = italy_spread_crisis();
+        let mut events = EventState::default();
+        let drafts = update_crisis_alerts(&mut events, &nation, 10, true);
+        assert_eq!(events.alerts.len(), 1);
+        assert_eq!(events.alerts[0].template_id, "gov_spread_storm");
+        assert_eq!(events.alerts[0].since_day, 10);
+        assert_eq!(events.alerts[0].deadline, 10 + CRISIS_ALERT_WINDOW_DAYS);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].severity, "warning");
+        assert_eq!(drafts[0].category, "economy");
+        assert!(drafts[0].title.starts_with("Allerta"));
+        assert!(events.pending.is_none());
+    }
+
+    #[test]
+    fn alert_escalates_to_crisis_at_deadline() {
+        let nation = italy_spread_crisis();
+        let mut events = alert_for("gov_spread_storm", 10, 40);
+        let drafts = update_crisis_alerts(&mut events, &nation, 40, true);
+        assert!(events.alerts.is_empty());
+        let pending = events.pending.as_ref().expect("crisis fires at deadline");
+        assert_eq!(pending.template_id, "gov_spread_storm");
+        assert!(events.recent_ids.iter().any(|id| id == "gov_spread_storm"));
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].severity, "critical");
+    }
+
+    #[test]
+    fn alert_resolves_when_condition_fixed() {
+        let mut events = alert_for("gov_spread_storm", 10, 40);
+        let mut fixed = italy_spread_crisis();
+        fixed.spread_bps = 120.0;
+        let drafts = update_crisis_alerts(&mut events, &fixed, 20, true);
+        assert!(events.alerts.is_empty());
+        assert!(events.pending.is_none());
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].severity, "info");
+        assert!(drafts[0].title.starts_with("Allerta rientrata"));
+    }
+
+    #[test]
+    fn alert_holds_until_deadline_when_condition_persists() {
+        let nation = italy_spread_crisis();
+        let mut events = alert_for("gov_spread_storm", 10, 40);
+        let drafts = update_crisis_alerts(&mut events, &nation, 25, true);
+        assert_eq!(events.alerts.len(), 1);
+        assert!(events.pending.is_none());
+        assert!(drafts.is_empty());
+    }
+
+    #[test]
+    fn no_alerts_while_crisis_pending() {
+        let nation = italy_spread_crisis();
+        let mut events = EventState {
+            pending: Some(PendingEvent {
+                template_id: "gov_solar_storm".into(),
+                title: "x".into(),
+                description: "x".into(),
+                opposition: false,
+                choices: vec![],
+            }),
+            ..EventState::default()
+        };
+        let drafts = update_crisis_alerts(&mut events, &nation, 100, true);
+        assert!(drafts.is_empty());
+        assert!(events.alerts.is_empty());
     }
 }

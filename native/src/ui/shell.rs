@@ -8,6 +8,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) marker_layer: ResMut<'w, crate::globe::PlantMarkerLayer>,
     pub(crate) hovered_plant: Res<'w, HoveredPlantMarker>,
     pub(crate) focus: ResMut<'w, NationFocus>,
+    pub(crate) state_ui: ResMut<'w, StateUiState>,
     pub(crate) gov_ui: ResMut<'w, GovernmentUiState>,
     pub(crate) cities: Option<Res<'w, crate::cities::WorldCities>>,
     pub(crate) land_index: Option<Res<'w, crate::countries::CountryLandIndex>>,
@@ -33,6 +34,7 @@ pub(crate) type WorldResources<'w> = (
     ResMut<'w, CampaignState>,
     ResMut<'w, EventState>,
     ResMut<'w, MandateState>,
+    ResMut<'w, crate::nexus::NexusState>,
 );
 
 // --- Floating shell geometry (web layout.css:548-720, 907-998) -------------
@@ -208,7 +210,8 @@ pub(crate) fn draw_nation_panel(
     let modal_open = overlay.any_modal_open()
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
-        || world.7.outcome.is_some();
+        || world.7.outcome.is_some()
+        || world.8.pending_call.is_some();
     block.modal_open = modal_open;
     let selected = focus.selected.as_deref().and_then(|iso| {
         nations
@@ -972,7 +975,12 @@ pub(crate) fn draw_nation_panel(
                                                 focus,
                                                 selected,
                                                 &selected_economy,
+                                                &clock,
                                                 &mut world,
+                                                &mut economies,
+                                                &mut notice,
+                                                &mut news,
+                                                &mut shell.state_ui,
                                                 &mut tab,
                                                 overlay,
                                                 sfx,
@@ -1007,7 +1015,9 @@ pub(crate) fn draw_nation_panel(
                                                 &mut world,
                                                 &mut economies,
                                                 &mut notice,
+                                                &mut news,
                                                 &mut shell.placement,
+                                                shell.land_index.as_deref(),
                                                 shell.province_index.as_deref(),
                                                 overlay,
                                                 sfx,
@@ -1141,7 +1151,8 @@ pub(crate) fn draw_nation_panel(
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
         || world.7.outcome.is_some()
-        || world.7.pending_quarterly_report.is_some();
+        || world.7.pending_quarterly_report.is_some()
+        || world.8.pending_call.is_some();
     // Entering the floating shell clears map hover (web onPointerEnter={clearHover}).
     if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
         let point = Vec2::new(pointer.x, pointer.y);
@@ -1174,6 +1185,26 @@ pub(crate) fn draw_nation_panel(
     } else {
         None
     };
+    // GeoNexus Living Map overlays: Global Chokepoints, AI Data Centers,
+    // City Protests/Strikes, and Grid Stress beacons.
+    if **phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none()
+    {
+        let clicked_cp = draw_nexus_map_overlay(
+            ctx,
+            **view,
+            &cameras,
+            &world.8,
+            player.as_ref(),
+            shell.cities.as_deref(),
+            &block,
+        );
+        if clicked_cp {
+            sfx.play(SfxKind::UiClick);
+            *tab = UiTab::State;
+            shell.state_ui.tab = StateSubTab::Chokepoints;
+            overlay.drawer_open = true;
+        }
+    }
     let effective_hovered_plant = hovered_badge_plant.as_ref().or(hovered_plant.info.as_ref());
     if shell.placement.pending_kind.is_none() {
         draw_hover_tooltip(
@@ -1214,6 +1245,15 @@ pub(crate) fn draw_nation_panel(
         &mut shell.world_ui,
     );
     draw_crisis_modal(ctx, &mut clock, &mut world, &mut economies, &mut news);
+    draw_red_phone_modal(
+        ctx,
+        &clock,
+        &mut world,
+        &mut economies,
+        &mut notice,
+        &mut news,
+        sfx,
+    );
     draw_outcome_modal(ctx, &clock, &mut world, &mut economies, &mut news, &mut tab);
     draw_quarterly_report_modal(ctx, &mut world);
     // Nation labels and major cities (<= 5 per nation): never over modals.

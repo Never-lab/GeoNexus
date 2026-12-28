@@ -1,0 +1,2253 @@
+//! GeoNexus 2026 core strategic identity layer:
+//! - Playable 2026 Scenarios with live objective tracking
+//! - Exclusive 5-path National Doctrine Tree (Tier 1 -> Tier 2 -> Tier 3)
+//! - Sovereign AI Super-Data Centers tied to real regional GW grid power
+//! - Global Strategic Maritime/Energy Chokepoints (Hormuz, Suez, Malacca,
+//!   Taiwan Strait, Baltic Spine, Panama) with live map crisis mechanics
+//! - Diplomatic Leader Memory & "Telefono Rosso" portrait crisis calls
+//! - Tactical War <-> Energy / Cyber operations (Grid Cyberattack, Drone Strike)
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::cabinet::Ministry;
+use crate::countries::CountryLandIndex;
+use crate::economy::{player_iso, GlobalMarket, NationEconomy};
+use crate::news::NewsDraft;
+use crate::war::ActiveWars;
+
+fn make_news(
+    day: u32,
+    category: &'static str,
+    severity: &'static str,
+    nation_iso: &str,
+    title: impl Into<String>,
+    body: impl Into<String>,
+) -> NewsDraft {
+    NewsDraft {
+        day,
+        category,
+        severity,
+        title: title.into(),
+        body: body.into(),
+        nation_iso: nation_iso.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Playable Scenarios
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioId {
+    #[default]
+    Sandbox2026,
+    EnergyCrisis2026,
+    AiSovereigntyRace,
+    DebtRescue,
+    GlobalStorm,
+}
+
+impl ScenarioId {
+    pub const ALL: [Self; 5] = [
+        Self::Sandbox2026,
+        Self::EnergyCrisis2026,
+        Self::AiSovereigntyRace,
+        Self::DebtRescue,
+        Self::GlobalStorm,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Sandbox2026 => "Sandbox 2026",
+            Self::EnergyCrisis2026 => "Crisi Energetica 2026",
+            Self::AiSovereigntyRace => "Corsa all'AI Sovrana",
+            Self::DebtRescue => "Salva dal Default",
+            Self::GlobalStorm => "Tempesta Globale",
+        }
+    }
+
+    pub fn short_tag(self) -> &'static str {
+        match self {
+            Self::Sandbox2026 => "LIBERO",
+            Self::EnergyCrisis2026 => "ENERGIA",
+            Self::AiSovereigntyRace => "AI & RETE",
+            Self::DebtRescue => "FINANZA",
+            Self::GlobalStorm => "CRISI MONDIALE",
+        }
+    }
+
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Sandbox2026 => {
+                "Scenario aperto: guida la tua nazione nel mondo 2026 scegliendo liberamente dottrina, energia, AI e alleanze."
+            }
+            Self::EnergyCrisis2026 => {
+                "Blocco parziale a Hormuz e tensioni a Suez: bollette in fiamme e rete sotto stress. Raggiungi >= 104% di riserva elettrica e stabilizza gli stretti."
+            }
+            Self::AiSovereigntyRace => {
+                "La corsa globale al calcolo sovrano è iniziata: costruisci almeno 3 Data Center AI e porta l'Indice AI >= 70 senza far collassare la rete elettrica."
+            }
+            Self::DebtRescue => {
+                "Mercati in allarme (+110 bps di spread e cassa ridotta): riporta lo Spread <= 135 bps e il bilancio mensile in attivo senza perdere la maggioranza."
+            }
+            Self::GlobalStorm => {
+                "Tensioni su Stretto di Taiwan e Mar Baltico con rischio escalation: proteggi le rotte strategiche, rafforza la difesa (>= 75) e mantieni stabilità >= 60%."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScenarioProgress {
+    pub title: &'static str,
+    pub goal_text: String,
+    pub progress_pct: f32,
+    pub completed: bool,
+}
+
+// ---------------------------------------------------------------------------
+// 2. National Doctrine Tree (5 Exclusive Paths x 3 Tiers)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoctrinePath {
+    NuclearRenaissance,
+    AiSovereignty,
+    MaritimeHub,
+    FiscalFortress,
+    StrategicShield,
+}
+
+impl DoctrinePath {
+    pub const ALL: [Self; 5] = [
+        Self::NuclearRenaissance,
+        Self::AiSovereignty,
+        Self::MaritimeHub,
+        Self::FiscalFortress,
+        Self::StrategicShield,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::NuclearRenaissance => "Rinascimento Nucleare",
+            Self::AiSovereignty => "Sovranità AI & Industria 4.0",
+            Self::MaritimeHub => "Hub Energetico & Rotte Globali",
+            Self::FiscalFortress => "Fortezza Fiscale & Mercati",
+            Self::StrategicShield => "Scudo Difensivo & Cyber",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::NuclearRenaissance => {
+                "Energia pulita 24/7, indipendenza fossile e export elettrico"
+            }
+            Self::AiSovereignty => "Data Center sovrani, ricerca rapida, droni e produttività AI",
+            Self::MaritimeHub => "Scorte navali, gasdotti sicuri, diplomazia e scambi marittimi",
+            Self::FiscalFortress => "Abbattimento spread, credibilità AAA e attrazione capitali",
+            Self::StrategicShield => "Guerra ibrida, difesa rete elettrica e deterrenza militare",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DoctrineNode {
+    pub id: &'static str,
+    pub path: DoctrinePath,
+    pub tier: u8,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub effects_summary: &'static str,
+    pub cp_cost: f64,
+    pub treasury_cost_b: f64,
+}
+
+pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
+    // Path 1: Nuclear Renaissance
+    DoctrineNode {
+        id: "nuc_t1",
+        path: DoctrinePath::NuclearRenaissance,
+        tier: 1,
+        title: "Piano Reattori SMR",
+        description: "Sblocca cantieri modulari accelerati per l'energia nucleare di quarta generazione.",
+        effects_summary: "+3% Riserva elettrica · -12% Bollette · -3 Ambientalisti",
+        cp_cost: 8.0,
+        treasury_cost_b: 2.8,
+    },
+    DoctrineNode {
+        id: "nuc_t2",
+        path: DoctrinePath::NuclearRenaissance,
+        tier: 2,
+        title: "Rete Sovrana ad Alta Tensione",
+        description: "Interconnette le dorsali regionali con accumuli nazionali, schermando il Paese dagli shock petroliferi.",
+        effects_summary: "+5% Riserva elettrica · Dimezza shock gas/petrolio · +3 Stabilità",
+        cp_cost: 11.0,
+        treasury_cost_b: 3.6,
+    },
+    DoctrineNode {
+        id: "nuc_t3",
+        path: DoctrinePath::NuclearRenaissance,
+        tier: 3,
+        title: "Esportatore di Energia Pulita",
+        description: "Trasforma la nazione in pilastro energetico continentale con energia a basso costo per industria e AI.",
+        effects_summary: "+0.45% Crescita PIL · +6% Riserva elettrica · +$0.8B/mese export",
+        cp_cost: 15.0,
+        treasury_cost_b: 4.5,
+    },
+    // Path 2: AI Sovereignty
+    DoctrineNode {
+        id: "ai_t1",
+        path: DoctrinePath::AiSovereignty,
+        tier: 1,
+        title: "Strategia AI Sovrana",
+        description: "Crea il fondo nazionale per chip, modelli sovrani e infrastrutture di calcolo ad alta densità.",
+        effects_summary: "-25% costo Data Center AI · +15 Indice AI · +25% Ricerca",
+        cp_cost: 8.0,
+        treasury_cost_b: 3.0,
+    },
+    DoctrineNode {
+        id: "ai_t2",
+        path: DoctrinePath::AiSovereignty,
+        tier: 2,
+        title: "Automazione Industriale & Droni",
+        description: "Integra AI in fabbriche, intelligence e sistemi a pilotaggio remoto (tensione sindacale se non compensata).",
+        effects_summary: "+0.35% PIL · +7 Forza Militare · +20% Cyber · -4 Lavoratori",
+        cp_cost: 11.0,
+        treasury_cost_b: 4.0,
+    },
+    DoctrineNode {
+        id: "ai_t3",
+        path: DoctrinePath::AiSovereignty,
+        tier: 3,
+        title: "Superpotenza Computazionale",
+        description: "Posiziona la nazione tra i poli mondiali dell'intelligenza artificiale e della manifattura avanzata.",
+        effects_summary: "+0.60% Crescita PIL · +1.4 CP/mese · +10 Forza Militare",
+        cp_cost: 15.0,
+        treasury_cost_b: 5.0,
+    },
+    // Path 3: Maritime & Energy Hub
+    DoctrineNode {
+        id: "hub_t1",
+        path: DoctrinePath::MaritimeHub,
+        tier: 1,
+        title: "Corridoi Strategici & Piano Mattei",
+        description: "Accordi diretti su gasdotti, porti e cooperazione energetica lungo le rotte marittime chiave.",
+        effects_summary: "-35% costo Scorta Stretti · +4% Riserva · +0.25% PIL",
+        cp_cost: 8.0,
+        treasury_cost_b: 2.5,
+    },
+    DoctrineNode {
+        id: "hub_t2",
+        path: DoctrinePath::MaritimeHub,
+        tier: 2,
+        title: "Scudo Riserve Strategiche",
+        description: "Stoccaggi nazionali di gas, carburanti e microchip che attutiscono i blocchi navali globali.",
+        effects_summary: "-50% penalità blocchi sugli stretti · -0.4% Inflazione · +3 Stabilità",
+        cp_cost: 11.0,
+        treasury_cost_b: 3.5,
+    },
+    DoctrineNode {
+        id: "hub_t3",
+        path: DoctrinePath::MaritimeHub,
+        tier: 3,
+        title: "Snodo Commerciale Globale",
+        description: "I porti e i cavi dati nazionali diventano il passaggio obbligato tra continenti.",
+        effects_summary: "+0.50% Crescita PIL · +$1.1B/mese commercio · +1.0 CP/mese",
+        cp_cost: 15.0,
+        treasury_cost_b: 4.5,
+    },
+    // Path 4: Fiscal Fortress
+    DoctrineNode {
+        id: "fis_t1",
+        path: DoctrinePath::FiscalFortress,
+        tier: 1,
+        title: "Patto di Stabilità Sovrano",
+        description: "Regola fiscale credibile che rassicura subito i mercati obbligazionari riducendo gli interessi.",
+        effects_summary: "-28 bps Spread · +$0.5B/mese efficienza · -3 Ceto Medio",
+        cp_cost: 8.0,
+        treasury_cost_b: 0.5,
+    },
+    DoctrineNode {
+        id: "fis_t2",
+        path: DoctrinePath::FiscalFortress,
+        tier: 2,
+        title: "Fondo Sovrano Industriale",
+        description: "Capitalizza le filiere strategiche attirando investimenti esteri a basso costo del debito.",
+        effects_summary: "-42 bps Spread · +0.30% PIL · +$0.7B/mese dividendi",
+        cp_cost: 11.0,
+        treasury_cost_b: 2.0,
+    },
+    DoctrineNode {
+        id: "fis_t3",
+        path: DoctrinePath::FiscalFortress,
+        tier: 3,
+        title: "Credibilità Tripla A",
+        description: "Lo Stato rifinanzia il debito ai minimi storici liberando risorse enormi per lo sviluppo.",
+        effects_summary: "-60 bps Spread · +0.40% PIL · +4 Stabilità · +1.0 CP/mese",
+        cp_cost: 15.0,
+        treasury_cost_b: 2.0,
+    },
+    // Path 5: Strategic Shield
+    DoctrineNode {
+        id: "mil_t1",
+        path: DoctrinePath::StrategicShield,
+        tier: 1,
+        title: "Dottrina Guerra Ibrida & Cyber",
+        description: "Comando cibernetico congiunto per proteggere centrali e cavi dati e colpire le reti ostili.",
+        effects_summary: "+6 Forza Militare · -30% costo Cyber/Raid · +3 Stabilità",
+        cp_cost: 8.0,
+        treasury_cost_b: 2.8,
+    },
+    DoctrineNode {
+        id: "mil_t2",
+        path: DoctrinePath::StrategicShield,
+        tier: 2,
+        title: "Industria Aerospaziale & Droni",
+        description: "Produzione nazionale di sciami di droni, difesa antiaerea e satelliti tattici.",
+        effects_summary: "+12 Forza Militare · +0.25% PIL difesa · +30% potenza Raid",
+        cp_cost: 11.0,
+        treasury_cost_b: 4.2,
+    },
+    DoctrineNode {
+        id: "mil_t3",
+        path: DoctrinePath::StrategicShield,
+        tier: 3,
+        title: "Deterrenza Strategica Integrata",
+        description: "Forze armate moderne e rete resiliente rendono qualsiasi aggressione insostenibile per il nemico.",
+        effects_summary: "+16 Forza Militare · +6 Stabilità · +1.2 CP/mese",
+        cp_cost: 15.0,
+        treasury_cost_b: 5.5,
+    },
+];
+
+pub fn doctrine_node(id: &str) -> Option<&'static DoctrineNode> {
+    DOCTRINE_NODES.iter().find(|n| n.id == id)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DoctrineModifiers {
+    pub gdp_growth_bonus: f64,
+    pub spread_bps_delta: f64,
+    pub energy_reserve_bonus: f64,
+    pub monthly_treasury_bonus_b: f64,
+    pub monthly_cp_bonus: f64,
+    pub ai_dc_cost_mult: f64,
+    pub chokepoint_escort_cost_mult: f64,
+    pub chokepoint_damage_mult: f64,
+    pub war_ops_cost_mult: f64,
+    pub war_ops_power_mult: f64,
+    pub inflation_delta: f64,
+}
+
+// ---------------------------------------------------------------------------
+// 3. Sovereign AI Super-Data Centers (Energia <-> AI <-> Economia <-> Piazza)
+// ---------------------------------------------------------------------------
+
+pub const AI_DATACENTER_BASE_COST_B: f64 = 4.2;
+pub const AI_DATACENTER_POWER_GW: f64 = 1.4;
+pub const AI_DATACENTER_BUILD_DAYS: u32 = 120;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AiDataCenter {
+    pub region: String,
+    pub lat: f32,
+    pub lon: f32,
+    pub power_gw: f64,
+    pub build_days_left: u32,
+    pub active: bool,
+}
+
+// ---------------------------------------------------------------------------
+// 4. Global Strategic Maritime & Energy Chokepoints
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChokepointId {
+    Hormuz,
+    Suez,
+    Malacca,
+    TaiwanStrait,
+    BalticSpine,
+    Panama,
+}
+
+impl ChokepointId {
+    pub const ALL: [Self; 6] = [
+        Self::Hormuz,
+        Self::Suez,
+        Self::Malacca,
+        Self::TaiwanStrait,
+        Self::BalticSpine,
+        Self::Panama,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hormuz => "Stretto di Hormuz",
+            Self::Suez => "Canale di Suez",
+            Self::Malacca => "Stretto di Malacca",
+            Self::TaiwanStrait => "Stretto di Taiwan",
+            Self::BalticSpine => "Dorsale Mar Baltico",
+            Self::Panama => "Canale di Panama",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Hormuz => "HORMUZ",
+            Self::Suez => "SUEZ",
+            Self::Malacca => "MALACCA",
+            Self::TaiwanStrait => "TAIWAN",
+            Self::BalticSpine => "BALTICO",
+            Self::Panama => "PANAMA",
+        }
+    }
+
+    pub fn lat_lon(self) -> (f32, f32) {
+        match self {
+            Self::Hormuz => (26.5, 56.3),
+            Self::Suez => (30.5, 32.3),
+            Self::Malacca => (2.5, 101.2),
+            Self::TaiwanStrait => (24.2, 119.8),
+            Self::BalticSpine => (57.5, 18.5),
+            Self::Panama => (9.1, -79.7),
+        }
+    }
+
+    pub fn strategic_role(self) -> &'static str {
+        match self {
+            Self::Hormuz => "20% del petrolio mondiale e GNL del Golfo",
+            Self::Suez => "Corridoio marittimo Europa-Asia e metaniere",
+            Self::Malacca => "Arteria commerciale ed elettronica dell'Indo-Pacifico",
+            Self::TaiwanStrait => "Semiconduttori avanzati e chip per Data Center AI",
+            Self::BalticSpine => "Gasdotti, cavi sottomarini e reti dati Nord Europa",
+            Self::Panama => "Snodo commerciale Atlantico-Pacifico",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChokepointStatus {
+    #[default]
+    Open,
+    Tension,
+    Blockaded,
+}
+
+impl ChokepointStatus {
+    pub fn label_it(self) -> &'static str {
+        match self {
+            Self::Open => "Aperto",
+            Self::Tension => "Tensione",
+            Self::Blockaded => "Bloccato",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChokepointState {
+    pub id: ChokepointId,
+    pub status: ChokepointStatus,
+    pub days_left: u32,
+    pub cause: String,
+}
+
+pub fn default_chokepoints() -> Vec<ChokepointState> {
+    ChokepointId::ALL
+        .iter()
+        .map(|&id| ChokepointState {
+            id,
+            status: ChokepointStatus::Open,
+            days_left: 0,
+            cause: "Transito marittimo ed energetico regolare".into(),
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// 5. Diplomatic Leader Memory & "Telefono Rosso" Crisis Calls
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LeaderMemory {
+    /// Net trust score remembered by this foreign capital (-100..+100).
+    pub trust: f64,
+    pub treaties_honored: u32,
+    pub betrayals: u32,
+    pub last_note: String,
+}
+
+impl LeaderMemory {
+    pub fn stance_label(&self) -> &'static str {
+        if self.trust >= 35.0 {
+            "Alleato Fidato"
+        } else if self.trust >= 10.0 {
+            "Costruttivo"
+        } else if self.trust <= -35.0 {
+            "Ostile / Tradito"
+        } else if self.trust <= -10.0 {
+            "Diffidente"
+        } else {
+            "Pragmatico"
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RedPhoneChoice {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub preview: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RedPhoneCall {
+    pub id: String,
+    pub kicker: String,
+    pub title: String,
+    pub speaker_iso: String,
+    /// When `Some`, portrait is resolved from the player's cabinet minister;
+    /// when `None`, portrait is resolved from `speaker_iso`'s Head of Government.
+    pub speaker_ministry: Option<Ministry>,
+    pub quote: String,
+    pub context: String,
+    pub chokepoint: Option<ChokepointId>,
+    pub choices: Vec<RedPhoneChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TacticalVfxEvent {
+    CyberArc {
+        from_lat: f32,
+        from_lon: f32,
+        to_lat: f32,
+        to_lon: f32,
+    },
+    DroneRaid {
+        from_lat: f32,
+        from_lon: f32,
+        to_lat: f32,
+        to_lon: f32,
+    },
+    NavalEscort {
+        from_lat: f32,
+        from_lon: f32,
+        to_lat: f32,
+        to_lon: f32,
+    },
+    SitePulse {
+        lat: f32,
+        lon: f32,
+        is_ai: bool,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// Unified GeoNexus Resource (Save-Compatible via #[serde(default)])
+// ---------------------------------------------------------------------------
+
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NexusState {
+    #[serde(default)]
+    pub scenario: ScenarioId,
+    #[serde(default)]
+    pub active_doctrine: Option<DoctrinePath>,
+    #[serde(default)]
+    pub unlocked_doctrines: Vec<String>,
+    #[serde(default)]
+    pub ai_datacenters: Vec<AiDataCenter>,
+    #[serde(default)]
+    pub ai_compute_index: f64,
+    #[serde(default = "default_chokepoints")]
+    pub chokepoints: Vec<ChokepointState>,
+    #[serde(default)]
+    pub leader_memory: BTreeMap<String, LeaderMemory>,
+    #[serde(default)]
+    pub pending_call: Option<RedPhoneCall>,
+    #[serde(default)]
+    pub last_call_day: u32,
+    #[serde(default)]
+    pub last_war_op_day: u32,
+    /// Transient queue of 3D tactical animations (cyber arcs, drone raids,
+    /// naval escorts, construction bursts) drained by `world3d`.
+    #[serde(skip)]
+    pub pending_vfx: Vec<TacticalVfxEvent>,
+}
+
+impl Default for NexusState {
+    fn default() -> Self {
+        Self {
+            scenario: ScenarioId::Sandbox2026,
+            active_doctrine: None,
+            unlocked_doctrines: Vec::new(),
+            ai_datacenters: Vec::new(),
+            ai_compute_index: 18.0,
+            chokepoints: default_chokepoints(),
+            leader_memory: BTreeMap::new(),
+            pending_call: None,
+            last_call_day: 0,
+            last_war_op_day: 0,
+            pending_vfx: Vec::new(),
+        }
+    }
+}
+
+impl NexusState {
+    pub fn ensure_chokepoints(&mut self) {
+        if self.chokepoints.len() != ChokepointId::ALL.len() {
+            let existing = std::mem::take(&mut self.chokepoints);
+            self.chokepoints = ChokepointId::ALL
+                .iter()
+                .map(|&id| {
+                    existing
+                        .iter()
+                        .find(|c| c.id == id)
+                        .cloned()
+                        .unwrap_or(ChokepointState {
+                            id,
+                            status: ChokepointStatus::Open,
+                            days_left: 0,
+                            cause: "Transito marittimo ed energetico regolare".into(),
+                        })
+                })
+                .collect();
+        }
+    }
+
+    pub fn has_doctrine(&self, id: &str) -> bool {
+        self.unlocked_doctrines.iter().any(|k| k == id)
+    }
+
+    pub fn doctrine_modifiers(&self) -> DoctrineModifiers {
+        let mut m = DoctrineModifiers {
+            ai_dc_cost_mult: 1.0,
+            chokepoint_escort_cost_mult: 1.0,
+            chokepoint_damage_mult: 1.0,
+            war_ops_cost_mult: 1.0,
+            war_ops_power_mult: 1.0,
+            ..Default::default()
+        };
+        if self.has_doctrine("nuc_t1") {
+            m.energy_reserve_bonus += 0.03;
+        }
+        if self.has_doctrine("nuc_t2") {
+            m.energy_reserve_bonus += 0.05;
+            m.chokepoint_damage_mult *= 0.65;
+        }
+        if self.has_doctrine("nuc_t3") {
+            m.gdp_growth_bonus += 0.45;
+            m.energy_reserve_bonus += 0.06;
+            m.monthly_treasury_bonus_b += 0.8;
+        }
+        if self.has_doctrine("ai_t1") {
+            m.ai_dc_cost_mult *= 0.75;
+        }
+        if self.has_doctrine("ai_t2") {
+            m.gdp_growth_bonus += 0.35;
+            m.war_ops_power_mult *= 1.20;
+        }
+        if self.has_doctrine("ai_t3") {
+            m.gdp_growth_bonus += 0.60;
+            m.monthly_cp_bonus += 1.4;
+        }
+        if self.has_doctrine("hub_t1") {
+            m.chokepoint_escort_cost_mult *= 0.65;
+            m.energy_reserve_bonus += 0.04;
+            m.gdp_growth_bonus += 0.25;
+        }
+        if self.has_doctrine("hub_t2") {
+            m.chokepoint_damage_mult *= 0.50;
+            m.inflation_delta -= 0.40;
+        }
+        if self.has_doctrine("hub_t3") {
+            m.gdp_growth_bonus += 0.50;
+            m.monthly_treasury_bonus_b += 1.1;
+            m.monthly_cp_bonus += 1.0;
+        }
+        if self.has_doctrine("fis_t1") {
+            m.spread_bps_delta -= 28.0;
+            m.monthly_treasury_bonus_b += 0.5;
+        }
+        if self.has_doctrine("fis_t2") {
+            m.spread_bps_delta -= 42.0;
+            m.gdp_growth_bonus += 0.30;
+            m.monthly_treasury_bonus_b += 0.7;
+        }
+        if self.has_doctrine("fis_t3") {
+            m.spread_bps_delta -= 60.0;
+            m.gdp_growth_bonus += 0.40;
+            m.monthly_cp_bonus += 1.0;
+        }
+        if self.has_doctrine("mil_t1") {
+            m.war_ops_cost_mult *= 0.70;
+        }
+        if self.has_doctrine("mil_t2") {
+            m.gdp_growth_bonus += 0.25;
+            m.war_ops_power_mult *= 1.30;
+        }
+        if self.has_doctrine("mil_t3") {
+            m.monthly_cp_bonus += 1.2;
+        }
+        m
+    }
+
+    pub fn active_ai_power_gw(&self) -> f64 {
+        self.ai_datacenters
+            .iter()
+            .filter(|dc| dc.active && dc.build_days_left == 0)
+            .map(|dc| dc.power_gw)
+            .sum()
+    }
+
+    pub fn operational_ai_count(&self) -> usize {
+        self.ai_datacenters
+            .iter()
+            .filter(|dc| dc.build_days_left == 0)
+            .count()
+    }
+
+    #[allow(dead_code)]
+    pub fn building_ai_count(&self) -> usize {
+        self.ai_datacenters
+            .iter()
+            .filter(|dc| dc.build_days_left > 0)
+            .count()
+    }
+
+    pub fn active_chokepoint_alerts(&self) -> usize {
+        self.chokepoints
+            .iter()
+            .filter(|c| c.status != ChokepointStatus::Open)
+            .count()
+    }
+
+    pub fn record_leader_memory(
+        &mut self,
+        iso: &str,
+        trust_delta: f64,
+        honored: bool,
+        betrayal: bool,
+        note: impl Into<String>,
+    ) {
+        let entry = self.leader_memory.entry(iso.to_string()).or_default();
+        entry.trust = (entry.trust + trust_delta).clamp(-100.0, 100.0);
+        if honored {
+            entry.treaties_honored = entry.treaties_honored.saturating_add(1);
+        }
+        if betrayal {
+            entry.betrayals = entry.betrayals.saturating_add(1);
+        }
+        entry.last_note = note.into();
+    }
+
+    pub fn memory_for(&self, iso: &str) -> LeaderMemory {
+        self.leader_memory.get(iso).cloned().unwrap_or_default()
+    }
+
+    pub fn set_chokepoint(
+        &mut self,
+        id: ChokepointId,
+        status: ChokepointStatus,
+        days: u32,
+        cause: impl Into<String>,
+    ) {
+        self.ensure_chokepoints();
+        if let Some(cp) = self.chokepoints.iter_mut().find(|c| c.id == id) {
+            cp.status = status;
+            cp.days_left = days;
+            cp.cause = cause.into();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scenario initialization & live objective tracker
+// ---------------------------------------------------------------------------
+
+pub fn initialize_for_scenario(
+    scenario: ScenarioId,
+    nations: &mut [NationEconomy],
+    market: &mut GlobalMarket,
+    player_iso_num: &str,
+) -> (NexusState, Vec<NewsDraft>) {
+    let mut nexus = NexusState {
+        scenario,
+        ..Default::default()
+    };
+    let mut drafts = Vec::new();
+    let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_iso_num) else {
+        return (nexus, drafts);
+    };
+
+    // Baseline AI compute scales slightly with GDP & education.
+    nexus.ai_compute_index = (14.0 + (player.education_quality * 0.16)).clamp(15.0, 38.0);
+
+    match scenario {
+        ScenarioId::Sandbox2026 => {
+            // Subtle opening tension on Taiwan Strait so the living map feels alive on Day 0.
+            nexus.set_chokepoint(
+                ChokepointId::TaiwanStrait,
+                ChokepointStatus::Tension,
+                65,
+                "Esercitazioni aeronavali nello Stretto: transito chip monitorato",
+            );
+        }
+        ScenarioId::EnergyCrisis2026 => {
+            nexus.set_chokepoint(
+                ChokepointId::Hormuz,
+                ChokepointStatus::Blockaded,
+                140,
+                "Crisi nel Golfo: petroliere e metaniere bloccate a Hormuz",
+            );
+            nexus.set_chokepoint(
+                ChokepointId::Suez,
+                ChokepointStatus::Tension,
+                110,
+                "Attacchi droni nel Mar Rosso: dirottamenti dal Canale di Suez",
+            );
+            market.oil_shock = (market.oil_shock + 28.0).min(65.0);
+            player.energy_reserve_ratio = (player.energy_reserve_ratio - 0.06).clamp(0.84, 0.96);
+            player.electricity_price_idx = (player.electricity_price_idx + 24.0).min(240.0);
+            drafts.push(make_news(
+                0,
+                "energy",
+                "critical",
+                player_iso_num,
+                "Emergenza Energetica 2026: Stretto di Hormuz bloccato",
+                "Petroliere e metaniere bloccate nel Golfo Persico: bollette in fiamme e rete elettrica sotto stress.",
+            ));
+            nexus.pending_call = Some(build_chokepoint_call(
+                ChokepointId::Hormuz,
+                player_iso_num,
+                "Lo Stretto di Hormuz è fermo e le riserve elettriche stanno cedendo. Dobbiamo scegliere subito la linea del governo!",
+            ));
+        }
+        ScenarioId::AiSovereigntyRace => {
+            nexus.ai_compute_index = 26.0;
+            player.treasury_b += 9.0;
+            nexus.set_chokepoint(
+                ChokepointId::TaiwanStrait,
+                ChokepointStatus::Tension,
+                120,
+                "Corsa ai chip AI: controlli export e tensione nello Stretto di Taiwan",
+            );
+            drafts.push(make_news(
+                0,
+                "ai",
+                "warning",
+                player_iso_num,
+                "Corsa all'AI Sovrana: fondi sbloccati per i Data Center",
+                "La competizione globale sul calcolo sovrano accelera: bilancia GW elettrici, industria e ricerca.",
+            ));
+        }
+        ScenarioId::DebtRescue => {
+            player.spread_bps = (player.spread_bps + 115.0).min(460.0);
+            player.treasury_b = (player.treasury_b * 0.55).max(4.5);
+            player.debt_to_gdp_pct = (player.debt_to_gdp_pct + 9.0).min(220.0);
+            drafts.push(make_news(
+                0,
+                "economy",
+                "critical",
+                player_iso_num,
+                format!("Allarme Mercati: Spread a {:.0} bps", player.spread_bps),
+                "Le agenzie di rating minacciano il taglio: servono misure rapide per riportare credibilità.",
+            ));
+            nexus.pending_call = Some(build_spread_emergency_call(player));
+        }
+        ScenarioId::GlobalStorm => {
+            nexus.set_chokepoint(
+                ChokepointId::TaiwanStrait,
+                ChokepointStatus::Blockaded,
+                150,
+                "Blocco aeronavale sullo Stretto di Taiwan: shock microchip globale",
+            );
+            nexus.set_chokepoint(
+                ChokepointId::BalticSpine,
+                ChokepointStatus::Tension,
+                130,
+                "Sabotaggi sospetti ai cavi sottomarini nel Mar Baltico",
+            );
+            market.oil_shock = (market.oil_shock + 16.0).min(60.0);
+            drafts.push(make_news(
+                0,
+                "war",
+                "critical",
+                player_iso_num,
+                "Tempesta Globale: Stretto di Taiwan bloccato e allerta Baltico",
+                "Crisi multipla sulle rotte tecnologiche ed energetiche globali: difendi alleanze e forniture.",
+            ));
+            nexus.pending_call = Some(build_chokepoint_call(
+                ChokepointId::TaiwanStrait,
+                player_iso_num,
+                "Lo Stretto di Taiwan è paralizzato e le forniture tecnologiche globali sono a rischio. Gli alleati chiedono la nostra posizione.",
+            ));
+        }
+    }
+
+    (nexus, drafts)
+}
+
+pub fn evaluate_scenario_progress(
+    nexus: &NexusState,
+    player: &NationEconomy,
+    day: u32,
+) -> ScenarioProgress {
+    match nexus.scenario {
+        ScenarioId::Sandbox2026 => {
+            let unlocked = nexus.unlocked_doctrines.len();
+            let pct = ((unlocked as f32 / 3.0) * 0.5
+                + ((player.approval_pct / 60.0).clamp(0.0, 1.0) as f32) * 0.5)
+                .clamp(0.0, 1.0);
+            ScenarioProgress {
+                title: nexus.scenario.title(),
+                goal_text: format!(
+                    "Dottrina {unlocked}/3 · Indice AI {:.0}/100 · Giorno {day}",
+                    nexus.ai_compute_index
+                ),
+                progress_pct: pct,
+                completed: unlocked >= 3 && player.approval_pct >= 55.0,
+            }
+        }
+        ScenarioId::EnergyCrisis2026 => {
+            let reserve_pct = (player.energy_reserve_ratio * 100.0).clamp(0.0, 140.0);
+            let open_ratio = nexus
+                .chokepoints
+                .iter()
+                .filter(|c| {
+                    matches!(c.id, ChokepointId::Hormuz | ChokepointId::Suez)
+                        && c.status == ChokepointStatus::Open
+                })
+                .count();
+            let p1 = ((reserve_pct - 90.0) / 14.0).clamp(0.0, 1.0) as f32;
+            let p2 = (open_ratio as f32) / 2.0;
+            let done = reserve_pct >= 104.0 && open_ratio == 2;
+            ScenarioProgress {
+                title: nexus.scenario.title(),
+                goal_text: format!(
+                    "Riserva {reserve_pct:.0}% / 104% · Stretti sicuri {open_ratio}/2"
+                ),
+                progress_pct: (p1 * 0.6 + p2 * 0.4).clamp(0.0, 1.0),
+                completed: done,
+            }
+        }
+        ScenarioId::AiSovereigntyRace => {
+            let dcs = nexus.operational_ai_count();
+            let ai = nexus.ai_compute_index;
+            let grid_ok = player.energy_reserve_ratio >= 1.0;
+            let p1 = (dcs as f32 / 3.0).min(1.0);
+            let p2 = (ai as f32 / 70.0).min(1.0);
+            let done = dcs >= 3 && ai >= 70.0 && grid_ok;
+            ScenarioProgress {
+                title: nexus.scenario.title(),
+                goal_text: format!(
+                    "Data Center AI {dcs}/3 · Indice AI {ai:.0}/70 · Rete {}",
+                    if grid_ok { "OK" } else { "STRESS" }
+                ),
+                progress_pct: (p1 * 0.45 + p2 * 0.45 + if grid_ok { 0.10 } else { 0.0 })
+                    .clamp(0.0, 1.0),
+                completed: done,
+            }
+        }
+        ScenarioId::DebtRescue => {
+            let spread_ok = player.spread_bps <= 135.0;
+            let balance_ok = player.monthly_balance_b >= 0.0;
+            let p1 = ((320.0 - player.spread_bps) / (320.0 - 135.0)).clamp(0.0, 1.0) as f32;
+            let p2 = if balance_ok { 1.0 } else { 0.2 };
+            ScenarioProgress {
+                title: nexus.scenario.title(),
+                goal_text: format!(
+                    "Spread {:.0} bps (<=135) · Bilancio {:+.1}B/m (>=0)",
+                    player.spread_bps, player.monthly_balance_b
+                ),
+                progress_pct: (p1 * 0.65 + p2 * 0.35).clamp(0.0, 1.0),
+                completed: spread_ok && balance_ok,
+            }
+        }
+        ScenarioId::GlobalStorm => {
+            let mil = player.military_strength;
+            let stab = player.stability_pct;
+            let blockades = nexus
+                .chokepoints
+                .iter()
+                .filter(|c| c.status == ChokepointStatus::Blockaded)
+                .count();
+            let p1 = (mil as f32 / 75.0).min(1.0);
+            let p2 = (stab as f32 / 60.0).min(1.0);
+            let p3 = if blockades == 0 { 1.0 } else { 0.0 };
+            ScenarioProgress {
+                title: nexus.scenario.title(),
+                goal_text: format!(
+                    "Difesa {mil:.0}/75 · Stabilità {stab:.0}%/60% · Blocchi attivi: {blockades}"
+                ),
+                progress_pct: (p1 * 0.4 + p2 * 0.3 + p3 * 0.3).clamp(0.0, 1.0),
+                completed: mil >= 75.0 && stab >= 60.0 && blockades == 0,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Player actions: Doctrine Unlock, AI Data Centers, Chokepoint Escort, War Ops
+// ---------------------------------------------------------------------------
+
+pub fn can_unlock_doctrine(
+    nexus: &NexusState,
+    player: &NationEconomy,
+    government: bool,
+    node_id: &str,
+) -> Result<&'static DoctrineNode, String> {
+    if !government {
+        return Err("Solo il Governo può adottare una Dottrina Nazionale.".into());
+    }
+    let node = doctrine_node(node_id).ok_or_else(|| "Dottrina non trovata.".to_string())?;
+    if nexus.has_doctrine(node.id) {
+        return Err("Dottrina già attiva.".into());
+    }
+    if let Some(chosen_path) = nexus.active_doctrine {
+        if chosen_path != node.path {
+            return Err(format!(
+                "Percorso esclusivo bloccato: hai già scelto '{}'.",
+                chosen_path.title()
+            ));
+        }
+    }
+    if node.tier > 1 {
+        let prev_tier = node.tier - 1;
+        let has_prev = DOCTRINE_NODES
+            .iter()
+            .any(|n| n.path == node.path && n.tier == prev_tier && nexus.has_doctrine(n.id));
+        if !has_prev {
+            return Err(format!(
+                "Sblocca prima il Livello {prev_tier} di questa Dottrina."
+            ));
+        }
+    }
+    if player.political_capital < node.cp_cost {
+        return Err(format!(
+            "Servono {:.0} CP (hai {:.0} CP).",
+            node.cp_cost, player.political_capital
+        ));
+    }
+    if player.treasury_b < node.treasury_cost_b {
+        return Err(format!(
+            "Servono ${:.1}B in cassa (hai ${:.1}B).",
+            node.treasury_cost_b, player.treasury_b
+        ));
+    }
+    Ok(node)
+}
+
+pub fn unlock_doctrine(
+    nexus: &mut NexusState,
+    player: &mut NationEconomy,
+    government: bool,
+    day: u32,
+    node_id: &str,
+) -> Result<(String, NewsDraft), String> {
+    let node = can_unlock_doctrine(nexus, player, government, node_id)?;
+    player.political_capital = (player.political_capital - node.cp_cost).max(0.0);
+    player.treasury_b = (player.treasury_b - node.treasury_cost_b).max(0.0);
+    nexus.active_doctrine = Some(node.path);
+    nexus.unlocked_doctrines.push(node.id.to_string());
+
+    // Immediate signature impacts on unlock so the player feels it right away.
+    match node.id {
+        "nuc_t1" => {
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.03).min(1.45);
+            player.electricity_price_idx = (player.electricity_price_idx * 0.92).max(55.0);
+            nudge_social_group(player, "environmentalists", -3.0);
+        }
+        "nuc_t2" => {
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.05).min(1.45);
+            player.stability_pct = (player.stability_pct + 3.0).min(100.0);
+        }
+        "nuc_t3" => {
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.06).min(1.45);
+        }
+        "ai_t1" => {
+            nexus.ai_compute_index = (nexus.ai_compute_index + 15.0).min(100.0);
+        }
+        "ai_t2" => {
+            player.military_strength = (player.military_strength + 7.0).min(100.0);
+            nexus.ai_compute_index = (nexus.ai_compute_index + 12.0).min(100.0);
+            nudge_social_group(player, "workers", -4.0);
+        }
+        "ai_t3" => {
+            player.military_strength = (player.military_strength + 10.0).min(100.0);
+            nexus.ai_compute_index = (nexus.ai_compute_index + 16.0).min(100.0);
+        }
+        "hub_t1" => {
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.04).min(1.45);
+        }
+        "hub_t2" => {
+            player.stability_pct = (player.stability_pct + 3.0).min(100.0);
+            player.inflation_pct = (player.inflation_pct - 0.4).max(0.2);
+        }
+        "fis_t1" => {
+            player.spread_bps = (player.spread_bps - 28.0).max(25.0);
+            nudge_social_group(player, "middle_class", -3.0);
+        }
+        "fis_t2" => {
+            player.spread_bps = (player.spread_bps - 42.0).max(25.0);
+        }
+        "fis_t3" => {
+            player.spread_bps = (player.spread_bps - 60.0).max(25.0);
+            player.stability_pct = (player.stability_pct + 4.0).min(100.0);
+        }
+        "mil_t1" => {
+            player.military_strength = (player.military_strength + 6.0).min(100.0);
+            player.stability_pct = (player.stability_pct + 3.0).min(100.0);
+        }
+        "mil_t2" => {
+            player.military_strength = (player.military_strength + 12.0).min(100.0);
+        }
+        "mil_t3" => {
+            player.military_strength = (player.military_strength + 16.0).min(100.0);
+            player.stability_pct = (player.stability_pct + 6.0).min(100.0);
+        }
+        _ => {}
+    }
+
+    let msg = format!("Dottrina adottata: {} ({})!", node.title, node.path.title());
+    let draft = make_news(
+        day,
+        "politics",
+        "info",
+        &player.iso_num,
+        format!("{}: varata la dottrina '{}'", player.name, node.title),
+        format!(
+            "Percorso strategico '{}': {}",
+            node.path.title(),
+            node.effects_summary
+        ),
+    );
+    Ok((msg, draft))
+}
+
+fn nudge_social_group(player: &mut NationEconomy, group_id: &str, delta: f64) {
+    for group in &mut player.social_groups {
+        let matches_id = match group_id {
+            "workers" => matches!(group.id, crate::economy::SocialGroupId::Workers),
+            "middle_class" => matches!(group.id, crate::economy::SocialGroupId::MiddleClass),
+            "environmentalists" => matches!(group.id, crate::economy::SocialGroupId::Greens),
+            "business" => matches!(group.id, crate::economy::SocialGroupId::Business),
+            _ => false,
+        };
+        if matches_id {
+            group.approval = (group.approval + delta).clamp(0.0, 100.0);
+        }
+    }
+}
+
+pub fn ai_datacenter_cost_b(nexus: &NexusState) -> f64 {
+    let mods = nexus.doctrine_modifiers();
+    ((AI_DATACENTER_BASE_COST_B * mods.ai_dc_cost_mult) * 10.0).round() / 10.0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_ai_datacenter(
+    nexus: &mut NexusState,
+    player: &mut NationEconomy,
+    government: bool,
+    day: u32,
+    region: String,
+    lat: f32,
+    lon: f32,
+    land_index: Option<&CountryLandIndex>,
+) -> Result<(String, NewsDraft), String> {
+    if !government {
+        return Err("Solo il Governo può autorizzare un Super-Data Center AI.".into());
+    }
+    let cost = ai_datacenter_cost_b(nexus);
+    if player.treasury_b < cost {
+        return Err(format!(
+            "Cassa insufficiente: servono ${cost:.1}B (hai ${:.1}B).",
+            player.treasury_b
+        ));
+    }
+    if let Some(land) = land_index {
+        if !land.contains_point(&player.iso_num, f64::from(lon), f64::from(lat)) {
+            return Err("Posizione non valida: scegli una regione su terraferma.".into());
+        }
+    }
+    player.treasury_b -= cost;
+    nexus.ai_datacenters.push(AiDataCenter {
+        region: region.clone(),
+        lat,
+        lon,
+        power_gw: AI_DATACENTER_POWER_GW,
+        build_days_left: AI_DATACENTER_BUILD_DAYS,
+        active: true,
+    });
+    nexus.pending_vfx.push(TacticalVfxEvent::SitePulse {
+        lat,
+        lon,
+        is_ai: true,
+    });
+    let msg = format!(
+        "Avviato cantiere Super-Data Center AI in {region} (-${cost:.1}B, {AI_DATACENTER_BUILD_DAYS}g, consumo {AI_DATACENTER_POWER_GW:.1} GW)."
+    );
+    let draft = make_news(
+        day,
+        "ai",
+        "info",
+        &player.iso_num,
+        format!("{}: cantiere Super-Data Center AI in {region}", player.name),
+        format!(
+            "Investimento da ${cost:.1}B ({AI_DATACENTER_BUILD_DAYS}g). A regime assorbirà {AI_DATACENTER_POWER_GW:.1} GW dalla rete elettrica."
+        ),
+    );
+    Ok((msg, draft))
+}
+
+pub fn toggle_ai_datacenter(nexus: &mut NexusState, index: usize) -> Result<String, String> {
+    let Some(dc) = nexus.ai_datacenters.get_mut(index) else {
+        return Err("Data Center non trovato.".into());
+    };
+    dc.active = !dc.active;
+    Ok(if dc.active {
+        format!(
+            "Data Center AI in {} riattivato ({:.1} GW dalla rete).",
+            dc.region, dc.power_gw
+        )
+    } else {
+        format!(
+            "Data Center AI in {} messo in standby (liberati {:.1} GW per la rete!).",
+            dc.region, dc.power_gw
+        )
+    })
+}
+
+pub fn escort_chokepoint(
+    nexus: &mut NexusState,
+    player: &mut NationEconomy,
+    government: bool,
+    day: u32,
+    id: ChokepointId,
+) -> Result<(String, NewsDraft), String> {
+    if !government {
+        return Err("Solo il Governo può inviare una missione navale di scorta.".into());
+    }
+    nexus.ensure_chokepoints();
+    let current = nexus
+        .chokepoints
+        .iter()
+        .find(|c| c.id == id)
+        .map(|c| c.status)
+        .unwrap_or(ChokepointStatus::Open);
+    if current == ChokepointStatus::Open {
+        return Err(format!("{} è già aperto e sicuro.", id.name()));
+    }
+    let mods = nexus.doctrine_modifiers();
+    let cp_cost = (8.0 * mods.chokepoint_escort_cost_mult).round().max(4.0);
+    let cash_cost = ((1.8 * mods.chokepoint_escort_cost_mult) * 10.0).round() / 10.0;
+    if player.political_capital < cp_cost {
+        return Err(format!("Servono {cp_cost:.0} CP per la missione navale."));
+    }
+    if player.treasury_b < cash_cost {
+        return Err(format!("Servono ${cash_cost:.1}B per la missione navale."));
+    }
+    player.political_capital -= cp_cost;
+    player.treasury_b -= cash_cost;
+
+    let new_status = if current == ChokepointStatus::Blockaded && player.military_strength < 58.0 {
+        ChokepointStatus::Tension
+    } else {
+        ChokepointStatus::Open
+    };
+    let (days, cause, outcome) = match new_status {
+        ChokepointStatus::Open => (
+            0,
+            format!(
+                "Scorta navale {} ripristina il transito sicuro",
+                player.name
+            ),
+            format!(
+                "Missione riuscita! {} riaperto (-${cash_cost:.1}B, -{cp_cost:.0} CP).",
+                id.name()
+            ),
+        ),
+        _ => (
+            35,
+            format!(
+                "Convogli scortati da {}: blocco allentato ma tensioni residue",
+                player.name
+            ),
+            format!(
+                "Blocco allentato a {}: servono ulteriori scorte per la piena riapertura.",
+                id.name()
+            ),
+        ),
+    };
+    nexus.set_chokepoint(id, new_status, days, cause);
+    let (to_lat, to_lon) = id.lat_lon();
+    nexus.pending_vfx.push(TacticalVfxEvent::NavalEscort {
+        from_lat: player.lat as f32,
+        from_lon: player.lon as f32,
+        to_lat,
+        to_lon,
+    });
+    player.approval_pct = (player.approval_pct + 1.5).min(100.0);
+    let draft = make_news(
+        day,
+        "diplomacy",
+        "info",
+        &player.iso_num,
+        format!("Marina {}: missione di scorta a {}", player.name, id.name()),
+        format!(
+            "Stato corridoio aggiornato a '{}'. {}",
+            new_status.label_it(),
+            id.strategic_role()
+        ),
+    );
+    Ok((outcome, draft))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TacticalWarOp {
+    CyberGridAttack,
+    DronePlantStrike,
+}
+
+impl TacticalWarOp {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CyberGridAttack => "Cyber-Attacco Rete Elettrica",
+            Self::DronePlantStrike => "Raid Droni su Centrali",
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_tactical_war_op(
+    nexus: &mut NexusState,
+    nations: &mut [NationEconomy],
+    wars: &mut ActiveWars,
+    day: u32,
+    target_iso: &str,
+    op: TacticalWarOp,
+    government: bool,
+) -> Result<(String, NewsDraft), String> {
+    if !government {
+        return Err("Solo il Governo può autorizzare operazioni tattiche di guerra.".into());
+    }
+    let player_id = player_iso();
+    let in_war = wars.fronts.iter().any(|w| {
+        w.phase == crate::war::WarPhase::Fighting
+            && ((w.attacker == player_id && w.defender == target_iso)
+                || (w.defender == player_id && w.attacker == target_iso))
+    });
+    if !in_war {
+        return Err("Operazione disponibile solo contro una nazione in guerra attiva.".into());
+    }
+    let cooldown = 30u32;
+    if nexus.last_war_op_day > 0 && day < nexus.last_war_op_day + cooldown {
+        let left = nexus.last_war_op_day + cooldown - day;
+        return Err(format!("Comando tattico in ricarica: attendi {left}g."));
+    }
+    let mods = nexus.doctrine_modifiers();
+    let (base_cp, base_cash) = match op {
+        TacticalWarOp::CyberGridAttack => (7.0, 1.4),
+        TacticalWarOp::DronePlantStrike => (9.0, 2.2),
+    };
+    let cp_cost = (base_cp * mods.war_ops_cost_mult).round().max(4.0);
+    let cash_cost = ((base_cash * mods.war_ops_cost_mult) * 10.0).round() / 10.0;
+
+    let player_idx = nations
+        .iter()
+        .position(|n| n.iso_num == player_id)
+        .ok_or_else(|| "Nazione giocatore non trovata.".to_string())?;
+    let target_idx = nations
+        .iter()
+        .position(|n| n.iso_num == target_iso)
+        .ok_or_else(|| "Nazione bersaglio non trovata.".to_string())?;
+    if nations[player_idx].political_capital < cp_cost {
+        return Err(format!("Servono {cp_cost:.0} CP."));
+    }
+    if nations[player_idx].treasury_b < cash_cost {
+        return Err(format!("Servono ${cash_cost:.1}B."));
+    }
+
+    nations[player_idx].political_capital -= cp_cost;
+    nations[player_idx].treasury_b -= cash_cost;
+    nexus.last_war_op_day = day;
+
+    let ai_bonus = 1.0 + (nexus.ai_compute_index / 200.0);
+    let power = mods.war_ops_power_mult * ai_bonus;
+    let target_name = nations[target_idx].name.clone();
+    let player_name = nations[player_idx].name.clone();
+    let from_lat = nations[player_idx].lat as f32;
+    let from_lon = nations[player_idx].lon as f32;
+    let to_lat = nations[target_idx].lat as f32;
+    let to_lon = nations[target_idx].lon as f32;
+
+    let (msg, headline) = match op {
+        TacticalWarOp::CyberGridAttack => {
+            nexus.pending_vfx.push(TacticalVfxEvent::CyberArc {
+                from_lat,
+                from_lon,
+                to_lat,
+                to_lon,
+            });
+            let reserve_drop = (0.11 * power).clamp(0.08, 0.22);
+            nations[target_idx].energy_reserve_ratio =
+                (nations[target_idx].energy_reserve_ratio - reserve_drop).max(0.65);
+            nations[target_idx].stability_pct =
+                (nations[target_idx].stability_pct - 4.5 * power).max(15.0);
+            nations[target_idx].electricity_price_idx =
+                (nations[target_idx].electricity_price_idx + 22.0 * power).min(280.0);
+            (
+                format!(
+                    "Cyber-attacco riuscito contro la rete di {target_name}: riserva -{:.0}%, stabilità colpita!",
+                    reserve_drop * 100.0
+                ),
+                format!(
+                    "CYBER-WAR: blackout diffusi in {target_name} dopo attacco alla rete attribuito a {player_name}"
+                ),
+            )
+        }
+        TacticalWarOp::DronePlantStrike => {
+            nexus.pending_vfx.push(TacticalVfxEvent::DroneRaid {
+                from_lat,
+                from_lon,
+                to_lat,
+                to_lon,
+            });
+            let mil_drop = (5.5 * power).clamp(4.0, 12.0);
+            nations[target_idx].military_strength =
+                (nations[target_idx].military_strength - mil_drop).max(10.0);
+            nations[target_idx].energy_reserve_ratio =
+                (nations[target_idx].energy_reserve_ratio - 0.08 * power).max(0.65);
+            nations[target_idx].stability_pct = (nations[target_idx].stability_pct - 3.5).max(15.0);
+            (
+                format!(
+                    "Raid droni su centrali di {target_name}: capacità militare -{mil_drop:.1} e rete danneggiata!"
+                ),
+                format!(
+                    "RAID DRONI: centrali elettriche colpite in {target_name}, produzione industriale in crisi"
+                ),
+            )
+        }
+    };
+    nexus.record_leader_memory(
+        target_iso,
+        -25.0,
+        false,
+        false,
+        format!("Infrastrutture critiche colpite ({})", op.label()),
+    );
+    let draft = make_news(day, "war", "critical", target_iso, headline, msg.clone());
+    Ok((msg, draft))
+}
+
+// ---------------------------------------------------------------------------
+// Daily & Monthly Simulation Integration
+// ---------------------------------------------------------------------------
+
+pub fn tick_nexus_daily(
+    nexus: &mut NexusState,
+    nations: &mut [NationEconomy],
+    market: &mut GlobalMarket,
+    wars: &ActiveWars,
+    day: u32,
+    month_end: bool,
+    player_government: bool,
+) -> Vec<NewsDraft> {
+    let mut drafts = Vec::new();
+    nexus.ensure_chokepoints();
+    let player_id = player_iso();
+
+    // 1. Advance AI Data Center construction timers.
+    for dc in &mut nexus.ai_datacenters {
+        if dc.build_days_left > 0 {
+            dc.build_days_left -= 1;
+            if dc.build_days_left == 0 {
+                nexus.ai_compute_index = (nexus.ai_compute_index + 16.0).min(100.0);
+                drafts.push(make_news(
+                    day,
+                    "ai",
+                    "info",
+                    player_id,
+                    format!("Super-Data Center AI operativo in {}", dc.region),
+                    format!(
+                        "Consumo attivo {:.1} GW · Indice AI nazionale salito a {:.0}/100.",
+                        dc.power_gw, nexus.ai_compute_index
+                    ),
+                ));
+            }
+        }
+    }
+
+    // 2. Advance Chokepoint timers & organic crisis triggers.
+    for cp in &mut nexus.chokepoints {
+        if cp.days_left > 0 {
+            cp.days_left -= 1;
+            if cp.days_left == 0 && cp.status != ChokepointStatus::Open {
+                cp.status = ChokepointStatus::Open;
+                cp.cause = "Transito marittimo ed energetico ripristinato".into();
+                drafts.push(make_news(
+                    day,
+                    "diplomacy",
+                    "info",
+                    player_id,
+                    format!("Rotte globali: {} riaperto", cp.id.name()),
+                    "Ripristinato il transito regolare di petroliere, gas e merci.",
+                ));
+            }
+        }
+    }
+
+    // Periodic deterministic chokepoint flare-up every ~75 days if world is calm.
+    if day > 20 && day.is_multiple_of(75) && nexus.active_chokepoint_alerts() < 2 {
+        let idx = ((day / 75) as usize + wars.fronts.len()) % ChokepointId::ALL.len();
+        let target_cp = ChokepointId::ALL[idx];
+        let is_open = nexus
+            .chokepoints
+            .iter()
+            .any(|c| c.id == target_cp && c.status == ChokepointStatus::Open);
+        if is_open {
+            let escalate = !wars.fronts.is_empty() && (day / 75).is_multiple_of(2);
+            let status = if escalate {
+                ChokepointStatus::Blockaded
+            } else {
+                ChokepointStatus::Tension
+            };
+            let cause = if escalate {
+                "Escalation militare e blocco navale sul corridoio strategico"
+            } else {
+                "Attacchi ibridi e tensioni militari rallentano il traffico marittimo"
+            };
+            nexus.set_chokepoint(target_cp, status, 90, cause);
+            drafts.push(make_news(
+                day,
+                "energy",
+                if escalate { "critical" } else { "warning" },
+                player_id,
+                format!(
+                    "Allerta rotte: {} ({})",
+                    target_cp.name(),
+                    status.label_it()
+                ),
+                format!("{} — {}.", target_cp.strategic_role(), cause),
+            ));
+            if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 45
+            {
+                nexus.pending_call = Some(build_chokepoint_call(
+                    target_cp,
+                    player_id,
+                    "Le nostre navi e le forniture strategiche sono esposte. Dobbiamo decidere subito come rispondere!",
+                ));
+                nexus.last_call_day = day;
+            }
+        }
+    }
+
+    // 3. Monthly Nexus economic / energy / AI / chokepoint effects on player.
+    if month_end {
+        let mods = nexus.doctrine_modifiers();
+        let blockaded_count = nexus
+            .chokepoints
+            .iter()
+            .filter(|c| c.status == ChokepointStatus::Blockaded)
+            .count() as f64;
+        let tension_count = nexus
+            .chokepoints
+            .iter()
+            .filter(|c| c.status == ChokepointStatus::Tension)
+            .count() as f64;
+        let chokepoint_stress =
+            (blockaded_count * 1.0 + tension_count * 0.4) * mods.chokepoint_damage_mult;
+
+        if chokepoint_stress > 0.05 {
+            market.oil_shock = (market.oil_shock + chokepoint_stress * 3.5).min(75.0);
+        }
+
+        if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
+            // Real GW draw from operational Sovereign AI Data Centers!
+            let ai_gw = nexus.active_ai_power_gw();
+            let total_gw = player.energy_supply_gw().max(8.0);
+            let ai_grid_load_ratio = (ai_gw / total_gw).clamp(0.0, 0.35);
+            let net_reserve_delta = mods.energy_reserve_bonus * 0.25
+                - ai_grid_load_ratio * 0.42
+                - chokepoint_stress * 0.018;
+            player.energy_reserve_ratio =
+                (player.energy_reserve_ratio + net_reserve_delta).clamp(0.70, 1.45);
+
+            // AI compute growth & GDP/CP/Spread doctrine dividends.
+            let active_dcs = nexus
+                .ai_datacenters
+                .iter()
+                .filter(|d| d.active && d.build_days_left == 0)
+                .count() as f64;
+            if active_dcs > 0.0 && player.energy_reserve_ratio >= 0.94 {
+                let target_ai = (24.0
+                    + active_dcs * 18.0
+                    + if nexus.has_doctrine("ai_t1") {
+                        15.0
+                    } else {
+                        0.0
+                    })
+                .min(100.0);
+                if nexus.ai_compute_index < target_ai {
+                    nexus.ai_compute_index = (nexus.ai_compute_index + 2.2).min(target_ai);
+                }
+                // AI boosts GDP growth & military drone readiness, but stresses workers slightly!
+                let ai_gdp = active_dcs * 0.16;
+                player.gdp_growth_pct = (player.gdp_growth_pct + ai_gdp / 12.0).clamp(-10.0, 12.0);
+                player.military_strength =
+                    (player.military_strength + active_dcs * 0.25).min(100.0);
+                if active_dcs >= 2.0 && player.education_quality < 72.0 {
+                    nudge_social_group(player, "workers", -0.8);
+                }
+            }
+
+            // Doctrine monthly dividends.
+            player.gdp_growth_pct =
+                (player.gdp_growth_pct + mods.gdp_growth_bonus * 0.08).clamp(-10.0, 12.0);
+            player.treasury_b = (player.treasury_b + mods.monthly_treasury_bonus_b).max(0.0);
+            player.political_capital =
+                (player.political_capital + mods.monthly_cp_bonus).clamp(0.0, 100.0);
+            if mods.spread_bps_delta.abs() > 0.01 {
+                player.spread_bps =
+                    (player.spread_bps + mods.spread_bps_delta * 0.10).clamp(20.0, 650.0);
+            }
+            if mods.inflation_delta.abs() > 0.01 {
+                player.inflation_pct =
+                    (player.inflation_pct + mods.inflation_delta * 0.15).clamp(0.2, 25.0);
+            }
+            if chokepoint_stress > 0.1 {
+                player.electricity_price_idx =
+                    (player.electricity_price_idx + chokepoint_stress * 4.5).min(260.0);
+            }
+
+            // Trigger an immersive Red Phone briefing if spread or grid hits critical stress!
+            if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 50
+            {
+                if player.energy_reserve_ratio < 0.94 {
+                    nexus.pending_call = Some(build_grid_blackout_call(player, ai_gw));
+                    nexus.last_call_day = day;
+                } else if player.spread_bps > 270.0 {
+                    nexus.pending_call = Some(build_spread_emergency_call(player));
+                    nexus.last_call_day = day;
+                }
+            }
+        }
+    }
+
+    drafts
+}
+
+// ---------------------------------------------------------------------------
+// "Telefono Rosso" Portrait Call Builders & Choice Resolver
+// ---------------------------------------------------------------------------
+
+pub fn build_chokepoint_call(id: ChokepointId, player_iso_num: &str, quote: &str) -> RedPhoneCall {
+    RedPhoneCall {
+        id: format!("call_chokepoint_{:?}", id),
+        kicker: "TELEFONO ROSSO · ALLERTA ROTTE STRATEGICHE".into(),
+        title: format!("Crisi su {}", id.name()),
+        speaker_iso: player_iso_num.to_string(),
+        speaker_ministry: Some(Ministry::Defense),
+        quote: quote.to_string(),
+        context: format!(
+            "{} — {}. Senza intervento, i prezzi energetici e l'inflazione continueranno a salire.",
+            id.name(),
+            id.strategic_role()
+        ),
+        chokepoint: Some(id),
+        choices: vec![
+            RedPhoneChoice {
+                id: "escort".into(),
+                label: "Invia Scorta Navale Immediata".into(),
+                description: "Dispiega fregate nazionali con gli alleati per riaprire subito il corridoio marittimo.".into(),
+                preview: "-$1.8B · -6 CP · Riapre/allenta lo stretto · +2% Consenso".into(),
+            },
+            RedPhoneChoice {
+                id: "reserves".into(),
+                label: "Sblocca Scorte Strategiche & Sussidi".into(),
+                description: "Attutisci subito l'impatto sulle bollette senza esporti militarmente nello stretto.".into(),
+                preview: "-$2.5B · -12 Bollette · +2% Consenso · Lo stretto resta teso".into(),
+            },
+            RedPhoneChoice {
+                id: "diplomacy".into(),
+                label: "Vertice d'Emergenza con le Cancellerie".into(),
+                description: "Mediazione diplomatica rapida: costo basso ma riduce solo parzialmente la durata della crisi.".into(),
+                preview: "-4 CP · Riduce durata blocco di 35g · +5 Fiducia partner".into(),
+            },
+        ],
+    }
+}
+
+pub fn build_grid_blackout_call(player: &NationEconomy, ai_gw: f64) -> RedPhoneCall {
+    let ai_note = if ai_gw > 0.5 {
+        format!(" I tuoi Data Center AI stanno assorbendo {ai_gw:.1} GW dalla rete!")
+    } else {
+        String::new()
+    };
+    RedPhoneCall {
+        id: "call_grid_blackout".into(),
+        kicker: "SALA CRISI · EMERGENZA RETE ELETTRICA".into(),
+        title: "Rischio Blackout Regionale!".into(),
+        speaker_iso: player.iso_num.clone(),
+        speaker_ministry: Some(Ministry::Energy),
+        quote: format!(
+            "Presidente, la riserva elettrica è scesa al {:.0}%.{ai_note} Le regioni industriali segnalano cali di tensione: cosa ordina?",
+            player.energy_reserve_ratio * 100.0
+        ),
+        context: "Un blackout prolungato paralizza fabbriche, ospedali e fa crollare la stabilità del governo.".into(),
+        chokepoint: None,
+        choices: vec![
+            RedPhoneChoice {
+                id: "spot_import".into(),
+                label: "Acquisto d'Emergenza Gas & Elettricità Spot".into(),
+                description: "Compra carico base sui mercati internazionali a qualunque prezzo per salvare subito la rete.".into(),
+                preview: "-$2.4B · +7% Riserva elettrica · Evita blackout".into(),
+            },
+            RedPhoneChoice {
+                id: "throttle_ai".into(),
+                label: "Sospendi Data Center AI & Razionamento Industriale".into(),
+                description: "Metti in standby i Data Center AI e riduci i picchi industriali per proteggere le famiglie.".into(),
+                preview: "Data Center AI in standby · +5% Riserva · -0.2% PIL temporaneo".into(),
+            },
+            RedPhoneChoice {
+                id: "coal_overdrive".into(),
+                label: "Riaccendi Centrali Termiche al Massimo".into(),
+                description: "Spingi gas e carbone oltre soglia per 60 giorni ignorando i limiti CO2.".into(),
+                preview: "+6% Riserva · -5 Ambientalisti · -2% Consenso giovani".into(),
+            },
+        ],
+    }
+}
+
+pub fn build_spread_emergency_call(player: &NationEconomy) -> RedPhoneCall {
+    RedPhoneCall {
+        id: "call_spread_emergency".into(),
+        kicker: "TELEFONO ROSSO · ALLERTA MERCATI & SPREAD".into(),
+        title: format!("Spread a {:.0} bps: Pressione sui Titoli di Stato", player.spread_bps),
+        speaker_iso: player.iso_num.clone(),
+        speaker_ministry: Some(Ministry::Economy),
+        quote: "I rendimenti dei nostri titoli stanno esplodendo e gli investitori esteri chiedono un segnale immediato entro stasera.".into(),
+        context: "Uno spread prolungato sopra 280 bps brucia miliardi in interessi ogni mese e apre la strada al commissariamento.".into(),
+        chokepoint: None,
+        choices: vec![
+            RedPhoneChoice {
+                id: "fiscal_shield".into(),
+                label: "Decreto Rigore & Garanzia Tesoro".into(),
+                description: "Taglio immediato delle spese non essenziali e impegno pubblico alla riduzione del deficit.".into(),
+                preview: "-45 bps Spread · +$1.2B cassa · -3.5% Consenso".into(),
+            },
+            RedPhoneChoice {
+                id: "ecb_talks".into(),
+                label: "Linea Diretta con Bruxelles & Partner UE".into(),
+                description: "Negozia uno scudo anti-spread impegnando capitale politico e disciplina di bilancio.".into(),
+                preview: "-32 bps Spread · -8 CP · +8 Fiducia Francia/Germania".into(),
+            },
+            RedPhoneChoice {
+                id: "defy_markets".into(),
+                label: "Sfida la Speculazione: Difesa della Sovranità".into(),
+                description: "Respingi le richieste dei mercati rivendicando piena autonomia fiscale davanti al Paese.".into(),
+                preview: "+3.5% Consenso · +20 bps Spread · -6 Fiducia mercati".into(),
+            },
+        ],
+    }
+}
+
+/// On-demand Council / Red Phone call with a key Minister or Foreign Leader so
+/// the player can proactively trigger a portrait briefing at any time.
+pub fn open_council_red_phone(
+    nexus: &mut NexusState,
+    player: &NationEconomy,
+    foreign_iso: Option<&str>,
+    foreign_name: Option<&str>,
+) {
+    if let (Some(iso), Some(name)) = (foreign_iso, foreign_name) {
+        let mem = nexus.memory_for(iso);
+        nexus.pending_call = Some(RedPhoneCall {
+            id: format!("call_foreign_{iso}"),
+            kicker: format!("TELEFONO ROSSO · LINEA DIRETTA CON {}", name.to_uppercase()),
+            title: format!("Colloquio Riservato con {name}"),
+            speaker_iso: iso.to_string(),
+            speaker_ministry: None,
+            quote: if mem.trust >= 20.0 {
+                format!("Buongiorno Presidente. Le relazioni tra {} e {name} sono solide: su cosa vuole coordinare la nostra agenda?", player.name)
+            } else if mem.trust <= -15.0 {
+                format!("Presidente, a {name} non abbiamo dimenticato gli attriti recenti. Se vuole ricucire il rapporto servono fatti concreti.")
+            } else {
+                format!("Linea sicura attiva con {name}. Siamo pronti a discutere energia, commercio o sicurezza regionale.")
+            },
+            context: format!(
+                "Memoria diplomatica di {name}: {} (Fiducia {:+.0} · Accordi onorati: {} · Tradimenti: {}).{}",
+                mem.stance_label(),
+                mem.trust,
+                mem.treaties_honored,
+                mem.betrayals,
+                if mem.last_note.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Ultima nota: {}.", mem.last_note)
+                }
+            ),
+            chokepoint: None,
+            choices: vec![
+                RedPhoneChoice {
+                    id: "foreign_energy_pact".into(),
+                    label: "Proponi Corridoio Energetico & AI Congiunto".into(),
+                    description: "Investimento bilaterale su forniture sicure e ricerca condivisa.".into(),
+                    preview: "-$1.5B · -4 CP · +14 Fiducia · +3% Riserva elettrica".into(),
+                },
+                RedPhoneChoice {
+                    id: "foreign_reassure".into(),
+                    label: "Garanzie Diplomatiche & Distensione".into(),
+                    description: "Rassicura la cancelleria straniera sulla stabilità degli accordi vigenti.".into(),
+                    preview: "-3 CP · +10 Fiducia · Migliora clima bilaterale".into(),
+                },
+                RedPhoneChoice {
+                    id: "foreign_pressure".into(),
+                    label: "Linea Dura: Difendi gli Interessi Nazionali".into(),
+                    description: "Alza i toni davanti ai media: guadagni consenso interno ma raffreddi il rapporto.".into(),
+                    preview: "+2.5% Consenso interno · -12 Fiducia estera".into(),
+                },
+            ],
+        });
+        return;
+    }
+
+    // Default: Urgent Domestic War-Room briefing tailored to the biggest current threat.
+    let ai_gw = nexus.active_ai_power_gw();
+    if let Some(cp) = nexus
+        .chokepoints
+        .iter()
+        .find(|c| c.status != ChokepointStatus::Open)
+    {
+        nexus.pending_call = Some(build_chokepoint_call(
+            cp.id,
+            &player.iso_num,
+            "La crisi sullo stretto sta pesando sull'economia nazionale. Il Consiglio di Sicurezza attende il suo ordine.",
+        ));
+    } else if player.energy_reserve_ratio < 0.99 {
+        nexus.pending_call = Some(build_grid_blackout_call(player, ai_gw));
+    } else {
+        nexus.pending_call = Some(build_spread_emergency_call(player));
+    }
+}
+
+pub fn resolve_red_phone_choice(
+    nexus: &mut NexusState,
+    nations: &mut [NationEconomy],
+    day: u32,
+    choice_id: &str,
+) -> Option<(String, NewsDraft)> {
+    let call = nexus.pending_call.take()?;
+    let player_id = player_iso();
+    let player = nations.iter_mut().find(|n| n.iso_num == player_id)?;
+
+    let (msg, headline, cat): (String, String, &'static str) = match choice_id {
+        "escort" => {
+            player.treasury_b = (player.treasury_b - 1.8).max(0.0);
+            player.political_capital = (player.political_capital - 6.0).max(0.0);
+            player.approval_pct = (player.approval_pct + 2.0).min(100.0);
+            if let Some(cp_id) = call.chokepoint {
+                let target_state = if player.military_strength >= 55.0 {
+                    ChokepointStatus::Open
+                } else {
+                    ChokepointStatus::Tension
+                };
+                nexus.set_chokepoint(
+                    cp_id,
+                    target_state,
+                    if target_state == ChokepointStatus::Open {
+                        0
+                    } else {
+                        30
+                    },
+                    format!("Scorta navale {} dispiegata", player.name),
+                );
+            }
+            (
+                "Scorta navale dispiegata: rotte protette e mercati rassicurati!".into(),
+                format!(
+                    "TELEFONO ROSSO: {} invia scorta navale per riaprire lo stretto",
+                    player.name
+                ),
+                "war",
+            )
+        }
+        "reserves" => {
+            player.treasury_b = (player.treasury_b - 2.5).max(0.0);
+            player.electricity_price_idx = (player.electricity_price_idx - 12.0).max(60.0);
+            player.approval_pct = (player.approval_pct + 2.0).min(100.0);
+            (
+                "Scorte strategiche sbloccate: bollette calmierate (-12 idx).".into(),
+                format!(
+                    "{}: sbloccate scorte strategiche contro il caro energia",
+                    player.name
+                ),
+                "energy",
+            )
+        }
+        "diplomacy" => {
+            player.political_capital = (player.political_capital - 4.0).max(0.0);
+            if let Some(cp_id) = call.chokepoint {
+                if let Some(cp) = nexus.chokepoints.iter_mut().find(|c| c.id == cp_id) {
+                    cp.days_left = cp.days_left.saturating_sub(35);
+                    if cp.days_left == 0 {
+                        cp.status = ChokepointStatus::Open;
+                    }
+                }
+            }
+            nexus.record_leader_memory("840", 5.0, true, false, "Mediazione crisi stretti");
+            nexus.record_leader_memory("250", 5.0, true, false, "Mediazione crisi stretti");
+            (
+                "Mediazione diplomatica avviata: tempi della crisi ridotti e fiducia alleati +5."
+                    .into(),
+                format!(
+                    "{}: vertice d'emergenza per la sicurezza delle rotte",
+                    player.name
+                ),
+                "diplomacy",
+            )
+        }
+        "spot_import" => {
+            player.treasury_b = (player.treasury_b - 2.4).max(0.0);
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.07).min(1.45);
+            (
+                "Acquisto spot completato: riserva elettrica risalita (+7%).".into(),
+                format!(
+                    "{}: acquisto straordinario di gas ed elettricità evita il blackout",
+                    player.name
+                ),
+                "energy",
+            )
+        }
+        "throttle_ai" => {
+            for dc in &mut nexus.ai_datacenters {
+                if dc.build_days_left == 0 {
+                    dc.active = false;
+                }
+            }
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.05).min(1.45);
+            player.gdp_growth_pct = (player.gdp_growth_pct - 0.2).max(-10.0);
+            (
+                "Data Center AI messi in standby: rete salvata (+5% riserva).".into(),
+                format!(
+                    "{}: Data Center AI in standby d'emergenza per salvare la rete",
+                    player.name
+                ),
+                "ai",
+            )
+        }
+        "coal_overdrive" => {
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.06).min(1.45);
+            nudge_social_group(player, "environmentalists", -5.0);
+            player.approval_pct = (player.approval_pct - 1.5).max(0.0);
+            (
+                "Centrali termiche al massimo: riserva +6%, proteste ambientaliste.".into(),
+                format!(
+                    "{}: centrali termiche riattivate a pieno regime per emergenza",
+                    player.name
+                ),
+                "energy",
+            )
+        }
+        "fiscal_shield" => {
+            player.spread_bps = (player.spread_bps - 45.0).max(25.0);
+            player.treasury_b += 1.2;
+            player.approval_pct = (player.approval_pct - 3.5).max(0.0);
+            (
+                "Decreto Rigore varato: Spread -45 bps, cassa +$1.2B, consenso -3.5%.".into(),
+                format!(
+                    "{}: decreto rigore calma i mercati, spread in netto calo",
+                    player.name
+                ),
+                "economy",
+            )
+        }
+        "ecb_talks" => {
+            player.spread_bps = (player.spread_bps - 32.0).max(25.0);
+            player.political_capital = (player.political_capital - 8.0).max(0.0);
+            nexus.record_leader_memory("250", 8.0, true, false, "Accordo stabilità UE");
+            nexus.record_leader_memory("276", 8.0, true, false, "Accordo stabilità UE");
+            (
+                "Intesa europea raggiunta: Spread -32 bps (-8 CP), fiducia UE rafforzata.".into(),
+                format!(
+                    "{}: linea diretta con i partner europei frena lo spread",
+                    player.name
+                ),
+                "economy",
+            )
+        }
+        "defy_markets" => {
+            player.approval_pct = (player.approval_pct + 3.5).min(100.0);
+            player.spread_bps = (player.spread_bps + 20.0).min(650.0);
+            (
+                "Linea sovranista: consenso +3.5%, ma lo Spread sale di +20 bps.".into(),
+                format!(
+                    "{}: il governo sfida i mercati rivendicando autonomia fiscale",
+                    player.name
+                ),
+                "politics",
+            )
+        }
+        "foreign_energy_pact" => {
+            player.treasury_b = (player.treasury_b - 1.5).max(0.0);
+            player.political_capital = (player.political_capital - 4.0).max(0.0);
+            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.03).min(1.45);
+            nexus.record_leader_memory(
+                &call.speaker_iso,
+                14.0,
+                true,
+                false,
+                "Corridoio energia & AI concordato",
+            );
+            (
+                "Intesa energetica e AI firmata al Telefono Rosso (+14 fiducia, +3% riserva)."
+                    .into(),
+                format!(
+                    "{}: patto energetico e AI siglato sulla linea diretta",
+                    player.name
+                ),
+                "diplomacy",
+            )
+        }
+        "foreign_reassure" => {
+            player.political_capital = (player.political_capital - 3.0).max(0.0);
+            nexus.record_leader_memory(
+                &call.speaker_iso,
+                10.0,
+                true,
+                false,
+                "Garanzie diplomatiche mantenute",
+            );
+            (
+                "Colloquio distensivo riuscito (+10 fiducia nella memoria del leader).".into(),
+                format!(
+                    "{}: distensione bilaterale dopo colloquio sul Telefono Rosso",
+                    player.name
+                ),
+                "diplomacy",
+            )
+        }
+        _ => {
+            player.approval_pct = (player.approval_pct + 2.5).min(100.0);
+            nexus.record_leader_memory(
+                &call.speaker_iso,
+                -12.0,
+                false,
+                false,
+                "Toni duri al Telefono Rosso",
+            );
+            (
+                "Linea dura rivendicata (+2.5% consenso interno, -12 fiducia estera).".into(),
+                format!(
+                    "{}: scontro diplomatico sulla linea diretta tra governi",
+                    player.name
+                ),
+                "diplomacy",
+            )
+        }
+    };
+
+    Some((
+        msg.clone(),
+        make_news(day, cat, "info", player_id, headline, msg),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::economy::economy_for;
+
+    #[test]
+    fn doctrine_tree_enforces_exclusive_path_and_tier_order() {
+        let mut nexus = NexusState::default();
+        let mut italy = economy_for("380").expect("italy");
+        italy.political_capital = 80.0;
+        italy.treasury_b = 40.0;
+
+        // Cannot skip directly to Tier 2.
+        assert!(unlock_doctrine(&mut nexus, &mut italy, true, 1, "nuc_t2").is_err());
+        // Unlock Tier 1 of Nuclear Renaissance.
+        unlock_doctrine(&mut nexus, &mut italy, true, 1, "nuc_t1").expect("t1");
+        assert_eq!(
+            nexus.active_doctrine,
+            Some(DoctrinePath::NuclearRenaissance)
+        );
+        // Exclusive lock blocks switching to another path.
+        assert!(unlock_doctrine(&mut nexus, &mut italy, true, 2, "ai_t1").is_err());
+        // Tier 2 -> Tier 3 succeed in order.
+        unlock_doctrine(&mut nexus, &mut italy, true, 3, "nuc_t2").expect("t2");
+        unlock_doctrine(&mut nexus, &mut italy, true, 4, "nuc_t3").expect("t3");
+        let mods = nexus.doctrine_modifiers();
+        assert!(mods.energy_reserve_bonus >= 0.13);
+        assert!(mods.gdp_growth_bonus >= 0.44);
+    }
+
+    #[test]
+    fn ai_datacenter_builds_draws_real_gw_and_toggles() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let land = CountryLandIndex::from_shapes(&shapes);
+        let mut nexus = NexusState::default();
+        let mut italy = economy_for("380").expect("italy");
+        italy.treasury_b = 30.0;
+
+        // Offshore site rejected.
+        assert!(build_ai_datacenter(
+            &mut nexus,
+            &mut italy,
+            true,
+            0,
+            "Tirreno".into(),
+            40.2,
+            11.2,
+            Some(&land),
+        )
+        .is_err());
+
+        // Land site in Lombardia succeeds.
+        build_ai_datacenter(
+            &mut nexus,
+            &mut italy,
+            true,
+            0,
+            "Lombardia".into(),
+            45.6,
+            9.7,
+            Some(&land),
+        )
+        .expect("build ai dc");
+        assert_eq!(nexus.building_ai_count(), 1);
+        assert_eq!(nexus.active_ai_power_gw(), 0.0);
+
+        // Advance construction to completion.
+        let mut nations = vec![italy];
+        let mut market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        for d in 1..=AI_DATACENTER_BUILD_DAYS {
+            tick_nexus_daily(&mut nexus, &mut nations, &mut market, &wars, d, false, true);
+        }
+        assert_eq!(nexus.operational_ai_count(), 1);
+        assert!((nexus.active_ai_power_gw() - AI_DATACENTER_POWER_GW).abs() < 1e-6);
+
+        // Toggling standby frees GW immediately.
+        toggle_ai_datacenter(&mut nexus, 0).expect("toggle");
+        assert_eq!(nexus.active_ai_power_gw(), 0.0);
+    }
+
+    #[test]
+    fn scenarios_initialize_chokepoints_and_track_progress() {
+        let mut nations = vec![economy_for("380").expect("italy")];
+        let mut market = GlobalMarket::default();
+        let (mut nexus, drafts) = initialize_for_scenario(
+            ScenarioId::EnergyCrisis2026,
+            &mut nations,
+            &mut market,
+            "380",
+        );
+        assert!(!drafts.is_empty());
+        assert!(nexus.pending_call.is_some());
+        assert_eq!(nexus.active_chokepoint_alerts(), 2);
+
+        let before = evaluate_scenario_progress(&nexus, &nations[0], 0);
+        assert!(!before.completed);
+
+        // Escorting Hormuz and Suez clears alerts.
+        nations[0].political_capital = 50.0;
+        nations[0].treasury_b = 50.0;
+        nations[0].military_strength = 70.0;
+        escort_chokepoint(&mut nexus, &mut nations[0], true, 1, ChokepointId::Hormuz)
+            .expect("hormuz");
+        escort_chokepoint(&mut nexus, &mut nations[0], true, 2, ChokepointId::Suez).expect("suez");
+        nations[0].energy_reserve_ratio = 1.06;
+        let after = evaluate_scenario_progress(&nexus, &nations[0], 2);
+        assert!(after.completed);
+    }
+
+    #[test]
+    fn red_phone_choice_updates_leader_memory_and_clears_call() {
+        let mut nexus = NexusState::default();
+        let mut nations = vec![economy_for("380").expect("italy")];
+        nations[0].treasury_b = 20.0;
+        nations[0].political_capital = 20.0;
+        open_council_red_phone(&mut nexus, &nations[0], Some("250"), Some("Francia"));
+        assert!(nexus.pending_call.is_some());
+
+        let (msg, _) =
+            resolve_red_phone_choice(&mut nexus, &mut nations, 10, "foreign_energy_pact")
+                .expect("resolved");
+        assert!(msg.contains("Intesa energetica"));
+        assert!(nexus.pending_call.is_none());
+        assert!(nexus.memory_for("250").trust >= 14.0);
+        assert_eq!(nexus.memory_for("250").treaties_honored, 1);
+    }
+
+    #[test]
+    fn tactical_war_op_damages_enemy_grid_and_records_memory() {
+        let mut nexus = NexusState::default();
+        let mut nations = vec![
+            economy_for("380").expect("italy"),
+            economy_for("643").expect("russia"),
+        ];
+        nations[0].political_capital = 30.0;
+        nations[0].treasury_b = 30.0;
+        let before_reserve = nations[1].energy_reserve_ratio;
+        let mut wars = ActiveWars::default();
+        wars.fronts.push(crate::war::WarFront {
+            attacker: "380".into(),
+            defender: "643".into(),
+            start_day: 1,
+            phase: crate::war::WarPhase::Fighting,
+            intensity: 0.6,
+            attacker_progress: 0.0,
+            attacker_commit: crate::war::ForceCommit {
+                land: 40.0,
+                air: 40.0,
+                sea: 20.0,
+            },
+            defender_commit: crate::war::ForceCommit {
+                land: 40.0,
+                air: 40.0,
+                sea: 20.0,
+            },
+            attacker_directive: crate::war::CampaignDirective::default(),
+            defender_directive: crate::war::CampaignDirective::default(),
+            attacker_priority: crate::war::ReinforcementPriority::default(),
+            defender_priority: crate::war::ReinforcementPriority::default(),
+            capitulated: false,
+            winner: String::new(),
+            loser: String::new(),
+            allies: Vec::new(),
+        });
+        execute_tactical_war_op(
+            &mut nexus,
+            &mut nations,
+            &mut wars,
+            10,
+            "643",
+            TacticalWarOp::CyberGridAttack,
+            true,
+        )
+        .expect("cyber op");
+        assert!(nations[1].energy_reserve_ratio < before_reserve);
+        assert!(nexus.memory_for("643").trust < 0.0);
+        // Cooldown prevents spamming on day 12.
+        assert!(execute_tactical_war_op(
+            &mut nexus,
+            &mut nations,
+            &mut wars,
+            12,
+            "643",
+            TacticalWarOp::DronePlantStrike,
+            true,
+        )
+        .is_err());
+    }
+}

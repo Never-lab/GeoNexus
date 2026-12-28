@@ -294,7 +294,9 @@ pub(crate) fn draw_tab_energy(
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
+    news: &mut NewsLog,
     placement: &mut PlantPlacementState,
+    land_index: Option<&crate::countries::CountryLandIndex>,
     province_index: Option<&crate::map::ProvinceIndex>,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
@@ -905,5 +907,171 @@ pub(crate) fn draw_tab_energy(
         notice.message = run_decommission(
             &world.0, &world.2, &world.4, &world.5, clock, economies, index,
         );
+    }
+
+    // GeoNexus Pillar: Sovereign AI Super-Data Centers (Energia <-> AI <-> Economia)
+    ui.add_space(7.0);
+    if let Some(economy) = player_nation(economies) {
+        let ai_cost = crate::nexus::ai_datacenter_cost_b(&world.8);
+        let ai_gw = world.8.active_ai_power_gw();
+        let ai_idx = world.8.ai_compute_index;
+        let regions = player_energy_regions(&economy, province_index);
+        let target_region = placement
+            .selected_region
+            .as_deref()
+            .and_then(|name| regions.iter().find(|r| r.name == name))
+            .or_else(|| regions.first());
+        let mut build_ai_clicked = false;
+        let mut toggle_dc_idx: Option<usize> = None;
+
+        egui::Frame::new()
+            .fill(egui::Color32::from_rgba_unmultiplied(22, 18, 34, 238))
+            .stroke(egui::Stroke::new(1.2, crate::theme::ACCENT_VIOLET))
+            .corner_radius(egui::CornerRadius::same(11))
+            .inner_margin(egui::Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("SUPER-DATA CENTER AI SOVRANI")
+                            .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
+                            .color(crate::theme::ACCENT_VIOLET),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Indice AI: {ai_idx:.0}/100"))
+                                .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                    });
+                });
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "Ogni Data Center AI assorbe {:.1} GW reali dalla rete elettrica ({:.1} GW usati ora), ma spinge PIL, ricerca, cyber-intelligence e droni militari. Attenzione al sovraccarico della rete!",
+                            crate::nexus::AI_DATACENTER_POWER_GW,
+                            ai_gw
+                        ))
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(6.0);
+                let reg_label = target_region
+                    .map(|r| r.name.as_str())
+                    .unwrap_or("Territorio Nazionale");
+                let can_build_ai = government && economy.treasury_b >= ai_cost;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Sede: {reg_label}"))
+                            .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::button_enabled(
+                            ui,
+                            &format!("Costruisci Data Center AI (-${ai_cost:.1}B · 1.4 GW)"),
+                            ButtonVariant::Primary,
+                            ButtonSize::Small,
+                            can_build_ai,
+                        )
+                        .clicked()
+                            && can_build_ai
+                        {
+                            build_ai_clicked = true;
+                        }
+                    });
+                });
+                if !world.8.ai_datacenters.is_empty() {
+                    ui.add_space(6.0);
+                    for (idx, dc) in world.8.ai_datacenters.iter().enumerate() {
+                        egui::Frame::new()
+                            .fill(crate::theme::ROW_DARK_BG)
+                            .stroke(egui::Stroke::new(1.0, crate::theme::ROW_DARK_BORDER))
+                            .corner_radius(egui::CornerRadius::same(7))
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let status = if dc.build_days_left > 0 {
+                                        format!("In costruzione ({}g)", dc.build_days_left)
+                                    } else if dc.active {
+                                        format!("Operativo · -{:.1} GW", dc.power_gw)
+                                    } else {
+                                        "Standby (0 GW)".into()
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(format!("AI · {} — {status}", dc.region))
+                                            .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
+                                            .color(if dc.active {
+                                                crate::theme::TEXT_PRIMARY
+                                            } else {
+                                                crate::theme::TEXT_MUTED
+                                            }),
+                                    );
+                                    if dc.build_days_left == 0 {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let btn_txt = if dc.active {
+                                                    "Standby"
+                                                } else {
+                                                    "Riattiva"
+                                                };
+                                                if theme::button(
+                                                    ui,
+                                                    btn_txt,
+                                                    ButtonVariant::Secondary,
+                                                    ButtonSize::Small,
+                                                )
+                                                .clicked()
+                                                {
+                                                    toggle_dc_idx = Some(idx);
+                                                }
+                                            },
+                                        );
+                                    }
+                                });
+                            });
+                        ui.add_space(3.0);
+                    }
+                }
+            });
+
+        if build_ai_clicked {
+            let (rname, base_lat, base_lon) = target_region
+                .map(|r| (r.name.clone(), r.lat, r.lon))
+                .unwrap_or_else(|| (economy.name.clone(), economy.lat as f32, economy.lon as f32));
+            let (site_lat, site_lon) =
+                resolve_free_region_site(&economy, player_iso(), base_lat, base_lon, land_index)
+                    .unwrap_or((base_lat, base_lon));
+            for (nation, mut econ) in economies.iter_mut() {
+                if nation.iso_num == player_iso() {
+                    match crate::nexus::build_ai_datacenter(
+                        &mut world.8,
+                        &mut econ,
+                        government,
+                        clock.day,
+                        rname,
+                        site_lat,
+                        site_lon,
+                        land_index,
+                    ) {
+                        Ok((msg, draft)) => {
+                            sfx.play(SfxKind::UiClick);
+                            notice.message = msg;
+                            news.push_draft(&draft);
+                        }
+                        Err(err) => notice.message = err,
+                    }
+                    break;
+                }
+            }
+        } else if let Some(idx) = toggle_dc_idx {
+            sfx.play(SfxKind::UiClick);
+            notice.message = match crate::nexus::toggle_ai_datacenter(&mut world.8, idx) {
+                Ok(msg) | Err(msg) => msg,
+            };
+        }
     }
 }

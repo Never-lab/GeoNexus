@@ -45,7 +45,7 @@ impl Plugin for ShipsPlugin {
 }
 
 #[derive(Resource)]
-pub(crate) struct CargoShipScene(WorldAssetRoot);
+pub(crate) struct CargoShipScene(pub(crate) WorldAssetRoot);
 
 #[derive(Resource, Default)]
 pub(crate) struct ShipRoutes {

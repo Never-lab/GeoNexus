@@ -1,3 +1,4 @@
+---
 trigger: glob
 globs: "native/assets/art_rgba/*, native/src/artwork.rs, docs/ART-DIRECTION.md"
 description: "Direzione artistica unica per tutte le illustrazioni, banner e loghi del progetto. Uno stile solo, palette da theme.rs, nessun stile misto."

@@ -1,0 +1,303 @@
+//! Sculpted smooth-shaded 3D meshes for bespoke 2026 strategic structures
+//! (hyperbolic nuclear cooling tower, ribbed containment dome, Nimitz-class
+//! angled-deck aircraft carrier hull, curved concrete hydroelectric arch dam)
+//! plus a soft radial contact-shadow disc texture so every 3D miniature sits
+//! firmly grounded on the 2.5D War Room map at zero shadow-map FPS cost.
+
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+use bevy::{
+    asset::RenderAssetUsages,
+    mesh::{Indices, PrimitiveTopology},
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+
+/// Generates a 64x64 radial soft-darkness RGBA texture for ground contact
+/// shadows beneath every 3D miniature on the 2.5D flat map.
+pub(crate) fn contact_shadow_image() -> Image {
+    const SIZE: u32 = 64;
+    let mut data = vec![0u8; (SIZE * SIZE * 4) as usize];
+    let half = (SIZE as f32 - 1.0) * 0.5;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = (x as f32 - half) / half;
+            let dy = (y as f32 - half) / half;
+            let r = (dx * dx + dy * dy).sqrt().clamp(0.0, 1.0);
+            // Smooth Gaussian-like falloff: rich shadow core, feather-soft edge.
+            let alpha = ((1.0 - r).powf(2.2) * 0.62 * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let idx = ((y * SIZE + x) * 4) as usize;
+            data[idx] = 6;
+            data[idx + 1] = 10;
+            data[idx + 2] = 16;
+            data[idx + 3] = alpha;
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
+/// Flat Y-up square quad centered at `(0, 0, 0)` in XZ for the soft contact shadow.
+pub(crate) fn contact_shadow_quad_mesh() -> Mesh {
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![
+            [-0.5, 0.0, -0.5],
+            [0.5, 0.0, -0.5],
+            [0.5, 0.0, 0.5],
+            [-0.5, 0.0, 0.5],
+        ],
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4]);
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+    );
+    mesh.insert_indices(Indices::U32(vec![0, 2, 1, 0, 3, 2]));
+    mesh
+}
+
+/// Builds a smooth lathed revolution mesh around the Y axis from `(radius, y)`
+/// profile rings (bottom-to-top) with properly computed smooth vertex normals.
+fn lathe_profile(profile: &[(f32, f32)], segs: usize, cap_top: bool) -> Mesh {
+    let rings = profile.len();
+    let stride = segs + 1;
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(rings * stride + 2);
+    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(rings * stride + 2);
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(rings * stride + 2);
+    let mut indices: Vec<u32> = Vec::new();
+
+    for (ri, &(r, y)) in profile.iter().enumerate() {
+        let (r_prev, y_prev) = profile[ri.saturating_sub(1)];
+        let (r_next, y_next) = profile[(ri + 1).min(rings - 1)];
+        let dr = r_next - r_prev;
+        let dy = (y_next - y_prev).max(1e-4);
+        // Outward normal in (r, y) plane is (dy, -dr)
+        let n_len = (dy * dy + dr * dr).sqrt().max(1e-4);
+        let nr = dy / n_len;
+        let ny = -dr / n_len;
+        let v = ri as f32 / (rings - 1).max(1) as f32;
+
+        for s in 0..=segs {
+            let u = s as f32 / segs as f32;
+            let a = u * TAU;
+            let (sin_a, cos_a) = a.sin_cos();
+            positions.push([r * cos_a, y, r * sin_a]);
+            normals.push([nr * cos_a, ny, nr * sin_a]);
+            uvs.push([u, v]);
+        }
+    }
+
+    for ri in 0..(rings - 1) {
+        let row0 = (ri * stride) as u32;
+        let row1 = ((ri + 1) * stride) as u32;
+        for s in 0..segs as u32 {
+            let a = row0 + s;
+            let b = row0 + s + 1;
+            let c = row1 + s;
+            let d = row1 + s + 1;
+            indices.extend_from_slice(&[a, b, c, b, d, c]);
+        }
+    }
+
+    if cap_top {
+        let &(top_r, top_y) = profile.last().unwrap_or(&(0.0, 1.0));
+        if top_r > 1e-4 {
+            let center_idx = positions.len() as u32;
+            positions.push([0.0, top_y, 0.0]);
+            normals.push([0.0, 1.0, 0.0]);
+            uvs.push([0.5, 0.5]);
+            let top_row = ((rings - 1) * stride) as u32;
+            for s in 0..segs as u32 {
+                indices.extend_from_slice(&[center_idx, top_row + s + 1, top_row + s]);
+            }
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Iconic hyperbolic Nuclear Cooling Tower (unit height `0..1.0`, pinched waist
+/// at `y = 0.70`, flared intake skirt at base and rim lip at top).
+pub(crate) fn hyperbolic_cooling_tower_mesh() -> Mesh {
+    let mut profile = Vec::with_capacity(14);
+    for i in 0..=11 {
+        let t = i as f32 / 11.0;
+        let d = t - 0.72;
+        let r = 0.24 + 0.34 * d * d;
+        profile.push((r, t));
+    }
+    // Slight inward lip at the open chimney mouth so top reads crisp from above.
+    profile.push((0.24, 1.0));
+    profile.push((0.20, 0.88));
+    lathe_profile(&profile, 24, false)
+}
+
+/// Smooth cylindrical + hemispherical Nuclear Reactor Containment Dome.
+pub(crate) fn reactor_dome_mesh() -> Mesh {
+    let mut profile = vec![(0.46, 0.0), (0.46, 0.42)];
+    for i in 1..=8 {
+        let a = (i as f32 / 8.0) * FRAC_PI_2;
+        let r = 0.46 * a.cos().max(0.0);
+        let y = 0.42 + 0.44 * a.sin();
+        profile.push((r, y));
+    }
+    lathe_profile(&profile, 22, true)
+}
+
+/// Sculpted Nimitz-class Aircraft Carrier flared hull (bow toward `-Z`, stern
+/// at `+Z`, tapered waterline, widened angled flight-deck sponsons).
+pub(crate) fn carrier_hull_mesh() -> Mesh {
+    // Cross-section rings along Z from stern (+0.62) to sharp bow (-0.68):
+    // (z, half_width_bottom, half_width_deck, y_deck)
+    let slices: [(f32, f32, f32, f32); 6] = [
+        (0.62, 0.14, 0.21, 0.22),
+        (0.32, 0.16, 0.24, 0.22),
+        (0.00, 0.17, 0.26, 0.22), // wide angled flight deck waist
+        (-0.28, 0.15, 0.22, 0.22),
+        (-0.52, 0.09, 0.15, 0.23),
+        (-0.68, 0.02, 0.06, 0.24), // flared prow
+    ];
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [a, b, c, d] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    for pair in slices.windows(2) {
+        let (z0, wb0, wd0, yd0) = pair[0];
+        let (z1, wb1, wd1, yd1) = pair[1];
+        let bl0 = Vec3::new(-wb0, 0.0, z0);
+        let br0 = Vec3::new(wb0, 0.0, z0);
+        let dl0 = Vec3::new(-wd0, yd0, z0);
+        let dr0 = Vec3::new(wd0, yd0, z0);
+        let bl1 = Vec3::new(-wb1, 0.0, z1);
+        let br1 = Vec3::new(wb1, 0.0, z1);
+        let dl1 = Vec3::new(-wd1, yd1, z1);
+        let dr1 = Vec3::new(wd1, yd1, z1);
+
+        // Starboard side (+X)
+        push_quad(br0, br1, dr1, dr0);
+        // Port side (-X)
+        push_quad(bl1, bl0, dl0, dl1);
+        // Flight deck top
+        push_quad(dl0, dr0, dr1, dl1);
+    }
+
+    // Transom stern cap
+    let (zs, wbs, wds, yds) = slices[0];
+    push_quad(
+        Vec3::new(-wbs, 0.0, zs),
+        Vec3::new(wbs, 0.0, zs),
+        Vec3::new(wds, yds, zs),
+        Vec3::new(-wds, yds, zs),
+    );
+    // Bow prow cap
+    let (zb, wbb, wdb, ydb) = *slices.last().unwrap();
+    push_quad(
+        Vec3::new(wbb, 0.0, zb),
+        Vec3::new(-wbb, 0.0, zb),
+        Vec3::new(-wdb, ydb, zb),
+        Vec3::new(wdb, ydb, zb),
+    );
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    let uv_count = positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.5, 0.5]; uv_count]);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Sculpted curved concrete Arch Hydroelectric Dam spanning a 110° arc.
+pub(crate) fn arch_hydro_dam_mesh() -> Mesh {
+    const SEGS: usize = 14;
+    let r_inner = 0.44f32;
+    let r_outer = 0.58f32;
+    let height = 0.56f32;
+    let arc = PI * 0.62;
+    let start = -arc * 0.5;
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [a, b, c, d] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    for i in 0..SEGS {
+        let a0 = start + arc * (i as f32 / SEGS as f32);
+        let a1 = start + arc * ((i + 1) as f32 / SEGS as f32);
+        let p = |r: f32, a: f32, y: f32| Vec3::new(a.sin() * r, y, -a.cos() * r + 0.42);
+        // Sloped downstream face (wider at base than crest)
+        let ob0 = p(r_outer + 0.08, a0, 0.0);
+        let ob1 = p(r_outer + 0.08, a1, 0.0);
+        let ot0 = p(r_outer - 0.02, a0, height);
+        let ot1 = p(r_outer - 0.02, a1, height);
+        let ib0 = p(r_inner, a0, 0.0);
+        let ib1 = p(r_inner, a1, 0.0);
+        let it0 = p(r_inner, a0, height);
+        let it1 = p(r_inner, a1, height);
+
+        // Downstream convex face
+        push_quad(ob0, ob1, ot1, ot0);
+        // Upstream concave face
+        push_quad(ib1, ib0, it0, it1);
+        // Crest roadway
+        push_quad(ot0, ot1, it1, it0);
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    let uv_count = positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.5, 0.5]; uv_count]);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}

@@ -13,6 +13,7 @@ use crate::{
     intel::IntelState,
     mandate::MandateState,
     news::NewsLog,
+    nexus::NexusState,
     war::ActiveWars,
 };
 
@@ -49,6 +50,8 @@ pub struct NativeSave {
     pub events: EventState,
     #[serde(default)]
     pub mandate: MandateState,
+    #[serde(default)]
+    pub nexus: NexusState,
     #[serde(default = "default_player_iso")]
     pub player_iso: String,
     #[serde(default)]
@@ -79,6 +82,7 @@ impl NativeSave {
         campaign: &CampaignState,
         events: &EventState,
         mandate: &MandateState,
+        nexus: &NexusState,
         news_log: &NewsLog,
         nations: &Query<(&Nation, &mut NationEconomy)>,
     ) -> Self {
@@ -99,6 +103,7 @@ impl NativeSave {
             campaign: campaign.clone(),
             events: events.clone(),
             mandate: mandate.clone(),
+            nexus: nexus.clone(),
             player_iso: crate::economy::player_iso().to_string(),
             news: news_log.to_save_items(),
             nations: saved,
@@ -117,6 +122,7 @@ impl NativeSave {
         campaign: &mut CampaignState,
         events: &mut EventState,
         mandate: &mut MandateState,
+        nexus: &mut NexusState,
         news_log: &mut NewsLog,
         nations: &mut Query<(&Nation, &mut NationEconomy)>,
     ) -> Result<(), String> {
@@ -144,6 +150,8 @@ impl NativeSave {
         *campaign = self.campaign.clone();
         *events = self.events.clone();
         *mandate = self.mandate.clone();
+        *nexus = self.nexus.clone();
+        nexus.ensure_chokepoints();
         *news_log = NewsLog::from_save_items(self.news.clone());
         for (nation, mut economy) in nations.iter_mut() {
             let Some(saved) = self
@@ -939,6 +947,7 @@ mod slot_tests {
             campaign: CampaignState::default(),
             events: EventState::default(),
             mandate: MandateState::default(),
+            nexus: NexusState::default(),
             player_iso: "380".into(),
             news: Vec::new(),
             nations: world_isos()
@@ -1242,6 +1251,7 @@ mod slot_tests {
             solar_storm_days: 3,
             recent_ids: vec!["old".into()],
             pending: None,
+            ..Default::default()
         };
         let mut mandate = MandateState {
             baseline_plants: 9,
@@ -1374,6 +1384,7 @@ mod tests {
             campaign: CampaignState::default(),
             events: EventState::default(),
             mandate: MandateState::default(),
+            nexus: NexusState::default(),
             player_iso: "380".into(),
             news: Vec::new(),
             nations: world_isos()
@@ -1725,6 +1736,7 @@ mod b3_save_tests {
             campaign: crate::campaign::CampaignState::default(),
             events: EventState::default(),
             mandate: MandateState::default(),
+            nexus: NexusState::default(),
             player_iso: "380".into(),
             news: Vec::new(),
             nations: world_isos()
@@ -1984,6 +1996,7 @@ mod b3_save_tests {
             campaign: CampaignState::default(),
             events: EventState::default(),
             mandate: MandateState::default(),
+            nexus: NexusState::default(),
             player_iso: "380".into(),
             news: Vec::new(),
             nations: crate::economy::world_isos()

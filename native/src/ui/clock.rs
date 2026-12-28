@@ -18,6 +18,7 @@ pub(crate) fn time_blocked(world: &WorldResources) -> bool {
     world.6.pending.is_some()
         || world.7.outcome.is_some()
         || world.7.pending_quarterly_report.is_some()
+        || world.8.pending_call.is_some()
 }
 
 /// Un giorno di mondo + valutazione mandato: lo stesso step usato dai
@@ -42,6 +43,20 @@ pub(crate) fn advance_one_day(
         news,
     );
     let had_outcome = world.7.outcome.is_some();
+    // GeoNexus daily/monthly tick (AI Data Centers, Chokepoints, Doctrine dividends, Red Phone).
+    let mut nexus_nations: Vec<NationEconomy> =
+        economies.iter().map(|(_, econ)| econ.clone()).collect();
+    let nexus_news = crate::nexus::tick_nexus_daily(
+        &mut world.8,
+        &mut nexus_nations,
+        &mut world.0,
+        &world.2,
+        clock.day,
+        clock.is_month_end(),
+        world.5.player_government,
+    );
+    write_back(economies, &nexus_nations);
+    news.push_drafts(&nexus_news);
     let mut promise_news = Vec::new();
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {

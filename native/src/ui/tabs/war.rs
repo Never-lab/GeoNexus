@@ -7,6 +7,7 @@ pub(crate) enum WarUiAction {
     Posture(DefensePosture),
     Modernization(DefensePriority),
     Aid(String, AidKind),
+    NexusOp(String, crate::nexus::TacticalWarOp),
 }
 
 pub(crate) fn war_choice_button(
@@ -572,6 +573,51 @@ pub(crate) fn draw_tab_war(
                         .size(10.5)
                         .color(crate::theme::TEXT_MUTED),
                     );
+                    ui.add_space(4.0);
+                    let cd_left = if world.8.last_war_op_day > 0
+                        && clock.day < world.8.last_war_op_day + 30
+                    {
+                        world.8.last_war_op_day + 30 - clock.day
+                    } else {
+                        0
+                    };
+                    ui.label(
+                        egui::RichText::new(if cd_left > 0 {
+                            format!("Operazioni Nexus · Guerra <-> Energia & Cyber (ricarica {cd_left}g)")
+                        } else {
+                            format!(
+                                "Operazioni Nexus · Guerra <-> Energia & Cyber (Indice AI {:.0})",
+                                world.8.ai_compute_index
+                            )
+                        })
+                        .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
+                        .color(crate::theme::ACCENT_BRASS),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        let ops_ready = government && cd_left == 0;
+                        if war_choice_button(
+                            ui,
+                            "Cyber-Attacco Rete (-7 CP · -$1.4B)",
+                            false,
+                            ops_ready,
+                        ) {
+                            action = Some(WarUiAction::NexusOp(
+                                enemy.iso_num.clone(),
+                                crate::nexus::TacticalWarOp::CyberGridAttack,
+                            ));
+                        }
+                        if war_choice_button(
+                            ui,
+                            "Raid Droni Centrali (-9 CP · -$2.2B)",
+                            false,
+                            ops_ready,
+                        ) {
+                            action = Some(WarUiAction::NexusOp(
+                                enemy.iso_num.clone(),
+                                crate::nexus::TacticalWarOp::DronePlantStrike,
+                            ));
+                        }
+                    });
                 }
                 if player_won {
                     ui.horizontal_wrapped(|ui| {
@@ -679,6 +725,22 @@ pub(crate) fn draw_tab_war(
                 Ok(report) => {
                     news.push_draft(&report.news);
                     Ok(report.message)
+                }
+                Err(message) => Err(message),
+            },
+            WarUiAction::NexusOp(target, op) => match crate::nexus::execute_tactical_war_op(
+                &mut world.8,
+                &mut nations,
+                &mut world.2,
+                clock.day,
+                &target,
+                op,
+                government,
+            ) {
+                Ok((msg, draft)) => {
+                    sfx.play(SfxKind::Alert);
+                    news.push_draft(&draft);
+                    Ok(msg)
                 }
                 Err(message) => Err(message),
             },

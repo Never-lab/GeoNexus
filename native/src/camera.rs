@@ -37,10 +37,21 @@ const YAW_SPEED: f32 = 0.005;
 const PITCH_SPEED: f32 = 0.005;
 const ZOOM_SPEED: f32 = 0.12;
 const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.05;
-const MAP_MIN_HEIGHT: f32 = 24.0;
+const MAP_MIN_HEIGHT: f32 = 4.2;
 const MAP_HEIGHT: f32 = 200.0;
 const MAP_MAX_HEIGHT: f32 = 229.36;
 const MAP_WORLD_WIDTH: f32 = 360.0;
+/// Distance from the map ground plane (`z = 0`) along the camera viewing ray.
+/// Large enough to prevent near-plane clipping of tilted 3D miniatures and arcs.
+const MAP_CAMERA_DIST: f32 = 90.0;
+/// Above this orthographic height the flat map stays pure top-down (0° tilt)
+/// so global framing fits edge-to-edge; below it the camera smoothly tilts into
+/// a dramatic 2.5D tabletop War Room angle (up to ~44° at regional diorama zoom)
+/// so 3D buildings, ships and military miniatures stand out in full relief.
+const MAP_TILT_START_HEIGHT: f32 = 96.0;
+const MAP_TILT_MAX_RAD: f32 = 0.77; // ~44° close-up isometric diorama angle
+const MAP_TILT_HARD_MAX_RAD: f32 = 0.92; // ~53° with optional RMB tilt
+const MAP_TILT_DRAG_SPEED: f32 = 0.0045;
 
 pub struct OrbitCameraPlugin;
 
@@ -88,7 +99,56 @@ struct FocusTween {
 pub(crate) struct MapCamera {
     pub(crate) center: Vec2,
     pub(crate) height: f32,
+    /// Optional user adjustment on top of the automatic zoom-coupled 2.5D tilt
+    /// (controlled via right-mouse vertical drag on the flat map).
+    pub(crate) tilt_offset: f32,
     initial_frame_set: bool,
+}
+
+impl MapCamera {
+    pub(crate) fn effective_tilt(&self) -> f32 {
+        map_tilt_radians(self.height, self.tilt_offset)
+    }
+}
+
+/// Smooth 2.5D tabletop War Room pitch angle (radians from vertical +Z).
+/// Returns 0 at continental/global zoom (`height >= MAP_TILT_START_HEIGHT`)
+/// and eases smoothly up to ~31° at regional zoom so 3D infrastructure and
+/// military miniatures stand out in physical relief.
+pub fn map_tilt_radians(height: f32, tilt_offset: f32) -> f32 {
+    if !height.is_finite() || height >= MAP_TILT_START_HEIGHT {
+        return 0.0;
+    }
+    let span = (MAP_TILT_START_HEIGHT - MAP_MIN_HEIGHT).max(1.0);
+    let t = ((MAP_TILT_START_HEIGHT - height) / span).clamp(0.0, 1.0);
+    let base = ease_in_out(t) * MAP_TILT_MAX_RAD;
+    let offset_fade = ease_in_out((t * 1.6).clamp(0.0, 1.0));
+    (base + tilt_offset * offset_fade).clamp(0.0, MAP_TILT_HARD_MAX_RAD)
+}
+
+/// Intersect the camera ray through `cursor` (logical viewport pixels) with the
+/// flat map ground plane (`z = 0`). Works accurately for both top-down and
+/// tilted 2.5D orthographic views.
+pub fn map_cursor_to_world(
+    camera: &Camera,
+    cam_transform: &GlobalTransform,
+    cursor: Vec2,
+) -> Option<Vec2> {
+    let ray = camera.viewport_to_world(cam_transform, cursor).ok()?;
+    let dz = ray.direction.z;
+    if dz.abs() < 1e-6 {
+        return None;
+    }
+    let t = -ray.origin.z / dz;
+    if !t.is_finite() || t <= 0.0 {
+        return None;
+    }
+    let hit = ray.origin + *ray.direction * t;
+    if hit.x.is_finite() && hit.y.is_finite() {
+        Some(Vec2::new(hit.x, hit.y))
+    } else {
+        None
+    }
 }
 
 /// Curated geographic focus target `(lat, lon, preferred_orbit_distance)` so
@@ -144,6 +204,7 @@ fn spawn_camera(mut commands: Commands) {
         MapCamera {
             center: europe_flat,
             height: MAP_HEIGHT,
+            tilt_offset: 0.0,
             initial_frame_set: false,
         },
     ));
@@ -171,10 +232,11 @@ fn sync_camera_mode(
         });
         let max_h = map_max_fit_height(viewport).max(MAP_MIN_HEIGHT);
         map.height = map.height.clamp(MAP_MIN_HEIGHT, max_h);
-        map.center = clamp_map_center(
+        map.center = clamp_map_center_tilted(
             map.center,
             map.height,
             logical_viewport_aspect(Some(viewport)),
+            map.effective_tilt(),
         );
         **projection = Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::FixedVertical {
@@ -273,7 +335,7 @@ fn orbit_camera(
                 if let Some(iso) = focus.selected.as_deref() {
                     if let Some(economy) = economies.iter().find(|e| e.iso_num == iso) {
                         map.center = crate::map::flat_project(economy.lon, economy.lat);
-                        map.height = 48.0;
+                        map.height = 24.0;
                         map.initial_frame_set = true;
                     }
                 }
@@ -312,8 +374,8 @@ fn orbit_camera(
                         now - last_time <= 0.35 && last_pos.distance(cursor) <= 8.0
                     });
                     if double {
-                        if let Ok(world) =
-                            map_camera.viewport_to_world_2d(camera_global.as_ref(), cursor)
+                        if let Some(world) =
+                            map_cursor_to_world(map_camera, camera_global.as_ref(), cursor)
                         {
                             map.initial_frame_set = true;
                             map.height = zoom_in_height(map.height).min(max_fit_h);
@@ -327,8 +389,14 @@ fn orbit_camera(
             }
             if mouse_buttons.pressed(MouseButton::Left) {
                 let world_per_px = map.height / viewport.y.max(1.0);
+                let cos_tilt = map.effective_tilt().cos().max(0.5);
                 map.center.x -= mouse_motion.delta.x * world_per_px;
-                map.center.y += mouse_motion.delta.y * world_per_px;
+                map.center.y += mouse_motion.delta.y * world_per_px / cos_tilt;
+            }
+            // Right-mouse vertical drag lets the player fine-tune the 2.5D tilt.
+            if mouse_buttons.pressed(MouseButton::Right) && mouse_motion.delta.y != 0.0 {
+                map.tilt_offset = (map.tilt_offset - mouse_motion.delta.y * MAP_TILT_DRAG_SPEED)
+                    .clamp(-0.32, 0.22);
             }
             if mouse_scroll.delta.y != 0.0 {
                 let old_height = map.height;
@@ -336,8 +404,8 @@ fn orbit_camera(
                 // Web wheel zooms on the cursor: keep the world point under
                 // the pointer fixed while the visible height changes.
                 if let Some(cursor) = cursor {
-                    if let Ok(world) =
-                        map_camera.viewport_to_world_2d(camera_global.as_ref(), cursor)
+                    if let Some(world) =
+                        map_cursor_to_world(map_camera, camera_global.as_ref(), cursor)
                     {
                         map.center = zoom_keep_world(map.center, world, old_height, new_height);
                     }
@@ -348,15 +416,19 @@ fn orbit_camera(
         // Always clamp height and center to fill the entire viewport edge-to-edge
         // without showing empty void outside the map borders.
         map.height = map.height.clamp(MAP_MIN_HEIGHT, max_fit_h);
+        if map.height >= MAP_TILT_START_HEIGHT {
+            map.tilt_offset = 0.0;
+        }
         if let Projection::Orthographic(ortho) = &mut **projection {
             ortho.scaling_mode = ScalingMode::FixedVertical {
                 viewport_height: map.height,
             };
         }
-        map.center = clamp_map_center(
+        map.center = clamp_map_center_tilted(
             map.center,
             map.height,
             logical_viewport_aspect(Some(viewport)),
+            map.effective_tilt(),
         );
         **transform = map_transform(map);
         **camera_global = GlobalTransform::from(**transform);
@@ -525,12 +597,24 @@ pub fn clamp_distance(distance: f32) -> f32 {
 /// `flat_y_range()` ≈ ±114.68) strictly inside the world borders so the map
 /// always covers the entire screen with zero background void outside its edges.
 pub fn clamp_map_center(center: Vec2, height: f32, aspect: Option<f32>) -> Vec2 {
+    clamp_map_center_tilted(center, height, aspect, 0.0)
+}
+
+/// Tilt-aware variant of `clamp_map_center`: accounts for the foreshortened
+/// vertical footprint (`height / cos(tilt)`) so the 2.5D tabletop camera never
+/// exposes empty background void past the north/south poles.
+pub fn clamp_map_center_tilted(
+    center: Vec2,
+    height: f32,
+    aspect: Option<f32>,
+    tilt_rad: f32,
+) -> Vec2 {
     let (y_min, y_max) = crate::map::flat_y_range();
     let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
         return Vec2::new(center.x.clamp(-170.0, 170.0), center.y.clamp(-100.0, 100.0));
     };
     let half_w = height * aspect * 0.5;
-    let half_h = height * 0.5;
+    let half_h = (height / tilt_rad.cos().max(0.5)) * 0.5;
     let x = if half_w >= 180.0 {
         0.0
     } else {
@@ -645,8 +729,13 @@ fn orbit_transform(orbit: &OrbitCamera) -> Transform {
 }
 
 fn map_transform(map: &MapCamera) -> Transform {
-    Transform::from_xyz(map.center.x, map.center.y, 40.0)
-        .looking_at(Vec3::new(map.center.x, map.center.y, 0.0), Vec3::Y)
+    let tilt = map.effective_tilt();
+    let eye = Vec3::new(
+        map.center.x,
+        map.center.y - MAP_CAMERA_DIST * tilt.sin(),
+        MAP_CAMERA_DIST * tilt.cos(),
+    );
+    Transform::from_translation(eye).looking_at(Vec3::new(map.center.x, map.center.y, 0.0), Vec3::Y)
 }
 
 /// Web flat-map keyboard pan: `920 px/s / effectiveScale`; in world units
@@ -873,6 +962,7 @@ mod tests {
         MapCamera {
             center: Vec2::ZERO,
             height: MAP_HEIGHT,
+            tilt_offset: 0.0,
             initial_frame_set: false,
         }
     }
@@ -928,6 +1018,7 @@ mod tests {
         let map = MapCamera {
             center: panned,
             height: zoomed,
+            tilt_offset: 0.0,
             initial_frame_set: true,
         };
         assert!(initial_map_frame(&map, viewport, &shell).is_none());
@@ -1099,5 +1190,17 @@ mod tests {
                 MAP_WORLD_WIDTH
             );
         }
+    }
+
+    #[test]
+    fn map_25d_tilt_is_zero_globally_and_rises_smoothly_on_zoom() {
+        assert_eq!(map_tilt_radians(200.0, 0.0), 0.0);
+        assert_eq!(map_tilt_radians(MAP_TILT_START_HEIGHT, 0.0), 0.0);
+        let mid = map_tilt_radians(48.0, 0.0);
+        let close = map_tilt_radians(MAP_MIN_HEIGHT, 0.0);
+        assert!(mid > 0.15 && mid < close, "mid={mid}, close={close}");
+        assert!((close - MAP_TILT_MAX_RAD).abs() < 1e-4);
+        assert!(map_tilt_radians(MAP_MIN_HEIGHT, 10.0) <= MAP_TILT_HARD_MAX_RAD + 1e-5);
+        assert!(map_tilt_radians(MAP_MIN_HEIGHT, -10.0) >= 0.0);
     }
 }

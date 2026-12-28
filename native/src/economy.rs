@@ -663,6 +663,20 @@ pub fn advance_world(
             }
         }
     }
+    if day > 30 {
+        if let Some(player) = nations
+            .iter()
+            .find(|nation| nation.iso_num == player_iso_value)
+        {
+            let alert_news = crate::events::update_crisis_alerts(
+                events,
+                player,
+                day,
+                campaign.player_government,
+            );
+            war_news.extend(alert_news);
+        }
+    }
     if clock.is_month_end() {
         let month_grid = grid_snapshot(nations);
         let mut cabinet_news = Vec::new();

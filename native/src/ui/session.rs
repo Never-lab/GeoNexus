@@ -32,6 +32,7 @@ pub(crate) fn reset_live_world(
         &mut nations,
     );
     write_back(economies, &nations);
+    *world.8 = crate::nexus::NexusState::default();
 }
 
 /// Back to the initial menu (web `handleReturnToMainMenu`): closes overlays,
@@ -104,7 +105,7 @@ pub(crate) fn process_save_outcome(
         SaveOutcome::Save(raw_slot) => {
             let snapshot = NativeSave::capture(
                 clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5, &world.6,
-                &world.7, news, economies,
+                &world.7, &world.8, news, economies,
             );
             match write_save_slot(&save_dir(), &raw_slot, &snapshot) {
                 Ok(meta) => {
@@ -135,6 +136,7 @@ pub(crate) fn process_save_outcome(
                     &mut world.5,
                     &mut world.6,
                     &mut world.7,
+                    &mut world.8,
                     news,
                     economies,
                 ) {
@@ -264,6 +266,7 @@ pub(crate) fn process_save_outcome(
 pub(crate) fn begin_run(
     iso: &str,
     role_government: bool,
+    scenario: crate::nexus::ScenarioId,
     focus: &mut NationFocus,
     phase: &mut PlayPhase,
     view: &mut MapView,
@@ -296,6 +299,15 @@ pub(crate) fn begin_run(
     if !set_player_iso(iso) {
         return;
     }
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let (nexus_init, scenario_news) =
+        crate::nexus::initialize_for_scenario(scenario, &mut nations, &mut world.0, iso);
+    *world.8 = nexus_init;
+    write_back(economies, &nations);
+    news.push_drafts(&scenario_news);
     for (_, mut economy) in economies.iter_mut() {
         crate::economy::reseat_player_party_for_role(&mut economy, iso, role_government);
     }

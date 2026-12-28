@@ -21,6 +21,7 @@ mod mandate;
 mod map;
 mod modals;
 mod news;
+mod nexus;
 mod overlay;
 mod picking;
 mod planes;
@@ -38,8 +39,10 @@ mod theme;
 mod ui;
 mod view;
 mod war;
+mod world3d;
 
 use audio::WarRoomAudioPlugin;
+use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use camera::OrbitCameraPlugin;
@@ -56,6 +59,7 @@ use ships::ShipsPlugin;
 use theme::apply_theme;
 use ui::NationUiPlugin;
 use view::ViewPlugin;
+use world3d::World3dPlugin;
 
 fn apply_egui_theme(mut contexts: EguiContexts) {
     if let Ok(ctx) = contexts.ctx_mut() {
@@ -66,21 +70,35 @@ fn apply_egui_theme(mut contexts: EguiContexts) {
 fn main() {
     let settings = settings::load_settings();
     let window_mode = settings::window_mode_for(settings.graphics.display_mode);
-    App::new()
-        .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "GeoNexus".into(),
-                    resolution: (1600, 900).into(),
-                    position: WindowPosition::Centered(MonitorSelection::Primary),
-                    mode: window_mode,
-                    ..default()
-                }),
+    let blender_dir = world3d::models::blender_models_dir();
+    let mut app = App::new();
+    app.register_asset_source(
+        AssetSourceId::from(world3d::models::BLENDER_ASSET_SOURCE),
+        AssetSourceBuilder::platform_default(blender_dir.to_string_lossy().as_ref(), None),
+    );
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "GeoNexus".into(),
+                resolution: (1600, 900).into(),
+                position: WindowPosition::Centered(MonitorSelection::Primary),
+                mode: window_mode,
                 ..default()
             }),
-            MeshPickingPlugin,
-        ))
-        .insert_resource(settings)
+            ..default()
+        }),
+        MeshPickingPlugin,
+    ));
+    bevy::asset::embedded_asset!(app, "assets/models/wind.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/solar.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/ai_datacenter.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/gas.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/coal.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/city_skyline.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/tank.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/fighter.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/frigate.glb");
+    app.insert_resource(settings)
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
         .add_plugins((
             GlobePlugin,
@@ -93,6 +111,7 @@ fn main() {
             ShipsPlugin,
             PlanesPlugin,
             RoutesPlugin,
+            World3dPlugin,
             ViewPlugin,
             SettingsPlugin,
             WarRoomAudioPlugin,

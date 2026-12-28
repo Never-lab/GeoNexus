@@ -1128,6 +1128,56 @@ pub(crate) fn draw_start_new_game(
                                 }
                             });
                             ui.add_space(4.0);
+                            // 3. Playable Scenario 2026
+                            section_heading(ui, "3. SCEGLI LO SCENARIO 2026");
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                                for sc in crate::nexus::ScenarioId::ALL {
+                                    if theme::segmented_button(
+                                        ui,
+                                        sc.title(),
+                                        menu.scenario == sc,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        menu.scenario = sc;
+                                    }
+                                }
+                            });
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgba_unmultiplied(18, 24, 32, 232))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    egui::Color32::from_rgba_unmultiplied(200, 174, 116, 82),
+                                ))
+                                .corner_radius(egui::CornerRadius::same(7))
+                                .inner_margin(egui::Margin::symmetric(11, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(menu.scenario.short_tag())
+                                                .font(theme::font_ui_bold(ui.ctx(), 10.5))
+                                                .color(theme::ACCENT_BRASS),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(menu.scenario.title())
+                                                .font(theme::font_ui_bold(ui.ctx(), 13.0))
+                                                .color(theme::TEXT_PRIMARY),
+                                        );
+                                    });
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(menu.scenario.summary())
+                                                .size(12.0)
+                                                .color(theme::TEXT_SECONDARY),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                            ui.add_space(4.0);
                             // Primary start + load actions
                             let saves_count = overlay.save_slots.len();
                             let load_label = format!("Continua / Carica Partita ({saves_count})");
@@ -1189,6 +1239,7 @@ pub(crate) fn draw_start_new_game(
                                     begin_run(
                                         iso,
                                         menu.role_government,
+                                        menu.scenario,
                                         focus,
                                         phase,
                                         view,

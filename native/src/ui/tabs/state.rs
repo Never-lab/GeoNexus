@@ -1158,13 +1158,630 @@ pub(crate) fn switch_map_view(view: &mut MapView, next: MapView, focus: &mut Nat
     crate::picking::clear_map_hover(focus);
 }
 
+/// GeoNexus 2026 Overview Banner: Scenario progress, Active Doctrine,
+/// Sovereign AI Compute Index, and instant "Telefono Rosso" War-Room call.
+#[allow(clippy::too_many_arguments)]
+fn draw_nexus_overview_strip(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    clock: &GameClock,
+    world: &mut WorldResources,
+    state_ui: &mut StateUiState,
+    sfx: &mut SfxRequests,
+) {
+    let progress = crate::nexus::evaluate_scenario_progress(&world.8, economy, clock.day);
+    let active_alerts = world.8.active_chokepoint_alerts();
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgba_unmultiplied(18, 25, 34, 240))
+        .stroke(egui::Stroke::new(
+            1.2,
+            if active_alerts > 0 {
+                crate::theme::ACCENT_AMBER
+            } else {
+                crate::theme::ACCENT_BRASS
+            },
+        ))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(world.8.scenario.short_tag())
+                                .font(crate::theme::font_ui_bold(ui.ctx(), 10.5))
+                                .color(crate::theme::ACCENT_BRASS),
+                        );
+                        ui.label(
+                            egui::RichText::new(progress.title)
+                                .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        if progress.completed {
+                            ui.label(
+                                egui::RichText::new("OBIETTIVO COMPLETATO")
+                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
+                                    .color(crate::theme::ACCENT_EMERALD),
+                            );
+                        }
+                    });
+                    ui.label(
+                        egui::RichText::new(&progress.goal_text)
+                            .size(12.5)
+                            .color(crate::theme::TEXT_SECONDARY),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::button(
+                        ui,
+                        "Telefono Rosso",
+                        ButtonVariant::Danger,
+                        ButtonSize::Small,
+                    )
+                    .on_hover_text("Apri subito la Sala Crisi / Consiglio con i tuoi ministri")
+                    .clicked()
+                    {
+                        sfx.play(SfxKind::Alert);
+                        crate::nexus::open_council_red_phone(&mut world.8, economy, None, None);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            crate::theme::meter(
+                ui,
+                progress.progress_pct,
+                if progress.completed {
+                    crate::theme::ACCENT_EMERALD
+                } else {
+                    crate::theme::ACCENT_BRASS
+                },
+                ui.available_width().max(60.0),
+                6.0,
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+                let doc_label = match world.8.active_doctrine {
+                    Some(path) => format!(
+                        "Dottrina: {} ({}/3)",
+                        path.title(),
+                        world.8.unlocked_doctrines.len()
+                    ),
+                    None => "Dottrina: Scegli percorso →".into(),
+                };
+                if theme::button(ui, &doc_label, ButtonVariant::Secondary, ButtonSize::Small)
+                    .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    state_ui.tab = StateSubTab::Doctrine;
+                }
+                let cp_label = if active_alerts > 0 {
+                    format!("Stretti: {active_alerts} ALLERTE!")
+                } else {
+                    "Stretti Globali: OK".into()
+                };
+                if theme::button(
+                    ui,
+                    &cp_label,
+                    if active_alerts > 0 {
+                        ButtonVariant::Danger
+                    } else {
+                        ButtonVariant::Ghost
+                    },
+                    ButtonSize::Small,
+                )
+                .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    state_ui.tab = StateSubTab::Chokepoints;
+                }
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Indice AI: {:.0}/100 ({:.1} GW)",
+                        world.8.ai_compute_index,
+                        world.8.active_ai_power_gw()
+                    ))
+                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
+                    .color(crate::theme::ACCENT_VIOLET),
+                );
+            });
+        });
+}
+
+/// Interactive 5-Path Exclusive National Doctrine Focus Tree (Tier 1 -> Tier 2 -> Tier 3).
+#[allow(clippy::too_many_arguments)]
+fn draw_doctrine_tree(
+    ui: &mut egui::Ui,
+    clock: &GameClock,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    notice: &mut SaveNotice,
+    news: &mut NewsLog,
+    sfx: &mut SfxRequests,
+) {
+    let Some(player) = player_nation(economies) else {
+        return;
+    };
+    let government = world.5.player_government;
+    egui::Frame::new()
+        .fill(crate::theme::BG_CARD)
+        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("DOTTRINA STRATEGICA NAZIONALE (2026–2040)")
+                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
+                    .color(crate::theme::ACCENT_BRASS),
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(match world.8.active_doctrine {
+                        Some(path) => format!(
+                            "Percorso attivo: {} — completa i 3 livelli per plasmare la tua nazione.",
+                            path.title()
+                        ),
+                        None => "Scegli UNA dottrina esclusiva tra 5 grandi strategie: il Livello 1 definisce l'identità della partita e sblocca i Livelli 2 e 3.".into(),
+                    })
+                    .size(12.5)
+                    .color(crate::theme::TEXT_SECONDARY),
+                )
+                .wrap(),
+            );
+        });
+    ui.add_space(6.0);
+
+    let mut chosen_node: Option<&'static str> = None;
+    for path in crate::nexus::DoctrinePath::ALL {
+        let is_chosen = world.8.active_doctrine == Some(path);
+        let is_locked_out = world.8.active_doctrine.is_some_and(|p| p != path);
+        let border = if is_chosen {
+            crate::theme::ACCENT_BRASS
+        } else if is_locked_out {
+            crate::theme::BORDER_SUBTLE
+        } else {
+            crate::theme::BORDER_MEDIUM
+        };
+        let fill = if is_chosen {
+            egui::Color32::from_rgba_unmultiplied(36, 33, 24, 232)
+        } else if is_locked_out {
+            egui::Color32::from_rgba_unmultiplied(15, 18, 22, 165)
+        } else {
+            crate::theme::BG_CARD
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(egui::Stroke::new(if is_chosen { 1.4 } else { 1.0 }, border))
+            .corner_radius(egui::CornerRadius::same(9))
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(path.title())
+                            .font(crate::theme::font_ui_bold(ui.ctx(), 15.0))
+                            .color(if is_locked_out {
+                                crate::theme::TEXT_MUTED
+                            } else if is_chosen {
+                                crate::theme::ACCENT_BRASS
+                            } else {
+                                crate::theme::TEXT_PRIMARY
+                            }),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let status = if is_chosen {
+                            ("ATTIVA", crate::theme::ACCENT_EMERALD)
+                        } else if is_locked_out {
+                            ("ESCLUSA", crate::theme::TEXT_MUTED)
+                        } else {
+                            ("DISPONIBILE", crate::theme::ACCENT_BRASS)
+                        };
+                        ui.label(
+                            egui::RichText::new(status.0)
+                                .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
+                                .color(status.1),
+                        );
+                    });
+                });
+                ui.label(
+                    egui::RichText::new(path.subtitle())
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                );
+                ui.add_space(6.0);
+                for node in crate::nexus::DOCTRINE_NODES
+                    .iter()
+                    .filter(|n| n.path == path)
+                {
+                    let unlocked = world.8.has_doctrine(node.id);
+                    let check =
+                        crate::nexus::can_unlock_doctrine(&world.8, &player, government, node.id);
+                    let can_buy = check.is_ok();
+                    let row_bg = if unlocked {
+                        egui::Color32::from_rgba_unmultiplied(24, 42, 32, 220)
+                    } else {
+                        crate::theme::ROW_DARK_BG
+                    };
+                    let row_border = if unlocked {
+                        crate::theme::ACCENT_EMERALD
+                    } else if can_buy {
+                        crate::theme::ACCENT_BRASS
+                    } else {
+                        crate::theme::ROW_DARK_BORDER
+                    };
+                    egui::Frame::new()
+                        .fill(row_bg)
+                        .stroke(egui::Stroke::new(1.0, row_border))
+                        .corner_radius(egui::CornerRadius::same(7))
+                        .inner_margin(egui::Margin::symmetric(10, 7))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("T{} · {}", node.tier, node.title))
+                                        .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
+                                        .color(if unlocked {
+                                            crate::theme::ACCENT_EMERALD
+                                        } else if is_locked_out {
+                                            crate::theme::TEXT_MUTED
+                                        } else {
+                                            crate::theme::TEXT_PRIMARY
+                                        }),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if unlocked {
+                                            ui.label(
+                                                egui::RichText::new("SBLOCCATA")
+                                                    .font(crate::theme::font_ui_bold(
+                                                        ui.ctx(),
+                                                        11.5,
+                                                    ))
+                                                    .color(crate::theme::ACCENT_EMERALD),
+                                            );
+                                        } else {
+                                            let label = format!(
+                                                "Adotta ({:.0} CP · ${:.1}B)",
+                                                node.cp_cost, node.treasury_cost_b
+                                            );
+                                            let btn = theme::button_enabled(
+                                                ui,
+                                                &label,
+                                                ButtonVariant::Primary,
+                                                ButtonSize::Small,
+                                                can_buy,
+                                            );
+                                            let btn = if let Err(reason) = &check {
+                                                btn.on_disabled_hover_text(reason)
+                                                    .on_hover_text(reason)
+                                            } else {
+                                                btn
+                                            };
+                                            if btn.clicked() && can_buy {
+                                                chosen_node = Some(node.id);
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(node.description)
+                                        .size(12.0)
+                                        .color(crate::theme::TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                            ui.label(
+                                egui::RichText::new(node.effects_summary)
+                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
+                                    .color(crate::theme::ACCENT_BRASS),
+                            );
+                        });
+                    ui.add_space(4.0);
+                }
+            });
+        ui.add_space(6.0);
+    }
+
+    if let Some(node_id) = chosen_node {
+        for (nation, mut econ) in economies.iter_mut() {
+            if nation.iso_num == player_iso() {
+                match crate::nexus::unlock_doctrine(
+                    &mut world.8,
+                    &mut econ,
+                    government,
+                    clock.day,
+                    node_id,
+                ) {
+                    Ok((msg, draft)) => {
+                        sfx.play(SfxKind::LawPassed);
+                        notice.message = msg;
+                        news.push_draft(&draft);
+                    }
+                    Err(err) => notice.message = err,
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// Global Strategic Chokepoints & Diplomatic Leader Memory ("Telefono Rosso" dialer).
+#[allow(clippy::too_many_arguments)]
+fn draw_chokepoints_and_memory(
+    ui: &mut egui::Ui,
+    clock: &GameClock,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    notice: &mut SaveNotice,
+    news: &mut NewsLog,
+    sfx: &mut SfxRequests,
+) {
+    let Some(player) = player_nation(economies) else {
+        return;
+    };
+    let government = world.5.player_government;
+    let progress = crate::nexus::evaluate_scenario_progress(&world.8, &player, clock.day);
+
+    egui::Frame::new()
+        .fill(crate::theme::BG_CARD)
+        .stroke(egui::Stroke::new(1.1, crate::theme::ACCENT_BRASS))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(format!("SCENARIO ATTIVO: {}", progress.title))
+                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
+                    .color(crate::theme::ACCENT_BRASS),
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(world.8.scenario.summary())
+                        .size(12.5)
+                        .color(crate::theme::TEXT_SECONDARY),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(&progress.goal_text)
+                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
+                    .color(if progress.completed {
+                        crate::theme::ACCENT_EMERALD
+                    } else {
+                        crate::theme::TEXT_PRIMARY
+                    }),
+            );
+            crate::theme::meter(
+                ui,
+                progress.progress_pct,
+                if progress.completed {
+                    crate::theme::ACCENT_EMERALD
+                } else {
+                    crate::theme::ACCENT_BRASS
+                },
+                ui.available_width().max(60.0),
+                6.0,
+            );
+        });
+    ui.add_space(7.0);
+
+    let mut escort_target: Option<crate::nexus::ChokepointId> = None;
+    let chokepoints_snap = world.8.chokepoints.clone();
+    egui::Frame::new()
+        .fill(crate::theme::BG_CARD)
+        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_MEDIUM))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("STRETTI MARITTIMI & CORRIDOI ENERGIA (MAPPA VIVA)")
+                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            ui.add_space(5.0);
+            for cp in &chokepoints_snap {
+                let (status_color, border) = match cp.status {
+                    crate::nexus::ChokepointStatus::Open => {
+                        (crate::theme::ACCENT_EMERALD, crate::theme::ROW_DARK_BORDER)
+                    }
+                    crate::nexus::ChokepointStatus::Tension => {
+                        (crate::theme::ACCENT_AMBER, crate::theme::ACCENT_AMBER)
+                    }
+                    crate::nexus::ChokepointStatus::Blockaded => {
+                        (crate::theme::ACCENT_CRIMSON, crate::theme::ACCENT_CRIMSON)
+                    }
+                };
+                egui::Frame::new()
+                    .fill(crate::theme::ROW_DARK_BG)
+                    .stroke(egui::Stroke::new(1.0, border))
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(cp.id.name())
+                                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                            ui.label(
+                                egui::RichText::new(if cp.days_left > 0 {
+                                    format!("[{} · {}g]", cp.status.label_it(), cp.days_left)
+                                } else {
+                                    format!("[{}]", cp.status.label_it())
+                                })
+                                .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
+                                .color(status_color),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if cp.status != crate::nexus::ChokepointStatus::Open
+                                        && theme::button_enabled(
+                                            ui,
+                                            "Invia Scorta Navale",
+                                            ButtonVariant::Primary,
+                                            ButtonSize::Small,
+                                            government,
+                                        )
+                                        .clicked()
+                                        && government
+                                    {
+                                        escort_target = Some(cp.id);
+                                    }
+                                },
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                cp.id.strategic_role(),
+                                cp.cause
+                            ))
+                            .size(12.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                        );
+                    });
+                ui.add_space(4.0);
+            }
+        });
+
+    if let Some(cp_id) = escort_target {
+        for (nation, mut econ) in economies.iter_mut() {
+            if nation.iso_num == player_iso() {
+                match crate::nexus::escort_chokepoint(
+                    &mut world.8,
+                    &mut econ,
+                    government,
+                    clock.day,
+                    cp_id,
+                ) {
+                    Ok((msg, draft)) => {
+                        sfx.play(SfxKind::UiClick);
+                        notice.message = msg;
+                        news.push_draft(&draft);
+                    }
+                    Err(err) => notice.message = err,
+                }
+                break;
+            }
+        }
+    }
+
+    ui.add_space(7.0);
+    // Diplomatic Leader Memory + Direct Telefono Rosso Calls
+    let major_isos = ["840", "250", "276", "826", "643", "156", "792"];
+    let mut dial_leader: Option<(String, String)> = None;
+    egui::Frame::new()
+        .fill(crate::theme::BG_CARD)
+        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_MEDIUM))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("TELEFONO ROSSO & MEMORIA DEI LEADER MONDIALI")
+                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
+                    .color(crate::theme::ACCENT_BRASS),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "I capi di stato ricordano patti mantenuti, crisi e attacchi. Apri una linea diretta per negoziare o rassicurare una cancelleria.",
+                )
+                .size(12.0)
+                .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.add_space(5.0);
+            for iso in major_isos {
+                if iso == player_iso() {
+                    continue;
+                }
+                let name = crate::economy::nation_name(iso).unwrap_or(iso);
+                let mem = world.8.memory_for(iso);
+                let mem_color = if mem.trust >= 10.0 {
+                    crate::theme::ACCENT_EMERALD
+                } else if mem.trust <= -10.0 {
+                    crate::theme::ACCENT_CRIMSON
+                } else {
+                    crate::theme::ACCENT_STEEL
+                };
+                egui::Frame::new()
+                    .fill(crate::theme::ROW_DARK_BG)
+                    .stroke(egui::Stroke::new(1.0, crate::theme::ROW_DARK_BORDER))
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::symmetric(9, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (flag_rect, _) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 16.0),
+                                egui::Sense::hover(),
+                            );
+                            crate::flags::paint_flag(ui.painter(), flag_rect, iso);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{name} · {} ({:+.0})",
+                                        mem.stance_label(),
+                                        mem.trust
+                                    ))
+                                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
+                                    .color(mem_color),
+                                );
+                                if !mem.last_note.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(&mem.last_note)
+                                            .size(11.5)
+                                            .color(crate::theme::TEXT_MUTED),
+                                    );
+                                }
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if theme::button_enabled(
+                                        ui,
+                                        "Chiama",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                        government,
+                                    )
+                                    .clicked()
+                                        && government
+                                    {
+                                        dial_leader = Some((iso.to_string(), name.to_string()));
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(3.0);
+            }
+        });
+    if let Some((iso, name)) = dial_leader {
+        sfx.play(SfxKind::UiClick);
+        crate::nexus::open_council_red_phone(&mut world.8, &player, Some(&iso), Some(&name));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_state(
     ui: &mut egui::Ui,
     focus: &mut NationFocus,
     selected: Option<&Nation>,
     selected_economy: &Option<NationEconomy>,
+    clock: &GameClock,
     world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    notice: &mut SaveNotice,
+    news: &mut NewsLog,
+    state_ui: &mut StateUiState,
     tab: &mut UiTab,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
@@ -1173,21 +1790,44 @@ pub(crate) fn draw_tab_state(
         ui,
         crate::artwork::ArtKey::StartBanner,
         112.0,
-        "GEONEXUS 2026 — PANORAMICA",
-        "Stato della nazione, economia e crisi in corso",
+        "GEONEXUS 2026 — SALA STRATEGICA",
+        "Panoramica, Dottrina Nazionale, Scenari e Stretti Globali",
         crate::theme::ACCENT_BRASS,
     );
     ui.add_space(6.0);
-    if theme::button(
-        ui,
-        "La tua nazione",
-        ButtonVariant::Secondary,
-        ButtonSize::Small,
-    )
-    .clicked()
-    {
-        focus.selected = Some(player_iso().to_string());
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+        for sub in StateSubTab::ALL {
+            if theme::segmented_button(ui, sub.label(), state_ui.tab == sub, true).clicked() {
+                sfx.play(SfxKind::UiClick);
+                state_ui.tab = sub;
+            }
+        }
+        if theme::button(
+            ui,
+            "La tua nazione",
+            ButtonVariant::Ghost,
+            ButtonSize::Small,
+        )
+        .clicked()
+        {
+            focus.selected = Some(player_iso().to_string());
+        }
+    });
+    ui.separator();
+
+    match state_ui.tab {
+        StateSubTab::Doctrine => {
+            draw_doctrine_tree(ui, clock, world, economies, notice, news, sfx);
+            return;
+        }
+        StateSubTab::Chokepoints => {
+            draw_chokepoints_and_memory(ui, clock, world, economies, notice, news, sfx);
+            return;
+        }
+        StateSubTab::Overview => {}
     }
+
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
     match selected {
         Some(nation) if nation.iso_num != player_iso() => {
@@ -1196,6 +1836,8 @@ pub(crate) fn draw_tab_state(
         }
         Some(nation) => {
             if let Some(economy) = selected_economy {
+                draw_nexus_overview_strip(ui, economy, clock, world, state_ui, sfx);
+                ui.add_space(6.0);
                 draw_state_header_kpi(ui, economy, &world.4, world.5.player_government);
                 ui.add_space(6.0);
             } else {

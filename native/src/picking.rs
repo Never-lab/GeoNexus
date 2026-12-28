@@ -318,9 +318,7 @@ fn update_hovered_province(
     }
     *last_probe = Some((cursor, cam_pos, height, focus.hovered.clone()));
     let hit = index.as_deref().and_then(|index| {
-        camera
-            .viewport_to_world_2d(cam_transform, cursor)
-            .ok()
+        crate::camera::map_cursor_to_world(camera, cam_transform, cursor)
             .and_then(cursor_world_to_lon_lat)
             .and_then(|(lon, lat)| crate::map::find_province_with_index(index, lon, lat))
             .map(|(idx, province)| (idx, province.name.clone()))

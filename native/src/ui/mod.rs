@@ -168,11 +168,37 @@ pub enum StartMenuView {
     NewGame,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum StateSubTab {
+    #[default]
+    Overview,
+    Doctrine,
+    Chokepoints,
+}
+
+impl StateSubTab {
+    pub const ALL: [Self; 3] = [Self::Overview, Self::Doctrine, Self::Chokepoints];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Panoramica",
+            Self::Doctrine => "Dottrina Nazionale",
+            Self::Chokepoints => "Scenari & Stretti",
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct StateUiState {
+    pub tab: StateSubTab,
+}
+
 #[derive(Resource)]
 pub struct StartMenuState {
     pub search: String,
     pub role_government: bool,
     pub view: StartMenuView,
+    pub scenario: crate::nexus::ScenarioId,
 }
 
 impl Default for StartMenuState {
@@ -181,6 +207,7 @@ impl Default for StartMenuState {
             search: String::new(),
             role_government: true,
             view: StartMenuView::Main,
+            scenario: crate::nexus::ScenarioId::Sandbox2026,
         }
     }
 }
@@ -507,6 +534,8 @@ impl Plugin for NationUiPlugin {
             .init_resource::<UiTab>()
             .init_resource::<InspectorTab>()
             .init_resource::<NewsLog>()
+            .init_resource::<crate::nexus::NexusState>()
+            .init_resource::<StateUiState>()
             .init_resource::<GovernmentUiState>()
             .init_resource::<StartMenuState>()
             .init_resource::<WorldUiState>()
@@ -582,6 +611,7 @@ fn handle_shortcuts(
     mut settings: ResMut<GameSettings>,
     events: Res<EventState>,
     mandate: Res<MandateState>,
+    nexus: Res<crate::nexus::NexusState>,
     mut tab: ResMut<UiTab>,
     mut sfx: ResMut<SfxRequests>,
 ) {
@@ -654,7 +684,8 @@ fn handle_shortcuts(
                 overlay.drawer_open = false;
                 return;
             }
-            if events.pending.is_none() && mandate.outcome.is_none() {
+            if events.pending.is_none() && mandate.outcome.is_none() && nexus.pending_call.is_none()
+            {
                 overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
             }
         }
@@ -665,7 +696,8 @@ fn handle_shortcuts(
         || overlay.any_modal_open()
         || government_modal_open(&gov_ui)
         || events.pending.is_some()
-        || mandate.outcome.is_some();
+        || mandate.outcome.is_some()
+        || nexus.pending_call.is_some();
     if blocked {
         return;
     }
