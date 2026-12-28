@@ -1372,7 +1372,7 @@ pub(crate) fn nation_color(iso_num: &str) -> Color {
     // globe ocean and the flat map. No neon, no washed-out pastels, no muddy
     // olives — saturated but grounded colors.
     const EXPLICIT: &[(&str, (u8, u8, u8))] = &[
-        ("380", (200, 40, 50)),   // Italia — rosso fuoco
+        ("380", (44, 134, 84)),   // Italia — verde smeraldo strategico
         ("276", (50, 80, 60)),    // Germania — verde bosco scuro
         ("250", (30, 80, 160)),   // Francia — blu reale
         ("826", (25, 60, 110)),   // Regno Unito — blu navy
@@ -1625,7 +1625,7 @@ mod tests {
 
     #[test]
     fn nation_color_featured_hoi4() {
-        assert_hex("380", [200, 40, 50]); // Italia — rosso fuoco
+        assert_hex("380", [44, 134, 84]); // Italia — verde smeraldo strategico
         assert_hex("840", [40, 90, 160]); // USA — blu stelle
         assert_hex("643", [140, 40, 50]); // Russia — borgogna scuro
         assert_hex("156", [190, 40, 40]); // Cina — rosso Cina

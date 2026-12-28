@@ -140,6 +140,10 @@ fn spawn_map(
             settings.sampler =
                 bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
                     address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    mag_filter: bevy::image::ImageFilterMode::Linear,
+                    min_filter: bevy::image::ImageFilterMode::Linear,
+                    mipmap_filter: bevy::image::ImageFilterMode::Linear,
+                    anisotropy_clamp: 8,
                     ..default()
                 });
         })
@@ -969,8 +973,8 @@ pub(crate) fn province_border_segments(provinces: &[ProvinceShape]) -> Vec<(Vec2
 // (alpha per mode) goes over it in the 3D scene.
 // ============================================================================
 
-const TERRAIN_TW: u32 = 1024;
-const TERRAIN_TH: u32 = 482;
+const TERRAIN_TW: u32 = 2048;
+const TERRAIN_TH: u32 = 964;
 
 pub(crate) fn hash2i(ix: i32, iy: i32) -> f64 {
     let mut n = (ix as u32)
@@ -1368,12 +1372,11 @@ fn generate_terrain_image(countries: &[CountryShape]) -> Image {
                     (43.0 * sea_shade + wave * 0.85).clamp(26.0, 72.0),
                     (58.0 * sea_shade + wave).clamp(36.0, 90.0),
                 );
-                // Calm, refined deep maritime coastal shelf (eliminates overly bright
-                // cyan shoreline halo along Libya, Tunisia & Mediterranean coasts).
+                // Refined naval War Room bathymetry shelf (clean crisp coastal depth).
                 let shelf: Option<((f64, f64, f64), f64)> = match dist[idx] {
-                    1 => Some(((40.0, 60.0, 78.0), 0.24)),
-                    2 => Some(((35.0, 52.0, 68.0), 0.15)),
-                    3 => Some(((31.0, 47.0, 62.0), 0.08)),
+                    1 => Some(((46.0, 72.0, 96.0), 0.34)),
+                    2 => Some(((39.0, 60.0, 82.0), 0.22)),
+                    3 => Some(((33.0, 51.0, 70.0), 0.12)),
                     _ => None,
                 };
                 if let Some(((sr, sg, sb), a)) = shelf {
@@ -1402,24 +1405,22 @@ fn generate_terrain_image(countries: &[CountryShape]) -> Image {
             }
             let px_l = (px + tw - 1) % tw;
             let px_r = (px + 1) % tw;
-            let dzdx = (elev[py * tw + px_r] - elev[py * tw + px_l]) * 5.2;
-            let dzdy = (elev[py_dn * tw + px] - elev[py_up * tw + px]) * 5.2;
+            let dzdx = (elev[py * tw + px_r] - elev[py * tw + px_l]) * 7.2;
+            let dzdy = (elev[py_dn * tw + px] - elev[py_up * tw + px]) * 7.2;
             let inv_len = 1.0 / (dzdx * dzdx + dzdy * dzdy + 1.0).sqrt();
             let dot = (-dzdx * inv_len) * lx + (-dzdy * inv_len) * ly + inv_len * lz;
-            let shade = (128.0 + (dot - 0.48) * 195.0).clamp(24.0, 238.0) / 255.0;
+            let shade = (128.0 + (dot - 0.48) * 215.0).clamp(20.0, 242.0) / 255.0;
             let p4 = idx * 4;
             for c in 0..3 {
                 let backdrop = data[p4 + c] as f64 / 255.0;
                 let soft = soft_light(backdrop, shade);
-                let blended = backdrop + (soft - backdrop) * 0.72;
-                let multiplied = blended + (blended * shade - blended) * 0.24;
+                let blended = backdrop + (soft - backdrop) * 0.82;
+                let multiplied = blended + (blended * shade - blended) * 0.26;
                 data[p4 + c] = clamp_u8(multiplied * 255.0);
             }
-            if coastal_land[idx] {
-                data[p4] = clamp_u8(data[p4] as f64 * 0.65 + 7.0 * 0.35);
-                data[p4 + 1] = clamp_u8(data[p4 + 1] as f64 * 0.65 + 11.0 * 0.35);
-                data[p4 + 2] = clamp_u8(data[p4 + 2] as f64 * 0.65 + 16.0 * 0.35);
-            }
+            // Note: keep coastal land pixels crisp and un-smudged so close-up 2.5D
+            // coastlines never show a blurry dark halo bleeding past vector borders.
+            let _ = coastal_land[idx];
         }
     }
 

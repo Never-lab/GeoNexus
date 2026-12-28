@@ -124,6 +124,8 @@ pub fn shell_blocks_pointer(
 #[derive(Resource, Default)]
 struct DragDistance {
     pixels: f32,
+    down_pos: Option<Vec2>,
+    last_pos: Option<Vec2>,
 }
 
 #[derive(Component)]
@@ -140,17 +142,37 @@ pub fn clear_map_hover(focus: &mut NationFocus) {
 fn track_drag_distance(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mouse_motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut drag: ResMut<DragDistance>,
     mut focus: ResMut<NationFocus>,
     mut hovered_plant: ResMut<HoveredPlantMarker>,
 ) {
+    let cursor = windows.iter().next().and_then(Window::cursor_position);
     if mouse_buttons.just_pressed(MouseButton::Left) {
         drag.pixels = 0.0;
+        drag.down_pos = cursor;
+        drag.last_pos = cursor;
         clear_map_hover(&mut focus);
         hovered_plant.clear();
     }
-    if mouse_buttons.pressed(MouseButton::Left) {
+    if mouse_buttons.pressed(MouseButton::Left) || mouse_buttons.just_released(MouseButton::Left) {
         drag.pixels += mouse_motion.delta.length();
+        if let Some(pos) = cursor {
+            if let Some(prev) = drag.last_pos {
+                let step = pos.distance(prev);
+                if step > mouse_motion.delta.length() {
+                    drag.pixels += step - mouse_motion.delta.length();
+                }
+            }
+            if let Some(start) = drag.down_pos {
+                drag.pixels = drag.pixels.max(pos.distance(start));
+            }
+            drag.last_pos = Some(pos);
+        }
+    }
+    if mouse_buttons.just_released(MouseButton::Left) {
+        drag.down_pos = None;
+        drag.last_pos = None;
     }
 }
 

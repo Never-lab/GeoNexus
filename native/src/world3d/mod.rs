@@ -90,17 +90,18 @@ pub(crate) fn globe_surface_transform(
     }
 }
 
-/// Physical diorama scale for 3D miniatures on the 2.5D flat map:
-/// keeps a real physical world footprint as you zoom in close (`height < 32`)
-/// so zooming 4.5x closer actually makes buildings, turbines, skyscrapers,
-/// tanks and carriers grow dramatically larger and crystal-clear on screen!
+/// Refined War Room miniature scale on the 2.5D flat map:
+/// keeps buildings, turbines, tanks, and fleets crisp and well-proportioned
+/// across every zoom level (never oversized or dominating whole countries).
 pub(crate) fn map_unit_scale(map_height: f32, base: f32) -> f32 {
-    let factor = if map_height <= 32.0 {
-        // Real physical size in diorama close-up (gently shrinks only at ultra-close
-        // zoom < 8 so giant cities still frame comfortably).
-        (0.88 + (map_height - 10.0) * 0.006).clamp(0.76, 1.02)
+    let factor = if !map_height.is_finite() {
+        0.55
+    } else if map_height <= 18.0 {
+        (0.28 + (map_height - 4.2).max(0.0) * 0.015).clamp(0.28, 0.50)
+    } else if map_height <= 56.0 {
+        (0.50 + (map_height - 18.0) * 0.0085).clamp(0.50, 0.82)
     } else {
-        (map_height / 32.0).clamp(1.0, 1.65)
+        (0.82 + (map_height - 56.0) * 0.0045).clamp(0.82, 1.15)
     };
     base * factor
 }

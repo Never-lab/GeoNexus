@@ -141,9 +141,17 @@ pub(crate) fn plant_kind_name(kind: &str) -> &'static str {
 }
 
 pub(crate) fn plant_kind_color(kind: &str) -> egui::Color32 {
+    let normalized = match kind {
+        "solare" => "solar",
+        "eolico" => "wind",
+        "idro" => "hydro",
+        "carbone" => "coal",
+        "nucleare" => "nuclear",
+        other => other,
+    };
     let hex = PLANT_BUILD_OPTIONS
         .iter()
-        .find(|option| option.kind == kind)
+        .find(|option| option.kind == normalized)
         .map(|option| option.color)
         .unwrap_or("#94a3b8");
     parse_hex_color(hex, crate::theme::TEXT_MUTED)

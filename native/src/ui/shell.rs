@@ -1170,38 +1170,63 @@ pub(crate) fn draw_nation_panel(
             crate::picking::clear_map_hover(focus);
         }
     }
-    // 2D power plant vector badges on Map and Globe (#69).
-    let hovered_badge_plant = if **phase == PlayPhase::Running && !block.modal_open {
-        draw_plant_badges_overlay(
-            ctx,
-            **view,
-            marker_layer.visible,
-            &cameras,
-            &economies,
-            selected_iso.as_deref(),
-            shell.land_index.as_deref(),
-            &block,
-        )
-    } else {
-        None
-    };
-    // GeoNexus Living Map overlays: Global Chokepoints, AI Data Centers,
-    // City Protests/Strikes, and Grid Stress beacons.
+    // 2D power plant vector badges & interactive 3D hitboxes on Map and Globe (#69).
+    let (hovered_badge_plant, clicked_plant_region) =
+        if **phase == PlayPhase::Running && !block.modal_open {
+            draw_plant_badges_overlay(
+                ctx,
+                **view,
+                marker_layer.visible,
+                &cameras,
+                &economies,
+                selected_iso.as_deref(),
+                shell.cities.as_deref(),
+                shell.land_index.as_deref(),
+                &block,
+            )
+        } else {
+            (None, None)
+        };
+    if let Some(region_opt) = clicked_plant_region {
+        sfx.play(SfxKind::UiClick);
+        *tab = UiTab::Energy;
+        if let Some(r) = region_opt {
+            shell.placement.selected_region = Some(r);
+        }
+        overlay.drawer_open = true;
+    }
+    // GeoNexus Living Map overlays: Power Grids, Provincial War Frontlines,
+    // Sanction Rings, Global Chokepoints, AI Data Centers & Regional Protests.
     if **phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none()
     {
-        let clicked_cp = draw_nexus_map_overlay(
+        if let Some(clicked_living) = draw_nexus_map_overlay(
             ctx,
             **view,
+            *map_mode,
             &cameras,
             &world.8,
+            &world.2,
+            &world.3,
+            &economies,
             player.as_ref(),
             shell.cities.as_deref(),
+            shell.land_index.as_deref(),
+            shell.province_index.as_deref(),
             &block,
-        );
-        if clicked_cp {
+        ) {
             sfx.play(SfxKind::UiClick);
-            *tab = UiTab::State;
-            shell.state_ui.tab = StateSubTab::Chokepoints;
+            match clicked_living {
+                LivingMapClick::Chokepoint => {
+                    *tab = UiTab::State;
+                    shell.state_ui.tab = StateSubTab::Chokepoints;
+                }
+                LivingMapClick::AiDataCenter => {
+                    *tab = UiTab::Energy;
+                }
+                LivingMapClick::WarFront => {
+                    *tab = UiTab::War;
+                }
+            }
             overlay.drawer_open = true;
         }
     }

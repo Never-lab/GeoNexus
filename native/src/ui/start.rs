@@ -934,16 +934,22 @@ pub(crate) fn draw_start_new_game(
                 .show(ui, |ui| {
                     ui.set_width(panel_w);
                     ui.set_max_height(panel_h);
+                    let footer_reserve = if overlay.menu_confirm_quit {
+                        178.0
+                    } else {
+                        132.0
+                    };
+                    let scroll_h = (panel_h - footer_reserve).max(180.0);
                     egui::ScrollArea::vertical()
                         .id_salt("start-newgame-scroll")
-                        .max_height(panel_h)
+                        .max_height(scroll_h)
                         .show(ui, |ui| {
                     egui::Frame::new()
                         .inner_margin(egui::Margin {
                             left: 22,
                             right: 26,
                             top: 16,
-                            bottom: 18,
+                            bottom: 10,
                         })
                         .show(ui, |ui| {
                             let content_w = ui.available_width().max(220.0);
@@ -1177,10 +1183,26 @@ pub(crate) fn draw_start_new_game(
                                         .wrap(),
                                     );
                                 });
-                            ui.add_space(4.0);
-                            // Primary start + load actions
+                        });
+                });
+                    // Pinned sticky footer: primary CTA always visible at 1080p/900p without scrolling.
+                    let picked = focus.selected.clone();
+                    let mut start_clicked = false;
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgba_unmultiplied(13, 18, 24, 248))
+                        .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
+                        .corner_radius(egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: theme::RADIUS_XL,
+                            se: theme::RADIUS_XL,
+                        })
+                        .inner_margin(egui::Margin::symmetric(20, 10))
+                        .show(ui, |ui| {
+                            ui.set_width((panel_w - 40.0).max(200.0));
+                            ui.spacing_mut().item_spacing.y = 7.0;
                             let saves_count = overlay.save_slots.len();
-                            let load_label = format!("Continua / Carica Partita ({saves_count})");
+                            let load_label = format!("Carica ({saves_count})");
                             let load_size = theme::button_auto_size(
                                 ui,
                                 &load_label,
@@ -1188,14 +1210,9 @@ pub(crate) fn draw_start_new_game(
                                 ButtonSize::Medium,
                             );
                             let total_w = ui.available_width();
-                            let start_w = if total_w >= 420.0 {
-                                (total_w - load_size.x - 8.0).max(0.0)
-                            } else {
-                                0.0
-                            };
-                            let mut start_clicked = false;
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                            let start_w = (total_w - load_size.x - 8.0).max(160.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
                                 let can_start = picked.is_some();
                                 let start_response = theme::button_with_icon_sized(
                                     ui,
@@ -1254,10 +1271,9 @@ pub(crate) fn draw_start_new_game(
                                         clock,
                                         time_speed,
                                     );
-                                    // Web handleStartGame: fresh world running at 1x,
-                                    // overlays closed, drawer open on initial tab.
                                     overlay.close_all_overlays();
-                                    overlay.drawer_open = true;
+                                    // Start with unobstructed 2.5D strategic map view.
+                                    overlay.drawer_open = false;
                                     overlay.pause_last_running_speed = GameSpeed::X1;
                                     overlay.refresh_saves();
                                     focus.hovered = None;
@@ -1268,106 +1284,94 @@ pub(crate) fn draw_start_new_game(
                                 }
                                 return;
                             }
-                            // Secondary tools: settings / controls / mute
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                                let imp_size = theme::button_auto_size(
-                                    ui,
-                                    "Impostazioni",
-                                    Some(Icon::Sliders),
-                                    ButtonSize::Medium,
-                                );
-                                let ctrl_size = theme::button_auto_size(
-                                    ui,
-                                    "Comandi",
-                                    Some(Icon::Keyboard),
-                                    ButtonSize::Medium,
-                                );
-                                let muted = settings.audio.muted;
-                                let (mute_label, mute_icon) = if muted {
-                                    ("Muto", Icon::Mute)
-                                } else {
-                                    ("Audio", Icon::Volume)
-                                };
-                                let mute_size = theme::button_auto_size(
-                                    ui,
-                                    mute_label,
-                                    Some(mute_icon),
-                                    ButtonSize::Medium,
-                                );
-                                if theme::button_with_icon_sized(
-                                    ui,
-                                    "Impostazioni",
-                                    Icon::Sliders,
-                                    ButtonVariant::Secondary,
-                                    ButtonSize::Medium,
-                                    egui::vec2(imp_size.x, 34.0),
-                                    ButtonSurface::Standard,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    sfx.play(SfxKind::UiClick);
-                                    overlay.open_settings(SettingsTab::Audio);
-                                }
-                                if theme::button_with_icon_sized(
-                                    ui,
-                                    "Comandi",
-                                    Icon::Keyboard,
-                                    ButtonVariant::Secondary,
-                                    ButtonSize::Medium,
-                                    egui::vec2(ctrl_size.x, 34.0),
-                                    ButtonSurface::Standard,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    sfx.play(SfxKind::UiClick);
-                                    overlay.open_settings(SettingsTab::Controls);
-                                }
-                                if theme::button_with_icon_sized(
-                                    ui,
-                                    mute_label,
-                                    mute_icon,
-                                    ButtonVariant::Ghost,
-                                    ButtonSize::Medium,
-                                    egui::vec2(mute_size.x, 34.0),
-                                    ButtonSurface::Standard,
-                                    true,
-                                )
-                                .clicked()
-                                {
-                                    settings.audio.muted = !muted;
-                                    if !settings.audio.muted {
-                                        sfx.play_delayed(SfxKind::UiClick, 0.02);
-                                    }
-                                }
-                            });
-                            ui.label(
-                                egui::RichText::new(latest_save_hint(overlay))
-                                    .size(10.5)
-                                    .color(theme::TEXT_MUTED),
-                            );
                             if overlay.menu_confirm_quit {
                                 quit_confirm_box(ui, overlay, sfx, app_exit);
-                            } else if CommandButton::new("Esci dal Gioco", ButtonVariant::Danger)
-                                .surface(ButtonSurface::Standard)
-                                .icon(Icon::Power)
-                                .show(ui)
-                                .clicked()
-                            {
-                                sfx.play(SfxKind::UiClick);
-                                overlay.menu_confirm_quit = true;
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    let muted = settings.audio.muted;
+                                    let (mute_label, mute_icon) = if muted {
+                                        ("Muto", Icon::Mute)
+                                    } else {
+                                        ("Audio", Icon::Volume)
+                                    };
+                                    if theme::button_with_icon_sized(
+                                        ui,
+                                        "Impostazioni",
+                                        Icon::Sliders,
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                        egui::vec2(0.0, 28.0),
+                                        ButtonSurface::Standard,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        overlay.open_settings(SettingsTab::Audio);
+                                    }
+                                    if theme::button_with_icon_sized(
+                                        ui,
+                                        "Comandi",
+                                        Icon::Keyboard,
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                        egui::vec2(0.0, 28.0),
+                                        ButtonSurface::Standard,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        overlay.open_settings(SettingsTab::Controls);
+                                    }
+                                    if theme::button_with_icon_sized(
+                                        ui,
+                                        mute_label,
+                                        mute_icon,
+                                        ButtonVariant::Ghost,
+                                        ButtonSize::Small,
+                                        egui::vec2(0.0, 28.0),
+                                        ButtonSurface::Standard,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        settings.audio.muted = !muted;
+                                        if !settings.audio.muted {
+                                            sfx.play_delayed(SfxKind::UiClick, 0.02);
+                                        }
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if theme::button_with_icon_sized(
+                                                ui,
+                                                "Esci",
+                                                Icon::Power,
+                                                ButtonVariant::Danger,
+                                                ButtonSize::Small,
+                                                egui::vec2(0.0, 28.0),
+                                                ButtonSurface::Standard,
+                                                true,
+                                            )
+                                            .clicked()
+                                            {
+                                                sfx.play(SfxKind::UiClick);
+                                                overlay.menu_confirm_quit = true;
+                                            }
+                                        },
+                                    );
+                                });
                             }
                             if !notice.message.is_empty() {
                                 ui.label(
                                     egui::RichText::new(&notice.message)
-                                        .size(11.5)
+                                        .size(11.0)
                                         .color(theme::TEXT_SECONDARY),
                                 );
                             }
                         });
-                });
             });
         });
     area.response.rect

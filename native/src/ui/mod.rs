@@ -108,9 +108,9 @@ impl InspectorTab {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
-            Self::Diplomacy => "Diplomacy",
-            Self::Intel => "Intel",
+            Self::Overview => "Panoramica",
+            Self::Diplomacy => "Diplomazia",
+            Self::Intel => "Intelligence",
         }
     }
 }
@@ -491,6 +491,9 @@ pub enum EconomySubTab {
 pub struct EconomyUiState {
     pub sub_tab: EconomySubTab,
     pub draft: TaxManeuverDraft,
+    /// When false, shows the 4 one-click Macro Strategy Packages first and
+    /// keeps the 13 granular Laffer/spending sliders collapsed behind a toggle.
+    pub show_advanced_sliders: bool,
 }
 
 impl Default for GovernmentUiState {

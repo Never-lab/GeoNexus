@@ -2097,11 +2097,11 @@ pub fn draw_fps_badge(
         return;
     }
     let right = if !in_menu && foreign_inspector {
-        356.0
+        428.0
     } else {
         14.0
     };
-    let top = if in_menu { 14.0 } else { 68.0 };
+    let top = if in_menu { 14.0 } else { 76.0 };
     egui::Area::new(egui::Id::new("fps-badge"))
         .order(egui::Order::Foreground)
         .interactable(false)

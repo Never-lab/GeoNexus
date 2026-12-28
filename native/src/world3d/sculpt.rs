@@ -301,3 +301,212 @@ pub(crate) fn arch_hydro_dam_mesh() -> Mesh {
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
+
+/// Sculpted modern stealth Guided-Missile Frigate / Destroyer hull (bow toward
+/// `-Z`, stern helipad at `+Z`, tumblehome stealth sides — replaces cruise-liner).
+pub(crate) fn frigate_hull_mesh() -> Mesh {
+    let slices: [(f32, f32, f32, f32); 6] = [
+        (0.56, 0.09, 0.11, 0.13),  // transom helipad stern
+        (0.24, 0.11, 0.13, 0.15),  // aft superstructure base
+        (-0.04, 0.12, 0.13, 0.16), // midship beam
+        (-0.32, 0.09, 0.10, 0.17), // forward VLS deck
+        (-0.52, 0.04, 0.05, 0.18), // sharp bow flare
+        (-0.66, 0.005, 0.012, 0.20),
+    ];
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [a, b, c, d] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    for pair in slices.windows(2) {
+        let (z0, wb0, wd0, yd0) = pair[0];
+        let (z1, wb1, wd1, yd1) = pair[1];
+        let bl0 = Vec3::new(-wb0, 0.0, z0);
+        let br0 = Vec3::new(wb0, 0.0, z0);
+        let dl0 = Vec3::new(-wd0, yd0, z0);
+        let dr0 = Vec3::new(wd0, yd0, z0);
+        let bl1 = Vec3::new(-wb1, 0.0, z1);
+        let br1 = Vec3::new(wb1, 0.0, z1);
+        let dl1 = Vec3::new(-wd1, yd1, z1);
+        let dr1 = Vec3::new(wd1, yd1, z1);
+        push_quad(br0, br1, dr1, dr0);
+        push_quad(bl1, bl0, dl0, dl1);
+        push_quad(dl0, dr0, dr1, dl1);
+    }
+    let (zs, wbs, wds, yds) = slices[0];
+    push_quad(
+        Vec3::new(-wbs, 0.0, zs),
+        Vec3::new(wbs, 0.0, zs),
+        Vec3::new(wds, yds, zs),
+        Vec3::new(-wds, yds, zs),
+    );
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    let uv_count = positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.5, 0.5]; uv_count]);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Helper to append a faceted box prism (with crisp normals) into mesh buffers.
+fn append_wedge_plane(
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+    indices: &mut Vec<u32>,
+    tris: &[[Vec3; 3]],
+) {
+    for [a, b, c] in tris {
+        let n = (*b - *a).cross(*c - *a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [*a, *b, *c] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+}
+
+/// Sleek 5th-gen delta/swept-wing Stealth Fighter Jet (nose along `-Z`, wingspan
+/// ~0.92u, length ~1.05u, canted twin tail fins — replaces cartoon space racer).
+pub(crate) fn fighter_jet_mesh() -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let nose = Vec3::new(0.0, 0.04, -0.54);
+    let spine = Vec3::new(0.0, 0.14, -0.08);
+    let tail_top = Vec3::new(0.0, 0.08, 0.44);
+    let belly_mid = Vec3::new(0.0, -0.02, 0.02);
+    let tail_bot = Vec3::new(0.0, 0.0, 0.44);
+    let wl_root = Vec3::new(-0.10, 0.05, -0.14);
+    let wr_root = Vec3::new(0.10, 0.05, -0.14);
+    let wl_tip = Vec3::new(-0.46, 0.03, 0.24);
+    let wr_tip = Vec3::new(0.46, 0.03, 0.24);
+    let wl_aft = Vec3::new(-0.14, 0.04, 0.32);
+    let wr_aft = Vec3::new(0.14, 0.04, 0.32);
+    let fin_l_top = Vec3::new(-0.17, 0.22, 0.40);
+    let fin_r_top = Vec3::new(0.17, 0.22, 0.40);
+
+    let tris = [
+        // Fuselage top facets
+        [nose, wl_root, spine],
+        [nose, spine, wr_root],
+        [spine, wl_root, wl_aft],
+        [spine, wl_aft, tail_top],
+        [spine, wr_aft, wr_root],
+        [spine, tail_top, wr_aft],
+        // Fuselage bottom
+        [nose, belly_mid, wl_root],
+        [nose, wr_root, belly_mid],
+        [belly_mid, tail_bot, wl_aft],
+        [belly_mid, wr_aft, tail_bot],
+        // Left & right swept delta wings (top + bottom)
+        [wl_root, wl_tip, wl_aft],
+        [wl_root, wl_aft, wl_tip],
+        [wr_root, wr_aft, wr_tip],
+        [wr_root, wr_tip, wr_aft],
+        // Twin canted vertical tail stabilizers (both sides)
+        [wl_aft, fin_l_top, tail_top],
+        [wl_aft, tail_top, fin_l_top],
+        [wr_aft, tail_top, fin_r_top],
+        [wr_aft, fin_r_top, tail_top],
+    ];
+    append_wedge_plane(&mut positions, &mut normals, &mut indices, &tris);
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    let uv_count = positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.5, 0.5]; uv_count]);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Sleek swept-wing Commercial Jet Airliner (nose along `-Z`, high-aspect swept
+/// wings, tailplane and vertical fin — replaces sci-fi racer on trade airways).
+pub(crate) fn airliner_mesh() -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let nose = Vec3::new(0.0, 0.05, -0.52);
+    let mid_top = Vec3::new(0.0, 0.13, -0.05);
+    let mid_l = Vec3::new(-0.075, 0.05, -0.05);
+    let mid_r = Vec3::new(0.075, 0.05, -0.05);
+    let tail_pt = Vec3::new(0.0, 0.07, 0.48);
+    let tail_fin_top = Vec3::new(0.0, 0.28, 0.50);
+    let tail_fin_front = Vec3::new(0.0, 0.10, 0.28);
+
+    // Swept main wings
+    let wl_le = Vec3::new(-0.06, 0.05, -0.10);
+    let wl_te = Vec3::new(-0.06, 0.05, 0.08);
+    let wl_tip_le = Vec3::new(-0.54, 0.06, 0.14);
+    let wl_tip_te = Vec3::new(-0.52, 0.06, 0.21);
+
+    let wr_le = Vec3::new(0.06, 0.05, -0.10);
+    let wr_te = Vec3::new(0.06, 0.05, 0.08);
+    let wr_tip_le = Vec3::new(0.54, 0.06, 0.14);
+    let wr_tip_te = Vec3::new(0.52, 0.06, 0.21);
+
+    // Horizontal tailplane
+    let h_root = Vec3::new(0.0, 0.07, 0.34);
+    let hl_tip = Vec3::new(-0.20, 0.08, 0.48);
+    let hr_tip = Vec3::new(0.20, 0.08, 0.48);
+
+    let tris = [
+        // Fuselage diamond
+        [nose, mid_l, mid_top],
+        [nose, mid_top, mid_r],
+        [mid_top, mid_l, tail_pt],
+        [mid_top, tail_pt, mid_r],
+        [nose, mid_r, mid_l],
+        [mid_l, mid_r, tail_pt],
+        // Left wing (top & bottom)
+        [wl_le, wl_tip_le, wl_te],
+        [wl_tip_le, wl_tip_te, wl_te],
+        [wl_le, wl_te, wl_tip_le],
+        [wl_tip_le, wl_te, wl_tip_te],
+        // Right wing (top & bottom)
+        [wr_le, wr_te, wr_tip_le],
+        [wr_tip_le, wr_te, wr_tip_te],
+        [wr_le, wr_tip_le, wr_te],
+        [wr_tip_le, wr_tip_te, wr_te],
+        // Horizontal tailplane
+        [h_root, hl_tip, tail_pt],
+        [h_root, tail_pt, hr_tip],
+        [h_root, tail_pt, hl_tip],
+        [h_root, hr_tip, tail_pt],
+        // Vertical tail fin (both sides)
+        [tail_fin_front, tail_fin_top, tail_pt],
+        [tail_fin_front, tail_pt, tail_fin_top],
+    ];
+    append_wedge_plane(&mut positions, &mut normals, &mut indices, &tris);
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    let uv_count = positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.5, 0.5]; uv_count]);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}

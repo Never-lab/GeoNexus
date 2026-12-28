@@ -230,6 +230,9 @@ pub(crate) struct World3dPalette {
     pub cooling_tower: Handle<Mesh>,
     pub reactor_dome: Handle<Mesh>,
     pub carrier_hull: Handle<Mesh>,
+    pub frigate_hull: Handle<Mesh>,
+    pub fighter_jet: Handle<Mesh>,
+    pub airliner: Handle<Mesh>,
     pub arch_dam: Handle<Mesh>,
     pub contact_shadow_quad: Handle<Mesh>,
 
@@ -273,6 +276,9 @@ pub(crate) fn init_world3d_palette(
         cooling_tower: meshes.add(sculpt::hyperbolic_cooling_tower_mesh()),
         reactor_dome: meshes.add(sculpt::reactor_dome_mesh()),
         carrier_hull: meshes.add(sculpt::carrier_hull_mesh()),
+        frigate_hull: meshes.add(sculpt::frigate_hull_mesh()),
+        fighter_jet: meshes.add(sculpt::fighter_jet_mesh()),
+        airliner: meshes.add(sculpt::airliner_mesh()),
         arch_dam: meshes.add(sculpt::arch_hydro_dam_mesh()),
         contact_shadow_quad: meshes.add(sculpt::contact_shadow_quad_mesh()),
 
@@ -468,15 +474,7 @@ pub(crate) fn spawn_plant_children(
     under_construction: bool,
     seed: f32,
 ) {
-    spawn_contact_shadow(parent, palette, 1.65);
-    // Crisp dark-slate foundation plinth so 3D power plants pop clearly against
-    // any political map color (red Italy, yellow Ukraine, blue France, etc.).
-    parent.spawn((
-        Mesh3d(palette.unit_cyl.clone()),
-        MeshMaterial3d(palette.concrete_dark.clone()),
-        Transform::from_xyz(0.0, 0.035, 0.0).with_scale(Vec3::new(1.22, 0.07, 1.22)),
-        Pickable::IGNORE,
-    ));
+    spawn_contact_shadow(parent, palette, 1.35);
 
     if under_construction {
         parent.spawn((
@@ -734,39 +732,39 @@ pub(crate) fn spawn_city_skyline_children(
     };
 
     if let Some(scene) = builtins.get(ModelSlot::CitySkyline) {
-        let h_main = (0.34 * height_mult).clamp(0.24, 0.48);
+        let h_main = (0.28 * height_mult).clamp(0.20, 0.38);
         let h_side = h_main * 0.72;
         let h_third = h_main * 0.56;
         parent
             .spawn((
                 scene.clone(),
-                Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::new(0.38, h_main, 0.38)),
+                Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::new(0.30, h_main, 0.30)),
                 Pickable::IGNORE,
             ))
             .observe(on_glb_instance_ready);
         parent
             .spawn((
                 scene.clone(),
-                Transform::from_xyz(-0.34, 0.0, 0.16)
+                Transform::from_xyz(-0.26, 0.0, 0.12)
                     .with_rotation(Quat::from_rotation_y(FRAC_PI_2))
-                    .with_scale(Vec3::new(0.30, h_side, 0.30)),
+                    .with_scale(Vec3::new(0.24, h_side, 0.24)),
                 Pickable::IGNORE,
             ))
             .observe(on_glb_instance_ready);
         parent
             .spawn((
                 scene.clone(),
-                Transform::from_xyz(0.32, 0.0, -0.14)
+                Transform::from_xyz(0.24, 0.0, -0.10)
                     .with_rotation(Quat::from_rotation_y(PI))
-                    .with_scale(Vec3::new(0.26, h_third, 0.26)),
+                    .with_scale(Vec3::new(0.20, h_third, 0.20)),
                 Pickable::IGNORE,
             ))
             .observe(on_glb_instance_ready);
-        // Illuminated rooftop status beacon (gold normally, dark red on blackout)
+        // Subtle illuminated rooftop aviation beacon (gold normally, dark red on blackout)
         parent.spawn((
             Mesh3d(palette.unit_sphere.clone()),
             MeshMaterial3d(beacon_mat),
-            Transform::from_xyz(0.0, h_main * 4.55, 0.0).with_scale(Vec3::splat(0.15)),
+            Transform::from_xyz(0.0, h_main * 4.55, 0.0).with_scale(Vec3::splat(0.08)),
             Pickable::IGNORE,
         ));
     }
@@ -779,7 +777,7 @@ pub(crate) fn spawn_city_skyline_children(
 pub(crate) fn spawn_warship_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    builtins: &BuiltinGlbCatalog,
+    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     is_carrier: bool,
     alert_color: Option<Handle<StandardMaterial>>,
@@ -859,24 +857,37 @@ pub(crate) fn spawn_warship_children(
                 Pickable::IGNORE,
             ));
         }
-    } else if let Some(scene) = builtins.get(ModelSlot::Frigate) {
-        // Kenney watercraft modern vessel (length 15.2 -> ~1.03u, bow facing -Z)
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::splat(0.068)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
+    } else {
+        // Bespoke sculpted modern stealth Guided-Missile Frigate (replaces cruise liner).
+        parent.spawn((
+            Mesh3d(palette.frigate_hull.clone()),
+            MeshMaterial3d(palette.steel_navy.clone()),
+            Transform::from_scale(Vec3::splat(1.05)),
+            Pickable::IGNORE,
+        ));
+        // Stealth bridge superstructure + rotating mast radar
+        parent.spawn((
+            Mesh3d(palette.unit_cube.clone()),
+            MeshMaterial3d(palette.steel_light.clone()),
+            Transform::from_xyz(0.0, 0.24, -0.02).with_scale(Vec3::new(0.14, 0.16, 0.30)),
+            Pickable::IGNORE,
+        ));
+        parent.spawn((
+            Mesh3d(palette.unit_cube.clone()),
+            MeshMaterial3d(palette.neon_cyan.clone()),
+            Transform::from_xyz(0.0, 0.37, -0.04).with_scale(Vec3::new(0.14, 0.03, 0.04)),
+            RadarSweep { speed: 2.8 },
+            Pickable::IGNORE,
+        ));
     }
 }
 
-/// Spawns Kenney's sculpted swept-wing jet (`fighter.glb`) with glowing
-/// afterburner exhaust (nose along `-Z`).
+/// Spawns a bespoke sculpted 5th-gen Stealth Fighter Jet (nose along `-Z`) with
+/// subtle afterburner glow (respects any user Blender `fighter.glb` override).
 pub(crate) fn spawn_fighter_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    builtins: &BuiltinGlbCatalog,
+    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
@@ -890,27 +901,38 @@ pub(crate) fn spawn_fighter_children(
         palette.neon_amber.clone()
     };
 
-    if let Some(scene) = builtins.get(ModelSlot::Fighter) {
-        // `craft_racer.glb` child node sits at (2.0, 0.0, 1.5), length ~2.03.
-        let s = 0.48;
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_xyz(-2.0 * s, 0.0, -1.5 * s).with_scale(Vec3::splat(s)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
-    }
+    parent.spawn((
+        Mesh3d(palette.fighter_jet.clone()),
+        MeshMaterial3d(palette.steel_navy.clone()),
+        Transform::from_scale(Vec3::splat(1.05)),
+        Pickable::IGNORE,
+    ));
     parent.spawn((
         Mesh3d(palette.unit_sphere.clone()),
         MeshMaterial3d(glow_mat),
-        Transform::from_xyz(0.0, 0.14, 0.44).with_scale(Vec3::new(0.10, 0.10, 0.22)),
+        Transform::from_xyz(0.0, 0.05, 0.47).with_scale(Vec3::new(0.07, 0.07, 0.16)),
         Pickable::IGNORE,
     ));
 }
 
-/// Spawns Quaternius's sculpted modern 3D battle tank (`tank.glb`) with
-/// friendly cyan / hostile crimson tactical transponder beacon.
+/// Spawns a sleek sculpted commercial jet Airliner (nose along `-Z`) for civil
+/// trade airways (never reuses a sci-fi space racer or military fighter).
+pub(crate) fn spawn_airliner_children(parent: &mut ChildSpawnerCommands, palette: &World3dPalette) {
+    parent.spawn((
+        Mesh3d(palette.airliner.clone()),
+        MeshMaterial3d(palette.steel_light.clone()),
+        Transform::from_scale(Vec3::splat(0.95)),
+        Pickable::IGNORE,
+    ));
+    parent.spawn((
+        Mesh3d(palette.unit_sphere.clone()),
+        MeshMaterial3d(palette.neon_cyan.clone()),
+        Transform::from_xyz(0.0, 0.06, -0.10).with_scale(Vec3::splat(0.05)),
+        Pickable::IGNORE,
+    ));
+}
+
+/// Spawns a well-proportioned 3D armored tank division with subtle tactical ring.
 pub(crate) fn spawn_tank_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
@@ -918,7 +940,7 @@ pub(crate) fn spawn_tank_children(
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
-    spawn_contact_shadow(parent, palette, 1.45);
+    spawn_contact_shadow(parent, palette, 1.05);
 
     if try_attach_blender_override(parent, overrides, ModelSlot::Tank) {
         return;
@@ -931,29 +953,23 @@ pub(crate) fn spawn_tank_children(
     };
 
     if let Some(scene) = builtins.get(ModelSlot::Tank) {
-        // `quaternius-animatedtanks/tank.glb` spans ~17.2u -> scale 0.082 gives ~1.40u.
+        // Refined tactical miniature scale (~0.82u instead of Godzilla-sized 1.40u).
         parent.spawn((
             Mesh3d(palette.thin_torus.clone()),
-            MeshMaterial3d(badge.clone()),
-            Transform::from_xyz(0.0, 0.04, 0.0).with_scale(Vec3::splat(0.95)),
+            MeshMaterial3d(badge),
+            Transform::from_xyz(0.0, 0.03, 0.0).with_scale(Vec3::splat(0.66)),
             Pickable::IGNORE,
         ));
         parent
             .spawn((
                 scene.clone(),
-                Transform::from_xyz(0.0, 0.04, 0.0)
+                Transform::from_xyz(0.0, 0.03, 0.0)
                     .with_rotation(Quat::from_rotation_y(FRAC_PI_2))
-                    .with_scale(Vec3::splat(0.082)),
+                    .with_scale(Vec3::splat(0.048)),
                 Pickable::IGNORE,
             ))
             .observe(on_glb_instance_ready);
     }
-    parent.spawn((
-        Mesh3d(palette.unit_sphere.clone()),
-        MeshMaterial3d(badge),
-        Transform::from_xyz(0.0, 0.74, 0.0).with_scale(Vec3::splat(0.14)),
-        Pickable::IGNORE,
-    ));
 }
 
 /// Cargo ship on the 2.5D flat map (uses embedded Kenney `ship_cargo_a.glb`,
@@ -973,7 +989,7 @@ pub(crate) fn spawn_flat_cargo_children(
         parent
             .spawn((
                 scene.clone(),
-                Transform::from_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::splat(0.095)),
+                Transform::from_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::splat(0.070)),
                 Pickable::IGNORE,
             ))
             .observe(on_glb_instance_ready);
@@ -1008,6 +1024,9 @@ mod tests {
             sculpt::hyperbolic_cooling_tower_mesh(),
             sculpt::reactor_dome_mesh(),
             sculpt::carrier_hull_mesh(),
+            sculpt::frigate_hull_mesh(),
+            sculpt::fighter_jet_mesh(),
+            sculpt::airliner_mesh(),
             sculpt::arch_hydro_dam_mesh(),
             sculpt::contact_shadow_quad_mesh(),
         ] {

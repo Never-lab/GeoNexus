@@ -569,7 +569,7 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
                 let mut mode = MapMode::Politica;
                 assert!(!map_mode_combo(ui, &mut mode));
                 let rail = rail_button(ui, UiTab::World, true, true, "Mondo");
-                assert_eq!(rail.rect.size(), egui::vec2(82.0, 62.0));
+                assert_eq!(rail.rect.size(), egui::vec2(76.0, 54.0));
             });
         assert!(area.response.rect.is_positive());
     });
@@ -1399,4 +1399,43 @@ fn hud_beginner_guides_and_regional_energy_slots_work() {
         .unwrap()
         .region_max_slots("Lombardia", base);
     assert_eq!(after, (before + 1).min(crate::economy::MAX_REGION_SLOTS));
+}
+
+#[test]
+fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
+    // Regression: plant_kind_color must resolve Italian plant_lines() keys,
+    // never falling back to uniform slate gray.
+    let fallback = parse_hex_color("#94a3b8", theme::TEXT_MUTED);
+    for key in ["solare", "eolico", "gas", "idro", "nucleare"] {
+        assert_ne!(
+            plant_kind_color(key),
+            fallback,
+            "Italian energy mix key '{key}' fell back to gray"
+        );
+    }
+    // Foreign inspector tabs must be localized in Italian.
+    assert_eq!(InspectorTab::Overview.title(), "Panoramica");
+    assert_eq!(InspectorTab::Diplomacy.title(), "Diplomazia");
+    assert_eq!(InspectorTab::Intel.title(), "Intelligence");
+
+    // 3D power plants near Rome must separate cleanly from Rome's skyline while staying on land.
+    let shapes = crate::countries::load_countries().expect("countries");
+    let land = crate::countries::CountryLandIndex::from_shapes(&shapes);
+    let provinces = crate::map::load_provinces().expect("provinces");
+    let cities = crate::cities::WorldCities::build(&provinces);
+    let (lat, lon) = crate::world3d::infra::separate_plant_from_cities(
+        "380",
+        41.90,
+        12.50,
+        Some(&cities),
+        Some(&land),
+    );
+    assert!(
+        ((lat - 41.90).powi(2) + (lon - 12.50).powi(2)).sqrt() >= 0.70,
+        "Rome plant should separate from Rome skyline: ({lat}, {lon})"
+    );
+    assert!(
+        land.contains_point("380", f64::from(lon), f64::from(lat)),
+        "Separated plant must stay strictly on Italian land: ({lat}, {lon})"
+    );
 }

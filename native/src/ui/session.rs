@@ -356,8 +356,9 @@ pub(crate) fn begin_run(
     };
     *inspector_tab = InspectorTab::Overview;
     *phase = PlayPhase::Running;
-    // Wave 2: start on globe with ships visible (per spec visualization)
-    *view = MapView::Globe;
+    // Start directly on the 2.5D strategic map centered on the chosen nation
+    // (the 3D Globe remains one click away in the bottom dock).
+    *view = MapView::Map;
     let nation_name = crate::economy::nation_name(iso).unwrap_or(iso).to_string();
     if role_government {
         news.push_draft(&crate::news::NewsDraft {

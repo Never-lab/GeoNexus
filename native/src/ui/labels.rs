@@ -1537,12 +1537,12 @@ pub(crate) fn draw_globe_labels(
     for city in &world_cities.cities {
         // Declutter: tier 3 minor capitals only appear at close zoom, tier 2 at medium zoom.
         let tier_allowed = match city.tier {
-            1 => true,
-            2 => camera_distance <= 3.80,
+            1 => camera_distance <= 4.10,
+            2 => camera_distance <= 3.55,
             _ => {
-                camera_distance <= 3.25
-                    || city.iso_num == player
-                    || selected == Some(city.iso_num.as_str())
+                camera_distance <= 3.05
+                    || (camera_distance <= 3.45
+                        && (city.iso_num == player || selected == Some(city.iso_num.as_str())))
             }
         };
         if !tier_allowed {
@@ -1566,7 +1566,14 @@ pub(crate) fn draw_globe_labels(
         if !label_box_visible(&rect, block, &city_rect) {
             continue;
         }
-        if !label_box_accepted(&mut city_accepted, city_rect, CITY_LABEL_PADDING) {
+        if !city.is_capital
+            && accepted
+                .iter()
+                .any(|nation_rect| nation_rect.intersects(city_rect))
+        {
+            continue;
+        }
+        if !label_box_accepted(&mut city_accepted, city_rect, CITY_LABEL_PADDING + 2.0) {
             continue;
         }
         paint_city_marker(&painter, city, pos, city_font, city_alpha * limb_alpha);
@@ -1653,43 +1660,53 @@ pub(crate) fn draw_map_labels(
 
     // 2. Country names stretched across each nation in bold HOI4 uppercase serif.
     let mut accepted: Vec<egui::Rect> = Vec::new();
-    for iso in wanted.iter() {
-        let Some(anchor) = by_iso.get(iso) else {
-            continue;
-        };
-        let (lat, lon) = anchor.lat_lon;
-        let projected = crate::map::flat_project(lon as f64, lat as f64);
-        let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
-        let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
-            continue;
-        };
-        let pos = egui::pos2(viewport.x, viewport.y);
-        let display_name = anchor.display_name.as_str();
-        let span_px = anchor.major_span * px_per_deg;
-        let (font_size, spacing) = country_label_style(display_name, base_font, span_px);
-        let label_rect =
-            label_box_angled(pos, display_name, font_size, spacing, anchor.label_angle);
-        if !wide_label_visible(&rect, block, &label_rect) {
-            continue;
+    // In ultra-close 2.5D diorama zoom (< 15°), hide huge country watermarks so
+    // 3D skylines, plants, and city labels stay crystal-clear.
+    let show_country_watermarks = ortho_height >= 15.0;
+    if show_country_watermarks {
+        for iso in wanted.iter() {
+            let Some(anchor) = by_iso.get(iso) else {
+                continue;
+            };
+            let (lat, lon) = anchor.lat_lon;
+            let projected = crate::map::flat_project(lon as f64, lat as f64);
+            let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
+            let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+                continue;
+            };
+            let pos = egui::pos2(viewport.x, viewport.y);
+            let display_name = anchor.display_name.as_str();
+            let span_px = anchor.major_span * px_per_deg;
+            let (font_size, spacing) = country_label_style(display_name, base_font, span_px);
+            let label_rect =
+                label_box_angled(pos, display_name, font_size, spacing, anchor.label_angle);
+            if !wide_label_visible(&rect, block, &label_rect) {
+                continue;
+            }
+            if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
+                continue;
+            }
+            let highlighted = is_priority_label(iso, player, selected, hovered);
+            let fade = nation_label_fade(ortho_height, highlighted)
+                * ((ortho_height - 15.0) / 14.0).clamp(0.0, 1.0);
+            if fade <= 0.04 {
+                continue;
+            }
+            paint_nation_label_hoi4(
+                &painter,
+                display_name,
+                pos,
+                font_size,
+                spacing,
+                anchor.label_angle,
+                fade,
+                highlighted,
+            );
         }
-        if !label_box_accepted(&mut accepted, label_rect, NATION_LABEL_PADDING) {
-            continue;
-        }
-        let highlighted = is_priority_label(iso, player, selected, hovered);
-        let fade = nation_label_fade(ortho_height, highlighted);
-        paint_nation_label_hoi4(
-            &painter,
-            display_name,
-            pos,
-            font_size,
-            spacing,
-            anchor.label_angle,
-            fade,
-            highlighted,
-        );
     }
 
-    // 3. Major cities (capoluoghi, strictly <= 5 per nation), red dot + crisp serif font.
+    // 3. Major cities (capoluoghi, strictly <= 5 per nation), with unified
+    // decluttering so city pills never stomp over readable country names.
     if !province_labels_allowed(ortho_height) {
         return;
     }
@@ -1698,17 +1715,14 @@ pub(crate) fn draw_map_labels(
     };
     let city_alpha = ((PROVINCE_ZOOM_GATE - ortho_height) / 28.0).clamp(0.40, 0.98);
     let mut city_accepted: Vec<egui::Rect> = Vec::new();
+    let country_blocks_cities = show_country_watermarks && ortho_height > 46.0;
     for city in &world_cities.cities {
-        // Declutter: minor capitals (tier 3) stay hidden until zoomed in close so
-        // continents like Africa aren't crowded with red dots at medium zoom.
+        let is_focus_nation = city.iso_num == player || selected == Some(city.iso_num.as_str());
+        // Strict zoom-tier hierarchy so continental zoom stays clean and legible.
         let tier_allowed = match city.tier {
-            1 => true,
-            2 => ortho_height <= 92.0,
-            _ => {
-                ortho_height <= 64.0
-                    || city.iso_num == player
-                    || selected == Some(city.iso_num.as_str())
-            }
+            1 => ortho_height <= 104.0 || (is_focus_nation && city.is_capital),
+            2 => ortho_height <= 64.0 || (is_focus_nation && ortho_height <= 82.0),
+            _ => ortho_height <= 42.0 || (is_focus_nation && ortho_height <= 56.0),
         };
         if !tier_allowed {
             continue;
@@ -1728,7 +1742,15 @@ pub(crate) fn draw_map_labels(
         if !label_box_visible(&rect, block, &city_rect) {
             continue;
         }
-        if !label_box_accepted(&mut city_accepted, city_rect, CITY_LABEL_PADDING) {
+        if country_blocks_cities
+            && !(city.is_capital && is_focus_nation)
+            && accepted
+                .iter()
+                .any(|nation_rect| nation_rect.shrink(3.0).intersects(city_rect))
+        {
+            continue;
+        }
+        if !label_box_accepted(&mut city_accepted, city_rect, CITY_LABEL_PADDING + 4.0) {
             continue;
         }
         paint_city_marker(&painter, city, pos, city_font, city_alpha);

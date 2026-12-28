@@ -225,9 +225,17 @@ pub(crate) fn paint_plant_badge(
     }
 }
 
+/// Direct click target resolved from interactive 3D miniatures & map overlays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LivingMapClick {
+    Chokepoint,
+    AiDataCenter,
+    WarFront,
+}
+
 /// Draws crisp 2D energy-plant badges for the player and selected nation on the
-/// 2D flat map (and when zoomed in on the 3D globe). Returns the hovered plant's
-/// metadata so `draw_hover_tooltip` displays its tooltip seamlessly.
+/// 2D flat map (and when zoomed in on the 3D globe), aligned with 3D miniature
+/// positions so clicking any 3D power plant opens Energia directly.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_plant_badges_overlay(
     ctx: &egui::Context,
@@ -236,15 +244,19 @@ pub(crate) fn draw_plant_badges_overlay(
     cameras: &Query<(&Camera, &GlobalTransform)>,
     economies: &Query<(&Nation, &mut NationEconomy)>,
     selected_iso: Option<&str>,
+    cities: Option<&crate::cities::WorldCities>,
     land_index: Option<&CountryLandIndex>,
     block: &ShellPointerBlock,
-) -> Option<PlantMarkerInfo> {
+) -> (Option<PlantMarkerInfo>, Option<Option<String>>) {
     if !visible || block.modal_open {
-        return None;
+        return (None, None);
     }
-    let (camera, cam_transform) = cameras.iter().next()?;
+    let Some((camera, cam_transform)) = cameras.iter().next() else {
+        return (None, None);
+    };
     let rect = ctx.viewport_rect();
     let pointer = ctx.input(|i| i.pointer.hover_pos());
+    let clicked_frame = ctx.input(|i| i.pointer.primary_clicked());
     let cam_pos = cam_transform.translation();
     let cam_dir = cam_pos.normalize_or_zero();
     let radius = match view {
@@ -264,17 +276,29 @@ pub(crate) fn draw_plant_badges_overlay(
         egui::Id::new("plant-badges"),
     ));
     let mut hovered_info: Option<PlantMarkerInfo> = None;
+    let mut clicked_plant_region: Option<Option<String>> = None;
 
     for iso in &wanted_isos {
         let Some((nation, economy)) = economies.iter().find(|(n, _)| n.iso_num == *iso) else {
             continue;
         };
         let plants = resolve_nation_plant_coords(&nation.iso_num, economy, land_index);
-        for (plant, lat, lon) in plants {
+        for (plant, raw_lat, raw_lon) in plants {
+            let (lat, lon) = if view == MapView::Map {
+                crate::world3d::infra::separate_plant_from_cities(
+                    &nation.iso_num,
+                    raw_lat,
+                    raw_lon,
+                    cities,
+                    land_index,
+                )
+            } else {
+                (raw_lat, raw_lon)
+            };
             let world = match view {
                 MapView::Map => {
                     let p = crate::map::flat_project(lon as f64, lat as f64);
-                    Vec3::new(p.x, p.y, 0.012)
+                    Vec3::new(p.x, p.y, 0.014)
                 }
                 MapView::Globe => {
                     let w = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
@@ -312,27 +336,20 @@ pub(crate) fn draw_plant_badges_overlay(
             }) {
                 continue;
             }
-            let is_hovered = pointer.is_some_and(|p| p.distance(pos) <= radius + 4.5);
-            // When zoomed into the 2.5D flat map (camera tilted, z < 89.2), the
-            // physical 3D power plant stands right at this coordinate: keep the
-            // 2D marker ultra-clean (subtle ground halo unless hovered) so the
-            // 3D cooling towers / spinning wind turbines stay unobstructed!
             let close_3d_map = view == MapView::Map && cam_pos.z < 89.2;
-            if close_3d_map && !is_hovered {
-                let accent = plant_color32(plant.kind);
-                painter.circle_stroke(
-                    pos,
-                    radius * 0.72,
-                    egui::Stroke::new(
-                        1.1,
-                        egui::Color32::from_rgba_unmultiplied(
-                            accent.r(),
-                            accent.g(),
-                            accent.b(),
-                            135,
-                        ),
-                    ),
-                );
+            let hit_r = if close_3d_map {
+                radius + 9.0
+            } else {
+                radius + 4.5
+            };
+            let is_hovered = pointer.is_some_and(|p| p.distance(pos) <= hit_r);
+            // When zoomed into the 2.5D flat map (camera tilted), keep the 3D
+            // power plant unobstructed; show crisp highlight ring only on hover.
+            if close_3d_map {
+                if is_hovered {
+                    let accent = plant_color32(plant.kind);
+                    painter.circle_stroke(pos, radius + 4.0, egui::Stroke::new(2.0, accent));
+                }
             } else {
                 paint_plant_badge(
                     &painter,
@@ -350,10 +367,13 @@ pub(crate) fn draw_plant_badges_overlay(
                     economy.population_m,
                     plant,
                 ));
+                if clicked_frame && iso == player_iso() {
+                    clicked_plant_region = Some(None);
+                }
             }
         }
     }
-    hovered_info
+    (hovered_info, clicked_plant_region)
 }
 
 /// Picks a free, strictly on-land `(lat, lon)` near `(base_lat, base_lon)` so
@@ -794,32 +814,36 @@ pub(crate) fn draw_plant_placement_overlay(
     }
 }
 
-/// Living Tactical Map Overlay: projects Global Strategic Chokepoints
-/// (Hormuz, Suez, Malacca, Taiwan, Baltic, Panama), Sovereign AI Data Centers,
-/// live City Protests/Strikes, and Regional Grid Stress onto both 2D Map & 3D Globe.
-/// Returns `true` if the player clicked a chokepoint beacon to open the
-/// Scenari & Stretti management view.
+/// Living Tactical Map Overlay: projects Physical Energy/Gas Grid Conduits,
+/// Progressive Provincial War Frontlines (`admin1.json`), Sanction Rings,
+/// Global Strategic Chokepoints, Sovereign AI Data Centers, and Regional
+/// Protests/Grid Stress onto both 2D Map & 3D Globe.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_nexus_map_overlay(
     ctx: &egui::Context,
     view: MapView,
+    map_mode: MapMode,
     cameras: &Query<(&Camera, &GlobalTransform)>,
     nexus: &crate::nexus::NexusState,
+    wars: &crate::war::ActiveWars,
+    intel: &crate::intel::IntelState,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
     player: Option<&NationEconomy>,
     cities: Option<&crate::cities::WorldCities>,
+    land_index: Option<&CountryLandIndex>,
+    province_index: Option<&crate::map::ProvinceIndex>,
     block: &ShellPointerBlock,
-) -> bool {
+) -> Option<LivingMapClick> {
     if block.modal_open {
-        return false;
+        return None;
     }
-    let Some((camera, cam_transform)) = cameras.iter().next() else {
-        return false;
-    };
+    let (camera, cam_transform) = cameras.iter().next()?;
     let rect = ctx.viewport_rect();
     let cam_pos = cam_transform.translation();
     let pointer = ctx.input(|i| i.pointer.hover_pos());
     let clicked_frame = ctx.input(|i| i.pointer.primary_clicked());
-    let pulse = ((ctx.input(|i| i.time) as f32) * 3.4).sin() * 0.5 + 0.5;
+    let now_t = ctx.input(|i| i.time) as f32;
+    let pulse = (now_t * 3.4).sin() * 0.5 + 0.5;
     let over_shell = pointer.is_some_and(|p| {
         let pv = Vec2::new(p.x, p.y);
         [
@@ -873,11 +897,307 @@ pub(crate) fn draw_nexus_map_overlay(
     };
 
     let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::new("nexus-living-map"),
     ));
     let mut tooltip: Option<(egui::Pos2, String, egui::Color32)> = None;
-    let mut clicked_chokepoint = false;
+    let mut clicked_target: Option<LivingMapClick> = None;
+
+    // 0A. Physical Power Grid Backbone & Energy Supply Corridors (visible on
+    //     2.5D close-up or always in Energy map mode so infrastructure feels alive!).
+    if let Some(econ) = player {
+        let show_grid = map_mode == MapMode::Energia || (view == MapView::Map && cam_pos.z < 89.2);
+        if show_grid {
+            let cap_pos = cities
+                .and_then(|wc| {
+                    wc.cities
+                        .iter()
+                        .find(|c| c.iso_num == econ.iso_num && c.is_capital)
+                        .map(|c| (c.lat, c.lon))
+                })
+                .unwrap_or((econ.lat as f32, econ.lon as f32));
+            let grid_stressed = econ.energy_reserve_ratio < 0.96;
+            let grid_color = if grid_stressed {
+                egui::Color32::from_rgba_unmultiplied(214, 96, 86, 155)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(200, 174, 116, 128)
+            };
+            if let Some(cap_screen) = project_geo(cap_pos.0, cap_pos.1, 0.024) {
+                let plants = resolve_nation_plant_coords(&econ.iso_num, econ, land_index);
+                for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().take(12).enumerate() {
+                    let (lat, lon) = if view == MapView::Map {
+                        crate::world3d::infra::separate_plant_from_cities(
+                            &econ.iso_num,
+                            raw_lat,
+                            raw_lon,
+                            cities,
+                            land_index,
+                        )
+                    } else {
+                        (raw_lat, raw_lon)
+                    };
+                    let Some(p_screen) = project_geo(lat, lon, 0.024) else {
+                        continue;
+                    };
+                    if p_screen.distance(cap_screen) < 12.0 {
+                        continue;
+                    }
+                    let stroke_col = if plant.build_days_left > 0 {
+                        egui::Color32::from_rgba_unmultiplied(201, 157, 80, 95)
+                    } else {
+                        grid_color
+                    };
+                    painter
+                        .line_segment([p_screen, cap_screen], egui::Stroke::new(1.35, stroke_col));
+                    if plant.build_days_left == 0 {
+                        let flow = (now_t * 0.45 + idx as f32 * 0.23).fract();
+                        let dot = p_screen.lerp(cap_screen, flow);
+                        painter.circle_filled(
+                            dot,
+                            2.4,
+                            if grid_stressed {
+                                theme::ACCENT_CRIMSON
+                            } else {
+                                theme::ACCENT_BRASS
+                            },
+                        );
+                    }
+                }
+                // High-density violet power feeds to active Sovereign AI Data Centers.
+                for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
+                    let (lat, lon) = if view == MapView::Map {
+                        crate::world3d::infra::separate_plant_from_cities(
+                            &econ.iso_num,
+                            dc.lat,
+                            dc.lon,
+                            cities,
+                            land_index,
+                        )
+                    } else {
+                        (dc.lat, dc.lon)
+                    };
+                    let Some(dc_screen) = project_geo(lat, lon, 0.026) else {
+                        continue;
+                    };
+                    let col = if dc.active && dc.build_days_left == 0 {
+                        egui::Color32::from_rgba_unmultiplied(166, 126, 232, 165)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(120, 130, 145, 90)
+                    };
+                    painter.line_segment([cap_screen, dc_screen], egui::Stroke::new(1.6, col));
+                    if dc.active && dc.build_days_left == 0 {
+                        let flow = (now_t * 0.72 + idx as f32 * 0.31).fract();
+                        painter.circle_filled(
+                            cap_screen.lerp(dc_screen, flow),
+                            2.8,
+                            theme::ACCENT_VIOLET,
+                        );
+                    }
+                }
+                // External energy supply pipelines / LNG corridors from partner nations.
+                let chokepoint_crisis = nexus
+                    .chokepoints
+                    .iter()
+                    .any(|c| c.status != crate::nexus::ChokepointStatus::Open);
+                for (idx, partner_iso) in econ.partner_isos().iter().take(4).enumerate() {
+                    let Some((_, partner)) =
+                        economies.iter().find(|(n, _)| n.iso_num == *partner_iso)
+                    else {
+                        continue;
+                    };
+                    let Some(part_screen) =
+                        project_geo(partner.lat as f32, partner.lon as f32, 0.024)
+                    else {
+                        continue;
+                    };
+                    let sanctioned = intel.sanctions_against(&econ.iso_num, partner_iso)
+                        || intel.sanctions_against(partner_iso, &econ.iso_num);
+                    let pipe_col = if sanctioned {
+                        egui::Color32::from_rgba_unmultiplied(194, 93, 93, 150)
+                    } else if chokepoint_crisis {
+                        egui::Color32::from_rgba_unmultiplied(201, 157, 80, 125)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(110, 168, 125, 115)
+                    };
+                    // Dashed pipeline segments so supply corridors read distinctly from borders.
+                    let segs = 12;
+                    for s in 0..segs {
+                        if s % 2 == 1 {
+                            continue;
+                        }
+                        let a = part_screen.lerp(cap_screen, s as f32 / segs as f32);
+                        let b = part_screen.lerp(cap_screen, (s + 1) as f32 / segs as f32);
+                        painter.line_segment([a, b], egui::Stroke::new(1.4, pipe_col));
+                    }
+                    if !sanctioned {
+                        let flow = (now_t * 0.28 + idx as f32 * 0.27).fract();
+                        painter.circle_filled(
+                            part_screen.lerp(cap_screen, flow),
+                            2.5,
+                            if chokepoint_crisis {
+                                theme::ACCENT_AMBER
+                            } else {
+                                theme::ACCENT_EMERALD
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 0B. Physical Provincial War Frontlines (`admin1.json`): progressively
+    //     shades contested border provinces of defending nations as war advances
+    //     and adds a clickable Front tactical marker!
+    for front in wars
+        .fronts
+        .iter()
+        .filter(|w| w.phase == crate::war::WarPhase::Fighting)
+    {
+        let Some((_, att)) = economies.iter().find(|(n, _)| n.iso_num == front.attacker) else {
+            continue;
+        };
+        let Some((_, def)) = economies.iter().find(|(n, _)| n.iso_num == front.defender) else {
+            continue;
+        };
+        let progress = front.attacker_progress.clamp(0.0, 1.0) as f32;
+        if view == MapView::Map {
+            if let (Some(idx), Some(def_iso2)) = (
+                province_index,
+                crate::cities::iso_num_to_iso2(&front.defender),
+            ) {
+                let mut def_provs: Vec<(&crate::map::ProvinceShape, f32)> = idx
+                    .provinces
+                    .iter()
+                    .filter(|p| p.iso2.eq_ignore_ascii_case(def_iso2))
+                    .map(|p| {
+                        let (_, plat, plon, _) = crate::map::province_anchor(p);
+                        let d2 = (plat - att.lat as f32).powi(2) + (plon - att.lon as f32).powi(2);
+                        (p, d2)
+                    })
+                    .collect();
+                def_provs.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let occupied_count = ((def_provs.len() as f32) * (0.14 + progress * 0.68))
+                    .round()
+                    .clamp(1.0, def_provs.len().max(1) as f32)
+                    as usize;
+                let front_stroke =
+                    egui::Stroke::new(1.8, egui::Color32::from_rgba_unmultiplied(228, 88, 76, 205));
+                let fill_stroke =
+                    egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(208, 74, 68, 95));
+                for (prov, _) in def_provs.into_iter().take(occupied_count) {
+                    for ring in &prov.rings {
+                        // Draw crisp occupied-zone perimeter + subtle diagonal cross-ticks.
+                        for pair in ring.windows(2) {
+                            if pair[0] == pair[1] {
+                                continue;
+                            }
+                            for (pa, pb) in crate::map::clipped_segment_pieces(pair[0], pair[1]) {
+                                let (Ok(va), Ok(vb)) = (
+                                    camera.world_to_viewport(
+                                        cam_transform,
+                                        Vec3::new(pa.x, pa.y, 0.008),
+                                    ),
+                                    camera.world_to_viewport(
+                                        cam_transform,
+                                        Vec3::new(pb.x, pb.y, 0.008),
+                                    ),
+                                ) else {
+                                    continue;
+                                };
+                                let a = egui::pos2(va.x, va.y);
+                                let b = egui::pos2(vb.x, vb.y);
+                                if rect.expand(40.0).contains(a) || rect.expand(40.0).contains(b) {
+                                    painter.line_segment([a, b], front_stroke);
+                                }
+                            }
+                        }
+                    }
+                    let (_, plat, plon, _) = crate::map::province_anchor(prov);
+                    if let Some(c) = project_geo(plat, plon, 0.018) {
+                        for off in [-6.0_f32, 0.0, 6.0] {
+                            painter.line_segment(
+                                [
+                                    c + egui::vec2(off - 4.0, 4.0),
+                                    c + egui::vec2(off + 4.0, -4.0),
+                                ],
+                                fill_stroke,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Clickable War Front badge at the active contact line.
+        let t = (0.35 + progress * 0.30).clamp(0.20, 0.80);
+        let mid_lat = att.lat as f32 + (def.lat as f32 - att.lat as f32) * t;
+        let mid_lon = att.lon as f32 + (def.lon as f32 - att.lon as f32) * t;
+        if let Some(fpos) = project_geo(mid_lat, mid_lon, 0.036) {
+            let tag = format!(
+                "FRONTE {} · {:.0}%",
+                def.name.to_uppercase(),
+                progress * 100.0
+            );
+            let galley =
+                painter.layout_no_wrap(tag, theme::font_ui_bold(ctx, 10.0), theme::TEXT_PRIMARY);
+            let badge_pos = fpos + egui::vec2(0.0, -18.0);
+            let pill_rect =
+                egui::Rect::from_center_size(badge_pos, galley.size() + egui::vec2(12.0, 5.0));
+            let hovered = !over_shell
+                && pointer
+                    .is_some_and(|p| pill_rect.expand(4.0).contains(p) || p.distance(fpos) <= 14.0);
+            painter.rect(
+                pill_rect,
+                egui::CornerRadius::same(4),
+                egui::Color32::from_rgba_unmultiplied(32, 14, 16, 236),
+                egui::Stroke::new(if hovered { 1.8 } else { 1.2 }, theme::ACCENT_CRIMSON),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(
+                pill_rect.center() - galley.size() * 0.5,
+                galley,
+                theme::TEXT_PRIMARY,
+            );
+            if hovered {
+                tooltip = Some((
+                    badge_pos,
+                    format!(
+                        "Fronte Attivo: {} vs {}\nAvanzata offensiva: {:.0}%\nClicca per aprire il Comando Guerra",
+                        att.name,
+                        def.name,
+                        progress * 100.0
+                    ),
+                    theme::ACCENT_CRIMSON,
+                ));
+                if clicked_frame {
+                    clicked_target = Some(LivingMapClick::WarFront);
+                }
+            }
+        }
+    }
+
+    // 0C. Sanction Containment Rings around nations currently under player sanctions.
+    if let Some(econ) = player {
+        for (nation, target_eco) in economies.iter() {
+            if nation.iso_num == econ.iso_num {
+                continue;
+            }
+            if intel.sanctions_against(&econ.iso_num, &nation.iso_num) {
+                if let Some(spos) = project_geo(target_eco.lat as f32, target_eco.lon as f32, 0.030)
+                {
+                    let ring_r = 13.0 + pulse * 3.0;
+                    painter.circle_stroke(
+                        spos,
+                        ring_r,
+                        egui::Stroke::new(
+                            1.3,
+                            egui::Color32::from_rgba_unmultiplied(201, 157, 80, 155),
+                        ),
+                    );
+                }
+            }
+        }
+    }
 
     // 1. Global Strategic Chokepoints (Hormuz, Suez, Malacca, Taiwan, Baltic, Panama).
     for cp in &nexus.chokepoints {
@@ -963,14 +1283,25 @@ pub(crate) fn draw_nexus_map_overlay(
                 accent,
             ));
             if clicked_frame {
-                clicked_chokepoint = true;
+                clicked_target = Some(LivingMapClick::Chokepoint);
             }
         }
     }
 
-    // 2. Sovereign AI Super-Data Centers on player's regions.
+    // 2. Sovereign AI Super-Data Centers on player's regions (clickable -> Energia).
     for dc in &nexus.ai_datacenters {
-        let Some(pos) = project_geo(dc.lat, dc.lon, 0.030) else {
+        let (dc_lat, dc_lon) = if view == MapView::Map {
+            crate::world3d::infra::separate_plant_from_cities(
+                player_iso(),
+                dc.lat,
+                dc.lon,
+                cities,
+                land_index,
+            )
+        } else {
+            (dc.lat, dc.lon)
+        };
+        let Some(pos) = project_geo(dc_lat, dc_lon, 0.030) else {
             continue;
         };
         let accent = if dc.build_days_left > 0 {
@@ -980,7 +1311,7 @@ pub(crate) fn draw_nexus_map_overlay(
         } else {
             theme::TEXT_MUTED
         };
-        let hovered = !over_shell && pointer.is_some_and(|p| p.distance(pos) <= 13.0);
+        let hovered = !over_shell && pointer.is_some_and(|p| p.distance(pos) <= 15.0);
         let r = if hovered { 10.5 } else { 8.5 };
         let hex: Vec<egui::Pos2> = (0..6)
             .map(|i| {
@@ -1010,13 +1341,19 @@ pub(crate) fn draw_nexus_map_overlay(
             };
             tooltip = Some((
                 pos,
-                format!("Super-Data Center AI · {}\n{status}", dc.region),
+                format!(
+                    "Super-Data Center AI · {}\n{status}\nClicca per gestire in Energia",
+                    dc.region
+                ),
                 accent,
             ));
+            if clicked_frame {
+                clicked_target = Some(LivingMapClick::AiDataCenter);
+            }
         }
     }
 
-    // 3. Live City Protests / Strikes & Grid Stress warnings on player's territory.
+    // 3. Live Regional City Protests / Strikes & Grid Stress warnings across player hubs.
     if let Some(econ) = player {
         let strikes = econ.active_strikes();
         let angry_group = econ
@@ -1026,40 +1363,53 @@ pub(crate) fn draw_nexus_map_overlay(
             .max_by(|a, b| a.strike_risk.total_cmp(&b.strike_risk));
         let show_protest =
             !strikes.is_empty() || angry_group.is_some() || econ.stability_pct < 46.0;
-        let show_grid_stress = econ.energy_reserve_ratio < 0.98;
+        let show_grid_stress = econ.energy_reserve_ratio < 0.96;
 
-        let cap_coords = cities
-            .and_then(|wc| {
+        let mut player_hubs: Vec<(String, f32, f32, bool)> = cities
+            .map(|wc| {
                 wc.cities
                     .iter()
-                    .find(|c| c.iso_num == econ.iso_num && c.is_capital)
-                    .map(|c| (c.name.clone(), c.lat, c.lon))
+                    .filter(|c| c.iso_num == econ.iso_num)
+                    .map(|c| (c.name.clone(), c.lat, c.lon, c.is_capital))
+                    .collect()
             })
-            .unwrap_or_else(|| (econ.name.clone(), econ.lat as f32, econ.lon as f32));
+            .unwrap_or_default();
+        player_hubs.sort_by_key(|(_, _, _, is_cap)| !*is_cap);
+        if player_hubs.is_empty() {
+            player_hubs.push((econ.name.clone(), econ.lat as f32, econ.lon as f32, true));
+        }
 
         if show_protest {
-            if let Some(pos) = project_geo(cap_coords.1, cap_coords.2, 0.036) {
-                let badge_pos = pos + egui::vec2(0.0, -24.0);
-                let label = if let Some(first) = strikes.first() {
+            let hub_count = if !strikes.is_empty() { 3 } else { 2 };
+            for (idx, (hub_name, hlat, hlon, is_cap)) in
+                player_hubs.iter().take(hub_count).enumerate()
+            {
+                let Some(pos) = project_geo(*hlat, *hlon, 0.036) else {
+                    continue;
+                };
+                let badge_pos = pos + egui::vec2(0.0, if *is_cap { -24.0 } else { -18.0 });
+                let label = if let Some(first) = strikes.get(idx).or_else(|| strikes.first()) {
                     format!(
-                        "SCIOPERO · {} ({}g)",
+                        "SCIOPERO {} · {} ({}g)",
+                        hub_name.to_uppercase(),
                         crate::economy::strike_sector_for(first).to_uppercase(),
                         first.days_left
                     )
                 } else if let Some(g) = angry_group {
                     format!(
-                        "PROTESTE · {}",
+                        "PROTESTE {} · {}",
+                        hub_name.to_uppercase(),
                         crate::economy::social_group_meta(g.id).name.to_uppercase()
                     )
                 } else {
-                    "TENSIONE IN PIAZZA".into()
+                    format!("TENSIONE · {}", hub_name.to_uppercase())
                 };
                 let color = if !strikes.is_empty() {
                     theme::ACCENT_CRIMSON
                 } else {
                     theme::ACCENT_AMBER
                 };
-                let galley = painter.layout_no_wrap(label, theme::font_ui_bold(ctx, 10.5), color);
+                let galley = painter.layout_no_wrap(label, theme::font_ui_bold(ctx, 10.0), color);
                 let pill_rect =
                     egui::Rect::from_center_size(badge_pos, galley.size() + egui::vec2(12.0, 5.0));
                 painter.rect(
@@ -1089,6 +1439,7 @@ pub(crate) fn draw_nexus_map_overlay(
         }
 
         if show_grid_stress {
+            let cap_coords = &player_hubs[0];
             if let Some(pos) = project_geo(cap_coords.1, cap_coords.2, 0.036) {
                 let badge_pos = pos + egui::vec2(0.0, 24.0);
                 let pct = (econ.energy_reserve_ratio * 100.0).round();
@@ -1147,7 +1498,7 @@ pub(crate) fn draw_nexus_map_overlay(
         );
     }
 
-    clicked_chokepoint
+    clicked_target
 }
 
 #[cfg(test)]

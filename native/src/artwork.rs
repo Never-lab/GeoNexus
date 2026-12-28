@@ -186,35 +186,40 @@ pub fn draw_header_banner(
         painter.rect_filled(rect, radius, crate::theme::BG_CARD);
     }
 
-    // Bottom dark gradient scrim for razor-sharp white/gold header typography.
-    let scrim_top = egui::Rect::from_min_max(
-        egui::pos2(rect.left(), rect.top() + rect.height() * 0.30),
+    // Smooth multi-stop dark vignette gradient (no harsh horizontal band seam)
+    // so all War Room tab banners share one cohesive editorial frame.
+    let grad_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.top() + rect.height() * 0.12),
         rect.max,
     );
-    painter.rect_filled(
-        scrim_top,
+    painter.add(crate::theme::vertical_gradient_shape(
+        grad_rect,
         egui::CornerRadius {
             nw: 0,
             ne: 0,
             sw: crate::theme::RADIUS_LG,
             se: crate::theme::RADIUS_LG,
         },
-        egui::Color32::from_rgba_unmultiplied(9, 13, 20, 185),
+        egui::Color32::from_rgba_unmultiplied(11, 15, 22, 42),
+        egui::Color32::from_rgba_unmultiplied(8, 12, 18, 228),
+    ));
+    // Subtle top accent sheen hairline uniting all tab banners.
+    painter.hline(
+        (rect.left() + 8.0)..=(rect.right() - 8.0),
+        rect.top() + 1.5,
+        egui::Stroke::new(
+            1.2,
+            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 140),
+        ),
     );
-    let scrim_bot = egui::Rect::from_min_max(
-        egui::pos2(rect.left(), rect.top() + rect.height() * 0.56),
-        rect.max,
+    // Subtle corner tactical tick marks in top-right for War Room polish.
+    let tr = egui::pos2(rect.right() - 10.0, rect.top() + 10.0);
+    let tick = egui::Stroke::new(
+        1.0,
+        egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 110),
     );
-    painter.rect_filled(
-        scrim_bot,
-        egui::CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: crate::theme::RADIUS_LG,
-            se: crate::theme::RADIUS_LG,
-        },
-        egui::Color32::from_rgba_unmultiplied(7, 10, 16, 215),
-    );
+    painter.line_segment([tr, egui::pos2(tr.x - 10.0, tr.y)], tick);
+    painter.line_segment([tr, egui::pos2(tr.x, tr.y + 10.0)], tick);
 
     // Subtle left brass/accent bar and crisp card border.
     painter.rect_filled(

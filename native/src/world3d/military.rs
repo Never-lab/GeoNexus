@@ -158,7 +158,7 @@ pub(crate) fn sync_chokepoint_fleets(
         for s_idx in 0..ship_count {
             let carrier_here = is_carrier && s_idx == 0;
             let phase_init = idx as f32 * 0.9 + s_idx as f32 * PI;
-            let base_map_scale = if carrier_here { 1.15 } else { 0.85 };
+            let base_map_scale = if carrier_here { 0.78 } else { 0.60 };
             let m_scale = map_unit_scale(map_h, base_map_scale);
             let ring = if s_idx == 0 { ring_mat.clone() } else { None };
 
@@ -192,7 +192,7 @@ pub(crate) fn sync_chokepoint_fleets(
                 });
 
             // 3D Globe warship
-            let g_scale = if carrier_here { 0.052 } else { 0.038 };
+            let g_scale = if carrier_here { 0.036 } else { 0.026 };
             commands
                 .spawn((
                     Name::new(format!("GlobeChokepointFleet {}", cp.id.short_label())),
@@ -283,7 +283,7 @@ pub(crate) fn sync_war_front_units(
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
-    let tank_map_scale = map_unit_scale(map_h, 1.35);
+    let tank_map_scale = map_unit_scale(map_h, 0.72);
 
     // 1. Active War Fronts: Facing 3D Armored Tanks + Clash Ring + Fighter Sorties.
     for (idx, front) in wars
@@ -349,10 +349,10 @@ pub(crate) fn sync_war_front_units(
             m_vis,
             Mesh3d(palette.thin_torus.clone()),
             MeshMaterial3d(palette.neon_crimson.clone()),
-            map_ground_transform(mid_lat, mid_lon, 0.032, tank_map_scale * 1.25, 0.0),
+            map_ground_transform(mid_lat, mid_lon, 0.032, tank_map_scale * 0.90, 0.0),
             PulseGlow {
-                min_scale: tank_map_scale * 0.85,
-                max_scale: tank_map_scale * 1.65,
+                min_scale: tank_map_scale * 0.65,
+                max_scale: tank_map_scale * 1.15,
                 speed: 3.6,
                 phase: idx as f32,
             },
@@ -366,7 +366,7 @@ pub(crate) fn sync_war_front_units(
                 GlobeSurface,
                 WarFrontEntity,
                 g_vis,
-                globe_surface_transform(a_pos.0, a_pos.1, 0.022, 0.044, 0.0),
+                globe_surface_transform(a_pos.0, a_pos.1, 0.022, 0.030, 0.0),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -378,7 +378,7 @@ pub(crate) fn sync_war_front_units(
                 GlobeSurface,
                 WarFrontEntity,
                 g_vis,
-                globe_surface_transform(d_pos.0, d_pos.1, 0.022, 0.044, PI),
+                globe_surface_transform(d_pos.0, d_pos.1, 0.022, 0.030, PI),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {

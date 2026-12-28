@@ -937,8 +937,12 @@ pub(crate) fn draw_inspector(
                     );
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
+                        let display_name = selected_economy
+                            .as_ref()
+                            .map(|e| e.name.as_str())
+                            .unwrap_or(&nation.name);
                         ui.label(
-                            egui::RichText::new(&nation.name)
+                            egui::RichText::new(display_name)
                                 .size(15.0)
                                 .strong()
                                 .color(theme::TEXT_PRIMARY),

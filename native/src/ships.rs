@@ -206,6 +206,7 @@ pub(crate) fn sync_trade_ships(
     ]
     .map(|color| materials.add(unlit(color)));
 
+    let mut used_bearings: Vec<f32> = Vec::new();
     for (index, partner_iso) in player.partner_isos().iter().enumerate() {
         let Some((_, partner)) = nations
             .iter()
@@ -213,6 +214,13 @@ pub(crate) fn sync_trade_ships(
         else {
             continue;
         };
+        let bearing = ((partner.lat - player.lat).atan2(partner.lon - player.lon)) as f32;
+        if used_bearings.iter().any(|&b| {
+            let diff = (bearing - b + PI).rem_euclid(std::f32::consts::TAU) - PI;
+            diff.abs() < 0.42
+        }) {
+            continue;
+        }
         let to = lat_lon_dir(partner.lat as f32, partner.lon as f32);
         // Sea route only: the path follows ocean cells (see sea.rs), so a
         // ship Italy -> Germany sails round Gibraltar and up the Atlantic
@@ -221,17 +229,17 @@ pub(crate) fn sync_trade_ships(
         let Some(path) = sea_path(from, to) else {
             continue;
         };
-        let phase = (index as f32 * 0.17) % 1.0;
+        used_bearings.push(bearing);
+        let phase = (index as f32 * 0.23) % 1.0;
         // ~0.07 rad/day ≈ 450 km/day: slow enough to read at 1x, and the
         // IconTempo cap keeps 8x from turning it into a race car.
         let pace = 0.07 + (index % 3) as f32 * 0.015; // rad per vehicle-day along the path
         let speed = pace / path.total_angle().max(0.01);
-        // Outbound plus return on the same sea path, phase-shifted by half
-        // a cycle so the traffic is two-way at all times.
-        for (reversed, leg_phase, label) in
-            [(false, phase, ""), (true, (phase + 0.5) % 1.0, " return")]
+        // One sleek vessel per deduplicated coastal corridor (no conga-line beaching).
         {
-            let dist = leg_phase * path.total_angle();
+            let (reversed, leg_phase, label) = (index % 2 == 1, phase, "");
+            let offshore_t = 0.07 + leg_phase * 0.86;
+            let dist = offshore_t * path.total_angle();
             let (pos, ahead, up) = pose_on_path(&path, reversed, dist);
             let mut transform = Transform::from_translation(pos);
             if ahead.length_squared() > 1e-8 {
@@ -329,7 +337,9 @@ fn move_ships(
         .next()
         .map_or(FALLBACK_SCALE, |t| zoom_scale(t.translation.length()));
     for (ship, mut transform) in &mut ships {
-        let t = (now * ship.speed + ship.phase).fract();
+        let raw_t = (now * ship.speed + ship.phase).fract();
+        // Keep ships strictly offshore in open sea (never beaching onto coastal capitals).
+        let t = 0.07 + raw_t * 0.86;
         let (pos, ahead, up) = pose_on_path(&ship.path, ship.reversed, t * ship.path.total_angle());
         transform.translation = pos;
         if ahead.length_squared() > 1e-8 {

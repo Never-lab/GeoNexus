@@ -7,7 +7,7 @@ pub(crate) fn rail_button(
     warning: bool,
     tooltip: &str,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(82.0, 62.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(76.0, 54.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || response.has_focus();
         let pressed = response.is_pointer_button_down_on();
@@ -45,15 +45,15 @@ pub(crate) fn rail_button(
             egui::StrokeKind::Inside,
         );
         let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.center().y - 10.0),
-            egui::vec2(22.0, 22.0),
+            egui::pos2(rect.center().x, rect.center().y - 9.0),
+            egui::vec2(20.0, 20.0),
         );
         crate::icons::paint(painter, rail_icon(tab), icon_rect, color);
         painter.text(
-            egui::pos2(rect.center().x, rect.center().y + 16.0),
+            egui::pos2(rect.center().x, rect.center().y + 14.0),
             egui::Align2::CENTER_CENTER,
             tab.title(),
-            theme::font_ui_bold(ui.ctx(), 12.0),
+            theme::font_ui_bold(ui.ctx(), 11.5),
             color,
         );
         if warning {
@@ -79,8 +79,22 @@ pub(crate) fn draw_tab_rail(
     sfx: &mut SfxRequests,
 ) {
     ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        for candidate in UiTab::ALL {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (idx, candidate) in UiTab::ALL.iter().copied().enumerate() {
+            // Subtle brass group dividers separating Internal Command,
+            // Economy/Energy, and Foreign/Defense/News pillars.
+            if matches!(idx, 2 | 4 | 8) {
+                let (sep_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(52.0, 5.0), egui::Sense::hover());
+                ui.painter().hline(
+                    sep_rect.x_range(),
+                    sep_rect.center().y,
+                    egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgba_unmultiplied(200, 174, 116, 72),
+                    ),
+                );
+            }
             let active = *tab == candidate && overlay.drawer_open;
             let warning = alerts.alert_for(candidate);
             let tooltip = alerts.tooltip_for(candidate);
