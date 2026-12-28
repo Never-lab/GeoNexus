@@ -266,6 +266,19 @@ fn orbit_camera(
                 && ((mouse_buttons.pressed(MouseButton::Left)
                     && mouse_motion.delta != Vec2::ZERO)
                     || mouse_scroll.delta.y != 0.0));
+        // When switching to the flat map, frame the selected nation instead of
+        // showing the whole world.
+        if view.is_changed() {
+            if let Some(focus) = selected.as_deref() {
+                if let Some(iso) = focus.selected.as_deref() {
+                    if let Some(economy) = economies.iter().find(|e| e.iso_num == iso) {
+                        map.center = crate::map::flat_project(economy.lon, economy.lat);
+                        map.height = 48.0;
+                        map.initial_frame_set = true;
+                    }
+                }
+            }
+        }
         let frame = initial_map_frame(map, viewport, &block);
         if apply_initial_map_frame(map, frame, manual_camera_input) {
             if let Projection::Orthographic(ortho) = &mut **projection {

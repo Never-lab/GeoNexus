@@ -37,6 +37,11 @@ Indice unico del reparto documentazione. Il motore di riferimento è quello Rust
 - [research/2026-12-24-ecosystem-tools.md](research/2026-12-24-ecosystem-tools.md) —
   valutazione crate/tooling per il motore Rust.
 
+## Analisi critica e competitor
+
+- [ANALISI-CRITICA.md](ANALISI-CRITICA.md) — rischi visivi, tecnici e di game design del motore nativo.
+- [ANALISI-GEOPLANETICAL.md](ANALISI-GEOPLANETICAL.md) — confronto competitivo con Geoplanetical e posizionamento di GeoNexus.
+
 ## Decisioni (ADR)
 
 - [adr/0001-rust-only-typescript-frozen.md](adr/0001-rust-only-typescript-frozen.md)

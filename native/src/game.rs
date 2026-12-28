@@ -295,6 +295,7 @@ pub struct GameClock {
 pub enum GameSpeed {
     #[default]
     Paused,
+    X0_5,
     X1,
     X2,
     X4,
@@ -304,13 +305,16 @@ pub enum GameSpeed {
 /// Ore per giorno nella barra temporale HUD (00:00..23:00 → nuovo giorno).
 pub const HOURS_PER_DAY: u32 = 24;
 /// Secondi reali per ora a ciascuna velocità (ritmo stile Hearts of Iron IV:
-/// 1x = 0.30s/ora = 7.2s/giorno; 2x = 0.15s/ora = 3.6s/giorno;
-/// 4x = 0.075s/ora = 1.8s/giorno; 8x = 0.035s/ora = 0.84s/giorno).
+/// 0.5x = 0.60s/ora = 14.4s/giorno; 1x = 0.30s/ora = 7.2s/giorno;
+/// 2x = 0.15s/ora = 3.6s/giorno; 4x = 0.075s/ora = 1.8s/giorno;
+/// 8x = 0.035s/ora = 0.84s/giorno).
+pub const SECS_PER_HOUR_X0_5: f32 = 0.60;
 pub const SECS_PER_HOUR_X1: f32 = 0.30;
 pub const SECS_PER_HOUR_X2: f32 = 0.15;
 pub const SECS_PER_HOUR_X4: f32 = 0.075;
 pub const SECS_PER_HOUR_X8: f32 = 0.035;
 /// Secondi reali per giorno intero (24 ore) a ciascuna velocità.
+pub const SECS_PER_DAY_X0_5: f32 = SECS_PER_HOUR_X0_5 * HOURS_PER_DAY as f32;
 pub const SECS_PER_DAY_X1: f32 = SECS_PER_HOUR_X1 * HOURS_PER_DAY as f32;
 pub const SECS_PER_DAY_X2: f32 = SECS_PER_HOUR_X2 * HOURS_PER_DAY as f32;
 pub const SECS_PER_DAY_X4: f32 = SECS_PER_HOUR_X4 * HOURS_PER_DAY as f32;
@@ -320,11 +324,19 @@ pub const SECS_PER_DAY_X8: f32 = SECS_PER_HOUR_X8 * HOURS_PER_DAY as f32;
 pub const MAX_FRAME_SECS: f32 = 1.0;
 
 impl GameSpeed {
-    pub const ALL: [Self; 5] = [Self::Paused, Self::X1, Self::X2, Self::X4, Self::X8];
+    pub const ALL: [Self; 6] = [
+        Self::Paused,
+        Self::X0_5,
+        Self::X1,
+        Self::X2,
+        Self::X4,
+        Self::X8,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Paused => "Pausa",
+            Self::X0_5 => "0.5x",
             Self::X1 => "1x",
             Self::X2 => "2x",
             Self::X4 => "4x",
@@ -336,6 +348,7 @@ impl GameSpeed {
     pub fn secs_per_hour(self) -> Option<f32> {
         match self {
             Self::Paused => None,
+            Self::X0_5 => Some(SECS_PER_HOUR_X0_5),
             Self::X1 => Some(SECS_PER_HOUR_X1),
             Self::X2 => Some(SECS_PER_HOUR_X2),
             Self::X4 => Some(SECS_PER_HOUR_X4),
@@ -347,6 +360,7 @@ impl GameSpeed {
     pub fn secs_per_day(self) -> Option<f32> {
         match self {
             Self::Paused => None,
+            Self::X0_5 => Some(SECS_PER_DAY_X0_5),
             Self::X1 => Some(SECS_PER_DAY_X1),
             Self::X2 => Some(SECS_PER_DAY_X2),
             Self::X4 => Some(SECS_PER_DAY_X4),
@@ -589,6 +603,21 @@ mod tests {
         assert!(GameSpeed::X2.secs_per_hour().unwrap() < GameSpeed::X1.secs_per_hour().unwrap());
         assert!(GameSpeed::X4.secs_per_hour().unwrap() < GameSpeed::X2.secs_per_hour().unwrap());
         assert!(GameSpeed::X8.secs_per_hour().unwrap() < GameSpeed::X4.secs_per_hour().unwrap());
+    }
+
+    #[test]
+    fn x0_5_is_slower_than_x1_and_covers_half_speed() {
+        // X0.5 impiega il doppio dei secondi per ora rispetto a X1.
+        assert_eq!(GameSpeed::X0_5.secs_per_hour(), Some(SECS_PER_HOUR_X0_5));
+        assert_eq!(GameSpeed::X0_5.secs_per_day(), Some(SECS_PER_DAY_X0_5));
+        assert!(GameSpeed::X0_5.secs_per_hour().unwrap() > GameSpeed::X1.secs_per_hour().unwrap());
+        assert!(GameSpeed::X0_5.secs_per_day().unwrap() > GameSpeed::X1.secs_per_day().unwrap());
+        // Un mese da 30 giorni a X0.5 = 30 * 14.4s = 432s ~= 7.2 minuti.
+        // (432.0 / 14.4 = 30.0 sulla carta; il floating point può dare 29.999...
+        // quindi si usa un margine minimo prima del floor.)
+        let (days, carry) = days_due(432.001, GameSpeed::X0_5, 0.0);
+        assert_eq!(days, 30);
+        assert!((carry - 0.001).abs() < 1e-4);
     }
 
     #[test]

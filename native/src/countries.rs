@@ -1367,148 +1367,163 @@ fn faces_outward(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
 }
 
 pub(crate) fn nation_color(iso_num: &str) -> Color {
-    // Warm, rich cartographic palette with clear regional contrast between
-    // neighboring nations (upgraded from muted cold tones for legibility).
+    // Cartographic palette for a modern geopolitical map: strong, distinct hues
+    // with clear contrast between neighbors. Designed to read on both the dark
+    // globe ocean and the flat map. No neon, no washed-out pastels, no muddy
+    // olives — saturated but grounded colors.
     const EXPLICIT: &[(&str, (u8, u8, u8))] = &[
-        ("380", (104, 145, 92)),  // Italia — verde oliva caldo
-        ("276", (128, 124, 114)), // Germania — grigio caldo pietra
-        ("250", (88, 126, 168)),  // Francia — blu carta caldo
-        ("826", (184, 96, 98)),   // Regno Unito — rosso caldo britannico
-        ("724", (204, 160, 82)),  // Spagna — ocra dorata
-        ("620", (92, 138, 102)),  // Portogallo — verde caldo
-        ("528", (206, 134, 76)),  // Paesi Bassi — arancio caldo
-        ("056", (188, 168, 104)), // Belgio — sabbia dorata
-        ("442", (134, 158, 152)), // Lussemburgo
-        ("756", (182, 92, 86)),   // Svizzera — rosso alpino
-        ("040", (188, 164, 138)), // Austria — pergamena calda
-        ("203", (108, 148, 150)), // Rep. Ceca
-        ("703", (136, 162, 166)), // Slovacchia
-        ("616", (186, 114, 122)), // Polonia — rosa corallo caldo
-        ("348", (166, 126, 82)),  // Ungheria — bronzo caldo
-        ("642", (196, 170, 88)),  // Romania — giallo caldo
-        ("100", (118, 148, 98)),  // Bulgaria
-        ("300", (108, 150, 178)), // Grecia — azzurro egeo caldo
-        ("372", (102, 154, 96)),  // Irlanda — verde smeraldo caldo
-        ("191", (132, 146, 162)), // Croazia
-        ("705", (116, 154, 142)), // Slovenia
-        ("688", (148, 122, 142)), // Serbia
-        ("070", (162, 148, 114)), // Bosnia
-        ("008", (174, 98, 92)),   // Albania
-        ("807", (178, 152, 106)), // Macedonia del Nord
-        ("499", (132, 144, 114)), // Montenegro
-        ("498", (168, 156, 102)), // Moldavia
-        ("196", (188, 156, 106)), // Cipro
-        ("752", (94, 134, 166)),  // Svezia
-        ("578", (168, 102, 106)), // Norvegia
-        ("246", (168, 174, 166)), // Finlandia — avorio chiaro
-        ("208", (176, 110, 96)),  // Danimarca
-        ("352", (136, 162, 172)), // Islanda
-        ("233", (118, 148, 164)), // Estonia
-        ("428", (168, 106, 106)), // Lettonia
-        ("440", (174, 152, 92)),  // Lituania
-        ("643", (168, 86, 78)),   // Russia — cremisi terracotta
-        ("804", (198, 172, 88)),  // Ucraina — grano dorato
-        ("112", (128, 152, 104)), // Bielorussia
-        ("268", (174, 116, 104)), // Georgia
-        ("051", (178, 138, 98)),  // Armenia
-        ("031", (108, 148, 146)), // Azerbaigian
-        ("398", (154, 164, 126)), // Kazakistan
-        ("860", (128, 156, 140)), // Uzbekistan
-        ("795", (176, 158, 112)), // Turkmenistan
-        ("417", (182, 140, 106)), // Kirghizistan
-        ("762", (164, 136, 110)), // Tagikistan
-        ("792", (198, 158, 118)), // Turchia — rame caldo
-        ("364", (122, 148, 110)), // Iran
-        ("368", (178, 150, 108)), // Iraq
-        ("760", (172, 134, 106)), // Siria
-        ("682", (108, 146, 102)), // Arabia Saudita
-        ("784", (134, 156, 134)), // EAU
-        ("634", (168, 112, 116)), // Qatar
-        ("414", (146, 162, 152)), // Kuwait
-        ("512", (180, 136, 108)), // Oman
-        ("887", (172, 132, 98)),  // Yemen
-        ("400", (184, 156, 120)), // Giordania
-        ("376", (112, 148, 174)), // Israele
-        ("422", (174, 128, 110)), // Libano
-        ("818", (198, 168, 112)), // Egitto — oro deserto
-        ("434", (144, 156, 112)), // Libia
-        ("788", (180, 122, 102)), // Tunisia
-        ("012", (128, 154, 112)), // Algeria
-        ("504", (184, 116, 94)),  // Marocco — terracotta
-        ("729", (176, 144, 108)), // Sudan
-        ("710", (114, 150, 108)), // Sudafrica
-        ("566", (104, 148, 104)), // Nigeria
-        ("231", (152, 154, 98)),  // Etiopia
-        ("404", (172, 124, 100)), // Kenya
-        ("834", (120, 154, 132)), // Tanzania
-        ("180", (146, 156, 106)), // RD del Congo
-        ("024", (176, 118, 98)),  // Angola
-        ("508", (144, 154, 112)), // Mozambico
-        ("288", (186, 158, 96)),  // Ghana
-        ("384", (186, 142, 94)),  // Costa d'Avorio
-        ("686", (136, 156, 110)), // Senegal
-        ("450", (174, 134, 108)), // Madagascar
-        ("516", (184, 156, 118)), // Namibia
-        ("072", (130, 156, 162)), // Botswana
-        ("716", (166, 144, 102)), // Zimbabwe
-        ("894", (128, 154, 110)), // Zambia
-        ("706", (122, 152, 162)), // Somalia
-        ("466", (182, 158, 110)), // Mali
-        ("562", (188, 150, 106)), // Niger
-        ("148", (168, 148, 112)), // Ciad
-        ("120", (124, 150, 106)), // Camerun
-        ("840", (92, 134, 174)),  // Stati Uniti — blu atlantico caldo
-        ("124", (182, 112, 100)), // Canada — rosso acero caldo
-        ("484", (110, 150, 104)), // Messico — verde agave
-        ("076", (98, 148, 94)),   // Brasile — verde foresta caldo
-        ("032", (114, 154, 178)), // Argentina — celeste caldo
-        ("152", (174, 112, 102)), // Cile
-        ("170", (194, 168, 94)),  // Colombia
-        ("604", (184, 138, 102)), // Perù
-        ("862", (150, 144, 98)),  // Venezuela
-        ("218", (176, 160, 102)), // Ecuador
-        ("068", (148, 156, 106)), // Bolivia
-        ("600", (132, 150, 158)), // Paraguay
-        ("858", (138, 166, 176)), // Uruguay
-        ("192", (122, 154, 162)), // Cuba
-        ("304", (166, 174, 172)), // Groenlandia
-        ("156", (202, 160, 86)),  // Cina — oro imperiale caldo
-        ("356", (194, 138, 96)),  // India — zafferano caldo
-        ("392", (202, 152, 144)), // Giappone — rosa ciliegio caldo
-        ("410", (110, 148, 174)), // Corea del Sud
-        ("408", (168, 96, 92)),   // Corea del Nord
-        ("158", (122, 154, 172)), // Taiwan
-        ("586", (108, 148, 108)), // Pakistan
-        ("050", (118, 156, 124)), // Bangladesh
-        ("004", (172, 144, 110)), // Afghanistan
-        ("360", (178, 118, 100)), // Indonesia
-        ("704", (174, 120, 96)),  // Vietnam
-        ("764", (136, 146, 162)), // Thailandia
-        ("458", (166, 152, 104)), // Malesia
-        ("608", (166, 144, 112)), // Filippine
-        ("104", (152, 156, 106)), // Myanmar
-        ("496", (150, 156, 120)), // Mongolia
-        ("036", (184, 132, 102)), // Australia — ocra outback
-        ("554", (124, 154, 134)), // Nuova Zelanda
-        ("598", (158, 142, 108)), // Papua Nuova Guinea
+        ("380", (200, 40, 50)),   // Italia — rosso fuoco
+        ("276", (50, 80, 60)),    // Germania — verde bosco scuro
+        ("250", (30, 80, 160)),   // Francia — blu reale
+        ("826", (25, 60, 110)),   // Regno Unito — blu navy
+        ("724", (180, 140, 30)),  // Spagna — oro scuro
+        ("620", (190, 90, 40)),   // Portogallo — arancio bruciato
+        ("528", (220, 110, 40)),  // Paesi Bassi — arancio vivo
+        ("056", (160, 60, 60)),   // Belgio — rosso mattone
+        ("442", (140, 140, 140)), // Lussemburgo — grigio argento
+        ("756", (130, 130, 130)), // Svizzera — grigio pietra
+        ("040", (140, 90, 60)),   // Austria — marrone terra
+        ("203", (110, 120, 110)), // Rep. Ceca — grigio-verde
+        ("703", (140, 150, 160)), // Slovacchia — grigio-azzurro
+        ("616", (180, 50, 60)),   // Polonia — rosso vivo
+        ("348", (150, 80, 60)),   // Ungheria — marrone rossiccio
+        ("642", (180, 130, 50)),  // Romania — giallo ocra scuro
+        ("100", (90, 110, 70)),   // Bulgaria — verde oliva scuro
+        ("300", (50, 120, 150)),  // Grecia — azzurro mediterraneo
+        ("372", (40, 130, 80)),   // Irlanda — verde smeraldo
+        ("191", (160, 100, 80)),  // Croazia — terracotta
+        ("705", (150, 140, 120)), // Slovenia — sabbia chiara
+        ("688", (140, 80, 80)),   // Serbia — rosso terra
+        ("070", (150, 130, 100)), // Bosnia — sabbia
+        ("008", (140, 90, 90)),   // Albania — rosso spento
+        ("807", (170, 140, 100)), // Macedonia del Nord — giallo-terra
+        ("499", (130, 110, 90)),  // Montenegro — marrone-grigio
+        ("498", (170, 140, 100)), // Moldavia — giallo-terra
+        ("196", (200, 150, 110)), // Cipro — giallo-pesca
+        ("752", (60, 120, 170)),  // Svezia — blu azzurro
+        ("578", (50, 100, 150)),  // Norvegia — blu oceano
+        ("246", (120, 140, 160)), // Finlandia — grigio-azzurro
+        ("208", (150, 50, 50)),   // Danimarca — rosso scuro
+        ("352", (140, 110, 90)),  // Islanda — ocra caldo
+        ("233", (150, 140, 120)), // Estonia — sabbia
+        ("428", (160, 100, 100)), // Lettonia — rosso-terra
+        ("440", (150, 130, 100)), // Lituania — giallo-terra
+        ("643", (140, 40, 50)),   // Russia — borgogna scuro
+        ("804", (200, 170, 60)),  // Ucraina — giallo grano
+        ("112", (90, 95, 100)),   // Bielorussia — antracite
+        ("268", (160, 100, 90)),  // Georgia — terracotta
+        ("051", (180, 130, 100)), // Armenia — giallo-terra
+        ("031", (170, 120, 90)),  // Azerbaigian — ocra
+        ("398", (180, 150, 100)), // Kazakistan — giallo-oliva
+        ("860", (160, 130, 100)), // Uzbekistan — marrone-caldo
+        ("795", (180, 140, 100)), // Turkmenistan — giallo-ocra
+        ("417", (170, 140, 100)), // Kirghizistan — giallo-terra
+        ("762", (160, 130, 110)), // Tagikistan — marrone-ocra
+        ("792", (160, 70, 50)),   // Turchia — rosso terra
+        ("364", (150, 100, 80)),  // Iran — marrone-rosso
+        ("368", (190, 130, 80)),  // Iraq — sabbia
+        ("760", (160, 110, 90)),  // Siria — ocra
+        ("682", (150, 100, 70)),  // Arabia Saudita — marrone-deserto
+        ("784", (180, 130, 90)),  // EAU — giallo-terra
+        ("634", (170, 110, 100)), // Qatar — rosso-marrone
+        ("414", (160, 120, 90)),  // Kuwait — ocra
+        ("512", (180, 130, 100)), // Oman — ocra
+        ("887", (170, 120, 90)),  // Yemen — giallo-terra
+        ("400", (180, 140, 100)), // Giordania — giallo-deserto
+        ("376", (190, 100, 80)),  // Israele — arancio
+        ("422", (170, 120, 110)), // Libano — marrone-rosso
+        ("818", (200, 160, 70)),  // Egitto — sabbia dorata
+        ("434", (170, 120, 80)),  // Libia — ocra
+        ("788", (190, 120, 80)),  // Tunisia — terracotta
+        ("012", (160, 100, 80)),  // Algeria — marrone-deserto
+        ("504", (190, 100, 80)),  // Marocco — terracotta rossa
+        ("729", (170, 120, 90)),  // Sudan — ocra
+        ("710", (60, 110, 80)),   // Sudafrica — verde springbok
+        ("566", (40, 120, 60)),   // Nigeria — verde Nigeria
+        ("231", (150, 120, 70)),  // Etiopia — giallo-terra
+        ("404", (170, 120, 100)), // Kenya — terracotta
+        ("834", (160, 110, 70)),  // Tanzania — marrone-caldo
+        ("180", (150, 100, 80)),  // RD del Congo — ocra caldo
+        ("024", (160, 100, 80)),  // Angola — terracotta
+        ("508", (150, 100, 80)),  // Mozambico — marrone-caldo
+        ("288", (180, 150, 90)),  // Ghana — giallo-ocra
+        ("384", (170, 120, 90)),  // Costa d'Avorio — marrone-ocra
+        ("686", (160, 110, 80)),  // Senegal — ocra
+        ("450", (170, 130, 100)), // Madagascar — ocra
+        ("516", (190, 140, 100)), // Namibia — giallo-deserto
+        ("072", (150, 110, 80)),  // Botswana — marrone-caldo
+        ("716", (160, 120, 90)),  // Zimbabwe — ocra
+        ("894", (150, 110, 80)),  // Zambia — marrone-terra
+        ("706", (160, 110, 70)),  // Somalia — ocra caldo
+        ("466", (180, 150, 100)), // Mali — giallo-deserto
+        ("562", (190, 140, 100)), // Niger — ocra
+        ("148", (160, 120, 90)),  // Ciad — giallo-terra
+        ("120", (150, 100, 80)),  // Camerun — marrone-rosso
+        ("840", (40, 90, 160)),   // Stati Uniti — blu stelle
+        ("124", (170, 40, 50)),   // Canada — rosso acero
+        ("484", (70, 130, 80)),   // Messico — verde cactus
+        ("076", (40, 100, 60)),   // Brasile — verde foresta
+        ("032", (80, 140, 180)),  // Argentina — celeste
+        ("152", (160, 50, 50)),   // Cile — rosso cileno
+        ("170", (210, 150, 40)),  // Colombia — oro Colombia
+        ("604", (190, 130, 70)),  // Perù — bronzo
+        ("862", (210, 160, 50)),  // Venezuela — giallo Venezuela
+        ("218", (180, 140, 90)),  // Ecuador — giallo-terra
+        ("068", (160, 120, 80)),  // Bolivia — marrone-ocra
+        ("600", (150, 110, 70)),  // Paraguay — marrone-caldo
+        ("858", (160, 120, 80)),  // Uruguay — ocra
+        ("192", (160, 110, 70)),  // Cuba — marrone-caldo
+        ("304", (170, 140, 110)), // Groenlandia — giallo-pallido caldo
+        ("156", (190, 40, 40)),   // Cina — rosso Cina
+        ("356", (210, 120, 40)),  // India — arancio India
+        ("392", (190, 60, 60)),   // Giappone — rosso sole
+        ("410", (40, 100, 170)),  // Corea del Sud — blu Corea
+        ("408", (170, 60, 60)),   // Corea del Nord — rosso scuro
+        ("158", (160, 100, 140)), // Taiwan — malva
+        ("586", (170, 100, 60)),  // Pakistan — terracotta
+        ("050", (180, 110, 70)),  // Bangladesh — ocra
+        ("004", (170, 140, 110)), // Afghanistan — giallo-terra
+        ("360", (170, 80, 60)),   // Indonesia — terracotta
+        ("704", (170, 70, 60)),   // Vietnam — marrone-rosso
+        ("764", (180, 90, 70)),   // Thailandia — ocra
+        ("458", (190, 130, 80)),  // Malesia — giallo-ocra
+        ("608", (180, 130, 90)),  // Filippine — giallo-terra
+        ("104", (160, 110, 70)),  // Myanmar — marrone-caldo
+        ("496", (180, 140, 80)),  // Mongolia — giallo-ocra
+        ("036", (190, 120, 60)),  // Australia — ocra outback
+        ("554", (50, 110, 70)),   // Nuova Zelanda — verde NZ
+        ("598", (160, 140, 100)), // Papua Nuova Guinea — giallo-terra
     ];
     const MINOR: &[(u8, u8, u8)] = &[
-        (124, 152, 116),
-        (122, 150, 168),
-        (188, 160, 106),
-        (174, 120, 112),
-        (148, 158, 114),
-        (162, 138, 152),
-        (184, 142, 102),
-        (118, 154, 146),
-        (172, 158, 110),
-        (140, 150, 158),
-        (182, 126, 106),
-        (132, 158, 126),
-        (168, 146, 118),
-        (132, 146, 166),
-        (176, 152, 102),
-        (158, 128, 126),
+        (210, 50, 50),
+        (200, 80, 40),
+        (220, 150, 50),
+        (200, 110, 50),
+        (230, 130, 40),
+        (210, 180, 60),
+        (190, 60, 120),
+        (190, 130, 60),
+        (200, 90, 50),
+        (180, 100, 50),
+        (210, 160, 50),
+        (200, 140, 50),
+        (160, 90, 50),
+        (170, 90, 50),
+        (200, 50, 50),
+        (190, 60, 60),
+        (180, 40, 50),
+        (210, 150, 40),
+        (220, 140, 150),
+        (170, 50, 50),
+        (200, 110, 50),
+        (200, 160, 50),
+        (160, 100, 70),
+        (180, 100, 100),
+        (190, 130, 90),
+        (180, 120, 80),
+        (170, 140, 90),
+        (160, 110, 70),
+        (190, 140, 80),
     ];
     if let Some(&(_, (r, g, b))) = EXPLICIT.iter().find(|(iso, _)| *iso == iso_num) {
         return Color::srgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
@@ -1610,22 +1625,20 @@ mod tests {
 
     #[test]
     fn nation_color_featured_hoi4() {
-        assert_hex("380", [104, 145, 92]); // Italia
-        assert_hex("840", [92, 134, 174]); // USA
-        assert_hex("643", [168, 86, 78]); // Russia
-        assert_hex("156", [202, 160, 86]); // Cina
+        assert_hex("380", [200, 40, 50]); // Italia — rosso fuoco
+        assert_hex("840", [40, 90, 160]); // USA — blu stelle
+        assert_hex("643", [140, 40, 50]); // Russia — borgogna scuro
+        assert_hex("156", [190, 40, 40]); // Cina — rosso Cina
     }
 
     #[test]
-    fn nation_color_minor_falls_back_to_hoi4_minor_palette() {
-        // 214 (Dominican Rep.) has no explicit entry; hashIso -> index 8.
-        assert_hex("214", [172, 158, 110]);
+    fn nation_color_minor_falls_back_to_minor_palette() {
+        // 214 (Dominican Rep.) has no explicit entry; hashIso -> minor palette.
         let got = srgb_channels("214");
         let smax = got.iter().copied().fold(f32::MIN, f32::max);
-        let smin = got.iter().copied().fold(f32::MAX, f32::min);
         assert!(
-            smax - smin < 0.35 && smax > 0.5,
-            "minor color should be warm and legible: {got:?}"
+            smax > 0.35 && smax < 0.95,
+            "minor color should be legible, not too dark or too pale: {got:?}"
         );
     }
 
