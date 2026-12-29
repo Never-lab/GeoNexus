@@ -57,6 +57,41 @@ cargo build --release --locked
 
 Validazione risorse agenti (dalla radice): `python scripts/validate-agent-assets.py`.
 
+## Processo asset 3D (obbligatorio per ogni asset)
+
+Vale per **qualsiasi** modello 3D/2.5D del progetto, sia nuovo sia da rivedere,
+controllare o modificare. Le fasi si eseguono in quest'ordine e non si saltano:
+
+1. **Planimetria CAD** — CADCraft: pianta 100×100 (più la sezione, se servono le
+   altezze) su layer nominati. Output: `<slot>_site_plan.dxf` e `.png`.
+2. **Geometria Python** — script in `native/tools/` che **legge le quote dal DXF**
+   e genera il GLB. Se cambia la forma, si cambia prima la planimetria.
+3. **Tre giri di pulizia**, ognuno con render prima/dopo, guardando anche il retro:
+   (1) silhouette e proporzioni; (2) poligoni, normali, raccordi e
+   compenetrazioni; (3) leggibilità alla scala della mappa e budget triangoli.
+4. **Texture** — TextureCraft (MaterialCraft se serve un materiale procedurale):
+   UV, materiali PBR, AO. Solo a geometria chiusa. Il `.tcraft` resta locale:
+   si rigenera con `texture`.
+5. **Import in gioco** — GLB finale in `native/src/assets/models/<slot>.glb`,
+   registrato in `main.rs` e `world3d/models.rs`; poi gate Rust e avvio reale.
+
+Regole:
+
+- **MUST** aggiornare la riga dell'asset in `native/assets/authoring/README.md`
+  (censimento: cosa c'è, cosa manca, priorità, fase raggiunta).
+- **MUST** conservare gli stati di gioco che il modello sostituisce: pale che
+  girano, vapore/fumo, blackout, amico/nemico, cantiere. L'export TextureCraft
+  fonde i nodi: le parti mobili vanno riseparate (nodi `rotor_*`) e testate.
+- **MUST NOT** partire dalla texture o fermarsi perché «manca la mesh»: la mesh
+  si genera in Python dalla planimetria.
+- **MUST NOT** sostituire un asset senza conservare la versione precedente.
+- Un asset alla volta. L'approvazione estetica in gioco resta a Nicholas.
+
+Tool: TextureCraft, MaterialCraft e AniCraft in `opencode.json` (locale, contiene
+percorsi della macchina: non si committa); CADCraft nella
+configurazione globale di OpenCode. Dettagli, budget e comandi:
+`native/assets/authoring/README.md`.
+
 ## Skill e regole
 
 - Skill operative: `docs/skills/<nome>/SKILL.md` (indice: `docs/AGENT-SETUP.md`).
@@ -77,6 +112,7 @@ Validazione risorse agenti (dalla radice): `python scripts/validate-agent-assets
 |---|---|
 | Stato attuale | `docs/STATUS.md` |
 | Direzione artistica | `docs/ART-DIRECTION.md` |
+| Processo e censimento asset 3D | `native/assets/authoring/README.md` |
 | Architettura | `docs/ARCHITECTURE.md` |
 | Build/CI/release | `docs/BUILD.md` |
 | Regole di contribuzione | `docs/CONTRIBUTING.md` |

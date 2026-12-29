@@ -5,11 +5,11 @@
 //! and realistic player-only power plants) plus optional user Blender `.glb`
 //! drop-in overrides (`<runtime_base_dir>/models/<slot>.glb`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::path::PathBuf;
 
-use bevy::{prelude::*, world_serialization::WorldInstanceReady};
+use bevy::{gltf::GltfMaterialName, prelude::*, world_serialization::WorldInstanceReady};
 
 use crate::economy::PlantKind;
 use crate::save::runtime_base_dir;
@@ -39,10 +39,14 @@ pub enum ModelSlot {
     CruiseShip,
     Tanker,
     Soldier,
+    Airliner,
+    Drone,
+    Construction,
+    Port,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -60,6 +64,10 @@ impl ModelSlot {
         Self::CruiseShip,
         Self::Tanker,
         Self::Soldier,
+        Self::Airliner,
+        Self::Drone,
+        Self::Construction,
+        Self::Port,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -82,6 +90,10 @@ impl ModelSlot {
             Self::CruiseShip => "cruise_ship.glb",
             Self::Tanker => "tanker.glb",
             Self::Soldier => "soldier.glb",
+            Self::Airliner => "airliner.glb",
+            Self::Drone => "drone.glb",
+            Self::Construction => "construction.glb",
+            Self::Port => "port.glb",
         }
     }
 
@@ -106,9 +118,16 @@ pub fn blender_models_dir() -> PathBuf {
 #[derive(Resource, Default)]
 pub struct BlenderModelOverrides {
     scenes: HashMap<ModelSlot, WorldAssetRoot>,
+    /// Slots served by an embedded original instead of a user file.
+    originals: HashSet<ModelSlot>,
 }
 
 impl BlenderModelOverrides {
+    /// Smoke vents and mast positions are only known for our own models.
+    fn is_original(&self, slot: ModelSlot) -> bool {
+        self.originals.contains(&slot)
+    }
+
     pub fn get(&self, slot: ModelSlot) -> Option<&WorldAssetRoot> {
         self.scenes.get(&slot)
     }
@@ -117,6 +136,73 @@ impl BlenderModelOverrides {
     pub fn loaded_count(&self) -> usize {
         self.scenes.len()
     }
+}
+
+/// Original GeoNexus models shipped inside the executable (CAD -> Python ->
+/// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
+/// same name in `models/` still wins.
+const ORIGINAL_MODELS: [ModelSlot; 13] = [
+    ModelSlot::Nuclear,
+    ModelSlot::Wind,
+    ModelSlot::Hydro,
+    ModelSlot::Gas,
+    ModelSlot::Coal,
+    ModelSlot::Solar,
+    ModelSlot::CitySkyline,
+    ModelSlot::AiDatacenter,
+    ModelSlot::Carrier,
+    ModelSlot::Airliner,
+    ModelSlot::Drone,
+    ModelSlot::Construction,
+    ModelSlot::Port,
+];
+
+/// Mast top of the original carrier (glTF units), where the radar spins.
+const CARRIER_MAST: Vec3 = Vec3::new(0.11, 0.275, 0.025);
+/// The original carrier is 1 unit long, the hull it replaces 1.4.
+const CARRIER_SCALE: f32 = 1.4;
+
+const NUCLEAR_VENTS: [Vec3; 2] = [
+    Vec3::new(-0.22, 0.765, -0.18),
+    Vec3::new(0.17, 0.655, -0.20),
+];
+const COAL_VENTS: [Vec3; 1] = [Vec3::new(-0.27, 0.944, -0.36)];
+
+/// Chimney and cooling tower mouths of the original models; `true` = steam.
+fn plume_vents(slot: ModelSlot) -> (&'static [Vec3], bool) {
+    match slot {
+        ModelSlot::Nuclear => (&NUCLEAR_VENTS, true),
+        ModelSlot::Coal => (&COAL_VENTS, false),
+        _ => (&[], true),
+    }
+}
+
+/// Every glTF material whose name starts with `Light` is a lamp or a window
+/// that goes out with the power.
+fn is_light_material(name: &str) -> bool {
+    name.starts_with("Light")
+}
+
+/// Walls and glazing of the skyline, darkened during a blackout: its windows
+/// alone are too thin to read at map scale.
+fn is_facade_material(name: &str) -> bool {
+    ["Glass", "Window", "Stone", "Terracotta"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+/// On a GLB scene root: materials that replace its lights, and optionally its
+/// facades, once loaded.
+#[derive(Component, Clone)]
+struct GlbLightsOff {
+    lights: Handle<StandardMaterial>,
+    facades: Option<Handle<StandardMaterial>>,
+}
+
+/// Nodes that spin around their local Z axis: `rotor_*` in original assets,
+/// `windturbine_tall_fan` in KayKit-based user overrides.
+fn is_rotor_node(name: &str) -> bool {
+    name.starts_with("rotor_") || name == "windturbine_tall_fan"
 }
 
 /// Legacy resource kept for startup wiring compatibility (realistic PBR
@@ -142,24 +228,27 @@ pub(crate) fn load_builtin_glb_models(
     // load via `scan_blender_glb_overrides`.
 }
 
-/// Scans `<runtime_base_dir>/models/` at startup and preloads any present
-/// `<slot>.glb` using the registered `"blender"` Bevy asset source.
+/// Preloads `<runtime_base_dir>/models/<slot>.glb` when present (registered
+/// `"blender"` asset source), otherwise the embedded original model, if any.
 pub(crate) fn scan_blender_glb_overrides(
     asset_server: Res<AssetServer>,
     mut overrides: ResMut<BlenderModelOverrides>,
 ) {
     let dir = blender_models_dir();
-    if !dir.is_dir() {
-        return;
-    }
     for slot in ModelSlot::ALL {
         let filename = slot.filename();
-        if dir.join(filename).is_file() {
-            let uri = format!("{BLENDER_ASSET_SOURCE}://{filename}");
-            let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
-            overrides.scenes.insert(slot, WorldAssetRoot(handle));
+        let uri = if dir.join(filename).is_file() {
             info!("World3d: loaded Blender override models/{filename}");
-        }
+            format!("{BLENDER_ASSET_SOURCE}://{filename}")
+        } else if ORIGINAL_MODELS.contains(&slot) {
+            info!("World3d: loaded original model {filename}");
+            overrides.originals.insert(slot);
+            format!("embedded://geonexus_native/assets/models/{filename}")
+        } else {
+            continue;
+        };
+        let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
+        overrides.scenes.insert(slot, WorldAssetRoot(handle));
     }
 }
 
@@ -264,6 +353,7 @@ pub(crate) struct World3dPalette {
     pub smoke_dark: Handle<StandardMaterial>,
     pub city_window_gold: Handle<StandardMaterial>,
     pub city_window_blackout: Handle<StandardMaterial>,
+    pub facade_unpowered: Handle<StandardMaterial>,
     pub gantry_amber: Handle<StandardMaterial>,
 }
 
@@ -616,6 +706,11 @@ pub(crate) fn init_world3d_palette(
             unlit: true,
             ..default()
         }),
+        facade_unpowered: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.10, 0.11, 0.14),
+            perceptual_roughness: 0.85,
+            ..default()
+        }),
         city_window_blackout: materials.add(StandardMaterial {
             base_color: Color::srgb(0.42, 0.14, 0.12),
             emissive: LinearRgba::rgb(0.75, 0.16, 0.10),
@@ -637,11 +732,37 @@ fn on_glb_instance_ready(
     ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
+    names: Query<&Name>,
+    lights_off: Query<&GlbLightsOff>,
+    materials: Query<&GltfMaterialName>,
     mut commands: Commands,
 ) {
+    let dark = lights_off.get(ready.entity).ok();
     for descendant in children.iter_descendants(ready.entity) {
         if meshes.get(descendant).is_ok() {
             commands.entity(descendant).insert(Pickable::IGNORE);
+        }
+        if names
+            .get(descendant)
+            .is_ok_and(|name| is_rotor_node(name.as_str()))
+        {
+            commands
+                .entity(descendant)
+                .insert(SpinningRotor { speed: 2.6 });
+        }
+        if let (Some(dark), Ok(material)) = (dark, materials.get(descendant)) {
+            let replacement = if is_light_material(&material.0) {
+                Some(&dark.lights)
+            } else if is_facade_material(&material.0) {
+                dark.facades.as_ref()
+            } else {
+                None
+            };
+            if let Some(replacement) = replacement {
+                commands
+                    .entity(descendant)
+                    .insert(MeshMaterial3d(replacement.clone()));
+            }
         }
     }
 }
@@ -666,13 +787,69 @@ pub(crate) fn try_attach_blender_override(
     overrides: &BlenderModelOverrides,
     slot: ModelSlot,
 ) -> bool {
+    attach_model(parent, overrides, slot, Vec3::ONE, None)
+}
+
+/// Attach the GLB of `slot` with a non-uniform scale and, during a blackout or
+/// standby, the `lights_off` materials in place of its own.
+fn attach_model(
+    parent: &mut ChildSpawnerCommands,
+    overrides: &BlenderModelOverrides,
+    slot: ModelSlot,
+    scale: Vec3,
+    lights_off: Option<GlbLightsOff>,
+) -> bool {
     let Some(scene) = overrides.get(slot) else {
         return false;
     };
-    parent
-        .spawn((scene.clone(), Pickable::IGNORE))
-        .observe(on_glb_instance_ready);
+    let mut model = parent.spawn((
+        scene.clone(),
+        Transform::from_scale(scale),
+        Pickable::IGNORE,
+    ));
+    if let Some(lights_off) = lights_off {
+        model.insert(lights_off);
+    }
+    model.observe(on_glb_instance_ready);
     true
+}
+
+/// Animated steam or smoke above the vents of an original plant model.
+fn spawn_plumes(
+    parent: &mut ChildSpawnerCommands,
+    vfx: &VolumetricVfxAssets,
+    slot: ModelSlot,
+    seed: f32,
+) {
+    let (vents, steam) = plume_vents(slot);
+    for (i, vent) in vents.iter().enumerate() {
+        for p in 0..2 {
+            let p = p as f32;
+            let age = 0.30 + p * 0.33;
+            parent.spawn((
+                Mesh3d(vfx.billboard_quad.clone()),
+                MeshMaterial3d(if steam {
+                    vfx.steam_for_age(age)
+                } else {
+                    vfx.battle_smoke_for_age(age)
+                }),
+                Transform::from_translation(*vent + Vec3::Y * 0.04)
+                    .with_scale(Vec3::splat(0.30 + p * 0.12)),
+                BillboardVfx {
+                    roll: seed + p * 2.0,
+                    roll_speed: 0.28 - p * 0.48,
+                    cloud_layer: false,
+                },
+                RisingPuff {
+                    base_y: vent.y,
+                    rise: 0.45,
+                    speed: 0.45,
+                    phase: seed + i as f32 * 0.7 + p * 0.5,
+                },
+                Pickable::IGNORE,
+            ));
+        }
+    }
 }
 
 /// Subtle cast-stone/concrete terraced foundation skirt extending downward
@@ -706,8 +883,13 @@ pub(crate) fn spawn_plant_children(
     under_construction: bool,
     seed: f32,
 ) {
-    spawn_mountain_plinth(parent, palette, 0.86, 0.72);
+    spawn_mountain_plinth(parent, palette, 0.94, 0.94);
     spawn_contact_shadow(parent, palette, 1.15);
+
+    if under_construction && try_attach_blender_override(parent, overrides, ModelSlot::Construction)
+    {
+        return;
+    }
 
     if under_construction {
         parent.spawn((
@@ -721,6 +903,11 @@ pub(crate) fn spawn_plant_children(
 
     let slot = ModelSlot::from_plant_kind(kind);
     if try_attach_blender_override(parent, overrides, slot) {
+        if let (Some(vfx), true) = (volumetric, overrides.is_original(slot)) {
+            if !under_construction {
+                spawn_plumes(parent, vfx, slot, seed);
+            }
+        }
         return;
     }
 
@@ -936,8 +1123,13 @@ pub(crate) fn spawn_ai_datacenter_children(
     under_construction: bool,
     seed: f32,
 ) {
-    spawn_mountain_plinth(parent, palette, 0.92, 0.68);
+    spawn_mountain_plinth(parent, palette, 0.94, 0.94);
     spawn_contact_shadow(parent, palette, 1.35);
+
+    if under_construction && try_attach_blender_override(parent, overrides, ModelSlot::Construction)
+    {
+        return;
+    }
 
     if under_construction {
         parent.spawn((
@@ -949,7 +1141,32 @@ pub(crate) fn spawn_ai_datacenter_children(
         ));
     }
 
-    if try_attach_blender_override(parent, overrides, ModelSlot::AiDatacenter) {
+    if active && !under_construction {
+        parent.spawn((
+            Mesh3d(palette.thin_torus.clone()),
+            MeshMaterial3d(palette.neon_violet.clone()),
+            Transform::from_xyz(0.0, 0.58, 0.0).with_scale(Vec3::splat(0.54)),
+            PulseGlow {
+                min_scale: 0.48,
+                max_scale: 0.64,
+                speed: 2.6,
+                phase: seed,
+            },
+            Pickable::IGNORE,
+        ));
+    }
+
+    let standby = (!active || under_construction).then(|| GlbLightsOff {
+        lights: palette.neon_violet_dim.clone(),
+        facades: None,
+    });
+    if attach_model(
+        parent,
+        overrides,
+        ModelSlot::AiDatacenter,
+        Vec3::ONE,
+        standby,
+    ) {
         return;
     }
 
@@ -971,20 +1188,6 @@ pub(crate) fn spawn_ai_datacenter_children(
         Transform::from_xyz(0.0, 0.54, 0.0).with_scale(Vec3::new(0.11, 0.48, 0.11)),
         Pickable::IGNORE,
     ));
-    if active && !under_construction {
-        parent.spawn((
-            Mesh3d(palette.thin_torus.clone()),
-            MeshMaterial3d(palette.neon_violet.clone()),
-            Transform::from_xyz(0.0, 0.58, 0.0).with_scale(Vec3::splat(0.54)),
-            PulseGlow {
-                min_scale: 0.48,
-                max_scale: 0.64,
-                speed: 2.6,
-                phase: seed,
-            },
-            Pickable::IGNORE,
-        ));
-    }
 }
 
 /// Spawns sleek architectural glass-and-steel City Skylines textured with
@@ -1001,7 +1204,17 @@ pub(crate) fn spawn_city_skyline_children(
     spawn_mountain_plinth(parent, palette, 0.72, 0.68);
     spawn_contact_shadow(parent, palette, 1.05);
 
-    if try_attach_blender_override(parent, overrides, ModelSlot::CitySkyline) {
+    let h_main = (1.10 * height_mult).clamp(0.75, 1.45);
+    if attach_model(
+        parent,
+        overrides,
+        ModelSlot::CitySkyline,
+        Vec3::new(1.0, h_main, 1.0),
+        blackout.then(|| GlbLightsOff {
+            lights: palette.city_window_blackout.clone(),
+            facades: Some(palette.facade_unpowered.clone()),
+        }),
+    ) {
         return;
     }
 
@@ -1016,7 +1229,6 @@ pub(crate) fn spawn_city_skyline_children(
         palette.city_window_gold.clone()
     };
 
-    let h_main = (1.10 * height_mult).clamp(0.75, 1.45);
     let towers = [
         (0.0, 0.0, 0.24, h_main, 0.24),
         (-0.24, 0.10, 0.19, h_main * 0.72, 0.19),
@@ -1080,6 +1292,18 @@ pub(crate) fn spawn_warship_children(
         ));
     }
 
+    if overrides.is_original(ModelSlot::Carrier) && is_carrier {
+        attach_model(parent, overrides, slot, Vec3::splat(CARRIER_SCALE), None);
+        parent.spawn((
+            Mesh3d(palette.unit_cube.clone()),
+            MeshMaterial3d(palette.neon_cyan.clone()),
+            Transform::from_translation(CARRIER_MAST * CARRIER_SCALE)
+                .with_scale(Vec3::new(0.12, 0.022, 0.03)),
+            RadarSweep { speed: 2.4 },
+            Pickable::IGNORE,
+        ));
+        return;
+    }
     if try_attach_blender_override(parent, overrides, slot) {
         return;
     }
@@ -1204,7 +1428,14 @@ pub(crate) fn spawn_fighter_children(
 }
 
 /// Spawns a sleek metallic commercial jet Airliner (nose along `-Z`).
-pub(crate) fn spawn_airliner_children(parent: &mut ChildSpawnerCommands, palette: &World3dPalette) {
+pub(crate) fn spawn_airliner_children(
+    parent: &mut ChildSpawnerCommands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+) {
+    if try_attach_blender_override(parent, overrides, ModelSlot::Airliner) {
+        return;
+    }
     parent.spawn((
         Mesh3d(palette.airliner.clone()),
         MeshMaterial3d(palette.steel_light.clone()),
@@ -1353,6 +1584,17 @@ pub(crate) fn spawn_soldier_children(
             .with_scale(Vec3::new(0.04, 0.42, 0.04)),
         Pickable::IGNORE,
     ));
+}
+
+/// Spawns a strike drone (nose along `-Z`), or a missile when no model is loaded.
+pub(crate) fn spawn_drone_children(
+    parent: &mut ChildSpawnerCommands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+) {
+    if !try_attach_blender_override(parent, overrides, ModelSlot::Drone) {
+        spawn_missile_children(parent, palette, overrides);
+    }
 }
 
 /// Spawns a real sculpted 3D Tactical Air-to-Ground / Cruise Missile (nose
@@ -1568,6 +1810,51 @@ mod tests {
             assert!(names.insert(name), "duplicate filename {name}");
         }
         assert_eq!(names.len(), ModelSlot::ALL.len());
+    }
+
+    /// Reads the shipped file itself: a merged TextureCraft export would keep
+    /// compiling and rendering, but the blades would silently stop spinning.
+    #[test]
+    fn original_models_are_self_contained_and_keep_their_rotors() {
+        let models: [(&[u8], usize); 13] = [
+            (include_bytes!("../assets/models/nuclear.glb"), 0),
+            (include_bytes!("../assets/models/wind.glb"), 3),
+            (include_bytes!("../assets/models/hydro.glb"), 0),
+            (include_bytes!("../assets/models/gas.glb"), 0),
+            (include_bytes!("../assets/models/coal.glb"), 0),
+            (include_bytes!("../assets/models/solar.glb"), 0),
+            (include_bytes!("../assets/models/city_skyline.glb"), 0),
+            (include_bytes!("../assets/models/ai_datacenter.glb"), 0),
+            (include_bytes!("../assets/models/carrier.glb"), 0),
+            (include_bytes!("../assets/models/airliner.glb"), 0),
+            (include_bytes!("../assets/models/drone.glb"), 1),
+            (include_bytes!("../assets/models/construction.glb"), 0),
+            (include_bytes!("../assets/models/port.glb"), 0),
+        ];
+        assert_eq!(models.len(), ORIGINAL_MODELS.len());
+        for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {
+            assert_eq!(&bytes[..4], b"glTF", "{slot:?}");
+            let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+            let names = doc["nodes"].as_array().unwrap().iter();
+            let found = names
+                .filter(|n| n["name"].as_str().is_some_and(is_rotor_node))
+                .count();
+            assert_eq!(found, rotors, "{slot:?} rotor nodes");
+            // Blackout and standby act on these materials: none, no effect.
+            if matches!(slot, ModelSlot::CitySkyline | ModelSlot::AiDatacenter) {
+                let materials = doc["materials"].as_array().unwrap();
+                assert!(materials
+                    .iter()
+                    .any(|m| m["name"].as_str().is_some_and(is_light_material)));
+            }
+            for key in ["buffers", "images"] {
+                for item in doc[key].as_array().into_iter().flatten() {
+                    assert!(item.get("uri").is_none(), "{slot:?} has an external {key}");
+                }
+            }
+        }
+        assert!(!is_rotor_node("wind_untextured"));
     }
 
     #[test]

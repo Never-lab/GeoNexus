@@ -21,9 +21,9 @@ use crate::vfx_smoke::{BillboardVfx, VolumetricSmokeMaterial, VolumetricVfxAsset
 use crate::war::{ActiveWars, WarPhase};
 use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
-    spawn_fighter_children, spawn_missile_children, spawn_soldier_children, spawn_tank_children,
-    spawn_warship_children, BlenderModelOverrides, BuiltinGlbCatalog, PulseGlow, RisingPuff,
-    World3dPalette,
+    spawn_drone_children, spawn_fighter_children, spawn_missile_children, spawn_soldier_children,
+    spawn_tank_children, spawn_warship_children, BlenderModelOverrides, BuiltinGlbCatalog,
+    PulseGlow, RisingPuff, World3dPalette,
 };
 use crate::world3d::{
     globe_surface_transform, map_ground_transform, map_sea_transform, map_tank_transform,
@@ -836,7 +836,7 @@ pub(crate) fn sync_chokepoint_fleets(
         for s_idx in 0..ship_count {
             let carrier_here = is_carrier && s_idx == 0;
             let phase_init = ((idx as f32) * 0.29 + (s_idx as f32) * 0.34).rem_euclid(2.0);
-            let base_map_scale = if carrier_here { 0.48 } else { 0.36 };
+            let base_map_scale = if carrier_here { 0.80 } else { 0.36 };
             let m_scale = map_unit_scale(map_h, base_map_scale);
             let ring = if s_idx == 0 { ring_mat.clone() } else { None };
             let patrol_speed = if carrier_here { 0.14 } else { 0.19 };
@@ -1467,7 +1467,7 @@ pub(crate) fn drain_tactical_vfx(
                             entity.insert(MapSurface);
                         }
                         entity.with_children(|parent| {
-                            spawn_missile_children(parent, &palette, &overrides);
+                            spawn_drone_children(parent, &palette, &overrides);
                         });
                     }
                 }

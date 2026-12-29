@@ -8,7 +8,7 @@ use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 
 use crate::camera::MapCamera;
 use crate::cities::WorldCities;
-use crate::countries::{lat_lon_to_vec3, GlobeSurface, MapSurface, Nation};
+use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
 use crate::economy::{player_iso, NationEconomy};
 use crate::game::{
     sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView, PlayPhase,
@@ -16,7 +16,7 @@ use crate::game::{
 use crate::globe::{resolve_nation_plant_coords, select_representative_plants};
 use crate::map::flat_project;
 use crate::nexus::NexusState;
-use crate::sea::sea_path;
+use crate::sea::{sea_path, SeaPath};
 use crate::settings::GameSettings;
 use crate::ships::CargoShipScene;
 use crate::ui::vec3_to_lat_lon;
@@ -25,8 +25,9 @@ use crate::world3d::military::{TrailParticle, WarFrontEntity};
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
-    spawn_tanker_children, spawn_yacht_children, BlenderModelOverrides, BuiltinGlbCatalog,
-    PulseGlow, RadarSweep, RisingPuff, SpinningRotor, World3dPalette,
+    spawn_tanker_children, spawn_yacht_children, try_attach_blender_override,
+    BlenderModelOverrides, BuiltinGlbCatalog, ModelSlot, PulseGlow, RadarSweep, RisingPuff,
+    SpinningRotor, World3dPalette,
 };
 use crate::world3d::{globe_surface_transform, map_building_transform, map_unit_scale};
 
@@ -127,6 +128,9 @@ fn globe_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
     }
 }
 
+/// Plant miniature size: smaller values leave a handful of pixels on the map.
+const PLANT_MAP_BASE_SCALE: f32 = 1.2;
+
 /// Keeps a 3D power plant cleanly separated from any nearby city skyline center
 /// (e.g. so Rome's gas plant never spawns inside Rome's skyscrapers) while staying
 /// strictly on valid national land.
@@ -147,7 +151,29 @@ pub(crate) fn separate_plant_from_cities(
                 && ((c.lat - la).powi(2) + (c.lon - lo).powi(2)).sqrt() < MIN_CITY_SEP_DEG
         })
     };
-    if !too_close(lat, lon) {
+    // Models are rigid 1x1 pads: on a slope the mountain would bury half of
+    // them, on the coast they would hang over the sea.
+    let bad_ground = |la: f32, lo: f32| {
+        const HALF_PAD_DEG: f32 = 0.35;
+        const MAX_STEP: f32 = 0.06;
+        let center = crate::terrain::flat_surface_z(la, lo);
+        [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
+            .iter()
+            .any(|(dy, dx)| {
+                let z =
+                    crate::terrain::flat_surface_z(la + dy * HALF_PAD_DEG, lo + dx * HALF_PAD_DEG);
+                (z - center).abs() > MAX_STEP
+                    || land_index.is_some_and(|idx| {
+                        !idx.contains_point(
+                            iso_num,
+                            f64::from(lo + dx * HALF_PAD_DEG),
+                            f64::from(la + dy * HALF_PAD_DEG),
+                        )
+                    })
+            })
+    };
+    let mut fallback = (!too_close(lat, lon)).then_some((lat, lon));
+    if fallback.is_some() && !bad_ground(lat, lon) {
         return (lat, lon);
     }
     for radius in [0.85_f32, 1.15, 1.50] {
@@ -162,11 +188,14 @@ pub(crate) fn separate_plant_from_cities(
                 idx.contains_point(iso_num, f64::from(cand_lon), f64::from(cand_lat))
             });
             if on_land {
-                return (cand_lat, cand_lon);
+                if !bad_ground(cand_lat, cand_lon) {
+                    return (cand_lat, cand_lon);
+                }
+                fallback.get_or_insert((cand_lat, cand_lon));
             }
         }
     }
-    (lat, lon)
+    fallback.unwrap_or((lat, lon))
 }
 
 /// Keeps physical 3D power plants (2.5D map) and Sovereign AI Super-Data
@@ -268,7 +297,7 @@ pub(crate) fn sync_map_infrastructure(
             eco,
             land_index.as_deref(),
         ));
-        let base_scale = 0.66;
+        let base_scale = PLANT_MAP_BASE_SCALE;
         let s = map_unit_scale(map_h, base_scale);
         for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
             let (lat, lon) = separate_plant_from_cities(
@@ -278,8 +307,10 @@ pub(crate) fn sync_map_infrastructure(
                 cities.as_deref(),
                 land_index.as_deref(),
             );
-            let heading = ((idx as f32) * 0.75) % TAU;
-            let foot_r = (s * 0.56).clamp(0.18, 0.46);
+            // Fronts face the camera (south) with a slight variation: a full
+            // spin showed wind rotors edge-on and dams from behind.
+            let heading = (idx % 3) as f32 * 0.3 - 0.3;
+            let foot_r = (s * 0.56).clamp(0.18, 0.70);
             commands
                 .spawn((
                     Name::new(format!("MapPlant3D {}", plant.kind.key())),
@@ -305,9 +336,9 @@ pub(crate) fn sync_map_infrastructure(
     }
 
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
-    let ai_map_base = 0.72;
+    let ai_map_base = PLANT_MAP_BASE_SCALE;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
-    let ai_foot_r = (ai_map_scale * 0.56).clamp(0.20, 0.48);
+    let ai_foot_r = (ai_map_scale * 0.54).clamp(0.20, 0.70);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
         let (dc_lat, dc_lon) = separate_plant_from_cities(
             p_iso,
@@ -424,9 +455,9 @@ pub(crate) fn sync_city_skylines(
         let nation_blackout = nation_eco.is_some_and(|e| e.energy_reserve_ratio < 0.96);
         let height_mult = (0.65 + (gdp_b.log10() as f32 - 2.0).max(0.0) * 0.35).clamp(0.65, 1.45)
             * if city.is_capital { 1.12 } else { 0.85 };
-        let base_scale = if city.is_capital { 0.54 } else { 0.40 };
+        let base_scale = if city.is_capital { 0.95 } else { 0.70 };
         let s = map_unit_scale(map_h, base_scale);
-        let city_foot_r = (s * 0.52).clamp(0.16, 0.42);
+        let city_foot_r = (s * 0.52).clamp(0.16, 0.56);
         commands
             .spawn((
                 Name::new(format!("CitySkyline3D {}", city.name)),
@@ -448,6 +479,65 @@ pub(crate) fn sync_city_skylines(
                 );
             });
     }
+}
+
+/// Side of the player's port, in degrees on the flat map.
+const PORT_SCALE: f32 = 0.62;
+
+/// Corners of the port pad, in degrees, at `site` (lat, lon) and `heading`.
+fn port_corners((lat, lon): (f32, f32), heading: f32) -> [(f32, f32); 4] {
+    let half = PORT_SCALE * 0.5;
+    let turn = Vec2::from_angle(heading);
+    [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)].map(|(x, y)| {
+        let corner = turn.rotate(Vec2::new(x, y) * half);
+        (lat + corner.y, lon + corner.x)
+    })
+}
+
+/// Berth of the player's port as (lat, lon, heading): the first stretch of the
+/// sea lane where the pad floats, then pushed towards the capital until it
+/// touches the coast. The quay (+Z of the model) faces away from the capital.
+fn port_site(
+    lane: &SeaPath,
+    capital: (f32, f32),
+    is_land: impl Fn(f32, f32) -> bool,
+) -> Option<(f32, f32, f32)> {
+    const LANE_STEP_DEG: f32 = 0.2;
+    const LANE_STEPS: usize = 25;
+    const SHORE_STEP_DEG: f32 = 0.05;
+    const SHORE_STEPS: usize = 60;
+    (0..LANE_STEPS).find_map(|step| {
+        let deg = step as f32 * LANE_STEP_DEG;
+        let (mut lat, mut lon) = vec3_to_lat_lon(lane.point_at(deg.to_radians()).0)?;
+        let inland = Vec2::new(capital.1 - lon, capital.0 - lat);
+        // Across the antimeridian the flat direction is meaningless.
+        if inland.x.abs() > 140.0 {
+            return None;
+        }
+        let inland = inland.try_normalize()?;
+        // Model +Z lies along map -Y, so -Y must point away from the capital.
+        let heading = inland.to_angle() - FRAC_PI_2;
+        let floats = |lat: f32, lon: f32| {
+            !is_land(lat, lon)
+                && port_corners((lat, lon), heading)
+                    .iter()
+                    .all(|&(lat, lon)| !is_land(lat, lon))
+        };
+        if !floats(lat, lon) {
+            return None;
+        }
+        for _ in 0..SHORE_STEPS {
+            let next = (
+                lat + inland.y * SHORE_STEP_DEG,
+                lon + inland.x * SHORE_STEP_DEG,
+            );
+            if !floats(next.0, next.1) {
+                break;
+            }
+            (lat, lon) = next;
+        }
+        Some((lat, lon, heading))
+    })
 }
 
 /// Builds a polyline mesh in the `z = 0.012` plane for subtle 2.5D trade/energy
@@ -478,7 +568,7 @@ pub(crate) fn sync_map_traffic(
     view: Res<MapView>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
-    _builtins: Res<BuiltinGlbCatalog>,
+    land_index: Option<Res<CountryLandIndex>>,
     overrides: Res<BlenderModelOverrides>,
     kenney_ship: Option<Res<CargoShipScene>>,
     nations: Query<(&Nation, &NationEconomy)>,
@@ -536,6 +626,7 @@ pub(crate) fn sync_map_traffic(
         ..default()
     });
 
+    let mut port_built = false;
     let mut used_bearings: Vec<f32> = Vec::new();
     for (index, partner_iso) in partners.iter().take(7).enumerate() {
         let Some((_, partner)) = nations.iter().find(|(n, _)| n.iso_num == *partner_iso) else {
@@ -553,6 +644,32 @@ pub(crate) fn sync_map_traffic(
         let to_dir = lat_lon_to_vec3(partner.lat as f32, partner.lon as f32, 1.0);
         if !crowded_corridor {
             if let Some(path) = sea_path(from_dir, to_dir) {
+                if let (false, Some(land)) = (port_built, land_index.as_deref()) {
+                    let capital = (player.lat as f32, player.lon as f32);
+                    let is_land =
+                        |lat: f32, lon: f32| land.is_any_land(f64::from(lon), f64::from(lat));
+                    if let Some((lat, lon, heading)) = port_site(&path, capital, is_land) {
+                        port_built = true;
+                        let site = flat_project(f64::from(lon), f64::from(lat));
+                        commands
+                            .spawn((
+                                Name::new("MapPort3D"),
+                                MapSurface,
+                                MapTradeRibbon,
+                                vis,
+                                Transform {
+                                    translation: site.extend(sea_z),
+                                    rotation: Quat::from_rotation_z(heading)
+                                        * Quat::from_rotation_x(FRAC_PI_2),
+                                    scale: Vec3::splat(PORT_SCALE),
+                                },
+                                Pickable::IGNORE,
+                            ))
+                            .with_children(|parent| {
+                                try_attach_blender_override(parent, &overrides, ModelSlot::Port);
+                            });
+                    }
+                }
                 let mut pts: Vec<Vec2> = path
                     .points()
                     .iter()
@@ -637,7 +754,7 @@ pub(crate) fn sync_map_traffic(
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
-                    spawn_airliner_children(parent, &palette);
+                    spawn_airliner_children(parent, &palette, &overrides);
                 });
         }
     }
@@ -870,7 +987,7 @@ pub(crate) fn animate_world3d_parts(
                 for (root, mut tf) in &mut map_roots {
                     let s = map_unit_scale(cam.height, root.base_scale);
                     tf.scale = Vec3::splat(s);
-                    let foot_r = (s * 0.54).clamp(0.16, 0.46);
+                    let foot_r = (s * 0.54).clamp(0.16, 0.70);
                     let peak_z = crate::terrain::flat_footprint_max_z_xy(
                         tf.translation.x,
                         tf.translation.y,
@@ -1431,6 +1548,35 @@ pub(crate) fn animate_global_ocean_ships(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_floats_and_touches_the_coast() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let index = CountryLandIndex::from_shapes(&shapes);
+        let land = |lat: f32, lon: f32| index.is_any_land(f64::from(lon), f64::from(lat));
+        let usa = (38.9, -77.0);
+        for (name, capital, partner) in [
+            ("Italy", (41.9, 12.5), usa),
+            ("France", (48.86, 2.35), usa),
+            ("Germany", (52.52, 13.4), usa),
+            ("Japan", (35.68, 139.69), (-33.9, 151.2)),
+            ("USA", usa, (51.5, -0.1)),
+        ] {
+            let dir = |(lat, lon): (f32, f32)| lat_lon_to_vec3(lat, lon, 1.0);
+            let lane = sea_path(dir(capital), dir(partner)).expect(name);
+            let (lat, lon, heading) = port_site(&lane, capital, land).expect(name);
+            let corners = port_corners((lat, lon), heading);
+            assert!(corners.iter().all(|c| !land(c.0, c.1)), "{name}: on land");
+            let inland = Vec2::from_angle(heading + FRAC_PI_2) * 0.1;
+            assert!(
+                port_corners((lat + inland.y, lon + inland.x), heading)
+                    .iter()
+                    .chain([(lat + inland.y, lon + inland.x)].iter())
+                    .any(|c| land(c.0, c.1)),
+                "{name}: port adrift at {lat:.2}, {lon:.2}"
+            );
+        }
+    }
 
     #[test]
     fn global_ocean_lanes_never_cross_land() {
