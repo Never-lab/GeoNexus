@@ -191,12 +191,38 @@ impl CountryLandIndex {
         // Collect candidate interior points from the top polygons (mainland +
         // major islands like Sicily/Sardinia or Hokkaido/Kyushu) on a dense
         // deterministic grid weighted by polygon area.
+        // Overseas territories are skipped: farthest-point sampling would send
+        // French plants to Guiana instead of spreading them across France.
+        const MAX_MAINLAND_GAP_DEG: f64 = 15.0;
+        let home = [f64::from(fallback_lon), f64::from(fallback_lat)];
+        let gap_to = |poly: &LandPolygon, from: [f64; 4]| {
+            let dx = (poly.bbox[0] - from[2])
+                .max(from[0] - poly.bbox[2])
+                .max(0.0);
+            let dy = (poly.bbox[1] - from[3])
+                .max(from[1] - poly.bbox[3])
+                .max(0.0);
+            dx.hypot(dy)
+        };
+        let capital = [home[0], home[1], home[0], home[1]];
+        let mainland = polys
+            .iter()
+            .min_by(|a, b| gap_to(a, capital).total_cmp(&gap_to(b, capital)))
+            .map_or(capital, |poly| poly.bbox);
         let mut candidates: Vec<(f32, f32)> = Vec::new();
-        for poly in polys.iter().take(4) {
+        // Candidates whose surroundings are land too, so models don't hang over the sea.
+        let mut inland: Vec<(f32, f32)> = Vec::new();
+        const COAST_MARGIN_DEG: f64 = 0.35;
+        for poly in polys
+            .iter()
+            .filter(|poly| gap_to(poly, mainland) <= MAX_MAINLAND_GAP_DEG)
+            .take(4)
+        {
             let w = (poly.bbox[2] - poly.bbox[0]).max(0.05);
             let h = (poly.bbox[3] - poly.bbox[1]).max(0.05);
             let steps_x = ((w * 2.5).ceil() as usize).clamp(6, 26);
             let steps_y = ((h * 2.5).ceil() as usize).clamp(6, 26);
+            let mut grid = vec![None; steps_x * steps_y];
             for iy in 0..steps_y {
                 let lat = poly.bbox[1] + h * (iy as f64 + 0.5) / steps_y as f64;
                 for ix in 0..steps_x {
@@ -209,9 +235,27 @@ impl CountryLandIndex {
                     {
                         let wrapped = ((lon + 180.0).rem_euclid(360.0) - 180.0) as f32;
                         candidates.push((lat as f32, wrapped));
+                        grid[iy * steps_x + ix] = Some((lat as f32, wrapped));
                     }
                 }
             }
+            let kx = (COAST_MARGIN_DEG * steps_x as f64 / w).ceil() as usize;
+            let ky = (COAST_MARGIN_DEG * steps_y as f64 / h).ceil() as usize;
+            for iy in ky..steps_y.saturating_sub(ky) {
+                for ix in kx..steps_x.saturating_sub(kx) {
+                    let land = |y: usize, x: usize| grid[y * steps_x + x].is_some();
+                    if land(iy - ky, ix)
+                        && land(iy + ky, ix)
+                        && land(iy, ix - kx)
+                        && land(iy, ix + kx)
+                    {
+                        inland.extend(grid[iy * steps_x + ix]);
+                    }
+                }
+            }
+        }
+        if inland.len() >= count {
+            candidates = inland;
         }
         if candidates.is_empty() {
             // Fallback to a point guaranteed on the main polygon centroid/vertex.
@@ -1407,9 +1451,9 @@ pub(crate) fn nation_color(iso_num: &str) -> Color {
         ("498", (144, 166, 204)), // Moldavia — pervinca
         ("196", (222, 164, 96)),  // Cipro — rame dorato
         // Northern & Eastern Europe + Eurasia
-        ("752", (46, 108, 192)),  // Svezia — blu reale svedese (EU4/HOI4)
+        ("752", (46, 108, 192)),  // Svezia — blu reale svedese
         ("578", (126, 84, 154)),  // Norvegia — viola fiordo
-        ("246", (192, 214, 232)), // Finlandia — ghiaccio finlandese (Vic3/HOI4)
+        ("246", (192, 214, 232)), // Finlandia — ghiaccio finlandese
         ("208", (188, 92, 86)),   // Danimarca — rame-corallo danese
         ("352", (134, 168, 194)), // Islanda — celeste artico
         ("233", (88, 144, 196)),  // Estonia — azzurro baltico
@@ -1833,6 +1877,9 @@ mod tests {
                     index.contains_point(iso, f64::from(lon), f64::from(lat)),
                     "sampled site ({lat}, {lon}) for {iso} landed outside territory!"
                 );
+                if iso == "250" {
+                    assert!(lat > 41.0, "French plant sent overseas: ({lat}, {lon})");
+                }
             }
         }
     }

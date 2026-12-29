@@ -119,6 +119,22 @@ impl BlenderModelOverrides {
     }
 }
 
+/// Original GeoNexus models shipped inside the executable (CAD -> Python ->
+/// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
+/// same name in `models/` still wins.
+const ORIGINAL_MODELS: [ModelSlot; 4] = [
+    ModelSlot::Nuclear,
+    ModelSlot::Wind,
+    ModelSlot::Hydro,
+    ModelSlot::Gas,
+];
+
+/// Nodes that spin around their local Z axis: `rotor_*` in original assets,
+/// `windturbine_tall_fan` in KayKit-based user overrides.
+fn is_rotor_node(name: &str) -> bool {
+    name.starts_with("rotor_") || name == "windturbine_tall_fan"
+}
+
 /// Legacy resource kept for startup wiring compatibility (realistic PBR
 /// sculpted meshes are now the primary visuals unless user `.glb` overrides exist).
 #[derive(Resource, Default)]
@@ -142,24 +158,26 @@ pub(crate) fn load_builtin_glb_models(
     // load via `scan_blender_glb_overrides`.
 }
 
-/// Scans `<runtime_base_dir>/models/` at startup and preloads any present
-/// `<slot>.glb` using the registered `"blender"` Bevy asset source.
+/// Preloads `<runtime_base_dir>/models/<slot>.glb` when present (registered
+/// `"blender"` asset source), otherwise the embedded original model, if any.
 pub(crate) fn scan_blender_glb_overrides(
     asset_server: Res<AssetServer>,
     mut overrides: ResMut<BlenderModelOverrides>,
 ) {
     let dir = blender_models_dir();
-    if !dir.is_dir() {
-        return;
-    }
     for slot in ModelSlot::ALL {
         let filename = slot.filename();
-        if dir.join(filename).is_file() {
-            let uri = format!("{BLENDER_ASSET_SOURCE}://{filename}");
-            let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
-            overrides.scenes.insert(slot, WorldAssetRoot(handle));
+        let uri = if dir.join(filename).is_file() {
             info!("World3d: loaded Blender override models/{filename}");
-        }
+            format!("{BLENDER_ASSET_SOURCE}://{filename}")
+        } else if ORIGINAL_MODELS.contains(&slot) {
+            info!("World3d: loaded original model {filename}");
+            format!("embedded://geonexus_native/assets/models/{filename}")
+        } else {
+            continue;
+        };
+        let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
+        overrides.scenes.insert(slot, WorldAssetRoot(handle));
     }
 }
 
@@ -637,11 +655,20 @@ fn on_glb_instance_ready(
     ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
+    names: Query<&Name>,
     mut commands: Commands,
 ) {
     for descendant in children.iter_descendants(ready.entity) {
         if meshes.get(descendant).is_ok() {
             commands.entity(descendant).insert(Pickable::IGNORE);
+        }
+        if names
+            .get(descendant)
+            .is_ok_and(|name| is_rotor_node(name.as_str()))
+        {
+            commands
+                .entity(descendant)
+                .insert(SpinningRotor { speed: 2.6 });
         }
     }
 }
@@ -720,7 +747,9 @@ pub(crate) fn spawn_plant_children(
     }
 
     let slot = ModelSlot::from_plant_kind(kind);
-    if try_attach_blender_override(parent, overrides, slot) {
+    if (kind != PlantKind::Wind || !under_construction)
+        && try_attach_blender_override(parent, overrides, slot)
+    {
         return;
     }
 
@@ -1568,6 +1597,35 @@ mod tests {
             assert!(names.insert(name), "duplicate filename {name}");
         }
         assert_eq!(names.len(), ModelSlot::ALL.len());
+    }
+
+    /// Reads the shipped file itself: a merged TextureCraft export would keep
+    /// compiling and rendering, but the blades would silently stop spinning.
+    #[test]
+    fn original_models_are_self_contained_and_keep_their_rotors() {
+        let models: [(&[u8], usize); 4] = [
+            (include_bytes!("../assets/models/nuclear.glb"), 0),
+            (include_bytes!("../assets/models/wind.glb"), 3),
+            (include_bytes!("../assets/models/hydro.glb"), 0),
+            (include_bytes!("../assets/models/gas.glb"), 0),
+        ];
+        assert_eq!(models.len(), ORIGINAL_MODELS.len());
+        for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {
+            assert_eq!(&bytes[..4], b"glTF", "{slot:?}");
+            let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+            let names = doc["nodes"].as_array().unwrap().iter();
+            let found = names
+                .filter(|n| n["name"].as_str().is_some_and(is_rotor_node))
+                .count();
+            assert_eq!(found, rotors, "{slot:?} rotor nodes");
+            for key in ["buffers", "images"] {
+                for item in doc[key].as_array().into_iter().flatten() {
+                    assert!(item.get("uri").is_none(), "{slot:?} has an external {key}");
+                }
+            }
+        }
+        assert!(!is_rotor_node("wind_untextured"));
     }
 
     #[test]

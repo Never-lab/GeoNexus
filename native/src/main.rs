@@ -94,7 +94,9 @@ fn main() {
         }),
         MeshPickingPlugin,
     ));
+    bevy::asset::embedded_asset!(app, "assets/models/nuclear.glb");
     bevy::asset::embedded_asset!(app, "assets/models/wind.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/hydro.glb");
     bevy::asset::embedded_asset!(app, "assets/models/solar.glb");
     bevy::asset::embedded_asset!(app, "assets/models/ai_datacenter.glb");
     bevy::asset::embedded_asset!(app, "assets/models/gas.glb");

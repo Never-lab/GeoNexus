@@ -127,6 +127,9 @@ fn globe_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
     }
 }
 
+/// Plant miniature size: smaller values leave a handful of pixels on the map.
+const PLANT_MAP_BASE_SCALE: f32 = 1.2;
+
 /// Keeps a 3D power plant cleanly separated from any nearby city skyline center
 /// (e.g. so Rome's gas plant never spawns inside Rome's skyscrapers) while staying
 /// strictly on valid national land.
@@ -147,7 +150,29 @@ pub(crate) fn separate_plant_from_cities(
                 && ((c.lat - la).powi(2) + (c.lon - lo).powi(2)).sqrt() < MIN_CITY_SEP_DEG
         })
     };
-    if !too_close(lat, lon) {
+    // Models are rigid 1x1 pads: on a slope the mountain would bury half of
+    // them, on the coast they would hang over the sea.
+    let bad_ground = |la: f32, lo: f32| {
+        const HALF_PAD_DEG: f32 = 0.35;
+        const MAX_STEP: f32 = 0.06;
+        let center = crate::terrain::flat_surface_z(la, lo);
+        [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
+            .iter()
+            .any(|(dy, dx)| {
+                let z =
+                    crate::terrain::flat_surface_z(la + dy * HALF_PAD_DEG, lo + dx * HALF_PAD_DEG);
+                (z - center).abs() > MAX_STEP
+                    || land_index.is_some_and(|idx| {
+                        !idx.contains_point(
+                            iso_num,
+                            f64::from(lo + dx * HALF_PAD_DEG),
+                            f64::from(la + dy * HALF_PAD_DEG),
+                        )
+                    })
+            })
+    };
+    let mut fallback = (!too_close(lat, lon)).then_some((lat, lon));
+    if fallback.is_some() && !bad_ground(lat, lon) {
         return (lat, lon);
     }
     for radius in [0.85_f32, 1.15, 1.50] {
@@ -162,11 +187,14 @@ pub(crate) fn separate_plant_from_cities(
                 idx.contains_point(iso_num, f64::from(cand_lon), f64::from(cand_lat))
             });
             if on_land {
-                return (cand_lat, cand_lon);
+                if !bad_ground(cand_lat, cand_lon) {
+                    return (cand_lat, cand_lon);
+                }
+                fallback.get_or_insert((cand_lat, cand_lon));
             }
         }
     }
-    (lat, lon)
+    fallback.unwrap_or((lat, lon))
 }
 
 /// Keeps physical 3D power plants (2.5D map) and Sovereign AI Super-Data
@@ -268,7 +296,7 @@ pub(crate) fn sync_map_infrastructure(
             eco,
             land_index.as_deref(),
         ));
-        let base_scale = 0.66;
+        let base_scale = PLANT_MAP_BASE_SCALE;
         let s = map_unit_scale(map_h, base_scale);
         for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
             let (lat, lon) = separate_plant_from_cities(
@@ -278,8 +306,10 @@ pub(crate) fn sync_map_infrastructure(
                 cities.as_deref(),
                 land_index.as_deref(),
             );
-            let heading = ((idx as f32) * 0.75) % TAU;
-            let foot_r = (s * 0.56).clamp(0.18, 0.46);
+            // Fronts face the camera (south) with a slight variation: a full
+            // spin showed wind rotors edge-on and dams from behind.
+            let heading = (idx % 3) as f32 * 0.3 - 0.3;
+            let foot_r = (s * 0.56).clamp(0.18, 0.70);
             commands
                 .spawn((
                     Name::new(format!("MapPlant3D {}", plant.kind.key())),

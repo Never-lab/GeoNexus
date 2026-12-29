@@ -1438,6 +1438,25 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
         land.contains_point("380", f64::from(lon), f64::from(lat)),
         "Separated plant must stay strictly on Italian land: ({lat}, {lon})"
     );
+
+    // Western Pyrenees: the French wind farm was half buried in the mountain side.
+    let started = std::time::Instant::now();
+    let (lat, lon) = crate::world3d::infra::separate_plant_from_cities(
+        "250",
+        42.95,
+        -0.45,
+        Some(&cities),
+        Some(&land),
+    );
+    println!("slope search: {:?} -> ({lat}, {lon})", started.elapsed());
+    let base = crate::terrain::flat_surface_z(lat, lon);
+    for (dy, dx) in [(-0.35, -0.35), (-0.35, 0.35), (0.35, -0.35), (0.35, 0.35)] {
+        let z = crate::terrain::flat_surface_z(lat + dy, lon + dx);
+        assert!(
+            (z - base).abs() <= 0.06,
+            "plant still on a slope: {z} vs {base}"
+        );
+    }
 }
 
 #[test]
