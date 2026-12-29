@@ -38,10 +38,11 @@ pub enum ModelSlot {
     Missile,
     CruiseShip,
     Tanker,
+    Soldier,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -58,6 +59,7 @@ impl ModelSlot {
         Self::Missile,
         Self::CruiseShip,
         Self::Tanker,
+        Self::Soldier,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -79,6 +81,7 @@ impl ModelSlot {
             Self::Missile => "missile.glb",
             Self::CruiseShip => "cruise_ship.glb",
             Self::Tanker => "tanker.glb",
+            Self::Soldier => "soldier.glb",
         }
     }
 
@@ -1294,6 +1297,60 @@ pub(crate) fn spawn_tank_children(
         Transform::from_xyz(0.0, 0.32, -0.42)
             .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
             .with_scale(Vec3::new(0.070, 0.15, 0.070)),
+        Pickable::IGNORE,
+    ));
+}
+
+/// Spawns a compact, modern 2026 tactical infantry soldier miniature (uses
+/// `models/soldier.glb` when present, with a sleek procedural fallback).
+pub(crate) fn spawn_soldier_children(
+    parent: &mut ChildSpawnerCommands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+    friendly: bool,
+) {
+    spawn_contact_shadow(parent, palette, 0.48);
+
+    if try_attach_blender_override(parent, overrides, ModelSlot::Soldier) {
+        return;
+    }
+
+    let camo = if friendly {
+        palette.tank_camo_friendly.clone()
+    } else {
+        palette.tank_camo_hostile.clone()
+    };
+
+    // Boots & legs
+    for x in [-0.09, 0.09] {
+        parent.spawn((
+            Mesh3d(palette.unit_cyl.clone()),
+            MeshMaterial3d(camo.clone()),
+            Transform::from_xyz(x, 0.24, 0.0).with_scale(Vec3::new(0.11, 0.46, 0.11)),
+            Pickable::IGNORE,
+        ));
+    }
+    // Armored plate-carrier torso
+    parent.spawn((
+        Mesh3d(palette.unit_cyl.clone()),
+        MeshMaterial3d(camo.clone()),
+        Transform::from_xyz(0.0, 0.62, 0.0).with_scale(Vec3::new(0.24, 0.34, 0.18)),
+        Pickable::IGNORE,
+    ));
+    // Ballistic FAST helmet dome
+    parent.spawn((
+        Mesh3d(palette.unit_sphere.clone()),
+        MeshMaterial3d(camo),
+        Transform::from_xyz(0.0, 0.89, 0.0).with_scale(Vec3::splat(0.19)),
+        Pickable::IGNORE,
+    ));
+    // Tactical assault rifle aimed forward (-Z)
+    parent.spawn((
+        Mesh3d(palette.unit_cyl.clone()),
+        MeshMaterial3d(palette.tank_tracks.clone()),
+        Transform::from_xyz(0.06, 0.66, -0.22)
+            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+            .with_scale(Vec3::new(0.04, 0.42, 0.04)),
         Pickable::IGNORE,
     ));
 }

@@ -17,7 +17,7 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 
 ---
 
-## Slot `.glb` supportati (16 modelli)
+## Slot `.glb` supportati (17 modelli)
 
 | Nome file in `models/` | Cosa sostituisce in gioco |
 |---|---|
@@ -33,6 +33,7 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 | `frigate.glb` | Fregata di Pattugliamento |
 | `fighter.glb` | Caccia / Aereo di linea |
 | `tank.glb` | Divisione Corazzata / Carro sui fronti di guerra |
+| `soldier.glb` | Squadra di Fanteria Tattica accanto ai carri sui fronti di guerra |
 | `cargo_ship.glb` | Nave Cargo / Portacontainer sulle rotte marittime |
 | `missile.glb` | Missile Tattico Aria-Terra lanciato dai caccia sui fronti |
 | `cruise_ship.glb` | Nave da Crociera oceanica |
@@ -48,9 +49,10 @@ Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione
 2. **Origine (`Origin`):** posiziona l'origine `(0, 0, 0)` al **centro della base a terra** (o alla linea di galleggiamento per le navi), così il modello poggia perfettamente sul terreno o sull'oceano senza affondare né fluttuare.
 3. **Orientamento in Blender:**
    - **Alto:** asse `+Z` di Blender (l'esportatore glTF con `+Y Up` attivo lo converte automaticamente in `+Y` per Bevy).
-   - **Prua / Fronte** (per navi, aerei, carri armati): punta verso **`-Y` di Blender** (che in glTF diventa `-Z`, ovvero il fronte di marcia del gioco).
+   - **Prua / Fronte** (per navi, aerei, carri armati): punta verso **`+Y` di Blender**. L'esportatore glTF `+Y Up` mappa `(x, y, z) → (x, z, -y)`: `+Y` in Blender diventa **`-Z`** in glTF/Bevy, cioè il fronte di marcia del gioco (stessa convenzione dei modelli procedurali). Verificato su Blender 5.3.1 con export di prova (`-Y` finisce su `+Z`, quindi sarebbe invertito).
+   - Esempio pronto: `native/blender/build_models.py` modella con fronte a `-Y`, ruota 180° attorno a Z prima dell'export e salva i `.glb` in `native/models/` (vedi `native/blender/README.md`).
 4. **Budget poligoni (per restare a 100+ FPS):**
-   - Stile consigliato: **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello.
+   - Stile consigliato: miniature di sfondo **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello. I modelli "hero" smooth in `native/models/` (`tank`, `cargo_ship`, `cruise_ship`, `fighter`) usano invece loft a spline, bevel multi-segmento e shading liscio con ~**8.500–15.600 triangoli**, restando in budget per il rendering real-time.
    - Usa materiali **Principled BSDF** (colore base, roughness, metallic, eventuale emissione per luci finestre/neon AI). Evita texture 4K su miniature piccole (`512×512` o solo colori PBR bastano e pesano pochi KB).
 5. **Esportazione da Blender (`File → Export → glTF 2.0 (.glb/.gltf)`):**
    - Format: **`glTF Binary (.glb)`**
