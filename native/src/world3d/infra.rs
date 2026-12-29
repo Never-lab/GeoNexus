@@ -16,7 +16,7 @@ use crate::game::{
 use crate::globe::{resolve_nation_plant_coords, select_representative_plants};
 use crate::map::flat_project;
 use crate::nexus::NexusState;
-use crate::sea::sea_path;
+use crate::sea::{sea_path, SeaPath};
 use crate::settings::GameSettings;
 use crate::ships::CargoShipScene;
 use crate::ui::vec3_to_lat_lon;
@@ -25,8 +25,9 @@ use crate::world3d::military::{TrailParticle, WarFrontEntity};
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
-    spawn_tanker_children, spawn_yacht_children, BlenderModelOverrides, BuiltinGlbCatalog,
-    PulseGlow, RadarSweep, RisingPuff, SpinningRotor, World3dPalette,
+    spawn_tanker_children, spawn_yacht_children, try_attach_blender_override,
+    BlenderModelOverrides, BuiltinGlbCatalog, ModelSlot, PulseGlow, RadarSweep, RisingPuff,
+    SpinningRotor, World3dPalette,
 };
 use crate::world3d::{globe_surface_transform, map_building_transform, map_unit_scale};
 
@@ -480,6 +481,31 @@ pub(crate) fn sync_city_skylines(
     }
 }
 
+/// Side of the player's port, in degrees on the flat map.
+const PORT_SCALE: f32 = 0.62;
+
+/// First stretch of a sea lane whose surroundings are open water, with the
+/// heading that turns the quay (+Z of the model) along the lane.
+fn port_site(lane: &SeaPath) -> Option<(Vec2, f32)> {
+    const STEP_DEG: f32 = 0.2;
+    const MAX_STEPS: usize = 25;
+    let half = PORT_SCALE * 0.5;
+    let at = |deg: f32| vec3_to_lat_lon(lane.point_at(deg.to_radians()).0);
+    let flat = |lat: f32, lon: f32| flat_project(f64::from(lon), f64::from(lat));
+    (0..MAX_STEPS).find_map(|step| {
+        let deg = step as f32 * STEP_DEG;
+        let (lat, lon) = at(deg)?;
+        let clear = [(-half, -half), (-half, half), (half, -half), (half, half)]
+            .iter()
+            .all(|(dy, dx)| !crate::sea::is_land_dir(lat_lon_to_vec3(lat + dy, lon + dx, 1.0)));
+        let (next_lat, next_lon) = at(deg + 0.5)?;
+        let site = flat(lat, lon);
+        let out = flat(next_lat, next_lon) - site;
+        // Skip the antimeridian jump: its direction is meaningless.
+        (clear && out.length() < 140.0).then(|| (site, out.to_angle() + FRAC_PI_2))
+    })
+}
+
 /// Builds a polyline mesh in the `z = 0.012` plane for subtle 2.5D trade/energy
 /// sea lanes, splitting cleanly at any antimeridian wrap jump (> 180°).
 fn flat_ribbon_mesh(points: &[Vec2], z: f32) -> Option<Mesh> {
@@ -566,6 +592,7 @@ pub(crate) fn sync_map_traffic(
         ..default()
     });
 
+    let mut port_built = false;
     let mut used_bearings: Vec<f32> = Vec::new();
     for (index, partner_iso) in partners.iter().take(7).enumerate() {
         let Some((_, partner)) = nations.iter().find(|(n, _)| n.iso_num == *partner_iso) else {
@@ -583,6 +610,28 @@ pub(crate) fn sync_map_traffic(
         let to_dir = lat_lon_to_vec3(partner.lat as f32, partner.lon as f32, 1.0);
         if !crowded_corridor {
             if let Some(path) = sea_path(from_dir, to_dir) {
+                if !port_built {
+                    if let Some((site, heading)) = port_site(&path) {
+                        port_built = true;
+                        commands
+                            .spawn((
+                                Name::new("MapPort3D"),
+                                MapSurface,
+                                MapTradeRibbon,
+                                vis,
+                                Transform {
+                                    translation: site.extend(sea_z),
+                                    rotation: Quat::from_rotation_z(heading)
+                                        * Quat::from_rotation_x(FRAC_PI_2),
+                                    scale: Vec3::splat(PORT_SCALE),
+                                },
+                                Pickable::IGNORE,
+                            ))
+                            .with_children(|parent| {
+                                try_attach_blender_override(parent, &overrides, ModelSlot::Port);
+                            });
+                    }
+                }
                 let mut pts: Vec<Vec2> = path
                     .points()
                     .iter()
@@ -667,7 +716,7 @@ pub(crate) fn sync_map_traffic(
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
-                    spawn_airliner_children(parent, &palette);
+                    spawn_airliner_children(parent, &palette, &overrides);
                 });
         }
     }
@@ -900,7 +949,7 @@ pub(crate) fn animate_world3d_parts(
                 for (root, mut tf) in &mut map_roots {
                     let s = map_unit_scale(cam.height, root.base_scale);
                     tf.scale = Vec3::splat(s);
-                    let foot_r = (s * 0.54).clamp(0.16, 0.46);
+                    let foot_r = (s * 0.54).clamp(0.16, 0.70);
                     let peak_z = crate::terrain::flat_footprint_max_z_xy(
                         tf.translation.x,
                         tf.translation.y,
@@ -1461,6 +1510,26 @@ pub(crate) fn animate_global_ocean_ships(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_stands_in_open_water_and_faces_the_lane() {
+        let dir = |lat: f32, lon: f32| lat_lon_to_vec3(lat, lon, 1.0);
+        for (name, from, to) in [
+            ("Italy-USA", dir(41.9, 12.5), dir(38.9, -77.0)),
+            ("France-USA", dir(46.6, 2.4), dir(38.9, -77.0)),
+            ("Japan-USA", dir(36.2, 138.3), dir(-33.9, 151.2)),
+        ] {
+            let lane = sea_path(from, to).expect(name);
+            let (site, heading) = port_site(&lane).expect(name);
+            assert!(heading.is_finite(), "{name}");
+            let start = vec3_to_lat_lon(lane.points()[0]).unwrap();
+            let start = flat_project(f64::from(start.1), f64::from(start.0));
+            assert!(
+                site.distance(start) < 8.0,
+                "{name}: port far from the coast"
+            );
+        }
+    }
 
     #[test]
     fn global_ocean_lanes_never_cross_land() {

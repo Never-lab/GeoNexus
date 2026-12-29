@@ -51,55 +51,55 @@ Insidie già incontrate:
 
 ## Censimento (2026-12-29)
 
-«Procedurale» = scatole e cilindri generati in Rust (`world3d/sculpt.rs`,
-`models.rs`). I GLB CC0 in `src/assets/models/` non elencati come originali sono
-nell'eseguibile ma **nessun codice li carica**.
+«Approvazione visiva» = manca il giudizio di Nicholas in partita. I GLB CC0 in
+`src/assets/models/` non elencati come originali (`tank`, `fighter`, `frigate`)
+sono nell'eseguibile ma **nessun codice li carica**.
 
-### Fatti con il processo
+### Fatti con il processo e inclusi nell'eseguibile
 
-| Slot | Triangoli | Stato | Da fare |
+| Slot | Triangoli | Stati di gioco | Da fare |
 |---|---:|---|---|
-| `nuclear` | 3.662 | in gioco | manca il vapore animato (il procedurale lo aveva); geometria scritta a mano, non letta dal DXF |
-| `hydro` | 3.808 | in gioco | approvazione visiva |
-| `wind` | 2.842 | in gioco, 3 rotori animati | approvazione visiva |
-| `gas` | 3.604 | in gioco | approvazione visiva; ventole del condensatore ferme |
+| `nuclear` | 3.662 | vapore dalle due torri | geometria scritta a mano, non letta dal DXF |
+| `hydro` | 3.808 | — | approvazione visiva |
+| `wind` | 2.842 | 3 rotori animati | approvazione visiva |
+| `gas` | 3.604 | — | ventole del condensatore ferme |
+| `coal` | 3.018 | fumo dal camino | prova in gioco |
+| `solar` | 1.718 | — | prova in gioco |
+| `city_skyline` | 2.262 | blackout (materiale `Light`), altezza per PIL | prova in gioco |
+| `ai_datacenter` | 3.828 | attivo/standby (`LightCyan`, `LightViolet`), anello pulsante | prova in gioco, anche sul Globo |
+| `carrier` | 702 | anello d'allerta e radar aggiunti dal motore | prova in gioco |
+| `airliner` | 700 | slot nuovo | prova in gioco |
+| `drone` | 966 | slot nuovo, elica `rotor_0`; usato nei raid di droni | prova in gioco |
+| `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | prova in gioco |
+| `port` | 2.694 | slot nuovo; uno per il giocatore, dove parte la prima rotta navale in mare aperto | prova in gioco |
 
-### Da rifare, in ordine di priorità
+### Fatti in Blender dal collaboratore: non rifare
 
-| # | Slot | Oggi in gioco | Problema | Stati da conservare |
-|---|---|---|---|---|
-| 1 | `city_skyline` | 4 parallelepipedi + antenna | è l'asset più visto: ogni capitale | blackout, altezza per PIL (oggi il GLB li perderebbe) |
-| 2 | `coal` | 1 scatola + 1 cilindro | il più povero degli impianti | fumo |
-| 3 | `solar` | 4 pannelli su cubi | leggibile ma spoglio | — |
-| 4 | `ai_datacenter` | scatola + cilindro neon + anello | asset chiave dello scenario AI, anche sul Globo | attivo/standby, cantiere |
-| 5 | `carrier` | scafo scolpito + ponte a scatola | scafo buono, sovrastruttura povera | anello d'allerta, radar |
-| 6 | `tank` | scafo e torretta scolpiti + scatole | cingoli a scatola | mimetica amico/nemico |
-| 7 | `frigate` | scafo scolpito + scatole | ponte povero | anello d'allerta, radar |
-| 8 | `cargo_ship` | scafo + 2 blocchi container | blocchi uniformi, molte istanze: tenersi leggeri | — |
+`tank`, `frigate`, `fighter`, `cruise_ship` e `soldier` sono in `native/models/`
+e hanno la precedenza sugli originali. `docs/STATUS.md` cita anche un
+`cargo_ship` in Blender, ma il file non è nel repository.
 
-### Da non rifare per ora
+### Restano procedurali
 
 | Asset | Perché |
 |---|---|
-| `fighter` | mesh scolpita con livrea, calotta e postbruciatori; la perdita di amico/nemico costerebbe più del guadagno |
-| Rilievi, costa, acqua, confini | sono terreno generato, non asset: fuori da questo processo |
-| Scie, onde d'urto, fumo, archi | effetti del motore |
+| `cargo_ship` | in attesa del file Blender citato sopra |
+| `missile`, `tanker` | mesh scolpite recenti, leggibili alla scala della mappa |
+| Rilievi, costa, acqua, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
 
-### Cosa manca del tutto
+### Stati di gioco sui GLB
 
-| Asset | Perché serve |
-|---|---|
-| Aereo di linea (`airliner`) | esiste solo procedurale e **non ha uno slot GLB** |
-| Drone d'attacco | gli attacchi con droni usano il modello del caccia |
-| Cantiere | oggi è solo un anello ambra, uguale per ogni impianto |
-| Porto / terminal GNL | le rotte navali partono dal nulla |
-
-Prima di `city_skyline`, `ai_datacenter` e `tank` serve una piccola estensione del motore: applicare lo
-stato (blackout, standby, colore di fazione) ai materiali del GLB. Senza, il
-modello nuovo sarebbe più bello ma toglierebbe informazioni al giocatore.
+- Un materiale il cui nome comincia per `Light` si spegne in blackout (città) e in
+  standby (data center): il motore lo sostituisce (`GlbLightsOff`).
+- I nodi `rotor_*` girano su Z locale.
+- Bocche di fumo e vapore (`plume_vents`) e punta dell'albero della portaerei
+  (`CARRIER_MAST`) sono coordinate del modello: se cambia la planimetria vanno
+  aggiornate in `world3d/models.rs`.
 
 ## Versioni precedenti conservate
 
 - `nuclear/nuclear_before.glb` — primo prototipo del nucleare.
 - `gas/gas_before.glb` — capannone Kenney CC0 originale, mai caricato dal gioco.
 - `wind/wind_before.glb` — KayKit CC0 originale, una sola turbina.
+- `coal/`, `solar/`, `city_skyline/`, `ai_datacenter/` `*_before.glb` — modelli CC0
+  KayKit e Kenney, mai caricati dal gioco.

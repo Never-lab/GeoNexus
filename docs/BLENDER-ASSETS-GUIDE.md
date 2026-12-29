@@ -17,7 +17,7 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 
 ---
 
-## Slot `.glb` supportati (17 modelli)
+## Slot `.glb` supportati (21 modelli)
 
 | Nome file in `models/` | Cosa sostituisce in gioco |
 |---|---|
@@ -31,13 +31,20 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 | `city_skyline.glb` | Skyline Urbano / Capitale |
 | `carrier.glb` | Portaerei (Task Force sugli Stretti strategici) |
 | `frigate.glb` | Fregata di Pattugliamento |
-| `fighter.glb` | Caccia / Aereo di linea |
+| `fighter.glb` | Caccia |
 | `tank.glb` | Divisione Corazzata / Carro sui fronti di guerra |
 | `soldier.glb` | Squadra di Fanteria Tattica accanto ai carri sui fronti di guerra |
 | `cargo_ship.glb` | Nave Cargo / Portacontainer sulle rotte marittime |
 | `missile.glb` | Missile Tattico Aria-Terra lanciato dai caccia sui fronti |
 | `cruise_ship.glb` | Nave da Crociera oceanica |
 | `tanker.glb` | Super-Petroliera / Metaniera GNL sulle rotte energetiche |
+| `airliner.glb` | Aereo di linea sulle rotte lunghe |
+| `drone.glb` | Drone d'attacco nei raid |
+| `construction.glb` | Cantiere al posto di centrali e data center in costruzione |
+| `port.glb` | Porto del giocatore, all'inizio della prima rotta navale |
+
+Nomi con effetto in gioco: i materiali che iniziano per `Light` si spengono in
+blackout e in standby; i nodi `rotor_*` girano attorno a Z locale.
 
 ---
 

@@ -21,9 +21,9 @@ use crate::vfx_smoke::{BillboardVfx, VolumetricSmokeMaterial, VolumetricVfxAsset
 use crate::war::{ActiveWars, WarPhase};
 use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
-    spawn_fighter_children, spawn_missile_children, spawn_soldier_children, spawn_tank_children,
-    spawn_warship_children, BlenderModelOverrides, BuiltinGlbCatalog, PulseGlow, RisingPuff,
-    World3dPalette,
+    spawn_drone_children, spawn_fighter_children, spawn_missile_children, spawn_soldier_children,
+    spawn_tank_children, spawn_warship_children, BlenderModelOverrides, BuiltinGlbCatalog,
+    PulseGlow, RisingPuff, World3dPalette,
 };
 use crate::world3d::{
     globe_surface_transform, map_ground_transform, map_sea_transform, map_tank_transform,
@@ -1467,7 +1467,7 @@ pub(crate) fn drain_tactical_vfx(
                             entity.insert(MapSurface);
                         }
                         entity.with_children(|parent| {
-                            spawn_missile_children(parent, &palette, &overrides);
+                            spawn_drone_children(parent, &palette, &overrides);
                         });
                     }
                 }

@@ -105,6 +105,11 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/tank.glb");
     bevy::asset::embedded_asset!(app, "assets/models/fighter.glb");
     bevy::asset::embedded_asset!(app, "assets/models/frigate.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/carrier.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/airliner.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/drone.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/construction.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/port.glb");
     app.insert_resource(settings)
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
         .insert_resource(GlobalAmbientLight {
