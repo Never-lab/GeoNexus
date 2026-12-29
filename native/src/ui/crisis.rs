@@ -119,7 +119,7 @@ fn crisis_briefing_ministry(title: &str, desc: &str) -> Ministry {
     }
 }
 
-/// Modale crisi in stile Sala Crisi / Suzerain: ritratto HD del Ministro
+/// Modale crisi in stile Sala Crisi: ritratto HD del Ministro
 /// relatore, titolo, descrizione e scelte cliccabili con preview effetti.
 /// Niente `.open(..)`: finche' `pending` esiste la modale resta.
 #[allow(clippy::too_many_arguments)]
@@ -269,7 +269,7 @@ pub(crate) fn draw_crisis_modal(
     }
 }
 
-/// Suzerain-style "Telefono Rosso" portrait crisis / direct diplomatic call modal.
+/// "Telefono Rosso" portrait crisis / direct diplomatic call modal.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_red_phone_modal(
     ctx: &egui::Context,

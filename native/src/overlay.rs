@@ -17,16 +17,18 @@ pub enum SettingsTab {
     Audio,
     Graphics,
     Controls,
+    Credits,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 3] = [Self::Audio, Self::Graphics, Self::Controls];
+    pub const ALL: [Self; 4] = [Self::Audio, Self::Graphics, Self::Controls, Self::Credits];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Audio => "Audio",
             Self::Graphics => "Grafica & FPS",
             Self::Controls => "Comandi",
+            Self::Credits => "Crediti",
         }
     }
 }

@@ -12,9 +12,11 @@ vincolante per ogni tocco su `native/assets/art_rgba/` o `native/src/artwork.rs`
 
 ## Regole non negoziabili
 
-1. **Coerenza War Room 2026:** banner e card ruolo/scenario usano fotografia
-   istituzionale/strategica HD in Pubblico Dominio / CC0 (`native/assets/art_hd/`,
-   color-grading slate scuro + vignette e bordi ottone da `theme.rs`, sempre resi
+1. **Coerenza War Room 2026:** banner, card, miniature e ritratti sono
+   illustrazioni originali fittizie generate da `native/tools/generate_scenes.py`
+   e `generate_portraits.py`. **MUST NOT** usare fotografie, persone reali o
+   somiglianti, bandiere, mappe, monumenti, loghi o marchi reali. Banner e card
+   (`native/assets/art_hd/`, vignette e bordi ottone da `theme.rs`) sempre resi
    con `paint_art_cover`/`cover_uv` senza mai stirare l'immagine); le miniature
    Campagna/Notizie (`native/assets/art_rgba/`) mantengono stile editoriale flat
    coerente con `theme.rs`.

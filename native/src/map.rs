@@ -16,7 +16,7 @@ use crate::{
 
 pub struct MapPlugin;
 
-/// Flat international land border ribbon: bold, crisp Victoria 3 / HOI4
+/// Flat international land border ribbon: bold, crisp atlas-style
 /// dark obsidian frontier (full 0.112°), draped smoothly over the 3D terrain.
 const FLAT_BORDER_HALF_WIDTH: f32 = 0.056;
 const FLAT_BORDER_Z: f32 = 0.005;
@@ -28,8 +28,8 @@ const COAST_BORDER_Z: f32 = 0.0044;
 const REGION_BORDER_HALF_WIDTH: f32 = 0.016;
 const REGION_BORDER_Z: f32 = 0.0025;
 
-/// Miller cylindrical projection, parity with the web HOI4 map
-/// (`millerRawY` in WorldMapHOI4.tsx, lat clamped to ±84°): x = lon in
+/// Miller cylindrical projection, parity with the web flat map
+/// (`millerRawY` in the web flat map, lat clamped to ±84°): x = lon in
 /// [-180, 180], y = miller(lat) scaled to degree-equivalents (the raw
 /// formula is already in radian-equivalents, derivative 1 at the equator).
 pub(crate) fn flat_project(lon: f64, lat: f64) -> Vec2 {
@@ -52,7 +52,7 @@ pub(crate) fn flat_y_range() -> (f32, f32) {
 }
 
 /// Label anchors for admin-1 regions (name, lat, lon, area deg²), drawn by
-/// the UI when zoomed into the flat map. Loaded from the same HOI4 asset
+/// the UI when zoomed into the flat map. Loaded from the same map asset
 /// the web map uses (`src/data/admin1.json`, copied to `native/assets/`).
 #[derive(Resource, Default)]
 #[allow(dead_code)]
@@ -506,7 +506,7 @@ fn spawn_map(
         Visibility::Hidden,
     ));
 
-    // Admin-1 regions of the existing HOI4 web map (admin1.json): refined
+    // Admin-1 regions of the existing web map (admin1.json): refined
     // regional borders draped over the 3D terrain + label anchors for the UI.
     let provinces = load_provinces().unwrap_or_else(|err| {
         error!("Failed to load map provinces: {err}");
@@ -596,7 +596,7 @@ fn spawn_map(
             Visibility::Hidden,
         ));
         // Crisp warm parchment etched inner line inside international frontiers
-        // (Victoria 3 / Hearts of Iron IV cartographic double-border finish).
+        // (cartographic double-border finish).
         commands.spawn((
             Name::new("Map CountryBordersHighlight"),
             MapSurface,
@@ -1054,7 +1054,7 @@ fn occupation_sdf(p: Vec2, border_samples: &[Vec2], d_max: f32, fraction: f32) -
             min_d = d;
         }
     }
-    // Gentle multi-frequency organic tactical salient curvature (HOI4 feel,
+    // Gentle multi-frequency organic tactical salient curvature (natural feel,
     // never an artificial ruler-straight cut across the map).
     let wave = ((p.x * 0.72 + p.y * 0.44).sin() * 0.44 + (p.x * 1.25 - p.y * 0.92).cos() * 0.28)
         * (d_max * 0.055);
@@ -1689,7 +1689,7 @@ fn flat_borders_mesh_draped(
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// One admin-1 region from `admin1.json` (HOI4 web asset): rings already
+/// One admin-1 region from `admin1.json` (web asset): rings already
 /// unwrapped sequentially in longitude, like the country loader.
 pub(crate) struct ProvinceShape {
     #[allow(dead_code)] // loaded for 1-1 parity with admin1.json and asserted in tests
@@ -1718,7 +1718,7 @@ struct Admin1Province {
     rings: Vec<Vec<[f64; 2]>>,
 }
 
-/// Load the HOI4 admin-1 regions. Asset: copy of `src/data/admin1.json`
+/// Load the admin-1 regions. Asset: copy of `src/data/admin1.json`
 /// (source of truth: `scripts/build-admin1.mjs`); keep the two in sync by
 /// re-copying after regeneration.
 pub(crate) fn load_provinces() -> Result<Vec<ProvinceShape>, String> {
@@ -1998,8 +1998,8 @@ pub(crate) fn province_border_segments(provinces: &[ProvinceShape]) -> Vec<(Vec2
 }
 
 // ============================================================================
-// PROCEDURAL TERRAIN TEXTURE — port of the web HOI4 generator
-// (`generateTerrainTextures` in WorldMapHOI4.tsx): same hash/noise, same
+// PROCEDURAL TERRAIN TEXTURE — port of the web flat generator
+// (`generateTerrainTextures` in the web flat map): same hash/noise, same
 // mountain belts & biome patches, same ocean/biome/hillshade formulas and
 // coastal bathymetry shelves. Web compositing (biome -> political wash ->
 // soft-light hillshade) is baked into one texture: hillshade is soft-light
@@ -2614,7 +2614,7 @@ mod tests {
     }
 
     #[test]
-    fn miller_projection_matches_web_hoi4() {
+    fn miller_projection_matches_web_map() {
         // Web millerRawY scaled to degree-equivalents: equator fixed,
         // 45° -> ~48.3, 78° -> ~100.6 (web LAT_MAX), clamped at ±84°.
         assert!(flat_project(10.0, 0.0).y.abs() < 1e-5);
@@ -2790,7 +2790,7 @@ mod tests {
     }
 
     #[test]
-    fn hoi4_satellite_sea_mesh_uvs_cover_globe() {
+    fn atlas_satellite_sea_mesh_uvs_cover_globe() {
         let sea = sea_mesh();
         assert!(sea.count_vertices() > 10_000);
         let uvs = match sea.attribute(Mesh::ATTRIBUTE_UV_0).expect("sea uvs") {

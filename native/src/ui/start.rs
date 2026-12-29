@@ -913,6 +913,17 @@ pub(crate) fn draw_start_main_panel(
                                 overlay.menu_confirm_quit = false;
                                 overlay.open_settings(SettingsTab::Controls);
                             }
+                            if CommandButton::new("Crediti", ButtonVariant::Secondary)
+                                .surface(ButtonSurface::MainMenu)
+                                .icon(Icon::FileText)
+                                .hint("Autori & Licenze")
+                                .show(ui)
+                                .clicked()
+                            {
+                                sfx.play(SfxKind::UiClick);
+                                overlay.menu_confirm_quit = false;
+                                overlay.open_settings(SettingsTab::Credits);
+                            }
                             ui.add_space(4.0);
                             let (divider_rect, _) = ui.allocate_exact_size(
                                 egui::vec2(ui.available_width(), 1.0),

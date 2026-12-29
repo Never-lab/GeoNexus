@@ -377,7 +377,7 @@ fn orbit_camera(
             map.initial_frame_set = true;
             map.center = crate::map::flat_project(focus.lon as f64, focus.lat as f64);
         }
-        // WASD / arrows pan (web WorldMapHOI4 listens on window; here gated
+        // WASD / arrows pan (the web flat map listens on window; here gated
         // by egui keyboard focus and open modals so TextEdit/modal keys stay
         // with egui).
         if keyboard_axes != Vec2::ZERO {

@@ -2,7 +2,7 @@
 
 **Proprietario:** direzione artistica globale  
 **Ambito:** tutto il motore Rust in `native/` (UI, illustrazioni, mappe, globo, HUD, schede, modali, log)  
-**Stato:** aggiornata (2026-12-29) con banner fotografici HD War Room 2026 + miniature editoriali  
+**Stato:** aggiornata (2026-12-29) con illustrazioni originali fittizie War Room 2026  
 **Regola aurea:** un solo sistema centralizzato (`artwork.rs`), una sola palette (`theme.rs`), un solo linguaggio visivo. Nessun elemento deve sembrare proveniente da un progetto diverso.
 
 ---
@@ -42,22 +42,29 @@ Tutti i colori vivono in `native/src/theme.rs`. Le illustrazioni **devono usare 
 | `TEXT_SECONDARY` | `#b4bfcb` | Testo secondario |
 | `TEXT_MUTED` | `#94a1af` | Testo attenuato |
 
-**Regola per le illustrazioni:** massimo 4-5 colori per immagine, scelti tra `ACCENT_BRASS`, `TEXT_PRIMARY`, `TEXT_SECONDARY`, `BG_DEEP`, `ACCENT_STEEL` (o uno dei colori semantici se l'illustrazione rappresenta uno stato). Niente colori fotografici, niente gradienti a tema libero.
+**Regola per le illustrazioni:** massimo 4-5 colori per immagine, scelti tra `ACCENT_BRASS`, `TEXT_PRIMARY`, `TEXT_SECONDARY`, `BG_DEEP`, `ACCENT_STEEL` (o uno dei colori semantici se l'illustrazione rappresenta uno stato). Le sfumature restano fra tinte della palette; incarnati e legni sono le uniche eccezioni.
 
 ---
 
-## 3. Stile visuale: banner fotografici HD e miniature editoriali
+## 3. Stile visuale: illustrazioni originali fittizie
+
+**Regola di contenuto:** ogni immagine è inventata e disegnata da codice
+(`native/tools/generate_scenes.py`, `native/tools/generate_portraits.py`). Mai
+fotografie, persone reali o somiglianze volute, bandiere, sagome geografiche,
+monumenti, loghi o marchi reali. Per cambiare un'immagine si modifica il
+generatore e lo si rilancia, non il PNG.
 
 Tutti i media UI del progetto sono gestiti in modo centralizzato da `native/src/artwork.rs` tramite `ArtKey` (zero file esterni a runtime, zero dipendenze aggiuntive, decodifica PNG nativa via `bevy::image::Image::from_buffer`):
 
 | Categoria | Specifiche |
 |---|---|
-| **Banner tab & Sala Strategica** (`native/assets/art_hd/`) | Fotografia istituzionale/strategica reale in Pubblico Dominio / CC0, color-grading uniforme War Room 2026 (ombre slate scuro, vignette perimetrali e accenti ottone da `theme.rs`). Formato PNG `1080×360` embedded. Rendering tramite `paint_art_cover` + `cover_uv` (ritaglio centrato con rapporto d'aspetto bloccato: **mai stirato**). |
-| **Card Ruolo e Scenari 2026** (`native/assets/art_hd/`) | Fotografia reale color-graded in formato PNG `720×405` (16:9) embedded, resa con `paint_art_cover` su `Governo Subito`, `All'Opposizione` e i 5 scenari giocabili. |
-| **Miniature Campagna & Notizie** (`native/assets/art_rgba/`) | Illustrazioni editoriali flat `160×90` in RGBA8888 raw embedded, palette da `theme.rs`. |
+| **Banner tab & Sala Strategica** (`native/assets/art_hd/`) | Illustrazione vettoriale fittizia con luci e sfumature War Room 2026 (ombre slate scuro, vignette perimetrali e accenti ottone da `theme.rs`). Formato PNG `1080×360` embedded. Rendering tramite `paint_art_cover` + `cover_uv` (ritaglio centrato con rapporto d'aspetto bloccato: **mai stirato**). |
+| **Card Ruolo e Scenari 2026** (`native/assets/art_hd/`) | Illustrazione dello stesso stile in formato PNG `720×405` (16:9) embedded, resa con `paint_art_cover` su `Governo Subito`, `All'Opposizione` e i 5 scenari giocabili. |
+| **Miniature Campagna & Notizie** (`native/assets/art_rgba/`) | Illustrazioni dello stesso stile `160×90` in RGBA8888 raw embedded, palette da `theme.rs`. |
+| **Ritratti** (`native/assets/portraits_hd/`) | 63 volti inventati `512×512`, pittura a olio su tela (motore `native/tools/portrait_studio`): pennellate visibili, larghe su fondo e abiti e fini su occhi e bocca; luce calda da sinistra, ombre terra d'ombra, colori accesi ma scuri, fondo profondo. Le chiavi (`us_president`, …) indicano solo il ruolo. |
 | **Nessun testo bruciato** | Tutti i titoli, badge e sottotitoli vengono disegnati via egui con Inter e Noto Serif sopra l'immagine. |
 
-**Asset attuali (27 chiavi `ArtKey::ALL`, crediti in `native/assets/art_hd/CREDITS.md`):**
+**Asset attuali (27 chiavi `ArtKey::ALL`, origine in `native/assets/art_hd/CREDITS.md`):**
 - 8 banner HD `1080×360` (`native/assets/art_hd/`): `start_banner`, `government_banner`, `economy_banner`, `energy_banner`, `pol_banner`, `world_banner`, `war_banner`, `intel_banner` (più alias `DiplomacyBanner`)
 - 2 card ruolo HD `720×405` (`native/assets/art_hd/`): `role_government`, `role_opposition`
 - 5 card scenario HD `720×405` (`native/assets/art_hd/`): `scenario_sandbox`, `scenario_energy`, `scenario_ai`, `scenario_debt`, `scenario_storm`
@@ -126,5 +133,5 @@ Per evitare il frammentamento che l'utente vuole evitare:
 
 - ✅ `theme.rs` definisce palette completa, font, radii, bottoni, componenti.
 - ✅ `artwork.rs` gestisce 27 chiavi `ArtKey`, cache texture, `cover_uv` anti-stretching, banner HD `1080×360`, card `720×405` e miniature `160×90`.
-- ✅ Tutti i 15 PNG HD in `native/assets/art_hd/` (con `CREDITS.md` pubblico dominio/CC0) e le miniature in `native/assets/art_rgba/` superano il test automatico in `artwork.rs`.
+- ✅ Tutti i 15 PNG HD in `native/assets/art_hd/` (originali, vedi `CREDITS.md`) e le miniature in `native/assets/art_rgba/` superano il test automatico in `artwork.rs`.
 - ✅ Uso coerente su tutte le tab (`Stato`, `Governo`, `Economia`, `Energia`, `Politica`, `Mondo`, `Guerra`, `Intelligence`, `Notizie`) e in Nuova Partita (card ruolo e 5 scenari 2026).

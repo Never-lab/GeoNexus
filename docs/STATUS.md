@@ -3,7 +3,7 @@
 Fotografia del progetto sul motore Rust nativo. Base: `main` a `528d555` (con
 PR #44–#48, PR #68, PR #72 per `#58`/`#59`/`#60`, `#42`, `#5`, `#6`, `#8`, `#9`,
 `#10`, `#22`, P3 `#38`/`#37`/`#36`, orologio 24h, issue `#69`, `#55`, `#61`,
-`#11`, 63 ritratti HD anti-sgranatura Lanczos-2, Satellite ISS puro, ottimizzazioni
+`#11`, 63 ritratti fittizi con downsampling Lanczos-2, Satellite ISS puro, ottimizzazioni
 FPS e fix `planes.rs`) più etichette del globo 3D incollate/curvate lungo la
 superficie sferica con culling rigoroso dell'emisfero frontale e camera
 sincronizzata senza lag. Il codice TypeScript è congelato e non fa più parte
@@ -13,7 +13,7 @@ del piano di sviluppo (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 GeoNexus 2026 è un simulatore geopolitico, economico, energetico e parlamentare
 client-side, ora implementato come app desktop Rust con Bevy 0.20.1 e egui 0.43.2
-(`bevy_egui`): mappa strategica piatta in stile Hearts of Iron IV e globo 3D
+(`bevy_egui`): mappa strategica piatta e globo 3D
 selezionabile, 173 stati sovrani del mondo 2026, mondo simulato giorno per giorno
 con economia mensile, politica, diplomazia, intelligence, guerra, salvataggi e audio
 procedurale in memoria.
@@ -30,7 +30,7 @@ procedurale in memoria.
 | Guerra | Fronti attivi (apertura Russia-Ucraina), difesa in pace (`#32`), dichiarazione/pace con costi in Capitale Politico, **co-belligeranti alleati** (`WarFront.allies`, `#8`), direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `foreign.rs`, `economy.rs`, `countries.rs`, `ui/` |
 | Mappa e globo | Globo 3D (avvio centrato sull'Europa, drag verticale diretto) e mappa piatta 2D full-screen con clamp rigido ai bordi, entrambi in modalità **Politica** pulita di default con toggle **`Satellite` ISS puro** (NASA Blue Marble senza fill politici né legenda colori), bagliore costiero smorzato, confini terrestri e coste separati sottili/definiti, palette cartografica satura ad alto contrasto (blu, rossi, verdi e ocra pieni) su 6 modi colore, etichette nazioni **in italiano con rilievo 3D oro-champagne** e fade trasparente in zoom-in (single-shaping + cache ancore/candidati per FPS), 52 mari/oceani in corsivo serif, **capoluoghi a tier** con losanga dorata per le capitali e pin argento-avorio con pill scuro (`cities.rs`), evidenziazione provincia segmento-per-segmento senza artefatti di giunzione, atmosfera Fresnel WGSL a doppio rim, icone centrali 2D/3D su terraferma (`CountryLandIndex`) + **pill regionali cliccabili `used/max` su mappa/globo** durante la costruzione (`ui/plants.rs`), legenda contestuale vista, graticola, stelle, camera orbitale con easing e focus nazione in Nuova Partita e al passaggio alla mappa piatta sulla nazione selezionata | `countries.rs`, `map.rs`, `globe.rs`, `cities.rs`, `camera.rs`, `picking.rs`, `view.rs`, `ui/plants.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
-| Shell e UI | HUD 68px con **173 bandiere vettoriali satinate** (`flags.rs`) e 5 KPI ingranditi **centrati al centro** con breakdown popover in cache e **pulsante `?` guida principianti**, font UI geometrico semi-quadrato più grande su tutta la UI (`theme.rs`), data con pill `IN PAUSA`, clock Pausa/0.5x/1x/2x/4x/8x con `selected-paused`, rail flottante allargato (`82×62`) con icone `22px` e badge, drawer flottante `clamp(540,40vw,660)`, inspector estero flottante (`400px`) con **ritratto HD del Capo di Governo estero**, header modale standardizzato (`#55`) e Negoziatore Trattati/Vertici/Storico, tab Politica, Intelligence (con guide in italiano chiaro) e Guerra (fix pulsanti doppi) con **14 illustrazioni AI** (`artwork.rs`), ticker full-width a 5 news cliccabili, tab Notizie con **miniature AI** e categoria **`Intelligenza Artificiale`**, **63 ritratti politici HD in PNG nativo (512–768px) con downsampling anti-sgranatura Lanczos-2 per fascia di pixel** (`texture_for_size`) e leader mondiali unici per nazione senza duplicati né leak tra paesi confinanti, Overview ingrandito con strip KPI e catena causa-effetto, tooltip clampato, modali theme con backdrop corretto, schermata iniziale flottante con titolo **3D estruso** integrata sulla mappa | `ui/`, `artwork.rs`, `flags.rs`, `portraits.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
+| Shell e UI | HUD 68px con **173 bandiere vettoriali satinate** (`flags.rs`) e 5 KPI ingranditi **centrati al centro** con breakdown popover in cache e **pulsante `?` guida principianti**, font UI geometrico semi-quadrato più grande su tutta la UI (`theme.rs`), data con pill `IN PAUSA`, clock Pausa/0.5x/1x/2x/4x/8x con `selected-paused`, rail flottante allargato (`82×62`) con icone `22px` e badge, drawer flottante `clamp(540,40vw,660)`, inspector estero flottante (`400px`) con **ritratto HD del Capo di Governo estero**, header modale standardizzato (`#55`) e Negoziatore Trattati/Vertici/Storico, tab Politica, Intelligence (con guide in italiano chiaro) e Guerra (fix pulsanti doppi) con illustrazioni originali fittizie (`artwork.rs`), ticker full-width a 5 news cliccabili, tab Notizie con **miniature illustrate** e categoria **`Intelligenza Artificiale`**, **63 ritratti di politici inventati in PNG nativo (512px) con downsampling anti-sgranatura Lanczos-2 per fascia di pixel** (`texture_for_size`) e leader mondiali unici per nazione senza duplicati né leak tra paesi confinanti, Overview ingrandito con strip KPI e catena causa-effetto, tooltip clampato, modali theme con backdrop corretto, schermata iniziale flottante con titolo **3D estruso** integrata sulla mappa | `ui/`, `artwork.rs`, `flags.rs`, `portraits.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
 | Audio | Musica procedurale in PCM 48 kHz in memoria: 2 stem di 96 s (80 BPM) — base a 4 sezioni su progressione Dm–Bb–F–C–Gm–Dm–Bb–A e stem di tensione attivato da guerra/crisi con crossfade — più SFX UI/allerta invariati; nessun file audio, nessuna dipendenza | `audio.rs` |
 | Salvataggi e impostazioni | Save multi-slot validati in JSON con diagnostica slot corrotti/incompatibili in UI, rimozione sicura, timestamp formattati e **Export/Import backup** (`#61`); in sviluppo in `native/saves/` e `native/_userdata/`, nella build release accanto all'EXE; migrazione del vecchio slot singolo | `save.rs`, `settings.rs`, `overlay.rs`, `modals.rs` |
 
@@ -59,8 +59,8 @@ pannelli, delle modali e dell'audio del porting.
 
 ## UI e rifiniture
 
-- Restyle UI e ritratti reali (23 JPG 320x320 convertiti in RGBA 160x160 e
-  embedded) sono nel commit `de7edab`.
+- Restyle UI nel commit `de7edab`; i ritratti di allora sono stati rimossi e
+  sostituiti da volti inventati (2026-12-29).
 - **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli
   stop reali di `countries.rs`, gerarchia etichette nazione/province e fade
   progressivo allo zoom ravvicinato implementati sul branch
@@ -204,7 +204,7 @@ I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 
   - **Albero Dottrina Nazionale (5 percorsi esclusivi × 3 livelli)** in `Stato → Dottrina Nazionale` (`Rinascimento Nucleare`, `Sovranità AI & Industria 4.0`, `Hub Energetico & Rotte Globali`, `Fortezza Fiscale & Mercati`, `Scudo Difensivo & Cyber`) con bonus meccanici reali.
   - **Super-Data Center AI Sovrani** in `Energia` (`1.4 GW` reali dalla rete, indice AI `0..100`, toggle `Standby/Riattiva` d'emergenza, badge esagonale `AI` sulla mappa).
   - **Mappa Viva (`ui/plants.rs::draw_nexus_map_overlay`)**: 6 stretti marittimi/energetici globali live (Hormuz, Suez, Malacca, Taiwan, Baltico, Panama) con pulsante `Invia Scorta Navale`, proteste/scioperi live sulle città e allerta `RETE SOTTO STRESS`.
-  - **Sala Crisi & Telefono Rosso (`ui/crisis.rs`)**: ritratti HD dei Ministri relatori in tutte le crisi + modale `Telefono Rosso` in stile Suzerain con ritratti HD 114px, memoria diplomatica dei leader mondiali (`LeaderMemory`) e 3 scelte dure.
+  - **Sala Crisi & Telefono Rosso (`ui/crisis.rs`)**: ritratti HD dei Ministri relatori in tutte le crisi + modale `Telefono Rosso` con ritratti HD 114px, memoria diplomatica dei leader mondiali (`LeaderMemory`) e 3 scelte dure.
   - **Guerra ↔ Energia & Cyber (`ui/tabs/war.rs`)**: operazioni tattiche `Cyber-Attacco Rete Elettrica` e `Raid Droni su Centrali` sui fronti attivi.
 - **Fix mirati**: click multipli sulle pill regionali in Energia (`ui/plants.rs::resolve_free_region_site` + test), `..Default::default()` in `save.rs:1240`, edge-case `update_crisis_alerts` (`events.rs`/`economy.rs`), delimitatore `---` in `docs/rules/illustrazioni-arte.md`.
 - **Mappa fisica 2.5D + Asset 3D & Pipeline Blender `.glb` (`world3d/`, `camera.rs`, `docs/BLENDER-ASSETS-GUIDE.md`)**:
@@ -231,14 +231,35 @@ I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 
   - **Manovre Macro & Rail organizzato (`ui/tabs/economy.rs`, `ui/mod.rs`, `ui/rail.rs`)**: 4 pacchetti decisionali rapidi a 1 click (`Crescita & Imprese`, `Scudo Anti-Spread`, `Scudo Bollette`, `Spinta AI & Difesa`) davanti alla Ragioneria Avanzata espandibile (13 slider); rail laterale compatto (`76×54`) con separatori per gruppi di comando.
 - **Gate Rust verificati (2026-12-28)**: `cargo fmt --check` → exit 0; `cargo clippy --all-targets -- -D warnings` → exit 0; `cargo test` → **413 passed, 0 failed, 0 ignored** (inclusi nuovi test regressione per colori mix energia, inspector italiano, mesh scolpite e separazione centrali/città); `cargo build --release --locked` → exit 0. Osservazione runtime su build release eseguita (verifica finale e dichiarazione "fatto" restano a chi approva).
 
-### Restyling Menu, Banner Fotografici HD, Creatore Presidente & Realismo 3D (2026-12-29, working tree locale post-`386036e`)
+### Immagini fittizie, crediti e licenze (2026-12-29, working tree locale)
+
+- **Ritratti, banner, card e miniature rifatti da zero**: 63 ritratti
+  **a olio su tela** resi dal motore proprio `tools/portrait_studio` (profili in
+  `tools/generate_portraits.py`; volti, luci e pennellate calcolati), 15 immagini HD e 11 miniature
+  (`tools/generate_scenes.py`), disegnati da codice senza foto né modelli di
+  immagini. Nessuna persona, bandiera, mappa, edificio o logo reale. Rimossi le
+  fotografie, i vecchi 23 JPG e 9 banner RGBA non più usati.
+- **Crediti e licenze in gioco** (`credits.rs`): scheda `Crediti` nelle
+  Impostazioni e voce nel menu iniziale, con autori, fonti e testi completi delle
+  licenze. `native/assets/licenses/THIRD-PARTY-LICENSES.txt` si rigenera con
+  `python tools/generate_third_party_licenses.py` quando cambia `Cargo.lock`.
+- **Riferimenti ad altri videogiochi** tolti da interfaccia, codice Rust e README;
+  restano nei documenti storici di porting, che citano file TypeScript con quel nome.
+- **Partiti inventati in tutti i 173 paesi**: 868 nomi e sigle sostituiti in
+  `world_2026.json`, più ruoli e biografie, con `tools/apply_fictional_parties.py`
+  (da rilanciare se il file viene riesportato). Gli ID interni (`it_fdi`, …)
+  restano per compatibilità con i salvataggi, che conservano i vecchi nomi.
+- **Gate Rust dopo il rebase su `d3e4a54` (2026-12-29)**: `cargo fmt --check` → exit 0; `cargo clippy --all-targets -- -D warnings` → exit 0; `cargo test` → **445 passed, 0 failed, 0 ignored**. Ritratti a olio e partiti inventati **non ancora osservati a schermo** nel gioco.
+- **Aperto**: manca un accordo di licenza scritto fra gli autori del repository.
+
+### Restyling Menu, Banner HD, Creatore Presidente & Realismo 3D (2026-12-29, working tree locale post-`386036e`)
 
 - **Menu Principale & Nuova Partita (`ui/start.rs`, `ui/session.rs`, `ui/mod.rs`)**:
   - Titolo `GEONEXUS 2026` ingrandito (`41px`, stemma `64px`) con tipografia menu più ampia e pannello `Nuova Partita` allargato fino a `650px` (griglia nazioni a 3 colonne).
-  - Card fotografiche HD per ruolo (`Governo Subito` e `All'Opposizione`) e per tutti i 5 Scenari 2026 giocabili (`scenario_photo_card`).
+  - Card illustrate HD per ruolo (`Governo Subito` e `All'Opposizione`) e per tutti i 5 Scenari 2026 giocabili (`scenario_photo_card`).
   - **Creatore Presidente/Leader e Partito personalizzato** (`CustomLeaderDraft`, `CUSTOM_IDEOLOGIES`, `apply_custom_leader`): nome, cognome, nome partito, sigla, età, orientamento ideologico e selettore ritratto HD applicati direttamente alla nazione all'avvio.
 - **Banner HD anti-stretching & Palette Mappa (`artwork.rs`, `native/assets/art_hd/`, `countries.rs`)**:
-  - 15 fotografie reali in Pubblico Dominio / CC0 color-graded War Room 2026 embeddate come PNG nativi (`1080×360` per `Stato`, `Governo`, `Economia`, `Energia`, `Politica`, `Mondo`, `Guerra`, `Intelligence`; `720×405` per ruoli e scenari; crediti in `native/assets/art_hd/CREDITS.md`) senza nuove dipendenze Cargo.
+  - 15 illustrazioni originali fittizie War Room 2026 embeddate come PNG nativi (`1080×360` per `Stato`, `Governo`, `Economia`, `Energia`, `Politica`, `Mondo`, `Guerra`, `Intelligence`; `720×405` per ruoli e scenari; origine in `native/assets/art_hd/CREDITS.md`) senza nuove dipendenze Cargo.
   - Rendering `cover_uv` / `paint_art_cover` a rapporto d'aspetto bloccato (zero stiramento su tutte le schede, incluse `Politica` e `Guerra`; `Notizie` invariata).
   - Palette politica riequilibrata in `countries.rs` riducendo la dominanza del rosso (Russia in verde-ardesia taiga, Polonia sabbia-rosata, Cina terracotta smorzata, Turchia/Iran/Algeria/Marocco/Canada/minori distribuiti tra verdi, ocra, azzurri e ardesia).
 - **Realismo 3D, Texture PBR, Post-Processing, Particelle & Fix Pattuglie (`camera.rs`, `globe.rs`, `ui/plants.rs`, `ships.rs`, `world3d/`)**:
@@ -248,7 +269,7 @@ I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 
   - **Corridoi navali rigorosamente in mare + Scie/Contrail (`world3d/military.rs`, `world3d/infra.rs`)**: rimosse le orbite circolari sugli stretti (Baltico, Suez/Cairo, Stretto di Taiwan, Hormuz, Malacca, Panama) che attraversavano terraferma/isole; sostituiti con corridoi marittimi 100% in acqua (`chokepoint_patrol_corridor`, verificato con test su `CountryLandIndex::is_any_land`) e particelle animate `TrailParticle` (scie di schiuma bianca dietro navi/flotte e scie di condensazione dietro caccia e aerei).
   - **Acqua oceanica real-time PBR WGSL & Clearcoat (`water.rs`, `shaders/water.wgsl`, `map.rs`, `globe.rs`, `world3d/models.rs`)**: shader custom Bevy 0.20 (`OceanWaterMaterial`) condiviso su Mappa 2.5D e Globo 3D (sia in vista Politica sia Satellite) con normal map OpenGL `nor_gl` 512×512 seamless (`Non-Color` lineare) campionata su 3 ottave ruotate e anti-ripetizione, maschere batimetriche costiere `Non-Color` sfumate, assorbimento volumetrico costa→abissi, riflessi atmosferici Fresnel + Clearcoat, speculare GGX a doppio lobo con scintillio solare HDR/Bloom, risacca animata lungo le coste e LOD anti-aliasing allo zoom; `clearcoat` PBR attivato anche su caccia, tettucci, scafi navali, pannelli solari, grattacieli e dighe. Standard Blender 8-punti integrato in [BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md).
   - **Palette politica Grand Strategy, Rilievo 3D integrato negli stati & Confini drappeggiati (`countries.rs`, `terrain.rs`, `map.rs`, `globe.rs`, `view.rs`, `main.rs`, `world3d/`)**:
-    - **Palette Paradox Jewel Atlas (`countries.rs`)**: sostituita la palette monotona/verdastra con colori ricchi ad alto contrasto di tinta e luminosità ispirati a *Hearts of Iron IV* / *Victoria 3* / *EU4* (Francia blu reale, Germania acciaio prussiano, Regno Unito cremisi, Italia smeraldo, Spagna oro castigliano, Austria avorio imperiale, Svizzera rosso alpino, Polonia rosa, Ucraina oro grano, Russia ottanio baltico, Svezia blu reale, Finlandia ghiaccio, Turchia rame, Iran viola persiano, Algeria azzurro mediterraneo, Egitto sabbia dorata, Cina terracotta calda, India zafferano, USA blu, Canada cremisi chiaro, Argentina celeste) + 16 tinte gioiello per nazioni minori.
+    - **Palette Jewel Atlas (`countries.rs`)**: sostituita la palette monotona/verdastra con colori ricchi ad alto contrasto di tinta e luminosità (Francia blu reale, Germania acciaio prussiano, Regno Unito cremisi, Italia smeraldo, Spagna oro castigliano, Austria avorio imperiale, Svizzera rosso alpino, Polonia rosa, Ucraina oro grano, Russia ottanio baltico, Svezia blu reale, Finlandia ghiaccio, Turchia rame, Iran viola persiano, Algeria azzurro mediterraneo, Egitto sabbia dorata, Cina terracotta calda, India zafferano, USA blu, Canada cremisi chiaro, Argentina celeste) + 16 tinte gioiello per nazioni minori.
     - **Cielo HDRI procedurale, SSAO GPU real-time & Occlusione Ambientale a Orizzonte (`hdri.rs`, `camera.rs`, `settings.rs`, `globe.rs`, `water.rs`, `main.rs`)**:
       - Cubemap HDRI `128×128×6` `Rgba16Float` generata all'avvio (`generate_alpine_hdri_cubemap`, con codificatore IEEE-754 `f16` puro Rust senza nuove dipendenze) con cielo Rayleigh azzurro-cobalto, orizzonte luminoso, disco solare HDR + corona Mie dorata e rimbalzo marino-terrestre; convoluta su GPU da `GeneratedEnvironmentMapLight` in irradiance diffusa (ombre azzurre naturali nelle valli) e radiance speculare GGX.
       - Luce solare raking ovest-sud-ovest sincronizzata su Mappa 2.5D (`map_sun_dir`, `SceneSun` + `OceanWaterMaterial.params.sun_dir`) per illuminare i versanti frontali delle catene montuose e staccare nettamente le creste in ombra HDRI; `GlobalAmbientLight` abbassata (`95.0` su Mappa) per far lavorare a pieno IBL + AO.

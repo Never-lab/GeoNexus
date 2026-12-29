@@ -229,7 +229,7 @@ pub(crate) static ANGLO: CulturePool = CulturePool {
         "Audrey",
     ],
     last_names: &[
-        "Vance",
+        "Halden",
         "Thornton",
         "Brooks",
         "Holloway",

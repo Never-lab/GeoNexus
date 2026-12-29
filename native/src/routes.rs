@@ -24,7 +24,7 @@ impl Plugin for RoutesPlugin {
     }
 }
 
-/// Route colours from `HOI4_MAP_COLORS` (`src/data/hoi4Palette.ts:192-194`).
+/// Route colours from the original web map palette.
 const TRADE_ROUTE_HEX: u32 = 0x7aa0b8;
 const ENERGY_ROUTE_HEX: u32 = 0xc49b56;
 const WAR_ROUTE_HEX: u32 = 0xb84b4b;

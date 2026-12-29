@@ -41,7 +41,7 @@ pub const GRATICULE_HALF_WIDTH: f32 = 0.0016;
 // Equirectangular globe textures (ocean cartography + neutral land relief).
 pub const GLOBE_TEXTURE_W: u32 = 1024;
 pub const GLOBE_TEXTURE_H: u32 = 512;
-// Ocean latitude gradient (sRGB anchors): lighter at the equator, HOI4
+// Ocean latitude gradient (sRGB anchors): lighter at the equator,
 // oceanDeep #182430 at mid-latitudes, darker at the poles.
 const OCEAN_EQUATOR: (u8, u8, u8) = (29, 47, 63); // #1d2f3f
 const OCEAN_BASE: (u8, u8, u8) = (24, 36, 48); // #182430
@@ -435,7 +435,7 @@ fn parallel_segments() -> Vec<(Vec3, Vec3)> {
     segments
 }
 
-/// sRGB ocean gradient at `abs_lat_deg` (0 = equator, 45 = HOI4 oceanDeep
+/// sRGB ocean gradient at `abs_lat_deg` (0 = equator, 45 = oceanDeep
 /// anchor, 90 = pole).
 fn ocean_srgb_at_abs_latitude(abs_lat_deg: f32) -> [f32; 3] {
     let lat = abs_lat_deg.clamp(0.0, 90.0);

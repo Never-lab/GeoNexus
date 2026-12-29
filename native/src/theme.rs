@@ -436,12 +436,12 @@ pub const RADIUS_XL: u8 = 11;
 /// `--radius-pill` 6px (theme.css:57).
 pub const RADIUS_PILL: u8 = 6;
 
-/// Custom egui font family for HOI4-style 3D embossed uppercase country names.
-pub const FONT_FAMILY_CARTO_COUNTRY: &str = "hoi4_country";
-/// Custom egui font family for HOI4-style italic ocean & sea labels.
-pub const FONT_FAMILY_CARTO_SEA: &str = "hoi4_sea";
+/// Custom egui font family for atlas-style 3D embossed uppercase country names.
+pub const FONT_FAMILY_CARTO_COUNTRY: &str = "atlas_country";
+/// Custom egui font family for atlas-style italic ocean & sea labels.
+pub const FONT_FAMILY_CARTO_SEA: &str = "atlas_sea";
 /// Custom egui font family for major city (capoluoghi) labels.
-pub const FONT_FAMILY_CARTO_CITY: &str = "hoi4_city";
+pub const FONT_FAMILY_CARTO_CITY: &str = "atlas_city";
 /// Custom egui font family for bold geometric-square UI headings, KPIs & rail.
 pub const FONT_FAMILY_UI_BOLD: &str = "ui_bold";
 /// Custom egui font family for regular geometric-square UI body text (Inter Regular).
@@ -508,7 +508,7 @@ fn carto_font_blobs() -> &'static CartoFontBlobs {
     })
 }
 
-/// Register the HOI4 geometric UI & cartographic font families once per `egui::Context`.
+/// Register the geometric UI & cartographic font families once per `egui::Context`.
 pub fn ensure_cartographic_fonts(ctx: &egui::Context) {
     let guard_id = egui::Id::new("geonexus_carto_fonts_v2");
     let already = ctx.data_mut(|d| {

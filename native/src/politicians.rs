@@ -1813,12 +1813,12 @@ mod tests {
         let mut person = italy.politicians[0].clone();
         assert_eq!(
             build_reserve_role_title(&person, &italy.parties),
-            "Esponente di Maggioranza (FdI)"
+            "Esponente di Maggioranza (BAS)"
         );
         person.party_id = "it_pd".into();
         assert_eq!(
             build_reserve_role_title(&person, &italy.parties),
-            "Leader / Parlamentare PD (Opposizione)"
+            "Leader / Parlamentare FUC (Opposizione)"
         );
         person.party_id = "independent".into();
         assert_eq!(
@@ -2120,6 +2120,59 @@ mod tests {
             );
             assert!(!forbidden.contains(&p.first_name.as_str()));
             assert!(!forbidden.contains(&p.last_name.as_str()));
+        }
+    }
+
+    #[test]
+    fn world_seed_uses_only_invented_parties() {
+        let real = [
+            "Fratelli d'Italia",
+            "Partito Democratico",
+            "Movimento 5 Stelle",
+            "Forza Italia",
+            "FdI",
+            "M5S",
+            "PSOE",
+            "Vox",
+            "SPD",
+            "CDU",
+            "AfD",
+            "Fidesz",
+            "Likud",
+            "BJP",
+            "KPRF",
+            "GOP",
+            "Labour",
+            "Republican",
+            "Repubblican",
+            "Socialdemocratic",
+        ];
+        for iso in crate::economy::world_isos() {
+            let nation = crate::economy::economy_for(iso).expect("seeded nation");
+            let mut shorts = std::collections::HashSet::new();
+            for party in &nation.parties {
+                assert!(
+                    shorts.insert(party.short_name.clone()),
+                    "{iso}: {}",
+                    party.short_name
+                );
+                for name in real {
+                    assert!(
+                        !party.name.contains(name) && party.short_name != name,
+                        "{iso}: {}",
+                        party.name
+                    );
+                }
+            }
+            for person in &nation.politicians {
+                for name in &real[..7] {
+                    assert!(
+                        !person.role_title.contains(name),
+                        "{iso}: {}",
+                        person.role_title
+                    );
+                }
+            }
         }
     }
 }

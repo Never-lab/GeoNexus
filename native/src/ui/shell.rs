@@ -706,7 +706,7 @@ pub(crate) fn draw_nation_panel(
                                         "Mappa",
                                         Icon::Map,
                                         **view == MapView::Map,
-                                        "Mappa tattica piana stile Hearts of Iron IV",
+                                        "Mappa tattica piana con confini, fronti e province",
                                     )
                                     .clicked()
                                     {
