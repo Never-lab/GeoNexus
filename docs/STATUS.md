@@ -168,6 +168,14 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   publish), asset `GeoNexus-2026-1.3.0-native-windows-x64.exe`
   (184.380.928 byte). Per le release precedenti il workflow era sempre
   fallito al gate (`v1.2.0` pubblicata manualmente su upstream).
+- Release `v1.4.0` pubblicata il 2026-12-29 su upstream
+  `andreimariocojocaru/GeoNexus` (tag su `main` @ `8537ad7`, bump versione in
+  `native/Cargo.toml` + `native/Cargo.lock`, include PR #95): run
+  `native-release.yml` 52625656862 verde end-to-end (deny 56s, gate 9m57s, build
+  3m40s, publish 18s), release Latest con asset
+  `GeoNexus-2026-1.4.0-native-windows-x64.exe` (177.767.424 byte, sha256
+  `5bae2f7473a5c6ba3293135ee27d20459719085f6439e67f89fd0d6965349abd`).
+  Verifica visiva/uditiva dell'EXE resta manuale.
   La vecchia workflow Electron (`build-windows.yml`) è stata rimossa il 2026-12-24
   (vedi LEGACY-TYPESCRIPT e BUILD).
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
