@@ -63,15 +63,15 @@ sono nell'eseguibile ma **nessun codice li carica**.
 | `hydro` | 3.808 | — | approvazione visiva |
 | `wind` | 2.842 | 3 rotori animati | approvazione visiva |
 | `gas` | 3.604 | — | ventole del condensatore ferme |
-| `coal` | 3.018 | fumo dal camino | prova in gioco |
-| `solar` | 1.718 | — | prova in gioco |
-| `city_skyline` | 2.262 | blackout (materiale `Light`), altezza per PIL | prova in gioco |
-| `ai_datacenter` | 3.828 | attivo/standby (`LightCyan`, `LightViolet`), anello pulsante | prova in gioco, anche sul Globo |
-| `carrier` | 702 | anello d'allerta e radar aggiunti dal motore | prova in gioco |
-| `airliner` | 700 | slot nuovo | prova in gioco |
+| `coal` | 3.018 | fumo dal camino | approvazione visiva |
+| `solar` | 1.718 | — | approvazione visiva |
+| `city_skyline` | 2.262 | blackout (materiale `Light`), altezza per PIL | approvazione visiva |
+| `ai_datacenter` | 3.828 | attivo/standby (`LightCyan`, `LightViolet`), anello pulsante | approvazione visiva; provare standby e Globo |
+| `carrier` | 702 | anello d'allerta e radar aggiunti dal motore | approvazione visiva |
+| `airliner` | 700 | slot nuovo | guardarlo da vicino in gioco |
 | `drone` | 966 | slot nuovo, elica `rotor_0`; usato nei raid di droni | prova in gioco |
-| `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | prova in gioco |
-| `port` | 2.694 | slot nuovo; uno per il giocatore, dove parte la prima rotta navale in mare aperto | prova in gioco |
+| `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
+| `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
 
 ### Fatti in Blender dal collaboratore: non rifare
 
@@ -90,7 +90,8 @@ e hanno la precedenza sugli originali. `docs/STATUS.md` cita anche un
 ### Stati di gioco sui GLB
 
 - Un materiale il cui nome comincia per `Light` si spegne in blackout (città) e in
-  standby (data center): il motore lo sostituisce (`GlbLightsOff`).
+  standby (data center): il motore lo sostituisce (`GlbLightsOff`). In blackout si scuriscono anche `Glass*`, `Window*`, `Stone*` e
+  `Terracotta*` della città.
 - I nodi `rotor_*` girano su Z locale.
 - Bocche di fumo e vapore (`plume_vents`) e punta dell'albero della portaerei
   (`CARRIER_MAST`) sono coordinate del modello: se cambia la planimetria vanno

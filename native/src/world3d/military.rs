@@ -836,7 +836,7 @@ pub(crate) fn sync_chokepoint_fleets(
         for s_idx in 0..ship_count {
             let carrier_here = is_carrier && s_idx == 0;
             let phase_init = ((idx as f32) * 0.29 + (s_idx as f32) * 0.34).rem_euclid(2.0);
-            let base_map_scale = if carrier_here { 0.48 } else { 0.36 };
+            let base_map_scale = if carrier_here { 0.80 } else { 0.36 };
             let m_scale = map_unit_scale(map_h, base_map_scale);
             let ring = if s_idx == 0 { ring_mat.clone() } else { None };
             let patrol_speed = if carrier_here { 0.14 } else { 0.19 };

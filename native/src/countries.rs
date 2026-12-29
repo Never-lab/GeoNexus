@@ -165,7 +165,6 @@ impl CountryLandIndex {
     }
 
     /// True if `(lon, lat)` falls strictly inside ANY country's land territory.
-    #[cfg(test)]
     pub fn is_any_land(&self, lon: f64, lat: f64) -> bool {
         self.countries
             .keys()

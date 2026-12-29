@@ -183,9 +183,21 @@ fn is_light_material(name: &str) -> bool {
     name.starts_with("Light")
 }
 
-/// On a GLB scene root: material that replaces its lights once loaded.
-#[derive(Component)]
-struct GlbLightsOff(Handle<StandardMaterial>);
+/// Walls and glazing of the skyline, darkened during a blackout: its windows
+/// alone are too thin to read at map scale.
+fn is_facade_material(name: &str) -> bool {
+    ["Glass", "Window", "Stone", "Terracotta"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+/// On a GLB scene root: materials that replace its lights, and optionally its
+/// facades, once loaded.
+#[derive(Component, Clone)]
+struct GlbLightsOff {
+    lights: Handle<StandardMaterial>,
+    facades: Option<Handle<StandardMaterial>>,
+}
 
 /// Nodes that spin around their local Z axis: `rotor_*` in original assets,
 /// `windturbine_tall_fan` in KayKit-based user overrides.
@@ -341,6 +353,7 @@ pub(crate) struct World3dPalette {
     pub smoke_dark: Handle<StandardMaterial>,
     pub city_window_gold: Handle<StandardMaterial>,
     pub city_window_blackout: Handle<StandardMaterial>,
+    pub facade_unpowered: Handle<StandardMaterial>,
     pub gantry_amber: Handle<StandardMaterial>,
 }
 
@@ -693,6 +706,11 @@ pub(crate) fn init_world3d_palette(
             unlit: true,
             ..default()
         }),
+        facade_unpowered: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.10, 0.11, 0.14),
+            perceptual_roughness: 0.85,
+            ..default()
+        }),
         city_window_blackout: materials.add(StandardMaterial {
             base_color: Color::srgb(0.42, 0.14, 0.12),
             emissive: LinearRgba::rgb(0.75, 0.16, 0.10),
@@ -733,10 +751,17 @@ fn on_glb_instance_ready(
                 .insert(SpinningRotor { speed: 2.6 });
         }
         if let (Some(dark), Ok(material)) = (dark, materials.get(descendant)) {
-            if is_light_material(&material.0) {
+            let replacement = if is_light_material(&material.0) {
+                Some(&dark.lights)
+            } else if is_facade_material(&material.0) {
+                dark.facades.as_ref()
+            } else {
+                None
+            };
+            if let Some(replacement) = replacement {
                 commands
                     .entity(descendant)
-                    .insert(MeshMaterial3d(dark.0.clone()));
+                    .insert(MeshMaterial3d(replacement.clone()));
             }
         }
     }
@@ -766,13 +791,13 @@ pub(crate) fn try_attach_blender_override(
 }
 
 /// Attach the GLB of `slot` with a non-uniform scale and, during a blackout or
-/// standby, `lights_off` in place of its `Light*` materials.
+/// standby, the `lights_off` materials in place of its own.
 fn attach_model(
     parent: &mut ChildSpawnerCommands,
     overrides: &BlenderModelOverrides,
     slot: ModelSlot,
     scale: Vec3,
-    lights_off: Option<&Handle<StandardMaterial>>,
+    lights_off: Option<GlbLightsOff>,
 ) -> bool {
     let Some(scene) = overrides.get(slot) else {
         return false;
@@ -782,8 +807,8 @@ fn attach_model(
         Transform::from_scale(scale),
         Pickable::IGNORE,
     ));
-    if let Some(material) = lights_off {
-        model.insert(GlbLightsOff(material.clone()));
+    if let Some(lights_off) = lights_off {
+        model.insert(lights_off);
     }
     model.observe(on_glb_instance_ready);
     true
@@ -1131,7 +1156,10 @@ pub(crate) fn spawn_ai_datacenter_children(
         ));
     }
 
-    let standby = (!active || under_construction).then_some(&palette.neon_violet_dim);
+    let standby = (!active || under_construction).then(|| GlbLightsOff {
+        lights: palette.neon_violet_dim.clone(),
+        facades: None,
+    });
     if attach_model(
         parent,
         overrides,
@@ -1182,7 +1210,10 @@ pub(crate) fn spawn_city_skyline_children(
         overrides,
         ModelSlot::CitySkyline,
         Vec3::new(1.0, h_main, 1.0),
-        blackout.then_some(&palette.city_window_blackout),
+        blackout.then(|| GlbLightsOff {
+            lights: palette.city_window_blackout.clone(),
+            facades: Some(palette.facade_unpowered.clone()),
+        }),
     ) {
         return;
     }
