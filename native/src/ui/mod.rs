@@ -42,7 +42,7 @@ use crate::{
     picking::{HoveredPlantMarker, NationFocus, ShellPointerBlock, UiRect},
     politicians::{ministry_meta, trait_meta},
     save::{
-        delete_save_slot, read_save_entry, sanitize_slot, save_dir, save_path_for, write_save_slot,
+        delete_save_slot, existing_slot_path, read_save_entry, save_dir, write_save_slot,
         NativeSave, SaveNotice,
     },
     settings::{FpsMeter, GameSettings},
@@ -724,7 +724,10 @@ fn handle_shortcuts(
                 overlay.drawer_open = false;
                 return;
             }
-            if events.pending.is_none() && mandate.outcome.is_none() && nexus.pending_call.is_none()
+            if events.pending.is_none()
+                && mandate.outcome.is_none()
+                && mandate.pending_quarterly_report.is_none()
+                && nexus.pending_call.is_none()
             {
                 overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
             }
@@ -737,6 +740,7 @@ fn handle_shortcuts(
         || government_modal_open(&gov_ui)
         || events.pending.is_some()
         || mandate.outcome.is_some()
+        || mandate.pending_quarterly_report.is_some()
         || nexus.pending_call.is_some();
     if blocked {
         return;

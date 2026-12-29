@@ -491,7 +491,7 @@ pub const RESEARCH_PROGRAM_NAMES: [&str; 3] = [
 ];
 pub const RESEARCH_PROGRAM_EFFECTS: [&str; 3] = [
     "-3% domanda elettrica strutturale",
-    "+8% produzione Alta Tecnologia & Chip",
+    "+6% produzione Alta Tecnologia & Chip",
     "+0.12% crescita PIL · +3 consenso Ambientalisti",
 ];
 pub const RESEARCH_THRESHOLDS: [f64; 3] = [100.0, 120.0, 90.0];
@@ -563,6 +563,12 @@ pub(crate) fn world_briefs() -> Vec<NationBrief> {
         .collect()
 }
 
+/// Upper bound of `GlobalMarket::oil_shock`: every writer must stay inside it,
+/// saves outside the model range are rejected by `save::validate`.
+pub(crate) const OIL_SHOCK_MAX: f64 = 5.0;
+/// Upper bound of `NationEconomy::treasury_b`, shared with `save::validate`.
+pub(crate) const TREASURY_MAX_B: f64 = 2500.0;
+
 #[allow(clippy::too_many_arguments)]
 pub fn advance_world(
     clock: &mut GameClock,
@@ -603,7 +609,7 @@ pub fn advance_world(
     market.oil_shock = round2(clamp(
         market.oil_shock * 0.996 + war_count * 0.004,
         0.0,
-        5.0,
+        OIL_SHOCK_MAX,
     ));
     advance_climate(climate, nations);
     let daily_grid = grid_snapshot(nations);
@@ -705,6 +711,11 @@ pub fn advance_world(
         let mut cabinet_news = Vec::new();
         let federated = diplomacy.eu_federated;
         for nation in nations.iter_mut() {
+            if nation.annexed {
+                // Same rule as the daily loop: settling a vanished state would
+                // hand it back a GDP, a cabinet and strikes.
+                continue;
+            }
             let mods = treaty_mods(&nation.iso_num, &month_grid, wars, diplomacy);
             let detailed = nation.is_major || nation.iso_num == player_iso();
             let eu_dividend = federated && nation.has_alliance("UE");
@@ -862,7 +873,7 @@ impl NationEconomy {
             0.4
         };
 
-        let base_scale = (self.gdp_b.max(1.0).sqrt() * 4.5).max(10.0);
+        let base_scale = sector_base_scale(self.gdp_b);
         let war_prod = if self.war_count > 0.0 {
             (self.war_count * 0.08 + self.war_exhaustion * 0.002).min(0.28)
         } else {
@@ -1316,7 +1327,7 @@ impl NationEconomy {
         );
         let next_inflation = round2(self.inflation_pct * 0.62 + target_inflation * 0.38);
         let raw_treasury = self.treasury_b + balance;
-        let next_treasury = round2(clamp(raw_treasury, -250.0, 2500.0));
+        let next_treasury = round2(clamp(raw_treasury, -250.0, TREASURY_MAX_B));
         let prev_debt_b = prev_gdp * (self.debt_to_gdp_pct / 100.0);
         let mut debt_delta_b = 0.0;
         if balance < 0.0 && raw_treasury < 0.0 {
@@ -3523,6 +3534,11 @@ fn review_opening_blocs(
     }
 }
 
+/// GDP-driven scale of every resource sector (production = scale * endowment).
+fn sector_base_scale(gdp_b: f64) -> f64 {
+    (gdp_b.max(1.0).sqrt() * 4.5).max(10.0)
+}
+
 impl NationEconomy {
     pub fn occupation_kind(&self) -> Option<OccupationKind> {
         match self.occupation {
@@ -3608,16 +3624,23 @@ impl NationEconomy {
         let gained_pop = round2(loser.population_m.max(0.0));
         let gained_treasury = round2(loser.treasury_b.max(0.0));
 
+        // Endowments are multipliers around 1.0 over a GDP-driven sector scale, so
+        // they merge weighted by that scale (before the GDPs are summed) to keep
+        // the combined real output instead of inflating the winner's multiplier.
+        let own_scale = sector_base_scale(self.gdp_b);
+        let loser_scale = sector_base_scale(loser.gdp_b);
+        let merged_scale = sector_base_scale(self.gdp_b + gained_gdp);
+
         // 1. Absorb economy, population, and state treasury
         self.gdp_b = round2(self.gdp_b + gained_gdp);
         self.base_gdp_b = round2(self.base_gdp_b + loser.base_gdp_b.max(0.0));
         self.population_m = round2(self.population_m + gained_pop);
-        self.treasury_b = round2(self.treasury_b + gained_treasury);
+        self.treasury_b = round2((self.treasury_b + gained_treasury).min(TREASURY_MAX_B));
 
         // 2. Absorb strategic resources & endowments (Oil, Gas, Coal, Minerals, Food, Tech, Industry, Renewables)
         for i in 0..self.endowment.len() {
             self.endowment[i] = round2(clamp(
-                self.endowment[i] + loser.endowment[i] * 0.45,
+                (self.endowment[i] * own_scale + loser.endowment[i] * loser_scale) / merged_scale,
                 0.0,
                 100.0,
             ));
@@ -3699,6 +3722,9 @@ impl NationEconomy {
         loser.alliances.clear();
         loser.partner_isos.clear();
         loser.energy_partner_isos.clear();
+        loser.trade_partners = 0.0;
+        loser.energy_partners = 0.0;
+        loser.war_count = 0.0;
         loser.strikes.clear();
         loser.active_bill = None;
         loser.is_major = false;
@@ -4220,7 +4246,11 @@ fn update_market(market: &mut GlobalMarket, nations: &[NationEconomy], war_count
             demand[res] += nation.resources[res].demand;
         }
     }
-    market.oil_shock = round2(clamp(market.oil_shock * 0.92 + war_count * 0.08, 0.0, 5.0));
+    market.oil_shock = round2(clamp(
+        market.oil_shock * 0.92 + war_count * 0.08,
+        0.0,
+        OIL_SHOCK_MAX,
+    ));
     for res in 0..8 {
         let ratio = if demand[res] > 0.0 {
             production[res] / demand[res]
@@ -4644,7 +4674,10 @@ fn run_major_ai(
         if iso == player {
             continue;
         }
-        let Some(index) = nations.iter().position(|nation| nation.iso_num == iso) else {
+        let Some(index) = nations
+            .iter()
+            .position(|nation| nation.iso_num == iso && !nation.annexed)
+        else {
             continue;
         };
         // Issue #6: deterministic retaliation when the player imposes new sanctions on a major.
@@ -4740,7 +4773,16 @@ fn run_major_ai(
             nations[index].recalculate(market, day, month, mods);
         }
     }
-    let majors = world().major_order.clone();
+    let majors: Vec<String> = world()
+        .major_order
+        .iter()
+        .filter(|iso| {
+            !nations
+                .iter()
+                .any(|nation| nation.annexed && nation.iso_num == **iso)
+        })
+        .cloned()
+        .collect();
     if majors.len() >= 2 && rng() < 0.25 {
         let pick = ((rng() * majors.len() as f64).floor() as usize).min(majors.len() - 1);
         let iso_a = majors[pick].clone();
@@ -4784,6 +4826,9 @@ fn run_major_ai(
             }
         }
     }
+    // The "same month" window closes here: only majors consume their own entry,
+    // so sanctions on minor states would otherwise block AI deals forever.
+    intel.clear_pending_retaliation();
     ai_news
 }
 
@@ -5617,10 +5662,6 @@ pub fn nudge_player_budget(
     Ok(())
 }
 
-/// Baseload / intermittency balancing rule: above 55% solar+wind share (68% with
-/// `green_grid_act` or Smart Grid `research_done[0]`), unbacked intermittent capacity
-/// suffers curtailment and grid-balancing surcharges, giving Nuclear/Hydro/Gas real
-/// strategic value against pure Solar spam.
 /// Recalibrated monthly Political Capital regeneration (Issue #36):
 /// Italy in normal conditions regenerates ~5.1–6.2 CP/month (down from ~11 CP/month),
 /// forcing strategic choices across laws (12–22 CP), budget maneuvers (5–16 CP),
@@ -5637,6 +5678,10 @@ pub fn monthly_political_capital_gain(
     )
 }
 
+/// Baseload / intermittency balancing rule: above 60% solar+wind share (72% with
+/// `green_grid_act` or Smart Grid `research_done[0]`), unbacked intermittent capacity
+/// suffers curtailment and grid-balancing surcharges, giving Nuclear/Hydro/Gas real
+/// strategic value against pure Solar spam.
 pub fn intermittent_grid_penalty(intermittent_share: f64, has_storage_tech: bool) -> (f64, f64) {
     let threshold = if has_storage_tech { 0.72 } else { 0.60 };
     let excess = (intermittent_share - threshold).max(0.0);
@@ -8625,6 +8670,29 @@ mod issue_42_laffer_tests {
                 "{gid:?} approval should drop significantly: base {b_app} vs extreme {e_app}"
             );
         }
+    }
+
+    #[test]
+    fn sanctions_on_a_minor_state_leave_the_retaliation_queue_at_month_end() {
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let mut intel = IntelState::default();
+        intel.add_sanction("380", "040");
+        intel.set_sanction_instruments("380", "040", &[crate::intel::SanctionInstrument::Trade]);
+        assert!(!intel.pending_retaliation_targets().is_empty());
+        run_major_ai(
+            &mut nations,
+            &GlobalMarket::default(),
+            &ActiveWars::default(),
+            &DiplomacyState::default(),
+            &mut intel,
+            30,
+            0,
+            &mut || 0.5,
+        );
+        assert!(intel.pending_retaliation_targets().is_empty());
+        assert!(intel.sanctions_against("380", "040"));
     }
 
     #[test]

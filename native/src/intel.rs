@@ -386,6 +386,10 @@ impl IntelState {
         &self.pending_sanction_retaliation
     }
 
+    pub fn clear_pending_retaliation(&mut self) {
+        self.pending_sanction_retaliation.clear();
+    }
+
     pub fn take_pending_retaliation(&mut self, iso: &str) -> bool {
         if let Some(pos) = self
             .pending_sanction_retaliation

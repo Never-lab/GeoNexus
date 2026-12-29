@@ -196,7 +196,8 @@ pub fn update_crisis_alerts(
     if let Some(alert) = events.alerts.first().cloned() {
         match TEMPLATES
             .iter()
-            .find(|template| template.id == alert.template_id)
+            // An alert raised before a change of government belongs to the old role.
+            .find(|template| template.id == alert.template_id && same_role(template.role, role))
         {
             Some(template) => {
                 let still_true = template
@@ -229,7 +230,7 @@ pub fn update_crisis_alerts(
                     });
                 }
             }
-            // Alert references an unknown template: drop it.
+            // Unknown template or other role's alert: drop it.
             None => {
                 events.alerts.remove(0);
             }
@@ -2557,6 +2558,18 @@ mod crisis_alert_tests {
         assert!(events.recent_ids.iter().any(|id| id == "gov_spread_storm"));
         assert_eq!(drafts.len(), 1);
         assert_eq!(drafts[0].severity, "critical");
+    }
+
+    #[test]
+    fn government_alert_is_dropped_once_in_opposition() {
+        let nation = italy_spread_crisis();
+        let mut events = alert_for("gov_spread_storm", 10, 40);
+        update_crisis_alerts(&mut events, &nation, 40, false);
+        assert!(events.pending.is_none());
+        assert!(!events
+            .alerts
+            .iter()
+            .any(|alert| alert.template_id == "gov_spread_storm"));
     }
 
     #[test]

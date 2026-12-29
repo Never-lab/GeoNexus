@@ -1559,6 +1559,12 @@ pub fn send_ministerial_mission(
             "Non puoi inviare una missione ministeriale estera nella tua stessa nazione.".into(),
         );
     }
+    if target.is_annexed() {
+        return Err(format!(
+            "{} è un territorio annesso e non ha un governo da incontrare.",
+            target.name
+        ));
+    }
     if wars.at_war(&player.iso_num, &target.iso_num) {
         return Err(format!(
             "Impossibile inviare una delegazione ministeriale a {}: sei in guerra con {}.",

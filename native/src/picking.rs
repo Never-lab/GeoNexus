@@ -265,8 +265,17 @@ fn clear_hover_over_ui(
     mut hovered_plant: ResMut<HoveredPlantMarker>,
 ) {
     if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
-        clear_map_hover(&mut focus);
-        hovered_plant.clear();
+        // Write only when there is something to clear: touching `focus` every
+        // frame would re-run the whole nation recolor while over a panel.
+        if focus.hovered.is_some()
+            || focus.hovered_province.is_some()
+            || focus.hovered_province_index.is_some()
+        {
+            clear_map_hover(&mut focus);
+        }
+        if hovered_plant.entity.is_some() {
+            hovered_plant.clear();
+        }
     }
 }
 

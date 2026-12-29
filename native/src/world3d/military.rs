@@ -947,8 +947,10 @@ pub(crate) fn sync_war_front_units(
     let player_unrest = player_eco.is_some_and(|e| e.stability_pct < 48.0 || e.approval_pct < 36.0);
     let player_grid_stress = player_eco.is_some_and(|e| e.energy_reserve_ratio < 0.94);
 
+    // The player is part of the key: loading another nation's save flips the
+    // friend/foe liveries and moves the domestic unrest markers.
     let mut key = format!(
-        "U:{}G:{}|",
+        "P:{p_iso}U:{}G:{}|",
         u8::from(player_unrest),
         u8::from(player_grid_stress)
     );
@@ -1662,6 +1664,15 @@ pub(crate) fn animate_military_and_vfx(
     >,
 ) {
     if *phase != PlayPhase::Running {
+        // One-shot effects must not freeze over the menu globe or leak into
+        // the next game.
+        for entity in projectiles
+            .iter()
+            .map(|(entity, ..)| entity)
+            .chain(shockwaves.iter().map(|(entity, ..)| entity))
+        {
+            commands.entity(entity).despawn();
+        }
         return;
     }
     let reduced = settings

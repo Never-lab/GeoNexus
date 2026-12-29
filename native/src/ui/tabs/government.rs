@@ -5,8 +5,9 @@ pub(crate) fn parse_hex_color(value: &str, fallback: egui::Color32) -> egui::Col
     if hex.len() != 6 {
         return fallback;
     }
-    let parse =
-        |range: std::ops::Range<usize>| -> Option<u8> { u8::from_str_radix(&hex[range], 16).ok() };
+    let parse = |range: std::ops::Range<usize>| -> Option<u8> {
+        u8::from_str_radix(hex.get(range)?, 16).ok()
+    };
     let (Some(r), Some(g), Some(b)) = (parse(0..2), parse(2..4), parse(4..6)) else {
         return fallback;
     };

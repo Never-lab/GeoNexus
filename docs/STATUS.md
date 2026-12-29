@@ -177,6 +177,15 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
 
 I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 sono stati spostati in [docs/track/storico-giorni-2026-12.md](track/storico-giorni-2026-12.md). STATUS.md tiene solo la sintesi attuale; lo storico è consultabile lì.
 
+### Code review del codice in due giri per area (2026-12-29, PR #93, allineata a `7a0504b`)
+
+- **Simulazione**: gli stati annessi non vengono più ricalcolati a fine mese né trattati come major dall'IA; all'annessione passano al vincitore anche i territori controllati e si chiudono i legami commerciali; dotazioni unite in proporzione alla scala economica; `oil_shock` e cassa restano nei limiti accettati dai salvataggi; il bonus mensile Nexus non azzera più il deficit; la coda di rappresaglia si svuota a fine mese.
+- **Mandato**: la vittoria scatta una volta sola; i controlli di sconfitta di fine mese avvengono solo nel tick giornaliero (prima risolvere un evento quel giorno contava due volte il mese di crisi).
+- **Salvataggi**: partita salvabile dopo un'annessione; l'import non sovrascrive mai uno slot; le copie fatte da Esplora file si caricano, esportano ed eliminano con il loro nome; timestamp non ASCII senza panic.
+- **Mappa e 3D**: costruire una centrale non cancella più carri e fanteria al fronte; rotte, navi, aerei e fronti si aggiornano caricando la partita di un'altra nazione; blackout esteri e siccità aggiornano la mappa; niente più ricolorazione a ogni frame con il mouse sui pannelli.
+- **UI**: scorciatoie bloccate anche sotto il Rapporto Trimestrale.
+- Da verificare a schermo: tutte le voci Mappa/3D e UI, prive di test automatici.
+
 ### Modelli 3D Blender — tank, cargo, crociera, caccia (2026-12-29, working tree locale)
 
 - **Generatore procedurale Blender (`native/blender/build_models.py` + `geo_common.py`, `geo_vehicles.py`, `geo_ship_cargo.py`, `geo_ship_cruise.py`)**: 4 modelli PBR smooth edition (solo Principled BSDF, zero texture esterne), esportati come override drop-in in `native/models/` senza ricompilare. Revisione "più lisci": stazioni ricampionate con Catmull-Rom, scafi superellittici, fusoliera a 12 punti, ali a profilo alare a 10 punti, bevel multi-segmento + shading liscio con `sharp_angle` calibrato, fumaioli e sovrastrutture ad angoli arrotondati, scialuppe a capsula, bulbo di prua integrato:

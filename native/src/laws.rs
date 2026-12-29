@@ -1537,6 +1537,13 @@ fn resolve_bill(
                 0.0,
                 320.0,
             ));
+        } else if treasury_delta > 0.0 && nations[index].treasury_b < 0.0 {
+            let repaid = treasury_delta.min(-nations[index].treasury_b);
+            nations[index].debt_to_gdp_pct = round2(clamp(
+                nations[index].debt_to_gdp_pct - (repaid / nations[index].gdp_b.max(1.0)) * 100.0,
+                0.0,
+                320.0,
+            ));
         }
         nations[index].treasury_b = next_treasury;
         nations[index].political_capital = round2(clamp(

@@ -21,7 +21,7 @@ use crate::settings::GameSettings;
 use crate::ships::CargoShipScene;
 use crate::ui::vec3_to_lat_lon;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
-use crate::world3d::military::TrailParticle;
+use crate::world3d::military::{TrailParticle, WarFrontEntity};
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
@@ -171,7 +171,7 @@ pub(crate) fn separate_plant_from_cities(
 
 /// Keeps physical 3D power plants (2.5D map) and Sovereign AI Super-Data
 /// Centers (2.5D map + 3D globe) synchronized with simulation state.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sync_map_infrastructure(
     mut commands: Commands,
     phase: Res<PlayPhase>,
@@ -185,7 +185,16 @@ pub(crate) fn sync_map_infrastructure(
     land_index: Option<Res<crate::countries::CountryLandIndex>>,
     nations: Query<(&Nation, &NationEconomy)>,
     cameras: Query<&MapCamera>,
-    existing_map: Query<Entity, (With<MapInfraRoot>, Without<CitySkylineRoot>)>,
+    // Front-line tanks share `MapInfraRoot` for zoom scaling but belong to
+    // `sync_war_front_units`: despawning them here would empty the fronts.
+    existing_map: Query<
+        Entity,
+        (
+            With<MapInfraRoot>,
+            Without<CitySkylineRoot>,
+            Without<WarFrontEntity>,
+        ),
+    >,
     existing_globe: Query<Entity, With<GlobeInfraRoot>>,
     mut sync: ResMut<MapInfraSync>,
 ) {
@@ -377,11 +386,19 @@ pub(crate) fn sync_city_skylines(
     };
     let blackout = player.energy_reserve_ratio < 0.96;
     let gdp_tier = ((player.gdp_b / 400.0).floor() as i32).clamp(1, 20);
-    let key = format!(
-        "{p_iso}:{}:{gdp_tier}:{}",
+    let mut key = format!(
+        "{p_iso}:{}:{gdp_tier}:{}:",
         u8::from(blackout),
         cities.cities.len()
     );
+    // Foreign capitals go dark too: their blackout must trigger a refresh.
+    let mut dark: Vec<&str> = nations
+        .iter()
+        .filter(|(_, eco)| eco.energy_reserve_ratio < 0.96)
+        .map(|(nation, _)| nation.iso_num.as_str())
+        .collect();
+    dark.sort_unstable();
+    key.push_str(&dark.join(","));
     if key == sync.key {
         return;
     }

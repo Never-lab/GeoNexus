@@ -162,7 +162,9 @@ impl NativeSave {
                 return Err(format!("missing economy for {}", nation.iso_num));
             };
             *economy = saved.clone();
-            crate::economy::ensure_politicians(&mut economy);
+            if !economy.is_annexed() {
+                crate::economy::ensure_politicians(&mut economy);
+            }
         }
         let player = crate::economy::player_iso();
         let missing_party = nations.iter().any(|(nation, economy)| {
@@ -223,15 +225,18 @@ impl NativeSave {
             {
                 return Err(format!("non-finite economy for {}", nation.iso_num));
             }
-            if nation.population_m <= 0.0
-                || nation.gdp_b < 0.5
+            // An annexed state is emptied into its winner: zero is its legal value.
+            let vanished = nation.is_annexed();
+            if (nation.population_m <= 0.0 && !vanished)
+                || nation.population_m < 0.0
+                || nation.gdp_b < if vanished { 0.0 } else { 0.5 }
                 || !(-9.5..=11.0).contains(&nation.gdp_growth_pct)
                 // Opening seeds can sit outside the monthly clamps: Qatar unemployment 0.4, Sudan inflation 42.
                 || !(-1.0..=42.0).contains(&nation.inflation_pct)
                 || !(0.4..=35.0).contains(&nation.unemployment_pct)
                 || !(0.0..=320.0).contains(&nation.debt_to_gdp_pct)
                 || nation.spread_bps < 0.0
-                || !(-250.0..=2500.0).contains(&nation.treasury_b)
+                || !(-250.0..=crate::economy::TREASURY_MAX_B).contains(&nation.treasury_b)
             {
                 return Err(format!("economy out of range for {}", nation.iso_num));
             }
@@ -583,6 +588,21 @@ fn slot_from_path(path: &Path) -> String {
         .to_string()
 }
 
+/// Path of a slot as listed by `scan_save_slots`: the file on disk wins when it
+/// exists under that exact name (e.g. an Explorer copy `x - Copia.json`),
+/// otherwise the sanitized slot name is used. Never leaves `dir`.
+pub fn existing_slot_path(dir: &Path, raw_slot: &str) -> PathBuf {
+    let is_plain_name = Path::new(raw_slot)
+        .file_name()
+        .is_some_and(|name| name == raw_slot);
+    let exact = save_path_for(dir, raw_slot);
+    if is_plain_name && exact.is_file() {
+        exact
+    } else {
+        save_path_for(dir, &sanitize_slot(raw_slot))
+    }
+}
+
 /// Write a validated save into `<dir>/<slot>.json` using the web wrapper
 /// `{version, slot, savedAt, meta, data}`. Overwrites existing slots.
 pub fn write_save_slot(
@@ -615,7 +635,12 @@ pub fn write_save_slot(
 /// human-readable Italian date/time (`DD/MM/YYYY HH:MM`) for the Save/Load UI.
 pub fn format_saved_timestamp(iso: &str) -> String {
     let bytes = iso.as_bytes();
-    if bytes.len() >= 16 && bytes[4] == b'-' && bytes[7] == b'-' && bytes[10] == b'T' {
+    if iso.is_ascii()
+        && bytes.len() >= 16
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+    {
         let year = &iso[0..4];
         let month = &iso[5..7];
         let day = &iso[8..10];
@@ -734,7 +759,12 @@ pub fn scan_save_slots(dir: &Path) -> SaveScanReport {
             .unwrap_or("unknown.json")
             .to_string();
         match read_save_entry(&path) {
-            Ok((meta, _)) => valid.push(meta),
+            Ok((mut meta, _)) => {
+                // Load/delete/export address the file on disk: a copied or renamed
+                // save must not be listed under the slot name stored inside it.
+                meta.slot = slot_from_path(&path);
+                valid.push(meta);
+            }
             Err(err) => {
                 warn!("Corrupted or incompatible save {}: {err}", path.display());
                 invalid.push(SaveSlotDiagnostic {
@@ -786,7 +816,7 @@ pub fn export_save_backup(
     raw_slot: &str,
 ) -> Result<PathBuf, String> {
     let slot = sanitize_slot(raw_slot);
-    let src = save_path_for(saves_dir, &slot);
+    let src = existing_slot_path(saves_dir, raw_slot);
     let (meta, save) = read_save_entry(&src)?;
     let stamp: String = iso8601_now()
         .chars()
@@ -860,19 +890,25 @@ pub fn import_save_backup(
     };
     let (meta, save) = read_save_entry(&source)?;
     let base_slot = sanitize_slot(&meta.slot);
-    // Avoid silently clobbering an existing slot: append `_imported` if needed.
-    let target_slot = if save_path_for(saves_dir, &base_slot).exists() {
-        sanitize_slot(&format!("{base_slot}_imported"))
-    } else {
-        base_slot
-    };
+    // Never clobber an existing slot: append `_imported`, `_imported2`, … on a
+    // stem short enough to survive the 64-character slot limit.
+    let stem: String = base_slot.chars().take(48).collect();
+    let mut target_slot = base_slot;
+    let mut attempt = 1u32;
+    while save_path_for(saves_dir, &target_slot).exists() {
+        target_slot = if attempt == 1 {
+            format!("{stem}_imported")
+        } else {
+            format!("{stem}_imported{attempt}")
+        };
+        attempt += 1;
+    }
     write_save_slot(saves_dir, &target_slot, &save)
 }
 
 /// Delete `<dir>/<sanitized slot>.json`. Missing file is not an error (web parity).
 pub fn delete_save_slot(dir: &Path, raw_slot: &str) -> Result<(), String> {
-    let slot = sanitize_slot(raw_slot);
-    let path = save_path_for(dir, &slot);
+    let path = existing_slot_path(dir, raw_slot);
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -962,6 +998,119 @@ mod slot_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    /// Annex Austria and live through two month-ends: the vanished state must stay
+    /// empty and the game must still be saveable.
+    #[test]
+    fn game_stays_saveable_after_an_annexation() {
+        let dir = temp_dir("annexed");
+        let mut save = sample_save();
+        let mut clock = GameClock { day: 0 };
+        let mut climate = ClimateState::default();
+        crate::war::apply_treaty_to_nations(
+            &mut save.nations,
+            &mut save.intel,
+            "380",
+            "040",
+            crate::war::TreatyTerm::Annexation,
+        );
+        for _ in 0..61 {
+            crate::economy::advance_world(
+                &mut clock,
+                &mut save.market,
+                &mut climate,
+                &mut save.wars,
+                &mut save.nations,
+                &mut save.intel,
+                &mut save.diplomacy,
+                &mut save.campaign,
+                &mut save.events,
+                &mut || 0.5,
+            );
+        }
+        save.day = clock.day;
+        let austria = save
+            .nations
+            .iter()
+            .find(|nation| nation.iso_num == "040")
+            .expect("Austria");
+        assert!(austria.is_annexed());
+        assert_eq!(austria.gdp_b, 0.0);
+        assert_eq!(austria.population_m, 0.0);
+        assert!(austria.politicians.is_empty());
+
+        write_save_slot(&dir, "annexed", &save).expect("save after annexation");
+        let (_, loaded) = read_save_entry(&save_path_for(&dir, "annexed")).expect("load");
+        assert_eq!(loaded.day, 61);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn importing_twice_never_overwrites_a_slot() {
+        let dir = temp_dir("import-twice");
+        let backups = dir.join("backups");
+        let long = "x".repeat(64);
+        for slot in ["partita", long.as_str()] {
+            write_save_slot(&dir, slot, &sample_save()).expect("write");
+            let backup = export_save_backup(&dir, &backups, slot).expect("export");
+            let source = backup.to_str().expect("utf8 path");
+            let first = import_save_backup(source, &backups, &dir).expect("first");
+            let second = import_save_backup(source, &backups, &dir).expect("second");
+            assert_ne!(first.slot, slot);
+            assert_ne!(second.slot, slot);
+            assert_ne!(first.slot, second.slot);
+        }
+        assert_eq!(list_save_slots(&dir).len(), 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copied_save_is_listed_under_its_own_file_name() {
+        let dir = temp_dir("copied");
+        write_save_slot(&dir, "originale", &sample_save()).expect("write");
+        std::fs::copy(
+            save_path_for(&dir, "originale"),
+            save_path_for(&dir, "copia"),
+        )
+        .expect("copy");
+        let mut slots: Vec<String> = list_save_slots(&dir).into_iter().map(|m| m.slot).collect();
+        slots.sort();
+        assert_eq!(slots, ["copia", "originale"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explorer_copy_can_be_read_and_deleted_without_touching_the_original() {
+        let dir = temp_dir("explorer_copy");
+        write_save_slot(&dir, "originale", &sample_save()).expect("write");
+        let copy = dir.join("originale - Copia.json");
+        std::fs::copy(save_path_for(&dir, "originale"), &copy).expect("copy");
+
+        let path = existing_slot_path(&dir, "originale - Copia");
+        assert_eq!(path, copy);
+        assert!(read_save_entry(&path).is_ok());
+        delete_save_slot(&dir, "originale - Copia").expect("delete");
+        assert!(!copy.exists());
+        assert!(save_path_for(&dir, "originale").exists());
+
+        // A slot name can never address a file outside the saves folder.
+        let nested = dir.join("saves");
+        std::fs::create_dir_all(&nested).expect("nested");
+        assert_eq!(
+            existing_slot_path(&nested, "../originale"),
+            save_path_for(&nested, "___originale")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_timestamp_survives_non_ascii_text() {
+        // Byte 11 falls inside the two-byte `è`.
+        let odd = "2026-12-25Tèè:45:10Z";
+        assert_eq!(format_saved_timestamp(odd), odd);
+        let shifted = "2026-12-25T1è3:45:10Z";
+        assert_eq!(format_saved_timestamp(shifted), shifted);
     }
 
     #[test]

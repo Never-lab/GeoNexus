@@ -212,6 +212,7 @@ pub(crate) fn draw_nation_panel(
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
         || world.7.outcome.is_some()
+        || world.7.pending_quarterly_report.is_some()
         || world.8.pending_call.is_some();
     block.modal_open = modal_open;
     let selected = focus.selected.as_deref().and_then(|iso| {
@@ -251,7 +252,9 @@ pub(crate) fn draw_nation_panel(
                 &nation,
                 &world.5,
                 clock.day,
-                clock.is_month_end(),
+                // Month-end defeat checks belong to the daily tick: repeating them
+                // here would count the same month twice in the crisis streak.
+                false,
             );
             push_outcome_if_new(&mut news, &world, had_outcome, clock.day);
         }

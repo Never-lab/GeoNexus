@@ -256,7 +256,9 @@ pub(crate) fn evaluate_mandate_after_fiscal(
             &nation,
             &world.5,
             clock.day,
-            clock.is_month_end(),
+            // Month-end defeat checks belong to the daily tick: repeating them
+            // here would count the same month twice in the crisis streak.
+            false,
         );
     }
     push_outcome_if_new(news, world, had_outcome, clock.day);

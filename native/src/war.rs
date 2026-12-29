@@ -855,7 +855,9 @@ pub fn apply_treaty_to_nations(
             let cap = (nations[loser_index].gdp_b * 0.04).max(2.0);
             let paid = round2(purse.min(cap));
             nations[loser_index].treasury_b = round2(nations[loser_index].treasury_b - paid);
-            nations[winner_index].treasury_b = round2(nations[winner_index].treasury_b + paid);
+            nations[winner_index].treasury_b = round2(
+                (nations[winner_index].treasury_b + paid).min(crate::economy::TREASURY_MAX_B),
+            );
             end_hostilities(nations, intel, winner_iso, loser_iso);
             format!("{loser_name} paga riparazioni per {paid:.1} miliardi.")
         }
@@ -884,6 +886,9 @@ pub fn apply_treaty_to_nations(
             loser.occupation = Some(kind);
             loser.stability_pct = round2(clamp(loser.stability_pct - 8.0, 0.0, 100.0));
             end_hostilities(nations, intel, winner_iso, loser_iso);
+            if absorbed.is_some() {
+                inherit_annexed_ties(nations, winner_iso, loser_iso);
+            }
             if term == TreatyTerm::Annexation {
                 if let Some((g_gdp, g_pop, g_plants)) = absorbed {
                     format!(
@@ -899,6 +904,24 @@ pub fn apply_treaty_to_nations(
         TreatyTerm::StatusQuo => {
             end_hostilities(nations, intel, winner_iso, loser_iso);
             format!("Cessate il fuoco tra {winner_name} e {loser_name}, senza cessioni.")
+        }
+    }
+}
+
+/// After an annexation nobody may keep pointing at the vanished state: the
+/// territories it controlled pass to the winner (a winner it was occupying is
+/// freed) and it drops out of everyone's trade and energy partners.
+fn inherit_annexed_ties(nations: &mut [NationEconomy], winner_iso: &str, loser_iso: &str) {
+    for nation in nations.iter_mut() {
+        nation.remove_trade_partner(loser_iso);
+        nation.remove_energy_partner(loser_iso);
+        if nation.iso_num == loser_iso || nation.controller_iso != loser_iso {
+            continue;
+        }
+        nation.controller_iso = winner_iso.to_string();
+        if nation.iso_num == winner_iso {
+            nation.occupied = false;
+            nation.occupation = None;
         }
     }
 }
@@ -942,8 +965,19 @@ pub fn settle_war_treaty(
     // If the losing state ceased to exist via full annexation, close any other
     // lingering war fronts involving that vanished state as well.
     if term == TreatyTerm::Annexation {
-        wars.fronts
-            .retain(|f| f.attacker != war.loser && f.defender != war.loser);
+        wars.fronts.retain(|f| {
+            let opponent = if f.attacker == war.loser {
+                &f.defender
+            } else if f.defender == war.loser {
+                &f.attacker
+            } else {
+                return true;
+            };
+            if let Some(nation) = nations.iter_mut().find(|n| n.iso_num == *opponent) {
+                nation.war_count = (nation.war_count - 1.0).max(0.0);
+            }
+            false
+        });
     }
     Ok(NewsDraft {
         day,
@@ -1371,7 +1405,7 @@ pub fn advance_wars(
             day,
             category: "war",
             severity: "warning",
-            title: if mutual {
+            title: if term == TreatyTerm::StatusQuo {
                 format!(
                     "Armistizio tra {} e {}",
                     nation_name(nations, &war.attacker),
@@ -1445,6 +1479,78 @@ mod tests {
 
     fn wars_with(fronts: Vec<WarFront>) -> ActiveWars {
         ActiveWars { fronts }
+    }
+
+    #[test]
+    fn annexation_leaves_no_tie_to_the_vanished_state() {
+        let mut nations = sample_nations();
+        let mut intel = IntelState::default();
+        let mut wars = wars_with(vec![
+            {
+                let mut war = front("380", "040", 0);
+                war.capitulated = true;
+                war.phase = WarPhase::Capitulated;
+                war.winner = "380".into();
+                war.loser = "040".into();
+                war
+            },
+            front("040", "348", 0),
+        ]);
+        for nation in &mut nations {
+            match nation.iso_num.as_str() {
+                "380" => {
+                    nation.war_count = 1.0;
+                    nation.treasury_b = 2499.0;
+                    nation.add_trade_partner("040");
+                }
+                "040" => {
+                    nation.war_count = 2.0;
+                    nation.treasury_b = 80.0;
+                }
+                "348" => nation.war_count = 1.0,
+                // Slovakia was occupied by Austria.
+                "703" => {
+                    nation.controller_iso = "040".into();
+                    nation.occupied = true;
+                    nation.occupation = Some(OccupationKind::Occupied);
+                }
+                _ => {}
+            }
+        }
+        let endowment_before = find(&nations, "380").endowment;
+        let austria_before = find(&nations, "040").endowment;
+        settle_war_treaty(
+            &mut wars,
+            &mut nations,
+            &mut intel,
+            "380",
+            true,
+            0,
+            TreatyTerm::Annexation,
+            42,
+        )
+        .expect("treaty signed");
+
+        assert!(wars.fronts.is_empty());
+        assert_eq!(find(&nations, "348").war_count, 0.0, "third party at peace");
+        assert_eq!(find(&nations, "380").war_count, 0.0);
+        assert_eq!(find(&nations, "703").controller_iso, "380");
+        assert!(nations.iter().all(|nation| !nation.trades_with("040")
+            && !nation
+                .energy_partner_isos()
+                .iter()
+                .any(|iso| iso.as_str() == "040")));
+        let italy = find(&nations, "380");
+        assert_eq!(italy.treasury_b, crate::economy::TREASURY_MAX_B);
+        for i in 0..italy.endowment.len() {
+            // Two square-root scales overlap by at most sqrt(2).
+            let ceiling = endowment_before[i].max(austria_before[i]) * 2f64.sqrt() + 0.01;
+            assert!(
+                italy.endowment[i] <= ceiling,
+                "sector {i}: {} > {ceiling}",
+                italy.endowment[i]
+            );
+        }
     }
 
     #[test]
