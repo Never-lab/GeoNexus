@@ -1,7 +1,7 @@
 # GeoNexus 2026 — Simulatore Geopolitico Globale
 
 Simulatore geopolitico, economico, energetico e parlamentare ambientato nel 2026,
-con **mappa strategica piana in stile Hearts of Iron IV** e **globo 3D cartografico**
+con **mappa strategica piana** e **globo 3D cartografico**
 selezionabili. Il motore attuale è un'app desktop **Rust** (Bevy 0.20.1 + egui
 0.43.2/bevy_egui) in `native/`; il vecchio frontend TypeScript è congelato come
 riferimento storico.

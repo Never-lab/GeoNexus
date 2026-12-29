@@ -175,7 +175,9 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
   agenzie, politici, dati economia/clima/energia;
 - `native/assets/admin1.json` (~3.1 MB): regioni admin-1 per provincia/hover;
 - `native/assets/world_countries.geojson` (~3.9 MB): confini paese 50m;
-- `native/assets/portraits_rgba/*.rgba`: 23 ritratti 160×160 RGBA (`include_bytes!`);
+- `native/assets/portraits_hd/*.png`: 63 ritratti fittizi 512×512 (`include_bytes!`);
+- `native/assets/art_hd/*.png`, `native/assets/art_rgba/*.rgba`: illustrazioni fittizie;
+- `native/assets/licenses/`: testi delle licenze mostrati nella scheda Crediti;
 - `native/src/assets/earth/world.topo.bathy.200401.3x5400x2700.png`: NASA Blue
   Marble: Next Generation, gennaio 2004, pubblico dominio; attribuzione Reto
   Stöckli / NASA Earth Observatory;

@@ -45,7 +45,7 @@ pub struct Nation {
 }
 
 /// `(lat, lon)` centroid plus visual mainland span (`lon_span`, `lat_span`,
-/// `major_span` in degrees) and HOI4 cartographic tilt angle (`label_angle` in
+/// `major_span` in degrees) and cartographic tilt angle (`label_angle` in
 /// radians, positive = NW→SE) so country names stretch across the territory.
 #[derive(Component)]
 pub struct NationCentroid {
@@ -391,7 +391,7 @@ fn debt_color(pct: f64) -> Color {
 }
 
 /// Colore di una nazione nel modo dato. In `Politica` ignora le metriche e
-/// usa il colore HOI4 esistente; negli altri modi, metriche assenti o non
+/// usa il colore politico esistente; negli altri modi, metriche assenti o non
 /// finite => `NO_DATA_COLOR`.
 fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> Color {
     let finite = metrics.filter(|m| {
@@ -442,7 +442,7 @@ fn bloc_color(bloc: BlocId) -> Color {
     srgb(bloc_rgb(bloc))
 }
 
-/// RGB reale del colore politico HOI4 di una nazione, per i campioni della
+/// RGB reale del colore politico di una nazione, per i campioni della
 /// legenda `Politica` (stessa palette di `paint_color`).
 pub(crate) fn nation_rgb(iso_num: &str) -> [u8; 3] {
     let c = nation_color(iso_num).to_srgba();
@@ -463,8 +463,8 @@ pub fn effective_color_iso<'a>(iso_num: &'a str, controller_iso: &'a str) -> &'a
     }
 }
 
-/// Political tint matching web `resolveHoi4NationTint`: controlled nations
-/// take the controller's HOI4 color; the player's own territory and land held
+/// Political tint matching web nation tint: controlled nations
+/// take the controller's political color; the player's own territory and land held
 /// by the player get the subtle warm parchment refinement (lerp 0.08 toward
 /// rgb(215, 205, 175)).
 pub fn political_base_color(iso_num: &str, controller_iso: &str, player_iso: &str) -> Color {
@@ -940,7 +940,7 @@ fn largest_exterior_centroid(polygons: &[Polygon<f64>]) -> (f32, f32) {
 
 /// `(lon_span, lat_span, major_span, pca_angle_rad)` of the nation's largest
 /// exterior polygon. Computes principal visual axis via vertex covariance so
-/// elongated nations naturally tilt HOI4-style along their geographic spine.
+/// elongated nations naturally tilt atlas-style along their geographic spine.
 fn largest_exterior_geometry(polygons: &[Polygon<f64>]) -> (f32, f32, f32, f32) {
     struct ExteriorBest {
         area: f64,
@@ -1037,7 +1037,7 @@ fn largest_exterior_geometry(polygons: &[Polygon<f64>]) -> (f32, f32, f32, f32) 
     (lon_span, lat_span, major_span, angle)
 }
 
-/// Resolve HOI4-grade cartographic label anchor `(lat_lon, lon_span, lat_span,
+/// Resolve Atlas-grade cartographic label anchor `(lat_lon, lon_span, lat_span,
 /// major_span, angle_rad)` using curated mainland anchors for iconic/multi-part
 /// nations (preventing Alaska, French Guiana, or islands from pulling labels
 /// off the mainland) and PCA geometry for all others.
@@ -1047,7 +1047,7 @@ fn resolve_nation_label_anchor(
     fallback_centroid: (f32, f32),
 ) -> ((f32, f32), f32, f32, f32, f32) {
     let (lon_span, lat_span, major_span, angle) = largest_exterior_geometry(polygons);
-    // Curated (lat, lon, major_span_deg, angle_deg) for iconic HOI4 shapes.
+    // Curated (lat, lon, major_span_deg, angle_deg) for iconic shapes.
     let curated: Option<(f32, f32, f32, f32)> = match iso_num {
         "380" => Some((42.6, 12.6, 8.6, 36.0)), // Italia lungo lo stivale
         "840" => Some((39.2, -98.5, 44.0, 0.0)), // Stati Uniti continentali
@@ -1415,27 +1415,27 @@ fn faces_outward(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
 }
 
 pub(crate) fn nation_color(iso_num: &str) -> Color {
-    // Paradox Grand Strategy Atlas palette (researched from HOI4, Victoria 3 &
-    // EU4 cartographic color theory): vibrant jewel-tone national identities
+    // Grand-strategy atlas palette (based on
+    // cartographic color theory): vibrant jewel-tone national identities
     // with deliberate value + hue contrast between every pair of neighbors,
     // eliminating muddy drab olive/green monotony and harsh red overload.
     const EXPLICIT: &[(&str, (u8, u8, u8))] = &[
         // Western & Central Europe
         ("380", (46, 152, 82)),   // Italia — smeraldo italiano vibrante
-        ("276", (82, 96, 114)),   // Germania — acciaio prussiano (HOI4/Vic3)
-        ("250", (52, 110, 214)),  // Francia — blu reale cobalto (HOI4)
-        ("826", (188, 66, 98)),   // Regno Unito — rosa-bordeaux britannico (HOI4)
-        ("724", (228, 184, 68)),  // Spagna — oro zafferano iberico (HOI4)
+        ("276", (82, 96, 114)),   // Germania — acciaio prussiano
+        ("250", (52, 110, 214)),  // Francia — blu reale cobalto
+        ("826", (188, 66, 98)),   // Regno Unito — rosa-bordeaux britannico
+        ("724", (228, 184, 68)),  // Spagna — oro zafferano iberico
         ("620", (42, 138, 118)),  // Portogallo — ottanio atlantico
-        ("528", (226, 126, 48)),  // Paesi Bassi — arancio d'Orange (EU4/Vic3)
+        ("528", (226, 126, 48)),  // Paesi Bassi — arancio d'Orange
         ("056", (204, 172, 72)),  // Belgio — oro senape reale
         ("442", (126, 186, 212)), // Lussemburgo — azzurro chiaro
         ("756", (194, 76, 86)),   // Svizzera — corallo alpino
-        ("040", (218, 208, 186)), // Austria — avorio imperiale asburgico (EU4/Vic3)
+        ("040", (218, 208, 186)), // Austria — avorio imperiale asburgico
         ("203", (142, 96, 168)),  // Rep. Ceca — viola boemo
         ("703", (96, 152, 188)),  // Slovacchia — azzurro Tatra
-        ("616", (202, 94, 122)),  // Polonia — amaranto-rosa polacco (HOI4)
-        ("348", (186, 98, 66)),   // Ungheria — terracotta magiara (EU4/Vic3)
+        ("616", (202, 94, 122)),  // Polonia — amaranto-rosa polacco
+        ("348", (186, 98, 66)),   // Ungheria — terracotta magiara
         ("642", (214, 162, 64)),  // Romania — oro carpatico
         ("100", (76, 146, 116)),  // Bulgaria — giada balcanica
         ("300", (66, 152, 218)),  // Grecia — azzurro egeo
@@ -1512,11 +1512,11 @@ pub(crate) fn nation_color(iso_num: &str) -> Color {
         ("148", (168, 146, 192)), // Ciad — lavanda del Sahel
         ("120", (182, 116, 98)),  // Camerun — terracotta equatoriale
         // Americas
-        ("840", (44, 114, 212)),  // Stati Uniti — blu americano (HOI4)
+        ("840", (44, 114, 212)),  // Stati Uniti — blu americano
         ("124", (204, 102, 104)), // Canada — acero canadese rosato
         ("484", (52, 156, 122)),  // Messico — giada messicana
         ("076", (54, 158, 86)),   // Brasile — smeraldo brasiliano
-        ("032", (98, 168, 224)),  // Argentina — celeste Patagonia (Vic3/HOI4)
+        ("032", (98, 168, 224)),  // Argentina — celeste Patagonia
         ("152", (166, 78, 102)),  // Cile — prugna-rame andino
         ("170", (226, 182, 62)),  // Colombia — oro colombiano
         ("604", (196, 104, 72)),  // Perù — terracotta inca
@@ -1530,7 +1530,7 @@ pub(crate) fn nation_color(iso_num: &str) -> Color {
         // Asia & Oceania
         ("156", (212, 132, 64)),  // Cina — ambra-cinabro imperiale
         ("356", (232, 142, 54)),  // India — zafferano reale indiano
-        ("392", (222, 128, 146)), // Giappone — rosa sakura imperiale (EU4/Vic3)
+        ("392", (222, 128, 146)), // Giappone — rosa sakura imperiale
         ("410", (66, 126, 206)),  // Corea del Sud — blu reale coreano
         ("408", (126, 74, 102)),  // Corea del Nord — grafite-prugna
         ("158", (156, 108, 188)), // Taiwan — viola-ametista
@@ -1548,7 +1548,7 @@ pub(crate) fn nation_color(iso_num: &str) -> Color {
         ("554", (68, 138, 164)),  // Nuova Zelanda — blu-teal australe
         ("598", (176, 118, 92)),  // Papua Nuova Guinea — rame tropicale
     ];
-    // Curated 16-hue Paradox Jewel Atlas minor palette (rich variety of golds,
+    // Curated 16-hue Jewel Atlas minor palette (rich variety of golds,
     // blues, purples, corals, ambers, teals and ivories — only 2 greens!).
     const MINOR: &[(u8, u8, u8)] = &[
         (74, 144, 198),  // cerulean
@@ -1667,7 +1667,7 @@ mod tests {
     }
 
     #[test]
-    fn nation_color_featured_hoi4() {
+    fn nation_color_featured_atlas() {
         assert_hex("380", [46, 152, 82]); // Italia — smeraldo italiano vibrante
         assert_hex("840", [44, 114, 212]); // USA — blu americano
         assert_hex("643", [44, 116, 118]); // Russia — petrolio-ottanio imperiale
@@ -1971,7 +1971,7 @@ mod tests {
             paint_color(MapMode::Energia, "380", Some(bad)),
             NO_DATA_COLOR,
         );
-        // Politica ignora le metriche (anche assenti) e usa il colore HOI4.
+        // Politica ignora le metriche (anche assenti) e usa il colore politico.
         assert_eq!(
             paint_color(MapMode::Politica, "380", None)
                 .to_srgba()

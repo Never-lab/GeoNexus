@@ -74,7 +74,7 @@ pub(crate) fn labels_by_iso(centroids: &Query<(&Nation, &NationCentroid)>) -> La
             (
                 nation.iso_num.clone(),
                 CountryLabelAnchor {
-                    display_name: hoi4_country_label(&nation.iso_num, &nation.name),
+                    display_name: atlas_country_label(&nation.iso_num, &nation.name),
                     lat_lon: centroid.lat_lon,
                     major_span: centroid
                         .major_span
@@ -155,7 +155,7 @@ fn label_candidates_cached(
 
 /// Clean uppercase Italian cartographic label for a country (uses Italian names
 /// from `world_2026.json` instead of English GeoJSON names).
-pub(crate) fn hoi4_country_label(iso: &str, name: &str) -> String {
+pub(crate) fn atlas_country_label(iso: &str, name: &str) -> String {
     let italian = match iso {
         "784" => "EMIRATI ARABI",
         "203" => "REP. CECA",
@@ -181,7 +181,7 @@ pub(crate) fn hoi4_country_label(iso: &str, name: &str) -> String {
 }
 
 /// Curated world oceans, seas, gulfs and channels in Italian, rendered in
-/// Hearts of Iron IV engraved italic serif style on both 2D map and 3D globe.
+/// Engraved italic serif style on both 2D map and 3D globe.
 pub(crate) struct SeaLabel {
     pub(crate) name: &'static str,
     pub(crate) lat: f32,
@@ -698,7 +698,7 @@ pub(crate) fn label_box_visible(
     !overlaps_shell(block, label_rect)
 }
 
-/// Visibility gate for wide spanning HOI4 country & ocean labels: checks the
+/// Visibility gate for wide spanning country & ocean labels: checks the
 /// label center is inside the viewport and avoids shell chrome without dropping
 /// large continental labels just because a wide letter grazes the screen edge.
 fn wide_label_visible(
@@ -850,7 +850,7 @@ pub(crate) fn country_label_style(
     (fitted_font.clamp(9.8, 39.0), extra)
 }
 
-/// Compute `(font_size, extra_letter_spacing)` for HOI4 italic ocean & sea labels.
+/// Compute `(font_size, extra_letter_spacing)` for italic ocean & sea labels.
 pub(crate) fn sea_label_style(name: &str, projected_span_px: f32, tier: u8) -> (f32, f32) {
     let chars = name.chars().count().max(4) as f32;
     let (min_f, max_f) = match tier {
@@ -968,7 +968,7 @@ fn paint_centered_rotated_galley(
 /// `TextShape::override_text_color` (4× fewer text shapings and 2× fewer draw
 /// shapes than before for huge FPS gains while keeping deep 3D sculpted relief!).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_nation_label_hoi4(
+pub(crate) fn paint_nation_label_atlas(
     painter: &egui::Painter,
     name: &str,
     pos: egui::Pos2,
@@ -1184,7 +1184,7 @@ fn paint_nation_label_globe_curved(
     }
 }
 
-/// Hearts of Iron IV-style italic serif ocean & sea label engraved gently over water
+/// Engraved italic serif ocean & sea label engraved gently over water
 /// (single text shaping reused for shadow + foreground for high FPS).
 fn paint_sea_label(
     painter: &egui::Painter,
@@ -1346,7 +1346,7 @@ pub(crate) fn draw_globe_labels(
         egui::Id::new("globe-labels"),
     ));
 
-    // 1. Oceans & Seas (HOI4 engraved italic serif) glued to the facing hemisphere.
+    // 1. Oceans & Seas (engraved italic serif) glued to the facing hemisphere.
     const SEA_R: f32 = GLOBE_RADIUS + 0.016;
     let mut sea_accepted: Vec<egui::Rect> = Vec::new();
     for sea in WORLD_SEA_LABELS {
@@ -1519,7 +1519,7 @@ pub(crate) fn draw_globe_labels(
                 highlighted,
             );
         } else {
-            paint_nation_label_hoi4(
+            paint_nation_label_atlas(
                 &painter,
                 display_name,
                 pos,
@@ -1588,7 +1588,7 @@ pub(crate) fn draw_globe_labels(
     }
 }
 
-/// Flat-map HOI4 oceans/seas, bold serif country labels stretched across each
+/// Flat-map oceans/seas, bold serif country labels stretched across each
 /// nation (fading smoothly on close zoom), plus up to 5 major cities per nation.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_map_labels(
@@ -1621,7 +1621,7 @@ pub(crate) fn draw_map_labels(
         4.0
     };
 
-    // 1. Oceans & Seas (HOI4 italic serif engraved into the sea).
+    // 1. Oceans & Seas (italic serif engraved into the sea).
     let mut sea_accepted: Vec<egui::Rect> = Vec::new();
     for sea in WORLD_SEA_LABELS {
         let allowed = match sea.tier {
@@ -1666,7 +1666,7 @@ pub(crate) fn draw_map_labels(
         );
     }
 
-    // 2. Country names stretched across each nation in bold HOI4 uppercase serif.
+    // 2. Country names stretched across each nation in bold uppercase serif.
     let mut accepted: Vec<egui::Rect> = Vec::new();
     // In ultra-close 2.5D diorama zoom (< 15°), hide huge country watermarks so
     // 3D skylines, plants, and city labels stay crystal-clear.
@@ -1700,7 +1700,7 @@ pub(crate) fn draw_map_labels(
             if fade <= 0.04 {
                 continue;
             }
-            paint_nation_label_hoi4(
+            paint_nation_label_atlas(
                 &painter,
                 display_name,
                 pos,

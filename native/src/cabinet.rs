@@ -2274,7 +2274,7 @@ mod tests {
             .iter()
             .any(|person| person.portrait_key.as_deref() == Some("it_opposition")));
         for (iso, expected_name, expected_key) in [
-            ("840", "Arthur Vance", "us_president"),
+            ("840", "Arthur Halden", "us_president"),
             ("276", "Friedrich Weber", "de_chancellor"),
             ("250", "Julien Moreau", "fr_president"),
             ("826", "Graham Mercer", "uk_pm"),

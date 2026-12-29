@@ -54,6 +54,20 @@ Nessun bot npm: `package.json`/`package-lock.json` sono parte del legacy congela
 Esito locale 2026-12-24 (`cargo-deny 0.22.3`, da `native/`):
 `advisories ok, bans ok, licenses ok, sources ok` (exit 0).
 
+## Note di licenza distribuite
+
+I testi delle licenze delle crate sono inclusi nell'eseguibile (scheda `Crediti`).
+Dopo ogni modifica a `Cargo.lock`, da `native/`:
+
+```powershell
+python tools/generate_third_party_licenses.py
+```
+
+I generatori di immagini `tools/generate_portraits.py` e `tools/generate_scenes.py`
+sono strumenti di sviluppo e non entrano nel gioco. Usano Pillow; le scene anche
+Edge/Chrome, i ritratti la crate locale `tools/portrait_studio` (zero dipendenze,
+fuori da `native/Cargo.toml`).
+
 ## Politica per nuove dipendenze
 
 Prima di aggiungere una crate o uno strumento che entra nel repo:

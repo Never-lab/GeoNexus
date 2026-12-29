@@ -618,6 +618,7 @@ fn settings_tab_spec(tab: SettingsTab) -> SettingsTabSpec {
         SettingsTab::Audio => Icon::Volume,
         SettingsTab::Graphics => Icon::Monitor,
         SettingsTab::Controls => Icon::Keyboard,
+        SettingsTab::Credits => Icon::FileText,
     };
     SettingsTabSpec {
         label: tab.label(),
@@ -812,7 +813,7 @@ pub fn draw_settings_modal(
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let total = ui.available_width();
-                                let tab_w = ((total - 8.0) / 3.0).max(70.0);
+                                let tab_w = ((total - 12.0) / 4.0).max(70.0);
                                 for candidate in SettingsTab::ALL {
                                     let spec = settings_tab_spec(candidate);
                                     let glyph = match candidate {
@@ -855,6 +856,7 @@ pub fn draw_settings_modal(
                             }
                             SettingsTab::Graphics => draw_graphics_tab(ui, settings, sfx),
                             SettingsTab::Controls => draw_controls_tab(ui),
+                            SettingsTab::Credits => crate::credits::draw_credits_tab(ui),
                         });
                 });
 
@@ -2183,5 +2185,6 @@ mod tests {
             "Grafica & FPS"
         );
         assert_eq!(settings_tab_spec(SettingsTab::Controls).label, "Comandi");
+        assert_eq!(settings_tab_spec(SettingsTab::Credits).label, "Crediti");
     }
 }

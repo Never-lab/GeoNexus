@@ -91,7 +91,7 @@ impl MapMode {
     /// barra gradiente con gli stop reali di `countries::paint_color` per le
     /// viste tematiche. Etichette allineate con `legend()`.
     pub fn legend_model(self) -> MapLegendModel {
-        // Real-world samples: HOI4 palette colour of each named nation.
+        // Real-world samples: political palette colour of each named nation.
         const POLITICAL_SAMPLES: [(&str, &str); 4] = [
             ("380", "Italia"),
             ("840", "USA"),
@@ -304,7 +304,7 @@ pub enum GameSpeed {
 
 /// Ore per giorno nella barra temporale HUD (00:00..23:00 → nuovo giorno).
 pub const HOURS_PER_DAY: u32 = 24;
-/// Secondi reali per ora a ciascuna velocità (ritmo stile Hearts of Iron IV:
+/// Secondi reali per ora a ciascuna velocità (ritmo da grande strategia:
 /// 0.5x = 0.60s/ora = 14.4s/giorno; 1x = 0.30s/ora = 7.2s/giorno;
 /// 2x = 0.15s/ora = 3.6s/giorno; 4x = 0.075s/ora = 1.8s/giorno;
 /// 8x = 0.035s/ora = 0.84s/giorno).
@@ -768,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn political_legend_samples_use_real_hoi4_palette() {
+    fn political_legend_samples_use_real_atlas_palette() {
         let model = MapMode::Politica.legend_model();
         assert_eq!(model.kind, MapLegendKind::Discrete);
         let samples = [

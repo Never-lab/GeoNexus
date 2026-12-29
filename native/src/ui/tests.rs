@@ -563,7 +563,7 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
                     "Mappa",
                     Icon::Map,
                     true,
-                    "Mappa tattica piana stile Hearts of Iron IV",
+                    "Mappa tattica piana con confini, fronti e province",
                 );
                 assert!(map.rect.width() > 13.0);
                 let mut mode = MapMode::Politica;
@@ -1158,7 +1158,7 @@ fn map_legend_chips_paint_compactly_in_every_mode() {
 }
 
 #[test]
-fn hoi4_cartographic_fonts_seas_and_city_labels_render_cleanly() {
+fn atlas_cartographic_fonts_seas_and_city_labels_render_cleanly() {
     assert!(WORLD_SEA_LABELS.iter().any(|s| s.name == "OCEANO INDIANO"));
     assert!(WORLD_SEA_LABELS.iter().any(|s| s.name == "OCEANO PACIFICO"));
     assert!(WORLD_SEA_LABELS
@@ -1181,12 +1181,12 @@ fn hoi4_cartographic_fonts_seas_and_city_labels_render_cleanly() {
     assert!(city_label_font(12.0, true) > city_label_font(12.0, false));
 
     // Country labels on 2D map and 3D globe use uppercase Italian names, never English GeoJSON names.
-    assert_eq!(hoi4_country_label("380", "Italy"), "ITALIA");
-    assert_eq!(hoi4_country_label("250", "France"), "FRANCIA");
-    assert_eq!(hoi4_country_label("724", "Spain"), "SPAGNA");
-    assert_eq!(hoi4_country_label("348", "Hungary"), "UNGHERIA");
-    assert_eq!(hoi4_country_label("642", "Romania"), "ROMANIA");
-    assert_eq!(hoi4_country_label("304", "Greenland"), "GROENLANDIA");
+    assert_eq!(atlas_country_label("380", "Italy"), "ITALIA");
+    assert_eq!(atlas_country_label("250", "France"), "FRANCIA");
+    assert_eq!(atlas_country_label("724", "Spain"), "SPAGNA");
+    assert_eq!(atlas_country_label("348", "Hungary"), "UNGHERIA");
+    assert_eq!(atlas_country_label("642", "Romania"), "ROMANIA");
+    assert_eq!(atlas_country_label("304", "Greenland"), "GROENLANDIA");
 
     // 3D globe tangent frame is orthonormal and matches lat_lon_to_vec3 derivatives.
     for &(lat, lon) in &[
@@ -1330,7 +1330,7 @@ fn hoi4_cartographic_fonts_seas_and_city_labels_render_cleanly() {
                 );
             }
             let painter = ui.painter();
-            paint_nation_label_hoi4(
+            paint_nation_label_atlas(
                 painter,
                 "ITALIA",
                 egui::pos2(240.0, 200.0),
