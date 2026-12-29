@@ -21,8 +21,9 @@ use crate::vfx_smoke::{BillboardVfx, VolumetricSmokeMaterial, VolumetricVfxAsset
 use crate::war::{ActiveWars, WarPhase};
 use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
-    spawn_fighter_children, spawn_missile_children, spawn_tank_children, spawn_warship_children,
-    BlenderModelOverrides, BuiltinGlbCatalog, PulseGlow, RisingPuff, World3dPalette,
+    spawn_fighter_children, spawn_missile_children, spawn_soldier_children, spawn_tank_children,
+    spawn_warship_children, BlenderModelOverrides, BuiltinGlbCatalog, PulseGlow, RisingPuff,
+    World3dPalette,
 };
 use crate::world3d::{
     globe_surface_transform, map_ground_transform, map_sea_transform, map_tank_transform,
@@ -979,6 +980,8 @@ pub(crate) fn sync_war_front_units(
     let tank_base_scale = 0.50;
     let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
     let tank_footprint = (tank_map_scale * 0.55).clamp(0.18, 0.42);
+    let soldier_base_scale = 0.30;
+    let soldier_map_scale = map_unit_scale(map_h, soldier_base_scale);
 
     // 1. Active War Fronts: True Cross-Border Armored Platoons + Tight Frontline
     //    Close-Air-Support Fighters firing real 3D missiles!
@@ -1094,6 +1097,61 @@ pub(crate) fn sync_war_front_units(
                 .with_children(|parent| {
                     spawn_tank_children(parent, &palette, &builtins, &overrides, def_friendly);
                 });
+
+            // Flanking 2-soldier tactical infantry fireteams alongside each
+            // tank platoon on the 2.5D strategic map (loads `models/soldier.glb`!).
+            let front_dir = Vec2::new(d_pos.1 - a_pos.1, d_pos.0 - a_pos.0).normalize_or(Vec2::X);
+            let flank_tan = Vec2::new(-front_dir.y, front_dir.x);
+            for (f_idx, &side_sign) in [-1.0f32, 1.0].iter().enumerate() {
+                let lat_off = flank_tan.y * 0.24 * side_sign - front_dir.y * 0.08;
+                let lon_off = flank_tan.x * 0.28 * side_sign - front_dir.x * 0.08;
+                let s_att = (a_pos.0 + lat_off, a_pos.1 + lon_off);
+                let s_def = (d_pos.0 - lat_off, d_pos.1 - lon_off);
+
+                commands
+                    .spawn((
+                        Name::new(format!("WarSoldierAtt {}_{slot}_{f_idx}", front.attacker)),
+                        MapSurface,
+                        MapInfraRoot {
+                            base_scale: soldier_base_scale,
+                        },
+                        WarFrontEntity,
+                        m_vis,
+                        map_ground_transform(
+                            s_att.0,
+                            s_att.1,
+                            0.02,
+                            soldier_map_scale,
+                            att_heading,
+                        ),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|parent| {
+                        spawn_soldier_children(parent, &palette, &overrides, att_friendly);
+                    });
+
+                commands
+                    .spawn((
+                        Name::new(format!("WarSoldierDef {}_{slot}_{f_idx}", front.defender)),
+                        MapSurface,
+                        MapInfraRoot {
+                            base_scale: soldier_base_scale,
+                        },
+                        WarFrontEntity,
+                        m_vis,
+                        map_ground_transform(
+                            s_def.0,
+                            s_def.1,
+                            0.02,
+                            soldier_map_scale,
+                            def_heading,
+                        ),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|parent| {
+                        spawn_soldier_children(parent, &palette, &overrides, def_friendly);
+                    });
+            }
 
             // 3D Globe tanks (keep 2 crisp pairs per front)
             if slot < 2 {
