@@ -24,6 +24,8 @@
 //!   - **G (`metallic_roughness`)**: roughness (`0.84` plains -> `0.50` rock)
 //!   - **B (`metallic_roughness`)**: subtle dielectric mineral sheen (`0.024`)
 
+use std::sync::{Arc, OnceLock};
+
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
@@ -35,6 +37,16 @@ use bevy::{
 use crate::countries::CountryShape;
 use crate::game::GlobePresentation;
 use crate::map::{fbm_wrap, flat_y_range, hash2i, inverse_miller_y, ridged_wrap};
+
+static BAKED_TERRAIN: OnceLock<Arc<InlandMask>> = OnceLock::new();
+
+/// Registers the pre-baked 2K 3D terrain heightfield once during `spawn_map`
+/// so every 3D miniature (tanks, power plants, AI data centers, cities, shells,
+/// and clouds) queries the EXACT same elevation and surface normals as the
+/// sculpted 3D country meshes.
+pub(crate) fn register_baked_terrain(mask: Arc<InlandMask>) {
+    let _ = BAKED_TERRAIN.set(mask);
+}
 
 /// Ocean elevation beneath raised 3D states in Political 2.5D mode (creates a
 /// crisp sculpted 0.26-unit coastal drop while keeping coastal land at `z = 0.0`
@@ -492,11 +504,83 @@ pub(crate) fn flat_terrain_normal_xy(x: f32, y: f32, inland: &InlandMask) -> Vec
     Vec3::new(-dzdx, -dzdy, 1.0).normalize()
 }
 
-/// Lightweight terrain Z approximation at `(lat, lon)` for 3D miniatures
-/// (cities, power plants, tanks) so land objects sit flush on the sculpted
-/// state terrain.
+/// Exact 3D terrain elevation at Miller `(x, y)` matching the sculpted country
+/// meshes (uses the pre-baked 2K heightfield once initialized, with exact 1.0×
+/// analytical fallback for headless unit tests).
+pub(crate) fn flat_surface_z_xy(x: f32, y: f32) -> f32 {
+    if let Some(mask) = BAKED_TERRAIN.get() {
+        return mask.sample_elev_xy(x, y);
+    }
+    let lat = inverse_miller_y(f64::from(y));
+    mountain_elevation_at(lat, f64::from(x))
+}
+
+/// Exact 3D terrain surface normal at Miller `(x, y)` for seating tanks and
+/// ground vehicles flush on sloped alpine ridges without clipping.
+pub(crate) fn flat_surface_normal_xy(x: f32, y: f32) -> Vec3 {
+    if let Some(mask) = BAKED_TERRAIN.get() {
+        return flat_terrain_normal_xy(x, y, mask);
+    }
+    let eps = 0.09f32;
+    let zx_p = flat_surface_z_xy(x + eps, y);
+    let zx_m = flat_surface_z_xy(x - eps, y);
+    let zy_p = flat_surface_z_xy(x, y + eps);
+    let zy_m = flat_surface_z_xy(x, y - eps);
+    let dzdx = (zx_p - zx_m) / (2.0 * eps);
+    let dzdy = (zy_p - zy_m) / (2.0 * eps);
+    Vec3::new(-dzdx, -dzdy, 1.0).normalize_or(Vec3::Z)
+}
+
+/// Exact 3D terrain Z at `(lat, lon)` so land miniatures (power plants, tanks,
+/// AI data centers, cities, badges) sit strictly ON TOP of mountains rather
+/// than sinking inside peaks or ridges.
 pub(crate) fn flat_surface_z(lat: f32, lon: f32) -> f32 {
-    mountain_elevation_at(f64::from(lat), f64::from(lon)) * 0.85
+    let p = crate::map::flat_project(f64::from(lon), f64::from(lat));
+    flat_surface_z_xy(p.x, p.y)
+}
+
+/// Highest 3D terrain elevation across a circular footprint of radius `radius`
+/// (in flat Miller units) around `(x, y)`. Keeps wide buildings (power plants,
+/// cooling towers, solar farms, skylines) and armored hulls 100% above steep
+/// Alpine/Apennine slopes with zero terrain bleed-through.
+pub(crate) fn flat_footprint_max_z_xy(x: f32, y: f32, radius: f32) -> f32 {
+    let mut best = flat_surface_z_xy(x, y);
+    if radius <= 1e-4 {
+        return best;
+    }
+    const DIAG: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const OFFSETS: [(f32, f32); 8] = [
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (DIAG, DIAG),
+        (-DIAG, DIAG),
+        (DIAG, -DIAG),
+        (-DIAG, -DIAG),
+    ];
+    for &(ox, oy) in &OFFSETS {
+        best = best.max(flat_surface_z_xy(x + ox * radius, y + oy * radius));
+        best = best.max(flat_surface_z_xy(
+            x + ox * radius * 0.5,
+            y + oy * radius * 0.5,
+        ));
+    }
+    best
+}
+
+/// Highest 3D terrain elevation along a 2D line segment `(a -> b)` in Miller XY,
+/// preventing direct-fire tank shells or low missiles from tunneling through
+/// an intervening Alpine ridge.
+pub(crate) fn max_terrain_z_along_segment_xy(a: Vec2, b: Vec2, samples: usize) -> f32 {
+    let n = samples.max(2);
+    let mut peak = 0.0f32;
+    for i in 0..=n {
+        let t = i as f32 / n as f32;
+        let p = a.lerp(b, t);
+        peak = peak.max(flat_surface_z_xy(p.x, p.y));
+    }
+    peak
 }
 
 /// Generates paired 2K PBR land textures for every raised 3D state (`Map <Name>`):
@@ -1077,5 +1161,22 @@ mod tests {
         assert_eq!(cliffs.count_vertices(), 6);
         let veil = build_conforming_alpine_veil_mesh(&inland);
         assert!(veil.count_vertices() > 20);
+    }
+
+    #[test]
+    fn mountain_footprint_seating_never_sinks_below_surface_on_alps_and_apennines() {
+        for (lat, lon) in [(46.4f64, 9.8f64), (46.8, 12.1), (42.5, 13.4), (45.6, 6.9)] {
+            let p = crate::map::flat_project(lon, lat);
+            let center_z = flat_surface_z_xy(p.x, p.y);
+            let foot_z = flat_footprint_max_z_xy(p.x, p.y, 0.32);
+            assert!(
+                center_z > 0.20,
+                "Expected real alpine height at ({lat},{lon}), got {center_z}"
+            );
+            assert!(
+                foot_z >= center_z,
+                "Footprint seating ({foot_z}) must stay >= terrain surface ({center_z})!"
+            );
+        }
     }
 }

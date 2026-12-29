@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -62,6 +63,18 @@ pub(crate) struct ProvinceLabels {
 /// Web graticule `rgba(170,190,206,0.08)`.
 fn graticule_color() -> Color {
     Color::srgba(170.0 / 255.0, 190.0 / 255.0, 206.0 / 255.0, 0.08)
+}
+
+/// Shared 2K PBR land textures, baked 3D heightfield, and country polygons
+/// kept from `spawn_map` so dynamic 3D war-conquest overlays match the exact
+/// country terrain relief, normal maps, Horizon AO, and snow/border layering.
+#[derive(Resource)]
+pub(crate) struct MapTerrainPbrAssets {
+    pub land_relief_tex: Handle<Image>,
+    pub land_normal_tex: Handle<Image>,
+    pub land_orm_tex: Handle<Image>,
+    pub inland: Arc<crate::terrain::InlandMask>,
+    pub country_polygons: BTreeMap<String, Vec<geo::Polygon<f64>>>,
 }
 
 /// Paired base mesh/material for the 2D flat map: clean political ocean +
@@ -390,6 +403,8 @@ fn spawn_map(
             TERRAIN_TW as usize,
             TERRAIN_TH as usize,
         );
+    let inland = Arc::new(inland);
+    crate::terrain::register_baked_terrain(inland.clone());
     let land_relief_tex = images.add(land_relief_img);
     let land_normal_tex = images.add(land_normal_img);
     let land_orm_tex = images.add(land_orm_img);
@@ -399,10 +414,12 @@ fn spawn_map(
     // coastlines (exact polygon-winding outward normals) before consuming `countries`.
     let (owned_land_borders, oriented_coastlines) = flat_border_segments_owned(&countries);
     let coastlines: Vec<(Vec2, Vec2)> = oriented_coastlines.iter().map(|c| (c.a, c.b)).collect();
+    let mut country_polygons: BTreeMap<String, Vec<geo::Polygon<f64>>> = BTreeMap::new();
     for country in countries {
-        let Some(mesh) = flat_mesh_with_relief(&country.polygons, Some(&inland)) else {
+        let Some(mesh) = flat_mesh_with_relief(&country.polygons, Some(inland.as_ref())) else {
             continue;
         };
+        country_polygons.insert(country.iso_num.clone(), country.polygons);
         // Raised opaque PBR political state with continuous 3D terrain relief,
         // 2K OpenGL Non-Color normal map, and 2K glTF ORM (R=Horizon AO, G=Roughness, B=Metallic)!
         let base = crate::countries::with_paint_alpha(
@@ -434,6 +451,13 @@ fn spawn_map(
             Visibility::Hidden,
         ));
     }
+    commands.insert_resource(MapTerrainPbrAssets {
+        land_relief_tex: land_relief_tex.clone(),
+        land_normal_tex: land_normal_tex.clone(),
+        land_orm_tex: land_orm_tex.clone(),
+        inland: inland.clone(),
+        country_polygons,
+    });
 
     // Sculpted 3D rocky coastal cliff skirt using exact polygon-winding outward
     // normals so narrow peninsulas and islands match the exact shape of every state!
@@ -461,7 +485,9 @@ fn spawn_map(
 
     // Pure crisp glacier-white alpine snowcaps hugging ONLY the highest peaks
     // of the sculpted 3D country terrain (zero brown/grey smudge on slopes!).
-    let snow_veil_mesh = meshes.add(crate::terrain::build_conforming_alpine_veil_mesh(&inland));
+    let snow_veil_mesh = meshes.add(crate::terrain::build_conforming_alpine_veil_mesh(
+        inland.as_ref(),
+    ));
     commands.spawn((
         Name::new("Map AlpineSnowVeil"),
         MapSurface,
@@ -503,7 +529,7 @@ fn spawn_map(
                 &region_segments,
                 REGION_BORDER_Z,
                 REGION_BORDER_HALF_WIDTH,
-                &inland,
+                inland.as_ref(),
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 // Refined dark slate regional boundaries draped over 3D relief.
@@ -526,7 +552,7 @@ fn spawn_map(
                 &coastlines,
                 COAST_BORDER_Z,
                 COAST_BORDER_HALF_WIDTH,
-                &inland,
+                inland.as_ref(),
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 // Crisp maritime obsidian shoreline rim on top of the 3D coastal cliffs.
@@ -540,7 +566,7 @@ fn spawn_map(
         ));
     }
 
-    let draped_pieces = build_draped_border_pieces(&owned_land_borders, &inland);
+    let draped_pieces = build_draped_border_pieces(&owned_land_borders, inland.as_ref());
     let land_borders_res = MapLandBorders {
         raw: owned_land_borders,
         draped: draped_pieces,
@@ -1005,6 +1031,375 @@ fn flat_mesh_with_relief(
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_indices(Indices::U32(indices)),
     )
+}
+
+/// Result of clipping a losing country's 3D terrain mesh along a live war's
+/// advancing conquest contour (`progress_fraction` in `0.0..=1.0`).
+pub(crate) struct WarOccupationMeshBundle {
+    /// 3D terrain-draped PBR fill mesh tinted with the advancing nation's color.
+    pub fill_mesh: Mesh,
+    /// 3D terrain-draped tactical frontline border ribbon right along the active cut.
+    pub frontline_mesh: Option<Mesh>,
+    /// Representative geographic `(lat, lon)` points along the live curved frontline.
+    pub frontline_points: Vec<(f32, f32)>,
+}
+
+/// Signed-distance evaluation for progressive territorial conquest rolling from
+/// `border_samples` (in Miller XY) across the losing country (`<= 0` = occupied).
+fn occupation_sdf(p: Vec2, border_samples: &[Vec2], d_max: f32, fraction: f32) -> f32 {
+    let mut min_d = f32::INFINITY;
+    for &b in border_samples {
+        let d = p.distance(b);
+        if d < min_d {
+            min_d = d;
+        }
+    }
+    // Gentle multi-frequency organic tactical salient curvature (HOI4 feel,
+    // never an artificial ruler-straight cut across the map).
+    let wave = ((p.x * 0.72 + p.y * 0.44).sin() * 0.44 + (p.x * 1.25 - p.y * 0.92).cos() * 0.28)
+        * (d_max * 0.055);
+    let cutoff = d_max * (0.045 + fraction.clamp(0.0, 1.0) * 0.955);
+    (min_d + wave) - cutoff
+}
+
+fn subdivide_occupation_tri(
+    a: Vec2,
+    b: Vec2,
+    c: Vec2,
+    depth: u8,
+    inland: Option<&crate::terrain::InlandMask>,
+    out: &mut Vec<[Vec2; 3]>,
+) {
+    let split_edge = |p: Vec2, q: Vec2| -> bool {
+        if depth >= 6 {
+            return false;
+        }
+        let len = p.distance(q);
+        if let Some(mask) = inland {
+            let m = (p + q) * 0.5;
+            if mask.has_mountain_xy(p.x, p.y)
+                || mask.has_mountain_xy(q.x, q.y)
+                || mask.has_mountain_xy(m.x, m.y)
+            {
+                return len > 0.22;
+            }
+        }
+        len > 0.52
+    };
+    let sab = split_edge(a, b);
+    let sbc = split_edge(b, c);
+    let sca = split_edge(c, a);
+    let mab = (a + b) * 0.5;
+    let mbc = (b + c) * 0.5;
+    let mca = (c + a) * 0.5;
+    let next = depth + 1;
+    match (sab, sbc, sca) {
+        (true, true, true) => {
+            for (p0, p1, p2) in [(a, mab, mca), (mab, b, mbc), (mca, mbc, c), (mab, mbc, mca)] {
+                subdivide_occupation_tri(p0, p1, p2, next, inland, out);
+            }
+        }
+        (true, true, false) => {
+            for (p0, p1, p2) in [(a, mab, c), (mab, b, mbc), (mab, mbc, c)] {
+                subdivide_occupation_tri(p0, p1, p2, next, inland, out);
+            }
+        }
+        (false, true, true) => {
+            for (p0, p1, p2) in [(b, mbc, a), (mbc, c, mca), (mbc, mca, a)] {
+                subdivide_occupation_tri(p0, p1, p2, next, inland, out);
+            }
+        }
+        (true, false, true) => {
+            for (p0, p1, p2) in [(c, mca, b), (mca, a, mab), (mca, mab, b)] {
+                subdivide_occupation_tri(p0, p1, p2, next, inland, out);
+            }
+        }
+        (true, false, false) => {
+            subdivide_occupation_tri(a, mab, c, next, inland, out);
+            subdivide_occupation_tri(mab, b, c, next, inland, out);
+        }
+        (false, true, false) => {
+            subdivide_occupation_tri(b, mbc, a, next, inland, out);
+            subdivide_occupation_tri(mbc, c, a, next, inland, out);
+        }
+        (false, false, true) => {
+            subdivide_occupation_tri(c, mca, b, next, inland, out);
+            subdivide_occupation_tri(mca, a, b, next, inland, out);
+        }
+        (false, false, false) => out.push([a, b, c]),
+    }
+}
+
+/// Builds a real-time 3D terrain-draped PBR territorial conquest mesh and
+/// curved tactical frontline ribbon for the fraction `progress_fraction`
+/// (`0.0..=1.0`) of `polygons` conquered from `border_points_geo` inward!
+///
+/// The mesh lifts cleanly (`+0.011`) above the losing nation's base terrain
+/// while staying strictly beneath alpine snowcaps (`+0.022`) and international
+/// country borders (`+0.037`), using identical PBR terrain UVs and normals.
+pub(crate) fn build_war_occupation_meshes(
+    polygons: &[geo::Polygon<f64>],
+    inland: Option<&crate::terrain::InlandMask>,
+    border_points_geo: &[(f32, f32)],
+    fallback_anchor_geo: (f32, f32),
+    progress_fraction: f32,
+) -> Option<WarOccupationMeshBundle> {
+    if polygons.is_empty() || progress_fraction <= 0.005 {
+        return None;
+    }
+
+    // Downsample shared border polyline to <= 28 evenly spaced points for fast SDF.
+    let mut border_samples: Vec<Vec2> = if border_points_geo.is_empty() {
+        vec![flat_project(
+            f64::from(fallback_anchor_geo.1),
+            f64::from(fallback_anchor_geo.0),
+        )]
+    } else {
+        let step = (border_points_geo.len() / 28).max(1);
+        border_points_geo
+            .iter()
+            .step_by(step)
+            .map(|&(lat, lon)| flat_project(f64::from(lon), f64::from(lat)))
+            .collect()
+    };
+    if border_samples.is_empty() {
+        border_samples.push(flat_project(
+            f64::from(fallback_anchor_geo.1),
+            f64::from(fallback_anchor_geo.0),
+        ));
+    }
+
+    // Collect projected base triangles + compute the losing nation's true span
+    // from the shared frontier (`d_max`).
+    let mut raw_tris: Vec<[Vec2; 3]> = Vec::new();
+    let mut d_max = 0.0f32;
+    for polygon in polygons {
+        let triangulation = polygon.earcut_triangulation();
+        let vertex = |i: usize| {
+            let v = &triangulation.vertices[i];
+            (v[0], v[1])
+        };
+        for tri in triangulation.triangle_indices.as_chunks::<3>().0 {
+            let triangle = [vertex(tri[0]), vertex(tri[1]), vertex(tri[2])];
+            for &(lo, hi, offset) in &LON_STRIPS {
+                let clipped = clip_polygon_x(&triangle, lo, hi);
+                if clipped.len() < 3 {
+                    continue;
+                }
+                let projected: Vec<Vec2> = clipped
+                    .iter()
+                    .map(|&(lon, lat)| flat_project(lon + offset, lat))
+                    .collect();
+                for &pt in &projected {
+                    let mut min_d = f32::INFINITY;
+                    for &b in &border_samples {
+                        min_d = min_d.min(pt.distance(b));
+                    }
+                    if min_d.is_finite() {
+                        d_max = d_max.max(min_d);
+                    }
+                }
+                for i in 1..projected.len() - 1 {
+                    raw_tris.push([projected[0], projected[i], projected[i + 1]]);
+                }
+            }
+        }
+    }
+    if raw_tris.is_empty() || d_max < 0.05 {
+        return None;
+    }
+
+    let mut fine_tris: Vec<[Vec2; 3]> = Vec::with_capacity(raw_tris.len() * 4);
+    for [a, b, c] in raw_tris {
+        subdivide_occupation_tri(a, b, c, 0, inland, &mut fine_tris);
+    }
+
+    let (y_min, y_max) = flat_y_range();
+    let y_span = (y_max - y_min).max(1.0);
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut tangents: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let mut cut_segments: Vec<(Vec2, Vec2)> = Vec::new();
+
+    let mut push_tri = |p0: Vec2, p1: Vec2, p2: Vec2| {
+        let base = positions.len() as u32;
+        let pts3: [Vec3; 3] = [p0, p1, p2].map(|p| {
+            let z = inland.map_or_else(
+                || crate::terrain::flat_surface_z_xy(p.x, p.y),
+                |m| crate::terrain::flat_terrain_z_xy(p.x, p.y, m),
+            );
+            Vec3::new(p.x, p.y, z + 0.011)
+        });
+        let mut face_n = (pts3[1] - pts3[0])
+            .cross(pts3[2] - pts3[0])
+            .normalize_or(Vec3::Z);
+        if face_n.z < 0.0 {
+            face_n = -face_n;
+        }
+        for (p, p3) in [p0, p1, p2].into_iter().zip(pts3) {
+            let n = if let Some(mask) = inland {
+                if p3.z > 0.03 {
+                    let smooth_n = crate::terrain::flat_terrain_normal_xy(p.x, p.y, mask);
+                    let max_z = pts3[0].z.max(pts3[1].z).max(pts3[2].z);
+                    let facet_w = ((max_z - 0.03) / 0.28).clamp(0.0, 1.0) * 0.44;
+                    smooth_n.lerp(face_n, facet_w).normalize_or(Vec3::Z)
+                } else {
+                    Vec3::Z
+                }
+            } else {
+                Vec3::Z
+            };
+            let t = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+            positions.push(p3.to_array());
+            normals.push(n.to_array());
+            uvs.push([
+                ((p.x + 180.0) / 360.0).clamp(0.0, 1.0),
+                ((y_max - p.y) / y_span).clamp(0.0, 1.0),
+            ]);
+            tangents.push([t.x, t.y, t.z, -1.0]);
+        }
+        indices.extend([base, base + 1, base + 2]);
+    };
+
+    let lerp_iso = |p_in: Vec2, f_in: f32, p_out: Vec2, f_out: f32| -> Vec2 {
+        let denom = f_out - f_in;
+        let t = if denom.abs() > 1e-6 {
+            (-f_in / denom).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        p_in.lerp(p_out, t)
+    };
+
+    for [a, b, c] in fine_tris {
+        let fa = occupation_sdf(a, &border_samples, d_max, progress_fraction);
+        let fb = occupation_sdf(b, &border_samples, d_max, progress_fraction);
+        let fc = occupation_sdf(c, &border_samples, d_max, progress_fraction);
+        let ia = fa <= 0.0;
+        let ib = fb <= 0.0;
+        let ic = fc <= 0.0;
+        match (ia, ib, ic) {
+            (true, true, true) => push_tri(a, b, c),
+            (false, false, false) => {}
+            (true, false, false) => {
+                let ab = lerp_iso(a, fa, b, fb);
+                let ac = lerp_iso(a, fa, c, fc);
+                push_tri(a, ab, ac);
+                cut_segments.push((ab, ac));
+            }
+            (false, true, false) => {
+                let bc = lerp_iso(b, fb, c, fc);
+                let ba = lerp_iso(b, fb, a, fa);
+                push_tri(b, bc, ba);
+                cut_segments.push((bc, ba));
+            }
+            (false, false, true) => {
+                let ca = lerp_iso(c, fc, a, fa);
+                let cb = lerp_iso(c, fc, b, fb);
+                push_tri(c, ca, cb);
+                cut_segments.push((ca, cb));
+            }
+            (true, true, false) => {
+                let ac = lerp_iso(a, fa, c, fc);
+                let bc = lerp_iso(b, fb, c, fc);
+                push_tri(a, b, bc);
+                push_tri(a, bc, ac);
+                cut_segments.push((bc, ac));
+            }
+            (false, true, true) => {
+                let ba = lerp_iso(b, fb, a, fa);
+                let ca = lerp_iso(c, fc, a, fa);
+                push_tri(b, c, ca);
+                push_tri(b, ca, ba);
+                cut_segments.push((ca, ba));
+            }
+            (true, false, true) => {
+                let cb = lerp_iso(c, fc, b, fb);
+                let ab = lerp_iso(a, fa, b, fb);
+                push_tri(c, a, ab);
+                push_tri(c, ab, cb);
+                cut_segments.push((ab, cb));
+            }
+        }
+    }
+
+    if positions.is_empty() {
+        return None;
+    }
+
+    let fill_mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+    .with_inserted_indices(Indices::U32(indices));
+
+    // Build crisp 3D-draped tactical frontline ribbon right along the active cut!
+    let frontline_mesh = if !cut_segments.is_empty() {
+        let mut r_pos: Vec<[f32; 3]> = Vec::with_capacity(cut_segments.len() * 4);
+        let mut r_idx: Vec<u32> = Vec::with_capacity(cut_segments.len() * 6);
+        let half_w = 0.068f32;
+        for &(p0, p1) in &cut_segments {
+            let dir = (p1 - p0).normalize_or_zero();
+            if dir == Vec2::ZERO {
+                continue;
+            }
+            let perp = Vec2::new(-dir.y, dir.x);
+            let z0 = inland.map_or_else(
+                || crate::terrain::flat_surface_z_xy(p0.x, p0.y),
+                |m| crate::terrain::flat_terrain_z_xy(p0.x, p0.y, m),
+            ) + 0.029;
+            let z1 = inland.map_or_else(
+                || crate::terrain::flat_surface_z_xy(p1.x, p1.y),
+                |m| crate::terrain::flat_terrain_z_xy(p1.x, p1.y, m),
+            ) + 0.029;
+            let base = r_pos.len() as u32;
+            let q0 = p0 - perp * half_w;
+            let q1 = p0 + perp * half_w;
+            let q2 = p1 + perp * half_w;
+            let q3 = p1 - perp * half_w;
+            r_pos.push([q0.x, q0.y, z0]);
+            r_pos.push([q1.x, q1.y, z0]);
+            r_pos.push([q2.x, q2.y, z1]);
+            r_pos.push([q3.x, q3.y, z1]);
+            r_idx.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+        if r_pos.is_empty() {
+            None
+        } else {
+            let r_norm = vec![[0.0, 0.0, 1.0]; r_pos.len()];
+            Some(
+                Mesh::new(
+                    PrimitiveTopology::TriangleList,
+                    RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+                )
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, r_pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, r_norm)
+                .with_inserted_indices(Indices::U32(r_idx)),
+            )
+        }
+    } else {
+        None
+    };
+
+    let frontline_points: Vec<(f32, f32)> = cut_segments
+        .iter()
+        .map(|&(p0, p1)| {
+            let m = (p0 + p1) * 0.5;
+            (inverse_miller_y(f64::from(m.y)) as f32, m.x)
+        })
+        .collect();
+
+    Some(WarOccupationMeshBundle {
+        fill_mesh,
+        frontline_mesh,
+        frontline_points,
+    })
 }
 
 /// Undirected projected-segment dedup key (shared borders emitted once).

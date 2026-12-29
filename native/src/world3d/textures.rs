@@ -452,3 +452,136 @@ pub(crate) fn wake_puff_image() -> Image {
     }
     build_rgba_image(S, data, false)
 }
+
+/// Realistic tactical air-to-ground / cruise missile livery (`256×256` sRGB):
+/// matte dark radar seeker nose cone, pearl-white / brushed-titanium body,
+/// live-warhead crimson & gold international warning bands, and panel seams.
+pub(crate) fn missile_livery_image() -> Image {
+    const S: u32 = 256;
+    let mut data = vec![0u8; (S * S * 4) as usize];
+    for y in 0..S {
+        let v = y as f32 / S as f32;
+        for x in 0..S {
+            let grain = (hash2(x, y, 907) - 0.5) * 8.0;
+            let (mut r, mut g, mut b) = if v < 0.13 {
+                // Dark dielectric infrared/radar seeker radome nose
+                (38.0, 42.0, 48.0)
+            } else if (0.24..=0.30).contains(&v) {
+                // Live HE warhead yellow-gold tactical band
+                (224.0, 174.0, 42.0)
+            } else if (0.33..=0.39).contains(&v) {
+                // Armed ordnance crimson stripe
+                (198.0, 44.0, 38.0)
+            } else if v > 0.88 {
+                // Heat-stained gunmetal exhaust shroud
+                (76.0, 80.0, 86.0)
+            } else {
+                // Tactical satin white-aluminum aerospace fuselage
+                (224.0, 228.0, 232.0)
+            };
+            if y % 32 == 0 || x % 64 == 0 {
+                r *= 0.78;
+                g *= 0.78;
+                b *= 0.78;
+            }
+            let idx = ((y * S + x) * 4) as usize;
+            data[idx] = clamp_u8(r + grain);
+            data[idx + 1] = clamp_u8(g + grain);
+            data[idx + 2] = clamp_u8(b + grain);
+            data[idx + 3] = 255;
+        }
+    }
+    build_rgba_image(S, data, true)
+}
+
+/// Realistic modern luxury ocean cruise liner hull & tiered illuminated glass
+/// balcony cabin decks (`256×256` sRGB): navy hull waterline, crisp gleaming
+/// white decks, warm lit stateroom balconies, and dark tinted glass lounges.
+pub(crate) fn cruise_ship_image() -> Image {
+    const S: u32 = 256;
+    let mut data = vec![0u8; (S * S * 4) as usize];
+    for y in 0..S {
+        let v = y as f32 / S as f32;
+        for x in 0..S {
+            let grain = (hash2(x, y, 941) - 0.5) * 6.0;
+            let (mut r, mut g, mut b) = if v > 0.84 {
+                // Deep cruise-line navy waterline hull
+                (26.0, 52.0, 92.0)
+            } else if v > 0.78 {
+                // Signature golden-teal hull accent stripe
+                (198.0, 162.0, 74.0)
+            } else if v > 0.64 {
+                // Gleaming white lower passenger hull with porthole row
+                if (y % 18) < 5 && (x % 12) < 6 {
+                    (46.0, 68.0, 94.0)
+                } else {
+                    (238.0, 241.0, 244.0)
+                }
+            } else {
+                // Multi-tier panoramic glass balcony stateroom decks
+                let deck_row = y % 20;
+                let cabin_col = x % 14;
+                if deck_row < 6 {
+                    // Crisp white balcony deck railing
+                    (242.0, 244.0, 247.0)
+                } else if cabin_col < 2 {
+                    // Balcony privacy divider
+                    (214.0, 218.0, 224.0)
+                } else if hash2(x / 14, y / 20, 953) > 0.45 {
+                    // Warm golden illuminated cruise stateroom
+                    (234.0, 206.0, 146.0)
+                } else {
+                    // Tinted azure ocean-reflecting glass
+                    (66.0, 96.0, 126.0)
+                }
+            };
+            let idx = ((y * S + x) * 4) as usize;
+            r += grain;
+            g += grain;
+            b += grain;
+            data[idx] = clamp_u8(r);
+            data[idx + 1] = clamp_u8(g);
+            data[idx + 2] = clamp_u8(b);
+            data[idx + 3] = 255;
+        }
+    }
+    build_rgba_image(S, data, true)
+}
+
+/// Realistic VLCC oil / LNG super-tanker hull & industrial red pipeline deck
+/// (`256×256` sRGB): crimson anti-fouling lower hull, charcoal steel freeboard,
+/// and terracotta-red main deck with steel walkway piping.
+pub(crate) fn tanker_deck_image() -> Image {
+    const S: u32 = 256;
+    let mut data = vec![0u8; (S * S * 4) as usize];
+    for y in 0..S {
+        let v = y as f32 / S as f32;
+        for x in 0..S {
+            let grain = (hash2(x, y, 977) - 0.5) * 9.0;
+            let (mut r, mut g, mut b) = if v > 0.78 {
+                // Deep oxide-red lower hull waterline
+                (142.0, 38.0, 34.0)
+            } else if v > 0.52 {
+                // Charcoal black-slate heavy tanker hull side
+                (38.0, 44.0, 52.0)
+            } else if (x % 32) < 4 {
+                // Silver-grey steel pipeline manifold / walkway catwalk
+                (156.0, 162.0, 168.0)
+            } else {
+                // Classic maritime oxide-red tanker weather deck
+                (146.0, 56.0, 42.0)
+            };
+            if y % 32 == 0 {
+                r *= 0.78;
+                g *= 0.78;
+                b *= 0.78;
+            }
+            let idx = ((y * S + x) * 4) as usize;
+            data[idx] = clamp_u8(r + grain);
+            data[idx + 1] = clamp_u8(g + grain);
+            data[idx + 2] = clamp_u8(b + grain);
+            data[idx + 3] = 255;
+        }
+    }
+    build_rgba_image(S, data, true)
+}

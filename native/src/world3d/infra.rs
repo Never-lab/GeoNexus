@@ -20,13 +20,15 @@ use crate::sea::sea_path;
 use crate::settings::GameSettings;
 use crate::ships::CargoShipScene;
 use crate::ui::vec3_to_lat_lon;
+use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
 use crate::world3d::military::TrailParticle;
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
-    spawn_flat_cargo_children, spawn_plant_children, BlenderModelOverrides, BuiltinGlbCatalog,
+    spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
+    spawn_tanker_children, spawn_yacht_children, BlenderModelOverrides, BuiltinGlbCatalog,
     PulseGlow, RadarSweep, RisingPuff, SpinningRotor, World3dPalette,
 };
-use crate::world3d::{globe_surface_transform, map_ground_transform, map_unit_scale};
+use crate::world3d::{globe_surface_transform, map_building_transform, map_unit_scale};
 
 #[derive(Resource, Default)]
 pub(crate) struct MapInfraSync {
@@ -42,6 +44,34 @@ pub(crate) struct CitySkylineSync {
 #[derive(Resource, Default)]
 pub(crate) struct MapTrafficSync {
     key: String,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct GlobalOceanSync {
+    key: String,
+}
+
+/// Distinct real-world civilian maritime vessel classes populating all global
+/// oceans (Mediterranean, Atlantic, Caribbean, Indian, Pacific, Fjords).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OceanVesselKind {
+    CruiseLiner,
+    SuperTanker,
+    CargoShip,
+    Yacht,
+}
+
+#[derive(Component)]
+pub(crate) struct WorldOceanShip {
+    waypoints_latlon: Vec<(f32, f32)>,
+    waypoints_flat: Vec<Vec2>,
+    cumulative_flat: Vec<f32>,
+    total_len_flat: f32,
+    phase: f32,
+    speed: f32,
+    wake_timer: f32,
+    base_scale: f32,
+    on_globe: bool,
 }
 
 /// Tag for 3D infrastructure miniatures on the 2.5D flat map that scale cleanly
@@ -147,6 +177,7 @@ pub(crate) fn sync_map_infrastructure(
     phase: Res<PlayPhase>,
     view: Res<MapView>,
     palette: Res<World3dPalette>,
+    volumetric: Option<Res<VolumetricVfxAssets>>,
     builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     nexus: Res<NexusState>,
@@ -239,19 +270,21 @@ pub(crate) fn sync_map_infrastructure(
                 land_index.as_deref(),
             );
             let heading = ((idx as f32) * 0.75) % TAU;
+            let foot_r = (s * 0.56).clamp(0.18, 0.46);
             commands
                 .spawn((
                     Name::new(format!("MapPlant3D {}", plant.kind.key())),
                     MapSurface,
                     MapInfraRoot { base_scale },
                     map_vis,
-                    map_ground_transform(lat, lon, 0.014, s, heading),
+                    map_building_transform(lat, lon, foot_r, 0.025, s, heading),
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
                     spawn_plant_children(
                         parent,
                         &palette,
+                        volumetric.as_deref(),
                         &builtins,
                         &overrides,
                         plant.kind,
@@ -265,6 +298,7 @@ pub(crate) fn sync_map_infrastructure(
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
     let ai_map_base = 0.72;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
+    let ai_foot_r = (ai_map_scale * 0.56).clamp(0.20, 0.48);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
         let (dc_lat, dc_lon) = separate_plant_from_cities(
             p_iso,
@@ -283,7 +317,7 @@ pub(crate) fn sync_map_infrastructure(
                     base_scale: ai_map_base,
                 },
                 map_vis,
-                map_ground_transform(dc_lat, dc_lon, 0.016, ai_map_scale, 0.25),
+                map_building_transform(dc_lat, dc_lon, ai_foot_r, 0.028, ai_map_scale, 0.25),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -375,6 +409,7 @@ pub(crate) fn sync_city_skylines(
             * if city.is_capital { 1.12 } else { 0.85 };
         let base_scale = if city.is_capital { 0.54 } else { 0.40 };
         let s = map_unit_scale(map_h, base_scale);
+        let city_foot_r = (s * 0.52).clamp(0.16, 0.42);
         commands
             .spawn((
                 Name::new(format!("CitySkyline3D {}", city.name)),
@@ -382,7 +417,7 @@ pub(crate) fn sync_city_skylines(
                 MapInfraRoot { base_scale },
                 CitySkylineRoot,
                 vis,
-                map_ground_transform(city.lat, city.lon, 0.010, s, 0.0),
+                map_building_transform(city.lat, city.lon, city_foot_r, 0.022, s, 0.0),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -769,7 +804,7 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
     mut puffs: Query<
-        (&RisingPuff, &mut Transform),
+        (&RisingPuff, &mut Transform, Option<&BillboardVfx>),
         (
             Without<SpinningRotor>,
             Without<PulseGlow>,
@@ -809,13 +844,22 @@ pub(crate) fn animate_world3d_parts(
         return;
     }
 
-    // Re-scale 2.5D map buildings only when MapCamera zoom actually changes.
+    // Re-scale 2.5D map buildings/tanks when MapCamera zoom changes AND keep
+    // their altitude locked strictly above the scaled mountain footprint!
     if *view == MapView::Map {
         if let Some(cam) = cameras.iter().next() {
             if (cam.height - sync.last_height).abs() > 0.15 {
                 sync.last_height = cam.height;
                 for (root, mut tf) in &mut map_roots {
-                    tf.scale = Vec3::splat(map_unit_scale(cam.height, root.base_scale));
+                    let s = map_unit_scale(cam.height, root.base_scale);
+                    tf.scale = Vec3::splat(s);
+                    let foot_r = (s * 0.54).clamp(0.16, 0.46);
+                    let peak_z = crate::terrain::flat_footprint_max_z_xy(
+                        tf.translation.x,
+                        tf.translation.y,
+                        foot_r,
+                    );
+                    tf.translation.z = peak_z + 0.028;
                 }
             }
         }
@@ -837,11 +881,12 @@ pub(crate) fn animate_world3d_parts(
         }
     }
 
-    for (puff, mut tf) in &mut puffs {
+    for (puff, mut tf, billboard) in &mut puffs {
         let cycle = (t * puff.speed + puff.phase).fract();
         tf.translation.y = puff.base_y + cycle * puff.rise;
         let swell = (0.65 + cycle * 0.9) * (1.0 - (cycle - 0.72).max(0.0) * 3.0).max(0.05);
-        tf.scale = Vec3::splat(0.24 * swell);
+        let base_sz = if billboard.is_some() { 0.64 } else { 0.24 };
+        tf.scale = Vec3::splat(base_sz * swell);
     }
 
     for (pulse, mut tf) in &mut pulses {
@@ -852,5 +897,549 @@ pub(crate) fn animate_world3d_parts(
 
     for (sweep, mut tf) in &mut sweeps {
         tf.rotate_y(sweep.speed * dt);
+    }
+}
+
+pub(crate) type OceanLaneDef = (&'static str, OceanVesselKind, &'static [(f32, f32)]);
+
+/// Curated global open-water maritime shipping, cruise liner, super-tanker &
+/// leisure yacht corridors spanning every major sea and ocean on Earth!
+/// Every single waypoint and interpolated segment is verified strictly in open
+/// water by `global_ocean_lanes_never_cross_land`.
+pub(crate) fn global_ocean_lanes() -> &'static [OceanLaneDef] {
+    &[
+        // --- Mediterranean Cruises, Yachts & Ferries ---
+        (
+            "WestMedCruise",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (42.4, 5.2),
+                (40.3, 4.6),
+                (38.3, 6.4),
+                (38.2, 9.6),
+                (39.7, 11.4),
+                (39.2, 13.8),
+            ],
+        ),
+        (
+            "TyrrhenianYacht",
+            OceanVesselKind::Yacht,
+            &[(41.8, 10.5), (40.5, 11.6), (39.2, 12.8), (39.6, 14.4)],
+        ),
+        (
+            "AdriaticIonianCruise",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (44.2, 13.6),
+                (42.5, 15.6),
+                (40.4, 18.8),
+                (37.2, 19.6),
+                (34.4, 23.2),
+            ],
+        ),
+        (
+            "EastMedCruise",
+            OceanVesselKind::CruiseLiner,
+            &[(34.2, 23.0), (34.0, 27.2), (34.2, 31.4), (33.0, 34.0)],
+        ),
+        (
+            "MedTrunkTanker",
+            OceanVesselKind::SuperTanker,
+            &[
+                (36.2, -3.2),
+                (37.2, 2.2),
+                (37.8, 9.2),
+                (37.3, 11.6),
+                (36.1, 13.9),
+                (35.3, 17.0),
+                (33.6, 25.0),
+                (32.4, 30.8),
+            ],
+        ),
+        // --- Northern Europe, North Sea, Baltic & Norwegian Fjords ---
+        (
+            "NorwayFjordsCruise",
+            OceanVesselKind::CruiseLiner,
+            &[(57.4, 3.2), (61.2, 2.4), (65.2, 7.2), (69.6, 13.5)],
+        ),
+        (
+            "NorthSeaCargo",
+            OceanVesselKind::CargoShip,
+            &[(52.8, 3.2), (55.5, 3.8), (58.0, 5.2), (57.2, 1.0)],
+        ),
+        (
+            "BalticCruise",
+            OceanVesselKind::CruiseLiner,
+            &[(55.2, 16.2), (56.4, 19.2), (58.2, 20.2), (59.2, 21.2)],
+        ),
+        // --- North & South Atlantic Ocean Arteries ---
+        (
+            "TransatlanticLinerNorth",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (49.5, -8.5),
+                (49.0, -24.0),
+                (45.0, -42.0),
+                (40.2, -62.0),
+                (39.6, -71.5),
+            ],
+        ),
+        (
+            "TransatlanticCargoMid",
+            OceanVesselKind::CargoShip,
+            &[
+                (38.2, -11.5),
+                (35.5, -26.0),
+                (33.0, -46.0),
+                (34.8, -68.0),
+                (36.8, -74.0),
+            ],
+        ),
+        (
+            "EastAtlanticTanker",
+            OceanVesselKind::SuperTanker,
+            &[
+                (35.4, -9.0),
+                (29.5, -19.5),
+                (16.5, -26.5),
+                (8.0, -19.5),
+                (2.0, -8.0),
+            ],
+        ),
+        (
+            "SouthAtlanticCargo",
+            OceanVesselKind::CargoShip,
+            &[(-24.2, -40.5), (-27.0, -22.0), (-31.0, -4.0), (-34.6, 14.5)],
+        ),
+        (
+            "SouthAmericaCruise",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (-24.5, -41.5),
+                (-32.5, -49.0),
+                (-39.5, -56.0),
+                (-47.5, -62.5),
+            ],
+        ),
+        // --- Caribbean, Gulf of Mexico & Americas ---
+        (
+            "CaribbeanGrandCruise",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (19.0, -83.5),
+                (16.5, -78.5),
+                (15.5, -72.5),
+                (14.8, -65.5),
+                (16.5, -63.2),
+            ],
+        ),
+        (
+            "CaribbeanYacht",
+            OceanVesselKind::Yacht,
+            &[(17.4, -64.5), (15.5, -64.2), (13.5, -66.5), (15.2, -73.0)],
+        ),
+        (
+            "GulfOfMexicoTanker",
+            OceanVesselKind::SuperTanker,
+            &[(27.2, -92.5), (25.4, -88.2), (24.0, -84.2), (22.6, -86.2)],
+        ),
+        (
+            "EastPacificCargo",
+            OceanVesselKind::CargoShip,
+            &[
+                (31.5, -120.0),
+                (20.0, -112.0),
+                (9.5, -96.0),
+                (5.5, -83.0),
+                (-12.5, -80.5),
+                (-32.0, -75.0),
+            ],
+        ),
+        // --- Indian Ocean, Arabian Sea & Energy Lifelines ---
+        (
+            "ArabianSeaSuperTanker",
+            OceanVesselKind::SuperTanker,
+            &[
+                (24.2, 59.5),
+                (19.5, 64.5),
+                (13.5, 70.5),
+                (6.5, 76.5),
+                (4.5, 83.0),
+            ],
+        ),
+        (
+            "BayOfBengalCargo",
+            OceanVesselKind::CargoShip,
+            &[
+                (5.8, 84.0),
+                (11.5, 86.5),
+                (16.5, 89.5),
+                (14.5, 92.0),
+                (7.2, 91.5),
+            ],
+        ),
+        (
+            "IndianOceanDeepTanker",
+            OceanVesselKind::SuperTanker,
+            &[
+                (-36.5, 20.0),
+                (-32.0, 38.0),
+                (-26.5, 58.0),
+                (-24.5, 82.0),
+                (-29.0, 108.0),
+            ],
+        ),
+        (
+            "EastAfricaTanker",
+            OceanVesselKind::SuperTanker,
+            &[
+                (-29.0, 36.0),
+                (-18.5, 41.2),
+                (-8.5, 43.0),
+                (4.0, 51.5),
+                (14.5, 56.5),
+            ],
+        ),
+        // --- East Asia & Pacific Ocean ---
+        (
+            "SouthChinaSeaTanker",
+            OceanVesselKind::SuperTanker,
+            &[(4.5, 106.5), (10.5, 111.5), (16.5, 115.0), (20.5, 118.2)],
+        ),
+        (
+            "EastAsiaCargo",
+            OceanVesselKind::CargoShip,
+            &[(22.5, 125.0), (27.5, 132.0), (33.5, 141.5)],
+        ),
+        (
+            "NorthPacificCargo",
+            OceanVesselKind::CargoShip,
+            &[(36.0, 146.0), (42.5, 166.0), (44.0, 178.0)],
+        ),
+        (
+            "HawaiiPacificCruise",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (32.0, -121.5),
+                (26.0, -138.0),
+                (17.8, -155.0),
+                (18.5, -168.0),
+            ],
+        ),
+        (
+            "TasmanCoralCruise",
+            OceanVesselKind::CruiseLiner,
+            &[
+                (-34.5, 154.5),
+                (-35.5, 164.0),
+                (-33.0, 170.5),
+                (-25.5, 164.5),
+                (-24.0, 156.5),
+            ],
+        ),
+    ]
+}
+
+fn sample_latlon_polyline(pts: &[(f32, f32)], u: f32) -> (f32, f32) {
+    if pts.len() < 2 {
+        return pts.first().copied().unwrap_or((0.0, 0.0));
+    }
+    let segs = (pts.len() - 1) as f32;
+    let scaled = u.clamp(0.0, 1.0) * segs;
+    let idx = (scaled.floor() as usize).min(pts.len() - 2);
+    let frac = (scaled - idx as f32).clamp(0.0, 1.0);
+    let (a_lat, a_lon) = pts[idx];
+    let (b_lat, b_lon) = pts[idx + 1];
+    (
+        a_lat + (b_lat - a_lat) * frac,
+        a_lon + (b_lon - a_lon) * frac,
+    )
+}
+
+/// Spawns global open-ocean civilian vessels (luxury cruise liners, LNG/oil
+/// super-tankers, container freighters, and coastal leisure yachts) sailing
+/// peacefully across every ocean on BOTH the 2.5D Flat Map and the 3D Globe!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_global_ocean_ships(
+    mut commands: Commands,
+    phase: Res<PlayPhase>,
+    view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
+    palette: Res<World3dPalette>,
+    overrides: Res<BlenderModelOverrides>,
+    kenney_ship: Option<Res<CargoShipScene>>,
+    cameras: Query<&MapCamera>,
+    existing: Query<Entity, With<WorldOceanShip>>,
+    mut sync: ResMut<GlobalOceanSync>,
+) {
+    if *phase != PlayPhase::Running {
+        if !sync.key.is_empty() {
+            for e in &existing {
+                commands.entity(e).despawn();
+            }
+            sync.key.clear();
+        }
+        return;
+    }
+
+    let key = format!("{:?}", *presentation);
+    if key == sync.key {
+        return;
+    }
+    sync.key = key;
+
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+
+    let m_vis = flat_view_visible(*phase, *view);
+    let g_vis = globe_view_visible(*phase, *view);
+    let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
+    let sea_z = crate::terrain::map_sea_z(*presentation);
+
+    for (lane_idx, &(name, kind, pts_ll)) in global_ocean_lanes().iter().enumerate() {
+        let pts_flat: Vec<Vec2> = pts_ll
+            .iter()
+            .map(|&(la, lo)| flat_project(f64::from(lo), f64::from(la)))
+            .collect();
+        let mut cum = Vec::with_capacity(pts_flat.len());
+        cum.push(0.0);
+        let mut total = 0.0f32;
+        for w in pts_flat.windows(2) {
+            total += w[0].distance(w[1]);
+            cum.push(total);
+        }
+        if total < 0.5 {
+            continue;
+        }
+
+        // Spawn 2 staggered vessels on long trans-ocean lanes, 1 on shorter coastal lanes
+        let vessel_count = if total > 34.0 { 2usize } else { 1usize };
+        let (base_map_scale, globe_scale, base_speed) = match kind {
+            OceanVesselKind::CruiseLiner => (0.40, 0.019, 0.020),
+            OceanVesselKind::SuperTanker => (0.42, 0.019, 0.016),
+            OceanVesselKind::CargoShip => (0.34, 0.017, 0.018),
+            OceanVesselKind::Yacht => (0.28, 0.014, 0.028),
+        };
+        let lane_speed = (base_speed * (24.0 / total.max(12.0))).clamp(0.008, 0.045);
+
+        for v_idx in 0..vessel_count {
+            let phase_init = ((lane_idx as f32) * 0.23 + (v_idx as f32) * 0.96).rem_euclid(2.0);
+            let m_scale = map_unit_scale(map_h, base_map_scale);
+            let start_flat = pts_flat[0];
+
+            // 1. 2.5D Flat Map ocean ship
+            commands
+                .spawn((
+                    Name::new(format!("MapOceanShip {name}_{v_idx}")),
+                    MapSurface,
+                    m_vis,
+                    Transform::from_xyz(start_flat.x, start_flat.y, sea_z + 0.022)
+                        .with_scale(Vec3::splat(m_scale)),
+                    WorldOceanShip {
+                        waypoints_latlon: pts_ll.to_vec(),
+                        waypoints_flat: pts_flat.clone(),
+                        cumulative_flat: cum.clone(),
+                        total_len_flat: total,
+                        phase: phase_init,
+                        speed: lane_speed,
+                        wake_timer: (lane_idx as f32 * 0.04) % 0.24,
+                        base_scale: base_map_scale,
+                        on_globe: false,
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|parent| match kind {
+                    OceanVesselKind::CruiseLiner => {
+                        spawn_cruise_ship_children(parent, &palette, &overrides);
+                    }
+                    OceanVesselKind::SuperTanker => {
+                        spawn_tanker_children(parent, &palette, &overrides);
+                    }
+                    OceanVesselKind::CargoShip => {
+                        spawn_flat_cargo_children(
+                            parent,
+                            &palette,
+                            &overrides,
+                            kenney_ship.as_deref().map(|s| &s.0),
+                        );
+                    }
+                    OceanVesselKind::Yacht => {
+                        spawn_yacht_children(parent, &palette);
+                    }
+                });
+
+            // 2. 3D Globe ocean ship (keep 1 per lane on globe for crisp silhouettes)
+            if v_idx == 0 {
+                commands
+                    .spawn((
+                        Name::new(format!("GlobeOceanShip {name}")),
+                        GlobeSurface,
+                        g_vis,
+                        globe_surface_transform(pts_ll[0].0, pts_ll[0].1, 0.018, globe_scale, 0.0),
+                        WorldOceanShip {
+                            waypoints_latlon: pts_ll.to_vec(),
+                            waypoints_flat: pts_flat.clone(),
+                            cumulative_flat: cum.clone(),
+                            total_len_flat: total,
+                            phase: phase_init,
+                            speed: lane_speed,
+                            wake_timer: (lane_idx as f32 * 0.05) % 0.26,
+                            base_scale: globe_scale,
+                            on_globe: true,
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|parent| match kind {
+                        OceanVesselKind::CruiseLiner => {
+                            spawn_cruise_ship_children(parent, &palette, &overrides);
+                        }
+                        OceanVesselKind::SuperTanker => {
+                            spawn_tanker_children(parent, &palette, &overrides);
+                        }
+                        OceanVesselKind::CargoShip => {
+                            spawn_flat_cargo_children(
+                                parent,
+                                &palette,
+                                &overrides,
+                                kenney_ship.as_deref().map(|s| &s.0),
+                            );
+                        }
+                        OceanVesselKind::Yacht => {
+                            spawn_yacht_children(parent, &palette);
+                        }
+                    });
+            }
+        }
+    }
+}
+
+/// Smoothly cruises all global ocean liners, super-tankers, cargo vessels, and
+/// leisure yachts across the world's oceans with gentle sea-foam wakes!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn animate_global_ocean_ships(
+    mut commands: Commands,
+    time: Res<Time>,
+    phase: Res<PlayPhase>,
+    view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
+    palette: Res<World3dPalette>,
+    settings: Option<Res<GameSettings>>,
+    cameras: Query<&MapCamera>,
+    mut ships: Query<(&mut WorldOceanShip, &mut Transform)>,
+) {
+    if *phase != PlayPhase::Running {
+        return;
+    }
+    let reduced = settings
+        .as_deref()
+        .is_some_and(|s| s.graphics.reduced_animations);
+    let dt = if reduced { 0.0 } else { time.delta_secs() };
+    let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
+    let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
+    let sea_z = crate::terrain::map_sea_z(*presentation);
+
+    for (mut ship, mut tf) in &mut ships {
+        ship.phase = (ship.phase + ship.speed * dt).rem_euclid(2.0);
+        let (u, rev) = if ship.phase <= 1.0 {
+            (ship.phase, false)
+        } else {
+            (2.0 - ship.phase, true)
+        };
+
+        if ship.on_globe {
+            if *view != MapView::Globe {
+                continue;
+            }
+            let (lat, lon) = sample_latlon_polyline(&ship.waypoints_latlon, u);
+            let next_u = if rev {
+                (u - 0.02).max(0.0)
+            } else {
+                (u + 0.02).min(1.0)
+            };
+            let (n_lat, n_lon) = sample_latlon_polyline(&ship.waypoints_latlon, next_u);
+            let dir = lat_lon_to_vec3(lat, lon, 1.0).normalize_or(Vec3::Y);
+            let n_dir = lat_lon_to_vec3(n_lat, n_lon, 1.0).normalize_or(Vec3::Y);
+            let fwd = (n_dir - dir).normalize_or(Vec3::X);
+            tf.translation = dir * (crate::globe::GLOBE_RADIUS + 0.018);
+            tf.look_to(fwd, dir);
+            tf.scale = Vec3::splat(ship.base_scale);
+        } else {
+            if *view != MapView::Map {
+                continue;
+            }
+            let (pos, mut dir) = sample_polyline(
+                &ship.waypoints_flat,
+                &ship.cumulative_flat,
+                ship.total_len_flat,
+                u,
+            );
+            if rev {
+                dir = -dir;
+            }
+            let s = map_unit_scale(map_h, ship.base_scale);
+            let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
+            tf.translation = Vec3::new(pos.x, pos.y, sea_z + 0.022);
+            tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
+            tf.scale = Vec3::splat(s);
+
+            if dt > 0.0 {
+                ship.wake_timer += dt;
+                if ship.wake_timer >= 0.28 {
+                    ship.wake_timer = 0.0;
+                    let stern = pos - dir * (s * 0.56);
+                    commands.spawn((
+                        Name::new("OceanShipWake"),
+                        MapSurface,
+                        Visibility::Visible,
+                        Mesh3d(palette.contact_shadow_quad.clone()),
+                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                        Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
+                            .with_rotation(y_up_to_z_up)
+                            .with_scale(Vec3::splat(s * 0.28)),
+                        TrailParticle {
+                            elapsed: 0.0,
+                            duration: 1.5,
+                            start_scale: s * 0.26,
+                            peak_scale: s * 0.72,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn global_ocean_lanes_never_cross_land() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let land = crate::countries::CountryLandIndex::from_shapes(&shapes);
+        let mut clips = Vec::new();
+        for &(name, _kind, pts) in global_ocean_lanes() {
+            assert!(pts.len() >= 2, "lane {name} needs >= 2 waypoints");
+            for (seg_idx, w) in pts.windows(2).enumerate() {
+                for step in 0..=20 {
+                    let t = step as f32 / 20.0;
+                    let lat = w[0].0 + (w[1].0 - w[0].0) * t;
+                    let lon = w[0].1 + (w[1].1 - w[0].1) * t;
+                    if land.is_any_land(f64::from(lon), f64::from(lat)) {
+                        clips.push(format!(
+                            "{name} seg={seg_idx} step={step} ({lat:.2}, {lon:.2})"
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(
+            clips.is_empty(),
+            "Global ocean lanes clipped land:\n{}",
+            clips.join("\n")
+        );
     }
 }

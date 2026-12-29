@@ -17,7 +17,7 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 
 ---
 
-## Slot `.glb` supportati (13 modelli)
+## Slot `.glb` supportati (16 modelli)
 
 | Nome file in `models/` | Cosa sostituisce in gioco |
 |---|---|
@@ -31,9 +31,12 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 | `city_skyline.glb` | Skyline Urbano / Capitale |
 | `carrier.glb` | Portaerei (Task Force sugli Stretti strategici) |
 | `frigate.glb` | Fregata di Pattugliamento |
-| `fighter.glb` | Caccia / Drone Tattico / Aereo di linea |
+| `fighter.glb` | Caccia / Aereo di linea |
 | `tank.glb` | Divisione Corazzata / Carro sui fronti di guerra |
-| `cargo_ship.glb` | Nave Cargo / Petroliera sulle rotte marittime |
+| `cargo_ship.glb` | Nave Cargo / Portacontainer sulle rotte marittime |
+| `missile.glb` | Missile Tattico Aria-Terra lanciato dai caccia sui fronti |
+| `cruise_ship.glb` | Nave da Crociera oceanica |
+| `tanker.glb` | Super-Petroliera / Metaniera GNL sulle rotte energetiche |
 
 ---
 
@@ -79,4 +82,4 @@ Per qualsiasi script Python Blender, scena promozionale o asset 3D creato per Ge
 7. **Motion Blur**: otturatore `0,5` (o `0,25` su camere veloci), rotazione fisica coerente delle ruote e luci fanali leggermente esterne alla carrozzeria / invisibili a camera e vetro.
 8. **Adattamento Cycles vs Motore Real-Time (Bevy 0.20)**:
    - **Blender (Cycles)**: fotorealismo per look-dev, render promozionali e cutscene.
-   - **Bevy 0.20 (real-time in `native/`)**: esportare mesh pulite, UV e mappe PBR (`sRGB` albedo, `Non-Color` normal/roughness), mentre acqua animata (`shaders/water.wgsl`), clearcoat PBR (`world3d/models.rs`), bloom HDR (`camera.rs`), atmosfera Fresnel (`shaders/atmosphere.wgsl`) e particelle scia/contrail girano nativamente sul motore real-time.
+   - **Bevy 0.20 (real-time in `native/`)**: esportare mesh pulite, UV e mappe PBR (`sRGB` albedo, `Non-Color` normal/roughness), mentre acqua animata (`shaders/water.wgsl`), fumo/esplosioni/nebbia volumetrica (`shaders/smoke.wgsl` + `vfx_smoke.rs`), clearcoat PBR (`world3d/models.rs`), bloom HDR (`camera.rs`), atmosfera Fresnel (`shaders/atmosphere.wgsl`) e nuvole invernali (`world3d/weather.rs`) girano nativamente sul motore real-time.

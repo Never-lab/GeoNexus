@@ -720,3 +720,334 @@ pub(crate) fn cargo_hull_mesh() -> Mesh {
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
+
+/// Sculpted 3D Tactical Air-to-Ground / Cruise Missile (nose along `-Z`, tail
+/// thruster at `+Z`): smooth lathed ogive seeker nose, sleek cylindrical
+/// fuselage, 4 cruciform swept mid-body delta wings, and 4 cruciform tail
+/// stabilizing fins with UV mapping for warhead warning bands & seeker tip.
+pub(crate) fn tactical_missile_mesh() -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    // Fuselage revolution around Z axis from sharp ogive nose (-0.58) to nozzle (+0.52)
+    // `(z, radius, v_uv)`
+    let rings: [(f32, f32, f32); 10] = [
+        (-0.58, 0.004, 0.00), // seeker tip
+        (-0.50, 0.038, 0.08),
+        (-0.40, 0.060, 0.17),
+        (-0.28, 0.068, 0.28), // warhead band
+        (-0.08, 0.068, 0.46), // mid-body
+        (0.18, 0.068, 0.70),
+        (0.38, 0.065, 0.88),
+        (0.47, 0.056, 0.95), // boat-tail taper
+        (0.52, 0.044, 1.00), // rocket nozzle rim
+        (0.52, 0.002, 1.00), // closed nozzle cap
+    ];
+    const SEGS: usize = 14;
+    let stride = SEGS + 1;
+    for (ri, &(z, r, v)) in rings.iter().enumerate() {
+        let (z_prev, r_prev, _) = rings[ri.saturating_sub(1)];
+        let (z_next, r_next, _) = rings[(ri + 1).min(rings.len() - 1)];
+        let dz = (z_next - z_prev).max(1e-4);
+        let dr = r_next - r_prev;
+        let len = (dz * dz + dr * dr).sqrt().max(1e-4);
+        let nr = dz / len;
+        let nz = -dr / len;
+        for s in 0..=SEGS {
+            let u = s as f32 / SEGS as f32;
+            let a = u * TAU;
+            let (sa, ca) = a.sin_cos();
+            positions.push([r * ca, r * sa, z]);
+            normals.push([nr * ca, nr * sa, nz]);
+            uvs.push([u, v]);
+        }
+    }
+    for ri in 0..(rings.len() - 1) {
+        let row0 = (ri * stride) as u32;
+        let row1 = ((ri + 1) * stride) as u32;
+        for s in 0..SEGS as u32 {
+            let a = row0 + s;
+            let b = row0 + s + 1;
+            let c = row1 + s;
+            let d = row1 + s + 1;
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+
+    // Helper to append double-sided swept cruciform fins around the fuselage
+    let mut push_fin = |dir: Vec3,
+                        z_le_root: f32,
+                        z_te_root: f32,
+                        z_tip_le: f32,
+                        z_tip_te: f32,
+                        r0: f32,
+                        span: f32| {
+        let p0 = dir * r0 + Vec3::new(0.0, 0.0, z_le_root);
+        let p1 = dir * span + Vec3::new(0.0, 0.0, z_tip_le);
+        let p2 = dir * span + Vec3::new(0.0, 0.0, z_tip_te);
+        let p3 = dir * r0 + Vec3::new(0.0, 0.0, z_te_root);
+        for [a, b, c] in [[p0, p1, p2], [p0, p2, p3], [p0, p2, p1], [p0, p3, p2]] {
+            let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+            let base = positions.len() as u32;
+            for pt in [a, b, c] {
+                positions.push(pt.to_array());
+                normals.push(n.to_array());
+                uvs.push([0.5, 0.62]);
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2]);
+        }
+    };
+
+    for dir in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y] {
+        // 4 swept mid-body guidance delta wings
+        push_fin(dir, -0.14, 0.08, 0.02, 0.11, 0.064, 0.25);
+        // 4 rear stabilizing tail fins
+        push_fin(dir, 0.30, 0.48, 0.39, 0.50, 0.056, 0.21);
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Sleek supersonic direct-fire APFSDS armor-piercing tank shell + tapered
+/// glowing tracer dart (nose at `-Z`, tapered plasma tail at `+Z` — ZERO circles!).
+pub(crate) fn tank_shell_mesh() -> Mesh {
+    let rings: [(f32, f32); 6] = [
+        (-0.56, 0.004), // sharp tungsten penetrator tip
+        (-0.36, 0.044),
+        (-0.10, 0.052), // luminous tracer core
+        (0.22, 0.036),
+        (0.46, 0.014), // streaking tail fade
+        (0.60, 0.002),
+    ];
+    const SEGS: usize = 8;
+    let stride = SEGS + 1;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for (ri, &(z, r)) in rings.iter().enumerate() {
+        let v = ri as f32 / (rings.len() - 1) as f32;
+        for s in 0..=SEGS {
+            let u = s as f32 / SEGS as f32;
+            let (sa, ca) = (u * TAU).sin_cos();
+            positions.push([r * ca, r * sa, z]);
+            normals.push([ca, sa, 0.0]);
+            uvs.push([u, v]);
+        }
+    }
+    for ri in 0..(rings.len() - 1) {
+        let r0 = (ri * stride) as u32;
+        let r1 = ((ri + 1) * stride) as u32;
+        for s in 0..SEGS as u32 {
+            let a = r0 + s;
+            let b = r0 + s + 1;
+            let c = r1 + s;
+            let d = r1 + s + 1;
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Sculpted modern Luxury Ocean Cruise Liner hull (bow toward `-Z`, flared
+/// panoramic passenger superstructure, terraced stern promenade).
+pub(crate) fn cruise_ship_mesh() -> Mesh {
+    let slices: [(f32, f32, f32, f32); 7] = [
+        (0.60, 0.12, 0.15, 0.24),  // terraced stern lido
+        (0.32, 0.15, 0.17, 0.28),  // aft cabin decks
+        (0.00, 0.16, 0.18, 0.29),  // full midship beam
+        (-0.28, 0.15, 0.17, 0.28), // forward observation decks
+        (-0.48, 0.09, 0.12, 0.23), // flared ocean liner bow
+        (-0.62, 0.03, 0.05, 0.21),
+        (-0.70, 0.005, 0.014, 0.22),
+    ];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [a, b, c, d] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    for pair in slices.windows(2) {
+        let (z0, wb0, wd0, yd0) = pair[0];
+        let (z1, wb1, wd1, yd1) = pair[1];
+        let bl0 = Vec3::new(-wb0, 0.0, z0);
+        let br0 = Vec3::new(wb0, 0.0, z0);
+        let dl0 = Vec3::new(-wd0, yd0, z0);
+        let dr0 = Vec3::new(wd0, yd0, z0);
+        let bl1 = Vec3::new(-wb1, 0.0, z1);
+        let br1 = Vec3::new(wb1, 0.0, z1);
+        let dl1 = Vec3::new(-wd1, yd1, z1);
+        let dr1 = Vec3::new(wd1, yd1, z1);
+        push_quad(br0, br1, dr1, dr0);
+        push_quad(bl1, bl0, dl0, dl1);
+        push_quad(dl0, dr0, dr1, dl1);
+    }
+    let (zs, wbs, wds, yds) = slices[0];
+    push_quad(
+        Vec3::new(-wbs, 0.0, zs),
+        Vec3::new(wbs, 0.0, zs),
+        Vec3::new(wds, yds, zs),
+        Vec3::new(-wds, yds, zs),
+    );
+    let uvs: Vec<[f32; 2]> = positions
+        .iter()
+        .map(|p| [(p[2] + 0.72) * 0.75, (1.0 - p[1] * 3.1).clamp(0.0, 1.0)])
+        .collect();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Sculpted VLCC Oil / LNG Super-Tanker heavy beam hull (bow toward `-Z`).
+pub(crate) fn tanker_hull_mesh() -> Mesh {
+    let slices: [(f32, f32, f32, f32); 6] = [
+        (0.62, 0.16, 0.17, 0.15),
+        (0.30, 0.18, 0.19, 0.15),
+        (-0.18, 0.18, 0.19, 0.15),
+        (-0.46, 0.15, 0.16, 0.16),
+        (-0.60, 0.08, 0.09, 0.18),
+        (-0.70, 0.02, 0.03, 0.19),
+    ];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [a, b, c, d] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    for pair in slices.windows(2) {
+        let (z0, wb0, wd0, yd0) = pair[0];
+        let (z1, wb1, wd1, yd1) = pair[1];
+        let bl0 = Vec3::new(-wb0, 0.0, z0);
+        let br0 = Vec3::new(wb0, 0.0, z0);
+        let dl0 = Vec3::new(-wd0, yd0, z0);
+        let dr0 = Vec3::new(wd0, yd0, z0);
+        let bl1 = Vec3::new(-wb1, 0.0, z1);
+        let br1 = Vec3::new(wb1, 0.0, z1);
+        let dl1 = Vec3::new(-wd1, yd1, z1);
+        let dr1 = Vec3::new(wd1, yd1, z1);
+        push_quad(br0, br1, dr1, dr0);
+        push_quad(bl1, bl0, dl0, dl1);
+        push_quad(dl0, dr0, dr1, dl1);
+    }
+    let (zs, wbs, wds, yds) = slices[0];
+    push_quad(
+        Vec3::new(-wbs, 0.0, zs),
+        Vec3::new(wbs, 0.0, zs),
+        Vec3::new(wds, yds, zs),
+        Vec3::new(-wds, yds, zs),
+    );
+    let uvs: Vec<[f32; 2]> = positions
+        .iter()
+        .map(|p| [(p[2] + 0.72) * 0.74, (1.0 - p[1] * 4.8).clamp(0.0, 1.0)])
+        .collect();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Sleek coastal luxury motor-yacht hull (bow toward `-Z`).
+pub(crate) fn yacht_hull_mesh() -> Mesh {
+    let slices: [(f32, f32, f32, f32); 5] = [
+        (0.42, 0.10, 0.11, 0.11),
+        (0.14, 0.11, 0.12, 0.13),
+        (-0.14, 0.09, 0.10, 0.14),
+        (-0.34, 0.04, 0.05, 0.15),
+        (-0.48, 0.005, 0.01, 0.16),
+    ];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let mut push_quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+        let base = positions.len() as u32;
+        for p in [a, b, c, d] {
+            positions.push(p.to_array());
+            normals.push(n.to_array());
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    };
+
+    for pair in slices.windows(2) {
+        let (z0, wb0, wd0, yd0) = pair[0];
+        let (z1, wb1, wd1, yd1) = pair[1];
+        let bl0 = Vec3::new(-wb0, 0.0, z0);
+        let br0 = Vec3::new(wb0, 0.0, z0);
+        let dl0 = Vec3::new(-wd0, yd0, z0);
+        let dr0 = Vec3::new(wd0, yd0, z0);
+        let bl1 = Vec3::new(-wb1, 0.0, z1);
+        let br1 = Vec3::new(wb1, 0.0, z1);
+        let dl1 = Vec3::new(-wd1, yd1, z1);
+        let dr1 = Vec3::new(wd1, yd1, z1);
+        push_quad(br0, br1, dr1, dr0);
+        push_quad(bl1, bl0, dl0, dl1);
+        push_quad(dl0, dr0, dr1, dl1);
+    }
+    let (zs, wbs, wds, yds) = slices[0];
+    push_quad(
+        Vec3::new(-wbs, 0.0, zs),
+        Vec3::new(wbs, 0.0, zs),
+        Vec3::new(wds, yds, zs),
+        Vec3::new(-wds, yds, zs),
+    );
+    let uvs: Vec<[f32; 2]> = positions
+        .iter()
+        .map(|p| [(p[2] + 0.50) * 1.05, (1.0 - p[1] * 5.2).clamp(0.0, 1.0)])
+        .collect();
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}

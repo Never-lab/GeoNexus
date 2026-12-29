@@ -7,6 +7,7 @@ pub mod military;
 pub mod models;
 pub mod sculpt;
 pub mod textures;
+pub mod weather;
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -24,8 +25,11 @@ impl Plugin for World3dPlugin {
             .init_resource::<models::BuiltinGlbCatalog>()
             .init_resource::<infra::MapInfraSync>()
             .init_resource::<infra::MapTrafficSync>()
+            .init_resource::<infra::GlobalOceanSync>()
             .init_resource::<infra::CitySkylineSync>()
             .init_resource::<military::Military3dSync>()
+            .init_resource::<military::WarFrontlineCache>()
+            .init_resource::<weather::WeatherCloudSync>()
             .add_systems(
                 Startup,
                 (
@@ -41,8 +45,13 @@ impl Plugin for World3dPlugin {
                     infra::sync_city_skylines,
                     infra::sync_map_traffic,
                     infra::animate_map_traffic,
+                    infra::sync_global_ocean_ships,
+                    infra::animate_global_ocean_ships,
                     infra::animate_world3d_parts,
+                    weather::sync_cold_weather_clouds,
+                    weather::animate_cold_weather_clouds,
                     military::sync_chokepoint_fleets,
+                    military::sync_war_occupation_overlays.before(military::sync_war_front_units),
                     military::sync_war_front_units,
                     military::drain_tactical_vfx,
                     military::animate_military_and_vfx,
@@ -54,7 +63,7 @@ impl Plugin for World3dPlugin {
 }
 
 /// Transform that seats a Y-up 3D land miniature flush on the 2.5D raised
-/// landmass + 3D terrain elevation (`z = flat_surface_z(lat, lon) + altitude`).
+/// landmass + exact 3D terrain elevation (`z = flat_surface_z(lat, lon) + altitude`).
 pub(crate) fn map_ground_transform(
     lat: f32,
     lon: f32,
@@ -69,6 +78,59 @@ pub(crate) fn map_ground_transform(
     Transform {
         translation: Vec3::new(p.x, p.y, ground_z + altitude),
         rotation: yaw * y_up_to_z_up,
+        scale: Vec3::splat(scale),
+    }
+}
+
+/// Transform that keeps an upright 3D building (power plant, AI data center,
+/// city skyline) strictly ABOVE sloped mountain peaks by sampling the maximum
+/// terrain elevation across its horizontal footprint (`footprint_radius`),
+/// paired with its terraced stone foundation skirt so it never clips or floats!
+pub(crate) fn map_building_transform(
+    lat: f32,
+    lon: f32,
+    footprint_radius: f32,
+    altitude: f32,
+    scale: f32,
+    heading_rad: f32,
+) -> Transform {
+    let p = flat_project(f64::from(lon), f64::from(lat));
+    let peak_z = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, footprint_radius);
+    let yaw = Quat::from_rotation_z(heading_rad);
+    let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
+    Transform {
+        translation: Vec3::new(p.x, p.y, peak_z + altitude),
+        rotation: yaw * y_up_to_z_up,
+        scale: Vec3::splat(scale),
+    }
+}
+
+/// Transform that seats an armored tank flush ON TOP of mountain slopes:
+/// aligns local up with the real 3D alpine terrain normal (clamped smoothly to
+/// realistic climbing grades) and guarantees tracks ride strictly above the
+/// mountain surface without ever clipping into ridges or peaks!
+pub(crate) fn map_tank_transform(
+    lat: f32,
+    lon: f32,
+    footprint_radius: f32,
+    scale: f32,
+    heading_rad: f32,
+) -> Transform {
+    let p = flat_project(f64::from(lon), f64::from(lat));
+    let center_z = crate::terrain::flat_surface_z_xy(p.x, p.y);
+    let foot_peak_z = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, footprint_radius * 0.72);
+    let ground_z = center_z.max(foot_peak_z - 0.02) + 0.045;
+    let raw_n = crate::terrain::flat_surface_normal_xy(p.x, p.y);
+    // Smoothly clamp extreme sheer cliff angles (~28° max pitch/roll) so tanks
+    // hug mountain slopes authentically while remaining crisp and readable.
+    let slope_n =
+        Vec3::new(raw_n.x * 0.55, raw_n.y * 0.55, raw_n.z.max(0.72)).normalize_or(Vec3::Z);
+    let align_slope = Quat::from_rotation_arc(Vec3::Z, slope_n);
+    let yaw = Quat::from_rotation_z(heading_rad);
+    let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
+    Transform {
+        translation: Vec3::new(p.x, p.y, ground_z),
+        rotation: align_slope * yaw * y_up_to_z_up,
         scale: Vec3::splat(scale),
     }
 }

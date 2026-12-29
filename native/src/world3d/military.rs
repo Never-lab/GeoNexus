@@ -1,33 +1,47 @@
-//! Block 2: Physical 3D Chokepoint Naval Task Forces, War Front Armored
-//! Divisions & Fighter Sorties, Crisis Smoke/Grid Rings, and live Tactical VFX
-//! (Cyber-Attack Arcs, Drone Strike Formations, Naval Escorts, AI Site Pulses).
+//! Block 2: Physical 3D Chokepoint Naval Task Forces, Cross-Border War Front
+//! Armored Divisions (direct-fire APFSDS tank duels seated flush on mountain
+//! slopes), Tight Frontline Fighter Sorties firing sculpted 3D Tactical
+//! Missiles, Real-Time 3D Draped Territorial Conquest Overlays, and Real
+//! Volumetric WGSL Smoke & Fireball VFX (zero spheres, zero red circles!).
 
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::prelude::*;
 
 use crate::camera::MapCamera;
-use crate::countries::{lat_lon_to_vec3, GlobeSurface, MapSurface, Nation};
+use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
 use crate::economy::{player_iso, NationEconomy};
 use crate::game::{GlobePresentation, MapView, PlayPhase};
 use crate::globe::GLOBE_RADIUS;
-use crate::map::{flat_project, MapLandBorders};
+use crate::map::{flat_project, MapLandBorders, MapTerrainPbrAssets};
 use crate::nexus::{ChokepointId, ChokepointStatus, NexusState, TacticalVfxEvent};
 use crate::settings::GameSettings;
+use crate::vfx_smoke::{BillboardVfx, VolumetricSmokeMaterial, VolumetricVfxAssets};
 use crate::war::{ActiveWars, WarPhase};
 use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
-    spawn_fighter_children, spawn_tank_children, spawn_warship_children, BlenderModelOverrides,
-    BuiltinGlbCatalog, PulseGlow, RisingPuff, World3dPalette,
+    spawn_fighter_children, spawn_missile_children, spawn_tank_children, spawn_warship_children,
+    BlenderModelOverrides, BuiltinGlbCatalog, PulseGlow, RisingPuff, World3dPalette,
 };
 use crate::world3d::{
-    globe_surface_transform, map_ground_transform, map_sea_transform, map_unit_scale,
+    globe_surface_transform, map_ground_transform, map_sea_transform, map_tank_transform,
+    map_unit_scale,
 };
 
 #[derive(Resource, Default)]
 pub(crate) struct Military3dSync {
     chokepoint_key: String,
+    occupation_key: String,
     war_key: String,
+}
+
+/// Caches the live curved frontline points computed for each active war's 3D
+/// territorial occupation overlay so tank platoons and frontline fighters stay
+/// locked to the exact advancing edge of the conqueror's color!
+#[derive(Resource, Default)]
+pub(crate) struct WarFrontlineCache {
+    pub frontline_points: HashMap<(String, String), Vec<(f32, f32)>>,
 }
 
 /// Strictly over-water sea-channel patrol corridors for the 6 strategic
@@ -61,73 +75,108 @@ pub(crate) struct ChokepointFleet {
 pub(crate) struct WarFrontEntity;
 
 #[derive(Component)]
+pub(crate) struct WarOccupationEntity;
+
+/// Tight close-air-support fighter sortie orbiting right around the active
+/// battlefront (never flying cross-continent from Moscow to Kyiv) and firing
+/// real sculpted 3D tactical missiles onto opposing armor!
+#[derive(Component)]
 pub(crate) struct WarCombatSortie {
     from_lat: f32,
     from_lon: f32,
     to_lat: f32,
     to_lon: f32,
-    bomb_lat: f32,
-    bomb_lon: f32,
+    target_lat: f32,
+    target_lon: f32,
+    curve_offset: Vec2,
     phase: f32,
     speed: f32,
     wake_timer: f32,
-    dropped_front_bomb: bool,
-    dropped_rear_bomb: bool,
+    fired_missile: bool,
     on_globe: bool,
 }
 
-/// Active frontline MBT tank platoon unit that periodically exchanges live
-/// glowing shell fire, muzzle flashes, explosions, and smoke with opposing tanks!
+/// Active frontline MBT tank unit positioned strictly on its side of the
+/// border/frontline, riding flush on top of 3D mountains, and firing straight
+/// direct-fire APFSDS shells at its opposing tank!
 #[derive(Component)]
 pub(crate) struct BattleTankUnit {
     lat: f32,
     lon: f32,
     target_lat: f32,
     target_lon: f32,
+    base_scale: f32,
     fire_timer: f32,
     fire_period: f32,
+    shot_count: u32,
     on_globe: bool,
 }
 
-/// Live glowing tank shell or air-dropped tactical bomb streaking to impact.
+/// Fast straight direct-fire APFSDS tank shell streaking from barrel muzzle
+/// straight into the opposing tank (zero rainbow arcs or glowing spheres!).
 #[derive(Component)]
 pub(crate) struct BattleShellTracer {
+    from_3d: Vec3,
+    to_3d: Vec3,
+    to_lat: f32,
+    to_lon: f32,
+    ridge_clearance: f32,
+    elapsed: f32,
+    duration: f32,
+    on_globe: bool,
+    from_lat: f32,
+    from_lon: f32,
+}
+
+/// Real sculpted 3D Air-to-Ground Tactical Missile diving from a frontline
+/// fighter's pylon onto opposing armor with continuous volumetric exhaust smoke!
+#[derive(Component)]
+pub(crate) struct BattleMissile {
+    from_3d: Vec3,
+    to_3d: Vec3,
     from_lat: f32,
     from_lon: f32,
     to_lat: f32,
     to_lon: f32,
-    start_alt: f32,
-    arc_height: f32,
+    start_alt_globe: f32,
     elapsed: f32,
     duration: f32,
-    is_bomb: bool,
+    exhaust_timer: f32,
     on_globe: bool,
 }
 
-/// Fiery HDR explosion burst (expanding core + shock flash) at shell/bomb impact.
-#[derive(Component)]
-pub(crate) struct BattleExplosion {
-    elapsed: f32,
-    duration: f32,
-    start_scale: f32,
-    peak_scale: f32,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VolumetricParticleKind {
+    BattleSmoke,
+    Fireball,
+    MissileExhaust,
 }
 
-/// Rising volumetric battle smoke puff drifting gently above an impact site.
+/// Real GPU-shader volumetric smoke, fireball, or missile-exhaust billboard
+/// puff swapping cleanly across pre-baked lifecycle material stages!
 #[derive(Component)]
-pub(crate) struct BattleSmokePuff {
-    elapsed: f32,
-    duration: f32,
-    start_scale: f32,
-    peak_scale: f32,
-    rise_speed: f32,
-    drift: Vec2,
-    on_globe: bool,
+pub(crate) struct VolumetricBattleParticle {
+    pub kind: VolumetricParticleKind,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub start_scale: f32,
+    pub peak_scale: f32,
+    pub rise_speed: f32,
+    pub drift: Vec2,
+    pub on_globe: bool,
+    pub last_stage: usize,
+}
+
+/// Opposing tank platoon pair anchored cleanly across the real frontier.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FrontlineTankPair {
+    pub att_pos: (f32, f32),
+    pub def_pos: (f32, f32),
 }
 
 /// Computed real-time geographic battlefront between two warring countries:
-/// anchors right on their true shared border (when neighbors) and marches
-/// smoothly forward/backward as `attacker_progress` moves in `-100..=+100`.
+/// anchors right on their true shared border (or curved advancing conquest
+/// line) with compact frontline close-air-support flight corridors!
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrontlineGeometry {
     /// Current active contact line center `(lat, lon)`.
@@ -136,18 +185,81 @@ pub(crate) struct FrontlineGeometry {
     pub attack_dir: Vec2,
     /// Unit tangent along the frontline (perpendicular to `attack_dir`).
     pub tangent: Vec2,
-    /// Attacker tactical bomber staging point (behind the active front).
-    pub att_air_origin: (f32, f32),
-    /// Attacker bomber strike run endpoint (enemy rear / target city zone).
-    pub att_air_target: (f32, f32),
-    /// Defender counter-strike fighter staging point.
-    pub def_air_origin: (f32, f32),
-    /// Defender counter-strike endpoint over the advancing front.
-    pub def_air_target: (f32, f32),
 }
 
-/// Resolves the live frontline anchor, orientation, and tactical bombing
-/// corridor for ANY active war (Ukraine, Austria, Slovenia, or global).
+/// Computes a compact Close-Air-Support (CAS) fighter corridor tightly centered
+/// around a frontline tank duel `(from_side -> target)` so jets NEVER fly
+/// cross-continent (e.g. Moscow -> Kyiv or Kharkiv -> Kyiv).
+pub(crate) fn compute_cas_corridor(
+    from_side: (f32, f32),
+    target: (f32, f32),
+    curve_sign: f32,
+) -> ((f32, f32), (f32, f32), Vec2) {
+    let dir = Vec2::new(target.1 - from_side.1, target.0 - from_side.0).normalize_or(Vec2::X);
+    let tan = Vec2::new(-dir.y, dir.x);
+    let origin = (
+        (from_side.0 - dir.y * 1.15 + tan.y * 0.45 * curve_sign).clamp(-80.0, 80.0),
+        from_side.1 - dir.x * 1.35 + tan.x * 0.55 * curve_sign,
+    );
+    let exit = (
+        (target.0 + dir.y * 1.05 - tan.y * 0.40 * curve_sign).clamp(-80.0, 80.0),
+        target.1 + dir.x * 1.25 - tan.x * 0.48 * curve_sign,
+    );
+    (origin, exit, tan * (0.42 * curve_sign))
+}
+
+/// Picks up to `max_slots` evenly spaced points along a geographic polyline
+/// (sorted along its principal variance axis so concave borders like Russia–
+/// Ukraine are traversed cleanly from north to south instead of averaging into
+/// the interior of Ukraine!).
+fn sample_ordered_chain_points(points: &[(f32, f32)], max_slots: usize) -> Vec<(f32, f32)> {
+    if points.is_empty() || max_slots == 0 {
+        return Vec::new();
+    }
+    let n = points.len() as f32;
+    let mean_lat = points.iter().map(|p| p.0).sum::<f32>() / n;
+    let mean_lon = points.iter().map(|p| p.1).sum::<f32>() / n;
+
+    // Principal axis of the border chain (2×2 covariance eigenvector)
+    let mut s_xx = 0.0f32;
+    let mut s_yy = 0.0f32;
+    let mut s_xy = 0.0f32;
+    for &(la, lo) in points {
+        let dx = lo - mean_lon;
+        let dy = la - mean_lat;
+        s_xx += dx * dx;
+        s_yy += dy * dy;
+        s_xy += dx * dy;
+    }
+    let theta = 0.5 * (2.0 * s_xy).atan2(s_xx - s_yy);
+    let axis = Vec2::new(theta.cos(), theta.sin());
+
+    let mut sorted: Vec<(f32, (f32, f32))> = points
+        .iter()
+        .map(|&(la, lo)| {
+            let proj = (lo - mean_lon) * axis.x + (la - mean_lat) * axis.y;
+            (proj, (la, lo))
+        })
+        .collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let fracs: &[f32] = match max_slots {
+        1 => &[0.50],
+        2 => &[0.30, 0.70],
+        _ => &[0.20, 0.50, 0.80],
+    };
+    let last_idx = sorted.len() - 1;
+    let mut chosen: Vec<(f32, f32)> = Vec::with_capacity(fracs.len());
+    for &f in fracs {
+        let idx = ((last_idx as f32) * f).round() as usize;
+        chosen.push(sorted[idx.min(last_idx)].1);
+    }
+    chosen
+}
+
+/// Resolves the live frontline anchor, orientation, and compact close-air-
+/// support flight corridor for ANY active war (Ukraine, Austria, France,
+/// Switzerland, Germany, Slovenia, or global).
 pub(crate) fn compute_war_frontline(
     att_iso: &str,
     def_iso: &str,
@@ -161,15 +273,11 @@ pub(crate) fn compute_war_frontline(
         .map(|b| b.shared_border_points(att_iso, def_iso))
         .unwrap_or_default();
 
+    // Pick the median point RIGHT ON the true shared border chain (not the raw
+    // centroid, which falls deep inside concave countries like Ukraine!).
     let (border_lat, border_lon) = if !shared.is_empty() {
-        let mut sum_lat = 0.0f32;
-        let mut sum_lon = 0.0f32;
-        for &(la, lo) in &shared {
-            sum_lat += la;
-            sum_lon += lo;
-        }
-        let n = shared.len() as f32;
-        (sum_lat / n, sum_lon / n)
+        let mids = sample_ordered_chain_points(&shared, 1);
+        mids[0]
     } else {
         ((att_cap.0 + def_cap.0) * 0.5, (att_cap.1 + def_cap.1) * 0.5)
     };
@@ -177,13 +285,13 @@ pub(crate) fn compute_war_frontline(
     // March smoothly from the true geographic border into the defender when
     // attacker advances (`p_norm > 0`), or back into the attacker on counter-attack!
     let (contact_lat, contact_lon) = if p_norm >= 0.0 {
-        let k = p_norm * 0.80;
+        let k = p_norm * 0.78;
         (
             border_lat + (def_cap.0 - border_lat) * k,
             border_lon + (def_cap.1 - border_lon) * k,
         )
     } else {
-        let k = (-p_norm) * 0.80;
+        let k = (-p_norm) * 0.78;
         (
             border_lat + (att_cap.0 - border_lat) * k,
             border_lon + (att_cap.1 - border_lon) * k,
@@ -200,36 +308,256 @@ pub(crate) fn compute_war_frontline(
     };
     let tangent = Vec2::new(-attack_dir.y, attack_dir.x);
 
-    // Tactical bomber corridor: flies from a forward staging area behind the
-    // front (NOT across half a continent from Moscow/Siberia!) directly over
-    // the frontline & into the enemy capital/rear belt!
-    let rear_dist =
-        (Vec2::new(def_cap.1 - contact_lon, def_cap.0 - contact_lat).length()).clamp(1.6, 5.5);
-    let att_air_origin = (
-        (contact_lat - attack_dir.y * (rear_dist * 0.72)).clamp(-80.0, 80.0),
-        contact_lon - attack_dir.x * (rear_dist * 0.72),
-    );
-    // Bombing corridor spans from the active frontline right across toward the
-    // defender's capital / rear defenses (e.g. Frontline <-> Kiev or Frontline <-> Vienna).
-    let att_air_target = (
-        contact_lat + (def_cap.0 - contact_lat).clamp(-4.2, 4.2),
-        contact_lon + (def_cap.1 - contact_lon).clamp(-5.5, 5.5),
-    );
-    let def_air_origin = att_air_target;
-    let def_air_target = (
-        (contact_lat - attack_dir.y * (rear_dist * 0.45)).clamp(-80.0, 80.0),
-        contact_lon - attack_dir.x * (rear_dist * 0.45),
-    );
-
     FrontlineGeometry {
         contact: (contact_lat, contact_lon),
         attack_dir,
         tangent,
-        att_air_origin,
-        att_air_target,
-        def_air_origin,
-        def_air_target,
     }
+}
+
+/// Probes around a border point `(b_lat, b_lon)` using `CountryLandIndex` to
+/// find exact cross-border positions so attacker tanks start STRICTLY on
+/// `att_iso`'s side (e.g. Russia / Italy) and defender tanks STRICTLY on
+/// `def_iso`'s side (e.g. Ukraine / Austria / France / Switzerland)!
+fn probe_cross_border_pair(
+    b_lat: f32,
+    b_lon: f32,
+    pref_dir: Vec2,
+    att_iso: &str,
+    def_iso: &str,
+    land_index: Option<&CountryLandIndex>,
+) -> Option<FrontlineTankPair> {
+    let Some(land) = land_index else {
+        let a = (
+            (b_lat - pref_dir.y * 0.56).clamp(-82.0, 82.0),
+            b_lon - pref_dir.x * 0.68,
+        );
+        let d = (
+            (b_lat + pref_dir.y * 0.56).clamp(-82.0, 82.0),
+            b_lon + pref_dir.x * 0.68,
+        );
+        return Some(FrontlineTankPair {
+            att_pos: a,
+            def_pos: d,
+        });
+    };
+
+    let cos_lat = b_lat.to_radians().cos().abs().max(0.32);
+    // Try comfortable combat gaps first (larger gap = clear direct-fire visual),
+    // falling back to tighter gap for compact Alpine nations (Switzerland/Slovenia).
+    for &radius_lat in &[0.58f32, 0.44, 0.34] {
+        let radius_lon = radius_lat / cos_lat;
+        let mut best: Option<(f32, FrontlineTankPair)> = None;
+        for step in 0..24 {
+            let theta = (step as f32 / 24.0) * TAU;
+            let dir = Vec2::new(theta.cos(), theta.sin());
+            let d_lat = (b_lat + dir.y * radius_lat).clamp(-82.0, 82.0);
+            let d_lon = b_lon + dir.x * radius_lon;
+            let a_lat = (b_lat - dir.y * radius_lat).clamp(-82.0, 82.0);
+            let a_lon = b_lon - dir.x * radius_lon;
+
+            let a_ok = land.contains_point(att_iso, f64::from(a_lon), f64::from(a_lat));
+            let d_ok = land.contains_point(def_iso, f64::from(d_lon), f64::from(d_lat));
+            if a_ok && d_ok {
+                let score = dir.dot(pref_dir);
+                if best.is_none_or(|(s, _)| score > s) {
+                    best = Some((
+                        score,
+                        FrontlineTankPair {
+                            att_pos: (a_lat, a_lon),
+                            def_pos: (d_lat, d_lon),
+                        },
+                    ));
+                }
+            }
+        }
+        if let Some((_, pair)) = best {
+            return Some(pair);
+        }
+    }
+    None
+}
+
+/// Resolves up to 3 well-spaced, strictly non-overlapping opposing tank pairs
+/// along the REAL border or live curved conquest frontline:
+/// - Opening/border stage (`|progress| < 18%`, including Russia-Ukraine Day-0
+///   at `12%` and newly declared Italy-France/Austria/Switzerland/Germany wars):
+///   attacker tanks sit strictly on the attacker's home border side (e.g. Russia
+///   or Italy) firing straight across into the defender's side (e.g. Ukraine or
+///   France/Austria/Switzerland), NEVER both crammed inside the same country!
+/// - Deep advance stage (`|progress| >= 18%`): tanks ride right along the live
+///   3D-colored conquest frontier edge — advancing tanks inside the newly
+///   captured colored zone, defending tanks inside the remaining territory!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_frontline_tank_pairs(
+    att_iso: &str,
+    def_iso: &str,
+    att_cap: (f32, f32),
+    def_cap: (f32, f32),
+    attacker_progress: f64,
+    borders: Option<&MapLandBorders>,
+    land_index: Option<&CountryLandIndex>,
+    occupation_front_pts: &[(f32, f32)],
+) -> Vec<FrontlineTankPair> {
+    let geo = compute_war_frontline(
+        att_iso,
+        def_iso,
+        att_cap,
+        def_cap,
+        attacker_progress,
+        borders,
+    );
+    let shared = borders
+        .map(|b| b.shared_border_points(att_iso, def_iso))
+        .unwrap_or_default();
+
+    let mut pairs: Vec<FrontlineTankPair> = Vec::new();
+    let push_pair = |pairs: &mut Vec<FrontlineTankPair>, cand: FrontlineTankPair| {
+        const MIN_SAME_SIDE_DIST: f32 = 0.92;
+        const MIN_OPPOSING_DIST: f32 = 0.62;
+        let a_xy = flat_project(f64::from(cand.att_pos.1), f64::from(cand.att_pos.0));
+        let d_xy = flat_project(f64::from(cand.def_pos.1), f64::from(cand.def_pos.0));
+        if a_xy.distance(d_xy) < MIN_OPPOSING_DIST {
+            return;
+        }
+        let overlaps_existing = pairs.iter().any(|p| {
+            let pa = flat_project(f64::from(p.att_pos.1), f64::from(p.att_pos.0));
+            let pd = flat_project(f64::from(p.def_pos.1), f64::from(p.def_pos.0));
+            a_xy.distance(pa) < MIN_SAME_SIDE_DIST
+                || d_xy.distance(pd) < MIN_SAME_SIDE_DIST
+                || a_xy.distance(pd) < MIN_OPPOSING_DIST
+                || d_xy.distance(pa) < MIN_OPPOSING_DIST
+        });
+        if !overlaps_existing {
+            pairs.push(cand);
+        }
+    };
+
+    // Case 1: Deep advance (> 18% penetration) with live curved 3D conquest edge!
+    // Tanks fight directly across the advancing color boundary.
+    if attacker_progress.abs() >= 18.0 && !occupation_front_pts.is_empty() {
+        let advancing_attacker = attacker_progress > 0.0;
+        let losing_iso = if advancing_attacker { def_iso } else { att_iso };
+        let anchors = sample_ordered_chain_points(occupation_front_pts, 3);
+        let shared_flat: Vec<Vec2> = shared
+            .iter()
+            .map(|&(la, lo)| flat_project(f64::from(lo), f64::from(la)))
+            .collect();
+        let fallback_back = if advancing_attacker { att_cap } else { def_cap };
+        let fallback_back_xy = flat_project(f64::from(fallback_back.1), f64::from(fallback_back.0));
+
+        for (b_lat, b_lon) in anchors {
+            let p_xy = flat_project(f64::from(b_lon), f64::from(b_lat));
+            let nearest_border_xy = shared_flat
+                .iter()
+                .copied()
+                .min_by(|a, b| a.distance(p_xy).total_cmp(&b.distance(p_xy)))
+                .unwrap_or(fallback_back_xy);
+            // Direction pointing FROM conquered border INTO remaining defender heartland
+            let push_xy = (p_xy - nearest_border_xy).normalize_or(Vec2::new(
+                if advancing_attacker {
+                    geo.attack_dir.x
+                } else {
+                    -geo.attack_dir.x
+                },
+                if advancing_attacker {
+                    geo.attack_dir.y
+                } else {
+                    -geo.attack_dir.y
+                },
+            ));
+            let cos_lat = b_lat.to_radians().cos().abs().max(0.32);
+            let step_lat = 0.48f32;
+            let step_lon = step_lat / cos_lat;
+            let adv_pos = (
+                (b_lat - push_xy.y * step_lat).clamp(-82.0, 82.0),
+                b_lon - push_xy.x * step_lon,
+            );
+            let lose_pos = (
+                (b_lat + push_xy.y * step_lat).clamp(-82.0, 82.0),
+                b_lon + push_xy.x * step_lon,
+            );
+            // Ensure defender side stays on land of the losing nation when possible
+            let lose_ok = land_index.is_none_or(|idx| {
+                idx.contains_point(losing_iso, f64::from(lose_pos.1), f64::from(lose_pos.0))
+            });
+            if lose_ok {
+                let pair = if advancing_attacker {
+                    FrontlineTankPair {
+                        att_pos: adv_pos,
+                        def_pos: lose_pos,
+                    }
+                } else {
+                    FrontlineTankPair {
+                        att_pos: lose_pos,
+                        def_pos: adv_pos,
+                    }
+                };
+                push_pair(&mut pairs, pair);
+            }
+        }
+    }
+
+    // Case 2: Opening / cross-border war (including Russia-Ukraine Day-0 at 12%
+    // and Italy attacking Austria/France/Switzerland/Germany at 0%..18%)!
+    // Attacker tanks strictly inside attacker territory (e.g. Russia / Italy),
+    // Defender tanks strictly inside defender territory (e.g. Ukraine / France / Alps)!
+    if pairs.is_empty() && !shared.is_empty() {
+        let anchors = sample_ordered_chain_points(&shared, 3);
+        for (b_lat, b_lon) in anchors {
+            if let Some(pair) =
+                probe_cross_border_pair(b_lat, b_lon, geo.attack_dir, att_iso, def_iso, land_index)
+            {
+                push_pair(&mut pairs, pair);
+            }
+        }
+        // Fallback: if border sampling yielded fewer than 1 pair (e.g. tiny exclave),
+        // scan more border points to guarantee at least 1 clean cross-border duel.
+        if pairs.is_empty() {
+            let step = (shared.len() / 12).max(1);
+            for &(b_lat, b_lon) in shared.iter().step_by(step) {
+                if let Some(pair) = probe_cross_border_pair(
+                    b_lat,
+                    b_lon,
+                    geo.attack_dir,
+                    att_iso,
+                    def_iso,
+                    land_index,
+                ) {
+                    push_pair(&mut pairs, pair);
+                    if pairs.len() >= 2 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Case 3: Non-neighboring / overseas theater fallback
+    if pairs.is_empty() {
+        let (mid_lat, mid_lon) = geo.contact;
+        let dir = geo.attack_dir;
+        let tan = geo.tangent;
+        for &lat_off in &[-0.85f32, 0.0, 0.85] {
+            let a_pos = (
+                (mid_lat - dir.y * 0.65 + tan.y * lat_off).clamp(-82.0, 82.0),
+                mid_lon - dir.x * 0.78 + tan.x * lat_off,
+            );
+            let d_pos = (
+                (mid_lat + dir.y * 0.65 + tan.y * lat_off).clamp(-82.0, 82.0),
+                mid_lon + dir.x * 0.78 + tan.x * lat_off,
+            );
+            push_pair(
+                &mut pairs,
+                FrontlineTankPair {
+                    att_pos: a_pos,
+                    def_pos: d_pos,
+                },
+            );
+        }
+    }
+
+    pairs
 }
 
 /// Short-lived expanding & dissolving particle for ship sea-foam wakes and
@@ -284,6 +612,167 @@ fn globe_vis(phase: PlayPhase, view: MapView) -> Visibility {
         Visibility::Visible
     } else {
         Visibility::Hidden
+    }
+}
+
+/// Builds and synchronizes real-time 3D terrain-draped territorial conquest
+/// overlays (`MapWarOccupationFill` + `MapWarFrontlineRibbon`) so as Russia
+/// advances in Ukraine (or Italy advances in France/Switzerland/Austria/Germany),
+/// the captured terrain smoothly turns the conqueror's exact political color
+/// right over the 3D hills and mountains!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_war_occupation_overlays(
+    mut commands: Commands,
+    phase: Res<PlayPhase>,
+    view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
+    wars: Res<ActiveWars>,
+    terrain_assets: Option<Res<MapTerrainPbrAssets>>,
+    borders: Option<Res<MapLandBorders>>,
+    nations: Query<(&Nation, &NationEconomy)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    existing: Query<Entity, With<WarOccupationEntity>>,
+    mut cache: ResMut<WarFrontlineCache>,
+    mut sync: ResMut<Military3dSync>,
+) {
+    if *phase != PlayPhase::Running {
+        if !sync.occupation_key.is_empty() {
+            for e in &existing {
+                commands.entity(e).despawn();
+            }
+            sync.occupation_key.clear();
+            cache.frontline_points.clear();
+        }
+        return;
+    }
+
+    let Some(terrain_assets) = terrain_assets else {
+        return;
+    };
+
+    let mut key = String::with_capacity(96);
+    for f in &wars.fronts {
+        if f.phase == WarPhase::Fighting {
+            let bucket = (f.attacker_progress / 2.0).round() as i32;
+            key.push_str(&format!("{}>{}:{};", f.attacker, f.defender, bucket));
+        }
+    }
+    if key == sync.occupation_key {
+        return;
+    }
+    sync.occupation_key = key;
+    cache.frontline_points.clear();
+
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+
+    let vis = if *phase == PlayPhase::Running
+        && *view == MapView::Map
+        && *presentation == GlobePresentation::Political
+    {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+
+    for front in wars.fronts.iter().filter(|w| w.phase == WarPhase::Fighting) {
+        let p_norm = (front.attacker_progress / 100.0).clamp(-1.0, 1.0) as f32;
+        if p_norm.abs() < 0.015 {
+            continue;
+        }
+        let Some((_, att)) = nations.iter().find(|(n, _)| n.iso_num == front.attacker) else {
+            continue;
+        };
+        let Some((_, def)) = nations.iter().find(|(n, _)| n.iso_num == front.defender) else {
+            continue;
+        };
+
+        let (adv_iso, lose_iso, adv_anchor, fraction) = if p_norm > 0.0 {
+            (
+                front.attacker.as_str(),
+                front.defender.as_str(),
+                (att.lat as f32, att.lon as f32),
+                p_norm,
+            )
+        } else {
+            (
+                front.defender.as_str(),
+                front.attacker.as_str(),
+                (def.lat as f32, def.lon as f32),
+                -p_norm,
+            )
+        };
+
+        let Some(polygons) = terrain_assets.country_polygons.get(lose_iso) else {
+            continue;
+        };
+        let shared = borders
+            .as_deref()
+            .map(|b| b.shared_border_points(adv_iso, lose_iso))
+            .unwrap_or_default();
+
+        let Some(bundle) = crate::map::build_war_occupation_meshes(
+            polygons,
+            Some(terrain_assets.inland.as_ref()),
+            &shared,
+            adv_anchor,
+            fraction,
+        ) else {
+            continue;
+        };
+
+        cache.frontline_points.insert(
+            (front.attacker.clone(), front.defender.clone()),
+            bundle.frontline_points,
+        );
+
+        let adv_color = crate::countries::with_paint_alpha(
+            crate::countries::nation_color(adv_iso),
+            crate::game::MapMode::Politica,
+            true,
+        );
+        commands.spawn((
+            Name::new(format!("MapWarOccupationFill {adv_iso}_in_{lose_iso}")),
+            MapSurface,
+            crate::terrain::PoliticalReliefSurface,
+            WarOccupationEntity,
+            Pickable::IGNORE,
+            Mesh3d(meshes.add(bundle.fill_mesh)),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: adv_color,
+                base_color_texture: Some(terrain_assets.land_relief_tex.clone()),
+                normal_map_texture: Some(terrain_assets.land_normal_tex.clone()),
+                flip_normal_map_y: true,
+                occlusion_texture: Some(terrain_assets.land_orm_tex.clone()),
+                metallic_roughness_texture: Some(terrain_assets.land_orm_tex.clone()),
+                alpha_mode: AlphaMode::Opaque,
+                perceptual_roughness: 1.0,
+                metallic: 1.0,
+                ..default()
+            })),
+            vis,
+        ));
+
+        if let Some(front_mesh) = bundle.frontline_mesh {
+            commands.spawn((
+                Name::new(format!("MapWarFrontlineRibbon {adv_iso}_in_{lose_iso}")),
+                MapSurface,
+                crate::terrain::PoliticalReliefSurface,
+                WarOccupationEntity,
+                Pickable::IGNORE,
+                Mesh3d(meshes.add(front_mesh)),
+                MeshMaterial3d(materials.add(StandardMaterial {
+                    base_color: Color::srgba(0.92, 0.24, 0.18, 0.90),
+                    emissive: LinearRgba::rgb(0.45, 0.08, 0.04),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Blend,
+                    ..default()
+                })),
+                vis,
+            ));
+        }
     }
 }
 
@@ -417,20 +906,23 @@ pub(crate) fn sync_chokepoint_fleets(
     }
 }
 
-/// Spawns 3D Armored Tank Platoons (actively exchanging live shell fire,
-/// explosions & smoke) and Slower Tactical Strike Bombers for EVERY active war
-/// (Ukraine + any war declared against Austria, Slovenia, etc.), plus physical
-/// Protest Smoke Plumes and Grid-Stress Rings on the player's territory.
+/// Spawns Cross-Border 3D Armored Tank Platoons (seated strictly on top of
+/// 3D mountains, facing each other across the border/conquest line and firing
+/// straight direct-fire APFSDS rounds) + Tight Frontline Close-Air-Support
+/// Fighters firing real sculpted 3D Tactical Missiles!
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_war_front_units(
     mut commands: Commands,
     phase: Res<PlayPhase>,
     view: Res<MapView>,
     palette: Res<World3dPalette>,
+    volumetric: Option<Res<VolumetricVfxAssets>>,
     builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     wars: Res<ActiveWars>,
     borders: Option<Res<MapLandBorders>>,
+    land_index: Option<Res<CountryLandIndex>>,
+    front_cache: Res<WarFrontlineCache>,
     nations: Query<(&Nation, &NationEconomy)>,
     cameras: Query<&MapCamera>,
     existing: Query<Entity, With<WarFrontEntity>>,
@@ -452,7 +944,6 @@ pub(crate) fn sync_war_front_units(
         .find(|(n, _)| n.iso_num == p_iso)
         .map(|(_, e)| e);
     let player_unrest = player_eco.is_some_and(|e| e.stability_pct < 48.0 || e.approval_pct < 36.0);
-    // Only ring the capital during a real grid crisis (< 94%), not Day-0 98% tightness.
     let player_grid_stress = player_eco.is_some_and(|e| e.energy_reserve_ratio < 0.94);
 
     let mut key = format!(
@@ -462,9 +953,15 @@ pub(crate) fn sync_war_front_units(
     );
     for f in &wars.fronts {
         if f.phase == WarPhase::Fighting {
-            // Re-anchor smoothly every 2% advance so tanks march across the map in real time!
             let bucket = (f.attacker_progress / 2.0).round() as i32;
-            key.push_str(&format!("{}>{}:{};", f.attacker, f.defender, bucket));
+            let cache_len = front_cache
+                .frontline_points
+                .get(&(f.attacker.clone(), f.defender.clone()))
+                .map_or(0, Vec::len);
+            key.push_str(&format!(
+                "{}>{}:{}:{};",
+                f.attacker, f.defender, bucket, cache_len
+            ));
         }
     }
     if key == sync.war_key {
@@ -479,12 +976,12 @@ pub(crate) fn sync_war_front_units(
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
-    // Bigger, unmistakable armored platoons on every active battlefront!
     let tank_base_scale = 0.50;
     let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
+    let tank_footprint = (tank_map_scale * 0.55).clamp(0.18, 0.42);
 
-    // 1. Active War Fronts: Opposing MBT Armored Platoons (live tank-vs-tank
-    //    fire, explosions & smoke — ZERO useless red circles!) + Tactical Strike Bombers.
+    // 1. Active War Fronts: True Cross-Border Armored Platoons + Tight Frontline
+    //    Close-Air-Support Fighters firing real 3D missiles!
     for (idx, front) in wars
         .fronts
         .iter()
@@ -497,46 +994,40 @@ pub(crate) fn sync_war_front_units(
         let Some((_, def)) = nations.iter().find(|(n, _)| n.iso_num == front.defender) else {
             continue;
         };
-        let geo = compute_war_frontline(
+        let cached_pts = front_cache
+            .frontline_points
+            .get(&(front.attacker.clone(), front.defender.clone()))
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+
+        let tank_pairs = resolve_frontline_tank_pairs(
             &front.attacker,
             &front.defender,
             (att.lat as f32, att.lon as f32),
             (def.lat as f32, def.lon as f32),
             front.attacker_progress,
             borders.as_deref(),
+            land_index.as_deref(),
+            cached_pts,
         );
-        let (mid_lat, mid_lon) = geo.contact;
-        let dir = geo.attack_dir;
-        let tan = geo.tangent;
-
-        let p_att_ref = flat_project(
-            f64::from(mid_lon - dir.x * 0.5),
-            f64::from(mid_lat - dir.y * 0.5),
-        );
-        let p_def_ref = flat_project(
-            f64::from(mid_lon + dir.x * 0.5),
-            f64::from(mid_lat + dir.y * 0.5),
-        );
-        let heading = (p_def_ref.y - p_att_ref.y).atan2(p_def_ref.x - p_att_ref.x) - FRAC_PI_2;
         let att_friendly = front.attacker == p_iso;
-        // Visually distinguish opposing armies even on AI-vs-AI wars (e.g. Russia vs Ukraine)
         let def_friendly = front.defender == p_iso || !att_friendly;
 
-        // Spawn a 3-tank opposing armored line along the real contact front!
-        let platoon_offsets = [-0.66f32, 0.0f32, 0.66f32];
-        for (slot, &lat_off) in platoon_offsets.iter().enumerate() {
-            let a_pos = (
-                (mid_lat - dir.y * 0.72 + tan.y * lat_off).clamp(-82.0, 82.0),
-                mid_lon - dir.x * 0.72 + tan.x * lat_off,
-            );
-            let d_pos = (
-                (mid_lat + dir.y * 0.72 + tan.y * lat_off).clamp(-82.0, 82.0),
-                mid_lon + dir.x * 0.72 + tan.x * lat_off,
-            );
-            let period_a = 0.88 + (slot as f32) * 0.24;
-            let period_d = 0.96 + ((2 - slot) as f32) * 0.22;
+        for (slot, pair) in tank_pairs.iter().enumerate() {
+            let a_pos = pair.att_pos;
+            let d_pos = pair.def_pos;
 
-            // Flat-map attacker tank (fires live tracers & shells across the line!)
+            // Compute EXACT flat-map heading directly from each tank to its
+            // paired opposing tank so cannons aim dead-straight at each other!
+            let p_a = flat_project(f64::from(a_pos.1), f64::from(a_pos.0));
+            let p_d = flat_project(f64::from(d_pos.1), f64::from(d_pos.0));
+            let att_heading = (p_d.y - p_a.y).atan2(p_d.x - p_a.x) - FRAC_PI_2;
+            let def_heading = (p_a.y - p_d.y).atan2(p_a.x - p_d.x) - FRAC_PI_2;
+
+            let period_a = 1.10 + (slot as f32) * 0.28;
+            let period_d = 1.18 + ((2usize.saturating_sub(slot)) as f32) * 0.26;
+
+            // Flat-map attacker tank seated flush ON TOP of mountains!
             commands
                 .spawn((
                     Name::new(format!("WarTankAtt {}_{slot}", front.attacker)),
@@ -550,19 +1041,27 @@ pub(crate) fn sync_war_front_units(
                         lon: a_pos.1,
                         target_lat: d_pos.0,
                         target_lon: d_pos.1,
-                        fire_timer: (slot as f32) * 0.38 + (idx as f32) * 0.21,
+                        base_scale: tank_base_scale,
+                        fire_timer: (slot as f32) * 0.42 + (idx as f32) * 0.21,
                         fire_period: period_a,
+                        shot_count: slot as u32,
                         on_globe: false,
                     },
                     m_vis,
-                    map_ground_transform(a_pos.0, a_pos.1, 0.022, tank_map_scale, heading),
+                    map_tank_transform(
+                        a_pos.0,
+                        a_pos.1,
+                        tank_footprint,
+                        tank_map_scale,
+                        att_heading,
+                    ),
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
                     spawn_tank_children(parent, &palette, &builtins, &overrides, att_friendly);
                 });
 
-            // Flat-map defender tank (returns live fire!)
+            // Flat-map defender tank seated flush ON TOP of mountains!
             commands
                 .spawn((
                     Name::new(format!("WarTankDef {}_{slot}", front.defender)),
@@ -576,20 +1075,28 @@ pub(crate) fn sync_war_front_units(
                         lon: d_pos.1,
                         target_lat: a_pos.0,
                         target_lon: a_pos.1,
-                        fire_timer: 0.55 + (slot as f32) * 0.41 + (idx as f32) * 0.17,
+                        base_scale: tank_base_scale,
+                        fire_timer: 0.62 + (slot as f32) * 0.44 + (idx as f32) * 0.17,
                         fire_period: period_d,
+                        shot_count: (slot + 5) as u32,
                         on_globe: false,
                     },
                     m_vis,
-                    map_ground_transform(d_pos.0, d_pos.1, 0.022, tank_map_scale, heading + PI),
+                    map_tank_transform(
+                        d_pos.0,
+                        d_pos.1,
+                        tank_footprint,
+                        tank_map_scale,
+                        def_heading,
+                    ),
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
                     spawn_tank_children(parent, &palette, &builtins, &overrides, def_friendly);
                 });
 
-            // 3D Globe tanks (central pair + flank tank)
-            if slot != 2 {
+            // 3D Globe tanks (keep 2 crisp pairs per front)
+            if slot < 2 {
                 commands
                     .spawn((
                         Name::new(format!("GlobeWarTankAtt {}_{slot}", front.attacker)),
@@ -600,8 +1107,10 @@ pub(crate) fn sync_war_front_units(
                             lon: a_pos.1,
                             target_lat: d_pos.0,
                             target_lon: d_pos.1,
-                            fire_timer: (slot as f32) * 0.45,
+                            base_scale: 0.022,
+                            fire_timer: (slot as f32) * 0.48,
                             fire_period: period_a,
+                            shot_count: slot as u32,
                             on_globe: true,
                         },
                         g_vis,
@@ -621,8 +1130,10 @@ pub(crate) fn sync_war_front_units(
                             lon: d_pos.1,
                             target_lat: a_pos.0,
                             target_lon: a_pos.1,
-                            fire_timer: 0.65 + (slot as f32) * 0.45,
+                            base_scale: 0.022,
+                            fire_timer: 0.72 + (slot as f32) * 0.48,
                             fire_period: period_d,
+                            shot_count: (slot + 5) as u32,
                             on_globe: true,
                         },
                         g_vis,
@@ -635,96 +1146,97 @@ pub(crate) fn sync_war_front_units(
             }
         }
 
-        // Slower, realistic tactical strike fighters bombing between the frontline
-        // and target rear/city (one-way attack passes, zero fast ping-pong bouncing!).
-        let sorties_cfg = [
-            // Attacker lead bomber -> bombs frontline & defender rear/capital zone
-            (
-                geo.att_air_origin,
-                geo.att_air_target,
-                geo.contact,
-                att_friendly,
-                0.088f32,
-                (idx as f32 * 0.27) % 1.0,
-            ),
-            // Attacker wingman slightly offset along the front
-            (
-                (
-                    (geo.att_air_origin.0 + tan.y * 0.55).clamp(-80.0, 80.0),
-                    geo.att_air_origin.1 + tan.x * 0.55,
-                ),
-                (
-                    (geo.att_air_target.0 + tan.y * 0.45).clamp(-80.0, 80.0),
-                    geo.att_air_target.1 + tan.x * 0.45,
-                ),
-                (
-                    (geo.contact.0 + tan.y * 0.45).clamp(-80.0, 80.0),
-                    geo.contact.1 + tan.x * 0.45,
-                ),
-                att_friendly,
-                0.084f32,
-                (idx as f32 * 0.27 + 0.48) % 1.0,
-            ),
-            // Defender tactical interceptor/counter-strike over the contact line
-            (
-                geo.def_air_origin,
-                geo.def_air_target,
-                geo.contact,
-                def_friendly,
-                0.094f32,
-                (idx as f32 * 0.27 + 0.24) % 1.0,
-            ),
-        ];
+        // Slightly larger Close-Air-Support fighters flying COMPACT tactical
+        // runs RIGHT AROUND the active tank battlefront (never Moscow->Kyiv or
+        // Kharkiv->Kyiv!) and firing real sculpted 3D missiles onto opposing tanks!
+        if let Some(primary) = tank_pairs.get(tank_pairs.len() / 2).or(tank_pairs.first()) {
+            let flank = tank_pairs.first().copied().unwrap_or(*primary);
+            let south = tank_pairs.last().copied().unwrap_or(*primary);
 
-        for (s_idx, (origin, target, bomb_pt, friendly, speed, start_phase)) in
-            sorties_cfg.into_iter().enumerate()
-        {
-            for on_globe in [false, true] {
-                // On globe keep 2 clean sorties per front to avoid clutter
-                if on_globe && s_idx == 1 {
-                    continue;
-                }
-                let mut entity = commands.spawn((
-                    Name::new(format!(
-                        "WarSortieFighter {idx}_{s_idx}_{}",
-                        u8::from(on_globe)
-                    )),
-                    if on_globe { g_vis } else { m_vis },
-                    WarFrontEntity,
-                    WarCombatSortie {
-                        from_lat: origin.0,
-                        from_lon: origin.1,
-                        to_lat: target.0,
-                        to_lon: target.1,
-                        bomb_lat: bomb_pt.0,
-                        bomb_lon: bomb_pt.1,
-                        phase: start_phase,
-                        speed,
-                        wake_timer: 0.0,
-                        dropped_front_bomb: false,
-                        dropped_rear_bomb: false,
-                        on_globe,
-                    },
-                    Transform::from_scale(Vec3::splat(if on_globe {
-                        0.026
+            let (a0_o, a0_e, a0_c) = compute_cas_corridor(primary.att_pos, primary.def_pos, 1.0);
+            let (a1_o, a1_e, a1_c) = compute_cas_corridor(flank.att_pos, flank.def_pos, -1.0);
+            let (d0_o, d0_e, d0_c) = compute_cas_corridor(south.def_pos, south.att_pos, 1.0);
+
+            let sorties_cfg = [
+                (
+                    a0_o,
+                    a0_e,
+                    primary.def_pos,
+                    a0_c,
+                    att_friendly,
+                    0.115f32,
+                    (idx as f32 * 0.27) % 1.0,
+                ),
+                (
+                    a1_o,
+                    a1_e,
+                    flank.def_pos,
+                    a1_c,
+                    att_friendly,
+                    0.108f32,
+                    (idx as f32 * 0.27 + 0.50) % 1.0,
+                ),
+                (
+                    d0_o,
+                    d0_e,
+                    south.att_pos,
+                    d0_c,
+                    def_friendly,
+                    0.118f32,
+                    (idx as f32 * 0.27 + 0.25) % 1.0,
+                ),
+            ];
+
+            for (s_idx, (origin, exit, target, curve_offset, friendly, speed, start_phase)) in
+                sorties_cfg.into_iter().enumerate()
+            {
+                for on_globe in [false, true] {
+                    if on_globe && s_idx == 1 {
+                        continue;
+                    }
+                    let mut entity = commands.spawn((
+                        Name::new(format!(
+                            "WarSortieFighter {idx}_{s_idx}_{}",
+                            u8::from(on_globe)
+                        )),
+                        if on_globe { g_vis } else { m_vis },
+                        WarFrontEntity,
+                        WarCombatSortie {
+                            from_lat: origin.0,
+                            from_lon: origin.1,
+                            to_lat: exit.0,
+                            to_lon: exit.1,
+                            target_lat: target.0,
+                            target_lon: target.1,
+                            curve_offset,
+                            phase: start_phase,
+                            speed,
+                            wake_timer: 0.0,
+                            fired_missile: false,
+                            on_globe,
+                        },
+                        // Slightly larger, unmistakable 5th-gen fighter silhouette!
+                        Transform::from_scale(Vec3::splat(if on_globe {
+                            0.030
+                        } else {
+                            map_unit_scale(map_h, 0.78)
+                        })),
+                        Pickable::IGNORE,
+                    ));
+                    if on_globe {
+                        entity.insert(GlobeSurface);
                     } else {
-                        map_unit_scale(map_h, 0.64)
-                    })),
-                    Pickable::IGNORE,
-                ));
-                if on_globe {
-                    entity.insert(GlobeSurface);
-                } else {
-                    entity.insert(MapSurface);
+                        entity.insert(MapSurface);
+                    }
+                    entity.with_children(|parent| {
+                        spawn_fighter_children(parent, &palette, &builtins, &overrides, friendly);
+                    });
                 }
-                entity.with_children(|parent| {
-                    spawn_fighter_children(parent, &palette, &builtins, &overrides, friendly);
-                });
             }
         }
     }
 
-    // 2. Player domestic unrest -> rising protest smoke + crimson beacon over capital.
+    // 2. Player domestic unrest -> real rising volumetric protest smoke over capital.
     if let Some(player) = player_eco {
         let p_lat = player.lat as f32;
         let p_lon = player.lon as f32;
@@ -735,7 +1247,7 @@ pub(crate) fn sync_war_front_units(
                     MapSurface,
                     WarFrontEntity,
                     m_vis,
-                    map_ground_transform(p_lat, p_lon, 0.03, tank_map_scale, 0.0),
+                    map_ground_transform(p_lat, p_lon, 0.04, tank_map_scale, 0.0),
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
@@ -751,20 +1263,27 @@ pub(crate) fn sync_war_front_units(
                         },
                         Pickable::IGNORE,
                     ));
-                    for p in 0..2 {
-                        parent.spawn((
-                            Mesh3d(palette.unit_sphere.clone()),
-                            MeshMaterial3d(palette.smoke_dark.clone()),
-                            Transform::from_xyz(p as f32 * 0.14 - 0.07, 0.35, 0.0)
-                                .with_scale(Vec3::splat(0.28)),
-                            RisingPuff {
-                                base_y: 0.25,
-                                rise: 0.95,
-                                speed: 0.55,
-                                phase: p as f32 * 0.5,
-                            },
-                            Pickable::IGNORE,
-                        ));
+                    if let Some(vfx) = volumetric.as_deref() {
+                        for p in 0..2 {
+                            parent.spawn((
+                                Mesh3d(vfx.billboard_quad.clone()),
+                                MeshMaterial3d(vfx.battle_smoke_for_age(0.28 + p as f32 * 0.34)),
+                                Transform::from_xyz(p as f32 * 0.14 - 0.07, 0.45, 0.0)
+                                    .with_scale(Vec3::splat(0.75 + p as f32 * 0.22)),
+                                BillboardVfx {
+                                    roll: p as f32 * 2.1,
+                                    roll_speed: 0.35 - p as f32 * 0.60,
+                                    cloud_layer: false,
+                                },
+                                RisingPuff {
+                                    base_y: 0.32,
+                                    rise: 1.05,
+                                    speed: 0.48,
+                                    phase: p as f32 * 0.5,
+                                },
+                                Pickable::IGNORE,
+                            ));
+                        }
                     }
                 });
         }
@@ -776,7 +1295,7 @@ pub(crate) fn sync_war_front_units(
                 m_vis,
                 Mesh3d(palette.ring_torus.clone()),
                 MeshMaterial3d(palette.neon_amber.clone()),
-                map_ground_transform(p_lat, p_lon, 0.026, tank_map_scale * 1.4, 0.0),
+                map_ground_transform(p_lat, p_lon, 0.032, tank_map_scale * 1.4, 0.0),
                 PulseGlow {
                     min_scale: tank_map_scale * 1.15,
                     max_scale: tank_map_scale * 1.95,
@@ -790,7 +1309,7 @@ pub(crate) fn sync_war_front_units(
 }
 
 /// Drains `nexus.pending_vfx` and launches live animated 3D Cyber Arcs,
-/// Drone Strike formations, Naval Escort waves, and AI Construction bursts!
+/// Tactical Missile/Drone Raids, Naval Escort waves, and AI Construction pulses!
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_tactical_vfx(
     mut commands: Commands,
@@ -815,23 +1334,22 @@ pub(crate) fn drain_tactical_vfx(
                 to_lat,
                 to_lon,
             } => {
-                // Launch a 4-packet electric-cyan cyber volley on both Map and Globe!
                 for wave in 0..4 {
                     for on_globe in [false, true] {
                         let e = commands
                             .spawn((
                                 Name::new(format!("CyberArcPacket {wave}")),
                                 if on_globe { g_vis } else { m_vis },
-                                Mesh3d(palette.unit_sphere.clone()),
+                                Mesh3d(palette.tank_shell.clone()),
                                 MeshMaterial3d(if wave % 2 == 0 {
                                     palette.neon_cyan.clone()
                                 } else {
-                                    palette.neon_crimson.clone()
+                                    palette.neon_violet.clone()
                                 }),
                                 Transform::from_scale(Vec3::splat(if on_globe {
-                                    0.042
+                                    0.048
                                 } else {
-                                    0.85
+                                    0.95
                                 })),
                                 TacticalArcProjectile {
                                     kind: TacticalProjectileKind::CyberPulse,
@@ -862,14 +1380,13 @@ pub(crate) fn drain_tactical_vfx(
                 to_lat,
                 to_lon,
             } => {
-                // Launch a 3-drone V-formation strike sortie on both Map and Globe!
                 for d in 0..3 {
                     let spread = (d as f32 - 1.0) * 0.7;
                     for on_globe in [false, true] {
                         let mut entity = commands.spawn((
-                            Name::new(format!("StrikeDroneVfx {d}")),
+                            Name::new(format!("StrikeMissileVfx {d}")),
                             if on_globe { g_vis } else { m_vis },
-                            Transform::from_scale(Vec3::splat(if on_globe { 0.024 } else { 0.46 })),
+                            Transform::from_scale(Vec3::splat(if on_globe { 0.028 } else { 0.56 })),
                             TacticalArcProjectile {
                                 kind: TacticalProjectileKind::StrikeDrone,
                                 from_lat: from_lat + spread * 0.3,
@@ -890,7 +1407,7 @@ pub(crate) fn drain_tactical_vfx(
                             entity.insert(MapSurface);
                         }
                         entity.with_children(|parent| {
-                            spawn_fighter_children(parent, &palette, &builtins, &overrides, true);
+                            spawn_missile_children(parent, &palette, &overrides);
                         });
                     }
                 }
@@ -949,7 +1466,7 @@ pub(crate) fn drain_tactical_vfx(
                     m_vis,
                     Mesh3d(palette.ring_torus.clone()),
                     MeshMaterial3d(mat.clone()),
-                    map_ground_transform(lat, lon, 0.04, 0.6, 0.0),
+                    map_ground_transform(lat, lon, 0.05, 0.6, 0.0),
                     ExpandingShockwave {
                         elapsed: 0.0,
                         duration: 1.8,
@@ -978,8 +1495,69 @@ pub(crate) fn drain_tactical_vfx(
     }
 }
 
-/// Animates chokepoint naval patrols, war combat sorties, live tactical VFX
-/// trajectories, and expanding impact shockwaves.
+/// Spawns a sculpted 3D Tactical Missile launched directly from a frontline
+/// fighter's wing pylon onto an opposing armor position!
+#[allow(clippy::too_many_arguments)]
+fn spawn_battle_missile(
+    commands: &mut Commands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+    on_globe: bool,
+    vis: Visibility,
+    from_3d: Vec3,
+    to_3d: Vec3,
+    from_lat: f32,
+    from_lon: f32,
+    to_lat: f32,
+    to_lon: f32,
+    start_alt_globe: f32,
+    map_h: f32,
+) {
+    let scale = if on_globe {
+        0.016
+    } else {
+        map_unit_scale(map_h, 0.44)
+    };
+    let fwd = (to_3d - from_3d).normalize_or(Vec3::NEG_Z);
+    let up = if on_globe {
+        from_3d.normalize_or(Vec3::Y)
+    } else {
+        Vec3::Z
+    };
+    let mut tf = Transform::from_translation(from_3d).with_scale(Vec3::splat(scale));
+    tf.look_to(fwd, up);
+
+    let mut entity = commands.spawn((
+        Name::new("TacticalAirMissile3D"),
+        vis,
+        tf,
+        BattleMissile {
+            from_3d,
+            to_3d,
+            from_lat,
+            from_lon,
+            to_lat,
+            to_lon,
+            start_alt_globe,
+            elapsed: 0.0,
+            duration: if on_globe { 0.72 } else { 0.86 },
+            exhaust_timer: 0.0,
+            on_globe,
+        },
+        Pickable::IGNORE,
+    ));
+    if on_globe {
+        entity.insert(GlobeSurface);
+    } else {
+        entity.insert(MapSurface);
+    }
+    entity.with_children(|parent| {
+        spawn_missile_children(parent, palette, overrides);
+    });
+}
+
+/// Animates chokepoint naval patrols, tight frontline fighter sorties (firing
+/// real sculpted 3D missiles!), live tactical VFX trajectories, and shockwaves.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn animate_military_and_vfx(
     mut commands: Commands,
@@ -988,6 +1566,8 @@ pub(crate) fn animate_military_and_vfx(
     view: Res<MapView>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
+    volumetric: Option<Res<VolumetricVfxAssets>>,
+    overrides: Res<BlenderModelOverrides>,
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
     mut fleets: Query<
@@ -1044,7 +1624,6 @@ pub(crate) fn animate_military_and_vfx(
         } else {
             (2.0 - fleet.phase, true)
         };
-        // Smooth deceleration near channel turnaround buoys while staying 100% in water
         let u = raw_u * raw_u * (3.0 - 2.0 * raw_u);
         let lat = fleet.from_lat + (fleet.to_lat - fleet.from_lat) * u;
         let lon = fleet.from_lon + (fleet.to_lon - fleet.from_lon) * u;
@@ -1131,54 +1710,59 @@ pub(crate) fn animate_military_and_vfx(
         }
     }
 
-    // 2. Slower one-way tactical bombing sorties (zero frantic ping-pong!)
-    //    dropping live air-strike bombs over the frontline & enemy rear zone!
+    // 2. Slightly larger Close-Air-Support fighters flying curved tactical runs
+    //    strictly around the battlefront and firing REAL 3D missiles!
     for (mut sortie, mut tf) in &mut sorties {
         let prev_phase = sortie.phase;
         sortie.phase = (sortie.phase + sortie.speed * dt).rem_euclid(1.0);
         if sortie.phase < prev_phase {
-            sortie.dropped_front_bomb = false;
-            sortie.dropped_rear_bomb = false;
+            sortie.fired_missile = false;
         }
         let u = sortie.phase;
-        // Smooth entry/exit scale fade at edges of the sortie so jets never
-        // snap-pop or bounce backwards!
         let edge_fade = (u / 0.12).min(1.0) * ((1.0 - u) / 0.12).min(1.0);
-        let cur_lat = sortie.from_lat + (sortie.to_lat - sortie.from_lat) * u;
-        let cur_lon = sortie.from_lon + (sortie.to_lon - sortie.from_lon) * u;
+        let curve = (u * PI).sin();
+        let cur_lat =
+            sortie.from_lat + (sortie.to_lat - sortie.from_lat) * u + sortie.curve_offset.y * curve;
+        let cur_lon =
+            sortie.from_lon + (sortie.to_lon - sortie.from_lon) * u + sortie.curve_offset.x * curve;
 
         if sortie.on_globe {
             let a = lat_lon_to_vec3(sortie.from_lat, sortie.from_lon, 1.0).normalize_or(Vec3::Y);
             let b = lat_lon_to_vec3(sortie.to_lat, sortie.to_lon, 1.0).normalize_or(Vec3::X);
             let dir = a.lerp(b, u).normalize_or(Vec3::Y);
             let next_dir = a.lerp(b, (u + 0.025).min(1.0)).normalize_or(Vec3::Y);
-            let lift = 0.045 + (u * PI).sin() * 0.11;
+            let lift = 0.048 + (u * PI).sin() * 0.075;
             let pos = dir * (GLOBE_RADIUS + lift);
             let fwd = (next_dir - dir).normalize_or(Vec3::X);
             tf.translation = pos;
             tf.look_to(fwd, dir);
-            tf.scale = Vec3::splat((0.024 * edge_fade).max(1e-4));
+            tf.scale = Vec3::splat((0.030 * edge_fade).max(1e-4));
 
             if dt > 0.0 && *view == MapView::Globe {
-                if !sortie.dropped_front_bomb && u >= 0.48 {
-                    sortie.dropped_front_bomb = true;
-                    spawn_battle_tracer(
+                if !sortie.fired_missile && u >= 0.36 {
+                    sortie.fired_missile = true;
+                    let tgt_pos =
+                        lat_lon_to_vec3(sortie.target_lat, sortie.target_lon, GLOBE_RADIUS + 0.020);
+                    spawn_battle_missile(
                         &mut commands,
                         &palette,
+                        &overrides,
                         true,
                         g_vis,
-                        (cur_lat, cur_lon),
-                        (sortie.bomb_lat, sortie.bomb_lon),
+                        pos,
+                        tgt_pos,
+                        cur_lat,
+                        cur_lon,
+                        sortie.target_lat,
+                        sortie.target_lon,
                         lift,
-                        0.02,
-                        0.55,
-                        true,
+                        map_h,
                     );
                 }
                 sortie.wake_timer += dt;
                 if sortie.wake_timer >= 0.11 && edge_fade > 0.4 {
                     sortie.wake_timer = 0.0;
-                    let tail = pos - fwd * 0.015;
+                    let tail = pos - fwd * 0.018;
                     let up = tail.normalize_or(Vec3::Y);
                     commands.spawn((
                         Name::new("GlobeFighterContrail"),
@@ -1200,83 +1784,94 @@ pub(crate) fn animate_military_and_vfx(
                 }
             }
         } else {
-            let a = flat_project(f64::from(sortie.from_lon), f64::from(sortie.from_lat));
-            let b = flat_project(f64::from(sortie.to_lon), f64::from(sortie.to_lat));
-            let pos = a.lerp(b, u);
-            let ground_z = crate::terrain::flat_surface_z(cur_lat, cur_lon);
-            let flight_alt = 0.95 + (u * PI).sin() * 1.45;
+            let pos = flat_project(f64::from(cur_lon), f64::from(cur_lat));
+            let u_next = (u + 0.025).min(1.0);
+            let next_curve = (u_next * PI).sin();
+            let next_lat = sortie.from_lat
+                + (sortie.to_lat - sortie.from_lat) * u_next
+                + sortie.curve_offset.y * next_curve;
+            let next_lon = sortie.from_lon
+                + (sortie.to_lon - sortie.from_lon) * u_next
+                + sortie.curve_offset.x * next_curve;
+            let next_pos = flat_project(f64::from(next_lon), f64::from(next_lat));
+
+            let ground_z = crate::terrain::flat_surface_z_xy(pos.x, pos.y);
+            let flight_alt = 1.05 + (u * PI).sin() * 0.95;
             let z = ground_z + flight_alt;
-            let dir = (b - a).normalize_or(Vec2::X);
-            let s = (map_unit_scale(map_h, 0.64) * edge_fade).max(1e-4);
+            let dir = (next_pos - pos).normalize_or(Vec2::X);
+            let s = (map_unit_scale(map_h, 0.78) * edge_fade).max(1e-4);
             let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
+            // Subtle aerodynamic wing bank along curved close-air-support arc!
+            let bank = (u - 0.5) * 0.32 * sortie.curve_offset.x.signum();
             tf.translation = Vec3::new(pos.x, pos.y, z);
-            tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
+            tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up * Quat::from_rotation_z(bank);
             tf.scale = Vec3::splat(s);
 
             if dt > 0.0 && *view == MapView::Map {
-                // Drop air-strike bomb over the frontline (`u >= 0.46`) and over
-                // the rear target / city approach (`u >= 0.72`)!
-                if !sortie.dropped_front_bomb && u >= 0.46 {
-                    sortie.dropped_front_bomb = true;
-                    spawn_battle_tracer(
+                // Launch a REAL 3D sculpted air-to-ground missile as the fighter
+                // bears down on the opposing frontline!
+                if !sortie.fired_missile && u >= 0.36 {
+                    sortie.fired_missile = true;
+                    let t_xy =
+                        flat_project(f64::from(sortie.target_lon), f64::from(sortie.target_lat));
+                    let t_gz = crate::terrain::flat_surface_z_xy(t_xy.x, t_xy.y);
+                    let launch_pos = Vec3::new(pos.x, pos.y, z - 0.08);
+                    let target_pos = Vec3::new(t_xy.x, t_xy.y, t_gz + 0.08);
+                    spawn_battle_missile(
                         &mut commands,
                         &palette,
+                        &overrides,
                         false,
                         m_vis,
-                        (cur_lat, cur_lon),
-                        (sortie.bomb_lat, sortie.bomb_lon),
-                        flight_alt,
-                        0.08,
-                        0.62,
-                        true,
+                        launch_pos,
+                        target_pos,
+                        cur_lat,
+                        cur_lon,
+                        sortie.target_lat,
+                        sortie.target_lon,
+                        0.0,
+                        map_h,
                     );
                 }
-                if !sortie.dropped_rear_bomb && u >= 0.72 {
-                    sortie.dropped_rear_bomb = true;
-                    let rear_t = (
-                        sortie.bomb_lat + (sortie.to_lat - sortie.bomb_lat) * 0.65,
-                        sortie.bomb_lon + (sortie.to_lon - sortie.bomb_lon) * 0.65,
-                    );
-                    spawn_battle_tracer(
-                        &mut commands,
-                        &palette,
-                        false,
-                        m_vis,
-                        (cur_lat, cur_lon),
-                        rear_t,
-                        flight_alt,
-                        0.08,
-                        0.66,
-                        true,
-                    );
-                }
+
                 sortie.wake_timer += dt;
-                if sortie.wake_timer >= 0.10 && edge_fade > 0.4 {
+                if sortie.wake_timer >= 0.085 && edge_fade > 0.4 {
                     sortie.wake_timer = 0.0;
-                    let tail = pos - dir * (s * 0.52);
-                    commands.spawn((
-                        Name::new("MapFighterContrail"),
-                        MapSurface,
-                        m_vis,
-                        Mesh3d(palette.contact_shadow_quad.clone()),
-                        MeshMaterial3d(palette.contrail_mat.clone()),
-                        Transform::from_xyz(tail.x, tail.y, z - 0.02)
-                            .with_rotation(y_up_to_z_up)
-                            .with_scale(Vec3::splat(s * 0.18)),
-                        TrailParticle {
-                            elapsed: 0.0,
-                            duration: 1.25,
-                            start_scale: s * 0.16,
-                            peak_scale: s * 0.52,
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    let tail = pos - dir * (s * 0.56);
+                    if let Some(vfx) = volumetric.as_deref() {
+                        commands.spawn((
+                            Name::new("MapFighterVolumetricContrail"),
+                            MapSurface,
+                            m_vis,
+                            Mesh3d(vfx.billboard_quad.clone()),
+                            MeshMaterial3d(vfx.steam_for_age(0.18)),
+                            Transform::from_xyz(tail.x, tail.y, z - 0.02)
+                                .with_scale(Vec3::splat(s * 0.32)),
+                            BillboardVfx {
+                                roll: u * 11.3,
+                                roll_speed: 0.45,
+                                cloud_layer: false,
+                            },
+                            VolumetricBattleParticle {
+                                kind: VolumetricParticleKind::MissileExhaust,
+                                elapsed: 0.0,
+                                duration: 0.95,
+                                start_scale: s * 0.24,
+                                peak_scale: s * 0.62,
+                                rise_speed: 0.02,
+                                drift: Vec2::new(0.03, 0.01),
+                                on_globe: false,
+                                last_stage: 1,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
                 }
             }
         }
     }
 
-    // 3. Tactical VFX projectiles (Cyber Arcs, Drone Raids, Naval Escorts)
+    // 3. Tactical VFX projectiles (Cyber Arcs, Missile Strikes, Naval Escorts)
     for (entity, mut proj, mut tf) in &mut projectiles {
         proj.elapsed += time.delta_secs();
         if proj.elapsed < proj.delay {
@@ -1286,7 +1881,7 @@ pub(crate) fn animate_military_and_vfx(
         let u = (active_t / proj.duration).clamp(0.0, 1.0);
         let peak_lift = match proj.kind {
             TacticalProjectileKind::CyberPulse => 7.5,
-            TacticalProjectileKind::StrikeDrone => 5.0,
+            TacticalProjectileKind::StrikeDrone => 4.2,
             TacticalProjectileKind::EscortWave => 0.25,
         };
         if proj.on_globe {
@@ -1306,53 +1901,69 @@ pub(crate) fn animate_military_and_vfx(
             let a = flat_project(f64::from(proj.from_lon), f64::from(proj.from_lat));
             let b = flat_project(f64::from(proj.to_lon), f64::from(proj.to_lat));
             let pos = a.lerp(b, u);
-            let z = 0.05 + (u * PI).sin() * peak_lift;
-            let dir = (b - a).normalize_or(Vec2::X);
-            let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
+            let gz = crate::terrain::flat_surface_z_xy(pos.x, pos.y);
+            let z = gz + 0.08 + (u * PI).sin() * peak_lift;
+            let u_n = (u + 0.02).min(1.0);
+            let pos_n = a.lerp(b, u_n);
+            let z_n = crate::terrain::flat_surface_z_xy(pos_n.x, pos_n.y)
+                + 0.08
+                + (u_n * PI).sin() * peak_lift;
+            let vel = Vec3::new(pos_n.x - pos.x, pos_n.y - pos.y, z_n - z).normalize_or(Vec3::X);
             tf.translation = Vec3::new(pos.x, pos.y, z);
-            tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
+            tf.look_to(vel, Vec3::Z);
         }
 
         if u >= 1.0 {
             if !proj.spawned_impact {
                 proj.spawned_impact = true;
-                let mat = match proj.kind {
-                    TacticalProjectileKind::CyberPulse => palette.neon_cyan.clone(),
-                    TacticalProjectileKind::StrikeDrone => palette.neon_amber.clone(),
-                    TacticalProjectileKind::EscortWave => palette.neon_cyan.clone(),
-                };
-                if proj.on_globe {
-                    commands.spawn((
-                        Name::new("GlobeImpactShockwave"),
-                        GlobeSurface,
-                        g_vis,
-                        Mesh3d(palette.ring_torus.clone()),
-                        MeshMaterial3d(mat),
-                        globe_surface_transform(proj.to_lat, proj.to_lon, 0.03, 0.03, 0.0),
-                        ExpandingShockwave {
-                            elapsed: 0.0,
-                            duration: 1.5,
-                            start_scale: 0.03,
-                            end_scale: 0.24,
-                        },
-                        Pickable::IGNORE,
-                    ));
+                if matches!(proj.kind, TacticalProjectileKind::StrikeDrone) {
+                    spawn_volumetric_explosion(
+                        &mut commands,
+                        &palette,
+                        volumetric.as_deref(),
+                        proj.on_globe,
+                        if proj.on_globe { g_vis } else { m_vis },
+                        proj.to_lat,
+                        proj.to_lon,
+                        map_h,
+                        true,
+                        0.4,
+                    );
                 } else {
-                    commands.spawn((
-                        Name::new("MapImpactShockwave"),
-                        MapSurface,
-                        m_vis,
-                        Mesh3d(palette.ring_torus.clone()),
-                        MeshMaterial3d(mat),
-                        map_ground_transform(proj.to_lat, proj.to_lon, 0.04, 0.8, 0.0),
-                        ExpandingShockwave {
-                            elapsed: 0.0,
-                            duration: 1.5,
-                            start_scale: 0.8,
-                            end_scale: 5.5,
-                        },
-                        Pickable::IGNORE,
-                    ));
+                    let mat = palette.neon_cyan.clone();
+                    if proj.on_globe {
+                        commands.spawn((
+                            Name::new("GlobeImpactShockwave"),
+                            GlobeSurface,
+                            g_vis,
+                            Mesh3d(palette.ring_torus.clone()),
+                            MeshMaterial3d(mat),
+                            globe_surface_transform(proj.to_lat, proj.to_lon, 0.03, 0.03, 0.0),
+                            ExpandingShockwave {
+                                elapsed: 0.0,
+                                duration: 1.5,
+                                start_scale: 0.03,
+                                end_scale: 0.24,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    } else {
+                        commands.spawn((
+                            Name::new("MapImpactShockwave"),
+                            MapSurface,
+                            m_vis,
+                            Mesh3d(palette.ring_torus.clone()),
+                            MeshMaterial3d(mat),
+                            map_ground_transform(proj.to_lat, proj.to_lon, 0.05, 0.8, 0.0),
+                            ExpandingShockwave {
+                                elapsed: 0.0,
+                                duration: 1.5,
+                                start_scale: 0.8,
+                                end_scale: 5.5,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
                 }
             }
             commands.entity(entity).despawn();
@@ -1372,45 +1983,57 @@ pub(crate) fn animate_military_and_vfx(
     }
 }
 
-/// Spawns a live glowing tank tracer shell or air-dropped tactical bomb.
+/// Spawns a straight direct-fire APFSDS armor-piercing tank shell dart!
 #[allow(clippy::too_many_arguments)]
-fn spawn_battle_tracer(
+fn spawn_direct_tank_shell(
     commands: &mut Commands,
     palette: &World3dPalette,
     on_globe: bool,
     vis: Visibility,
-    from: (f32, f32),
-    to: (f32, f32),
-    start_alt: f32,
-    arc_height: f32,
-    duration: f32,
-    is_bomb: bool,
+    from_3d: Vec3,
+    to_3d: Vec3,
+    from_lat: f32,
+    from_lon: f32,
+    to_lat: f32,
+    to_lon: f32,
+    ridge_clearance: f32,
+    map_h: f32,
 ) {
+    let bolt = if on_globe {
+        0.011
+    } else {
+        map_unit_scale(map_h, 0.42)
+    };
+    let fwd = (to_3d - from_3d).normalize_or(Vec3::X);
+    let up = if on_globe {
+        from_3d.normalize_or(Vec3::Y)
+    } else {
+        Vec3::Z
+    };
+    let mut tf = Transform::from_translation(from_3d).with_scale(Vec3::new(
+        bolt * 0.52,
+        bolt * 0.52,
+        bolt * 1.95,
+    ));
+    tf.look_to(fwd, up);
+
     let mut e = commands.spawn((
-        Name::new(if is_bomb {
-            "AirStrikeBomb"
-        } else {
-            "TankTracerShell"
-        }),
+        Name::new("TankDirectAPFSDSShell"),
         vis,
-        Mesh3d(palette.unit_sphere.clone()),
-        MeshMaterial3d(if is_bomb {
-            palette.explosion_fire.clone()
-        } else {
-            palette.tracer_shell.clone()
-        }),
-        Transform::from_scale(Vec3::splat(if on_globe { 0.008 } else { 0.11 })),
+        Mesh3d(palette.tank_shell.clone()),
+        MeshMaterial3d(palette.tracer_shell.clone()),
+        tf,
         BattleShellTracer {
-            from_lat: from.0,
-            from_lon: from.1,
-            to_lat: to.0,
-            to_lon: to.1,
-            start_alt,
-            arc_height,
+            from_3d,
+            to_3d,
+            to_lat,
+            to_lon,
+            ridge_clearance,
             elapsed: 0.0,
-            duration,
-            is_bomb,
+            duration: 0.34,
             on_globe,
+            from_lat,
+            from_lon,
         },
         Pickable::IGNORE,
     ));
@@ -1421,103 +2044,128 @@ fn spawn_battle_tracer(
     }
 }
 
-/// Spawns a fiery HDR explosion burst + rising dark battle smoke puffs at impact!
+/// Spawns a realistic GPU-shader turbulent volumetric HDR fireball + billowing
+/// swirling dark war smoke plumes drifting upward from the impact site (ZERO
+/// solid gray spheres or square corners!).
 #[allow(clippy::too_many_arguments)]
-fn spawn_battle_explosion(
+fn spawn_volumetric_explosion(
     commands: &mut Commands,
     palette: &World3dPalette,
+    volumetric: Option<&VolumetricVfxAssets>,
     on_globe: bool,
     vis: Visibility,
     lat: f32,
     lon: f32,
     map_h: f32,
-    is_bomb: bool,
+    is_missile: bool,
+    seed: f32,
 ) {
-    let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
+    let Some(vfx) = volumetric else {
+        let _ = palette;
+        return;
+    };
+
     if on_globe {
-        let base_s = if is_bomb { 0.036 } else { 0.022 };
+        let pos = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
+        let base_s = if is_missile { 0.075 } else { 0.048 };
         commands.spawn((
-            Name::new("GlobeBattleExplosion"),
+            Name::new("GlobeVolumetricFireball"),
             GlobeSurface,
             vis,
-            Mesh3d(palette.unit_sphere.clone()),
-            MeshMaterial3d(palette.explosion_fire.clone()),
-            globe_surface_transform(lat, lon, 0.022, base_s * 0.4, 0.0),
-            BattleExplosion {
+            Mesh3d(vfx.billboard_quad.clone()),
+            MeshMaterial3d(vfx.fireball_for_age(0.05)),
+            Transform::from_translation(pos).with_scale(Vec3::splat(base_s * 0.45)),
+            BillboardVfx {
+                roll: seed * 3.1,
+                roll_speed: 0.6,
+                cloud_layer: false,
+            },
+            VolumetricBattleParticle {
+                kind: VolumetricParticleKind::Fireball,
                 elapsed: 0.0,
-                duration: if is_bomb { 0.55 } else { 0.36 },
-                start_scale: base_s * 0.35,
+                duration: if is_missile { 0.72 } else { 0.48 },
+                start_scale: base_s * 0.45,
                 peak_scale: base_s,
+                rise_speed: 0.0,
+                drift: Vec2::ZERO,
+                on_globe: true,
+                last_stage: 0,
             },
             Pickable::IGNORE,
         ));
-    } else {
-        let scale_ref = map_unit_scale(map_h, if is_bomb { 1.45 } else { 0.88 });
-        let p = flat_project(f64::from(lon), f64::from(lat));
-        let gz = crate::terrain::flat_surface_z(lat, lon);
-        // Outer orange-amber fireball (bloom-lit!)
+        return;
+    }
+
+    let scale_ref = map_unit_scale(map_h, if is_missile { 1.75 } else { 1.05 });
+    let p = flat_project(f64::from(lon), f64::from(lat));
+    let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
+
+    // 1. Turbulent blackbody HDR fireball billboard (bloom-lit ragged flame cloud!)
+    commands.spawn((
+        Name::new("MapVolumetricFireball"),
+        MapSurface,
+        vis,
+        Mesh3d(vfx.billboard_quad.clone()),
+        MeshMaterial3d(vfx.fireball_for_age(0.04)),
+        Transform::from_xyz(p.x, p.y, gz + scale_ref * 0.24)
+            .with_scale(Vec3::splat(scale_ref * 0.55)),
+        BillboardVfx {
+            roll: (seed * 4.7).rem_euclid(TAU),
+            roll_speed: 0.65,
+            cloud_layer: false,
+        },
+        VolumetricBattleParticle {
+            kind: VolumetricParticleKind::Fireball,
+            elapsed: 0.0,
+            duration: if is_missile { 0.85 } else { 0.52 },
+            start_scale: scale_ref * 0.55,
+            peak_scale: scale_ref * 1.38,
+            rise_speed: 0.16,
+            drift: Vec2::new(0.04, 0.02),
+            on_globe: false,
+            last_stage: 0,
+        },
+        Pickable::IGNORE,
+    ));
+
+    // 2. Layered rising & curling dark volumetric war smoke billows!
+    let puff_count = if is_missile { 3 } else { 2 };
+    for i in 0..puff_count {
+        let fi = i as f32;
+        let off_x = (fi - 0.8) * scale_ref * 0.18;
+        let off_y = (fi * 0.6 - 0.35) * scale_ref * 0.14;
         commands.spawn((
-            Name::new("MapBattleExplosionFire"),
+            Name::new("MapVolumetricBattleSmoke"),
             MapSurface,
             vis,
-            Mesh3d(palette.unit_sphere.clone()),
-            MeshMaterial3d(palette.explosion_fire.clone()),
-            Transform::from_xyz(p.x, p.y, gz + 0.14).with_scale(Vec3::splat(scale_ref * 0.38)),
-            BattleExplosion {
+            Mesh3d(vfx.billboard_quad.clone()),
+            MeshMaterial3d(vfx.battle_smoke_for_age(0.04)),
+            Transform::from_xyz(p.x + off_x, p.y + off_y, gz + scale_ref * 0.22 + fi * 0.09)
+                .with_scale(Vec3::splat(scale_ref * 0.62)),
+            BillboardVfx {
+                roll: (seed * 2.3 + fi * 2.09).rem_euclid(TAU),
+                roll_speed: if i % 2 == 0 { 0.28 } else { -0.24 },
+                cloud_layer: false,
+            },
+            VolumetricBattleParticle {
+                kind: VolumetricParticleKind::BattleSmoke,
                 elapsed: 0.0,
-                duration: if is_bomb { 0.92 } else { 0.60 },
-                start_scale: scale_ref * 0.38,
-                peak_scale: scale_ref,
+                duration: if is_missile { 3.8 } else { 2.8 } + fi * 0.45,
+                start_scale: scale_ref * 0.62,
+                peak_scale: scale_ref * if is_missile { 2.25 } else { 1.55 },
+                rise_speed: 0.32 + fi * 0.07,
+                drift: Vec2::new(0.11 + fi * 0.03, 0.05 - fi * 0.02),
+                on_globe: false,
+                last_stage: 0,
             },
             Pickable::IGNORE,
         ));
-        // Bright white-gold core flash
-        commands.spawn((
-            Name::new("MapBattleExplosionCore"),
-            MapSurface,
-            vis,
-            Mesh3d(palette.unit_sphere.clone()),
-            MeshMaterial3d(palette.explosion_core.clone()),
-            Transform::from_xyz(p.x, p.y, gz + 0.18).with_scale(Vec3::splat(scale_ref * 0.28)),
-            BattleExplosion {
-                elapsed: 0.0,
-                duration: if is_bomb { 0.48 } else { 0.32 },
-                start_scale: scale_ref * 0.30,
-                peak_scale: scale_ref * 0.66,
-            },
-            Pickable::IGNORE,
-        ));
-        // Volumetric 3D rising dark battle smoke plumes drifting upward above the blast!
-        let puff_count = if is_bomb { 3 } else { 2 };
-        for i in 0..puff_count {
-            let off_x = ((i as f32) - 0.8) * scale_ref * 0.26;
-            let off_y = ((i as f32) * 0.7 - 0.4) * scale_ref * 0.20;
-            commands.spawn((
-                Name::new("MapBattleSmoke"),
-                MapSurface,
-                vis,
-                Mesh3d(palette.unit_sphere.clone()),
-                MeshMaterial3d(palette.battle_smoke.clone()),
-                Transform::from_xyz(p.x + off_x, p.y + off_y, gz + 0.18 + (i as f32) * 0.08)
-                    .with_rotation(y_up_to_z_up)
-                    .with_scale(Vec3::splat(scale_ref * 0.42)),
-                BattleSmokePuff {
-                    elapsed: 0.0,
-                    duration: if is_bomb { 3.1 } else { 2.3 } + (i as f32) * 0.35,
-                    start_scale: scale_ref * 0.42,
-                    peak_scale: scale_ref * if is_bomb { 1.42 } else { 1.05 },
-                    rise_speed: 0.38 + (i as f32) * 0.09,
-                    drift: Vec2::new(0.10 + (i as f32) * 0.03, 0.05 - (i as f32) * 0.02),
-                    on_globe: false,
-                },
-                Pickable::IGNORE,
-            ));
-        }
     }
 }
 
-/// Animates live tank-vs-tank shellfire, air-strike bomb arcs, fiery HDR
-/// explosions, and rising battle smoke plumes on EVERY active war front!
+/// Animates straight direct-fire tank-vs-tank duels, sculpted 3D tactical
+/// missiles with volumetric exhaust contrails, and GPU-shader volumetric
+/// fireballs & billowing battle smoke across every active war front!
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn animate_battle_combat(
     mut commands: Commands,
@@ -1525,20 +2173,29 @@ pub(crate) fn animate_battle_combat(
     phase: Res<PlayPhase>,
     view: Res<MapView>,
     palette: Res<World3dPalette>,
+    volumetric: Option<Res<VolumetricVfxAssets>>,
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
     mut tanks: Query<&mut BattleTankUnit>,
     mut tracers: Query<
         (Entity, &mut BattleShellTracer, &mut Transform),
-        (Without<BattleExplosion>, Without<BattleSmokePuff>),
+        (Without<BattleMissile>, Without<VolumetricBattleParticle>),
     >,
-    mut explosions: Query<
-        (Entity, &mut BattleExplosion, &mut Transform),
-        (Without<BattleShellTracer>, Without<BattleSmokePuff>),
+    mut missiles: Query<
+        (Entity, &mut BattleMissile, &mut Transform),
+        (
+            Without<BattleShellTracer>,
+            Without<VolumetricBattleParticle>,
+        ),
     >,
-    mut smokes: Query<
-        (Entity, &mut BattleSmokePuff, &mut Transform),
-        (Without<BattleShellTracer>, Without<BattleExplosion>),
+    mut vol_particles: Query<
+        (
+            Entity,
+            &mut VolumetricBattleParticle,
+            &mut Transform,
+            &mut MeshMaterial3d<VolumetricSmokeMaterial>,
+        ),
+        (Without<BattleShellTracer>, Without<BattleMissile>),
     >,
 ) {
     let reduced = settings
@@ -1552,9 +2209,9 @@ pub(crate) fn animate_battle_combat(
     let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
-    let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
 
-    // 1. Tanks periodically fire glowing tracer rounds + brief muzzle flash!
+    // 1. Tanks exchange straight, high-velocity direct-fire APFSDS cannon shells
+    //    from their 120mm barrel muzzle tips right into the opposing tank!
     if dt > 0.0 {
         for mut tank in &mut tanks {
             let active_view = (tank.on_globe && *view == MapView::Globe)
@@ -1565,47 +2222,141 @@ pub(crate) fn animate_battle_combat(
             tank.fire_timer += dt;
             if tank.fire_timer >= tank.fire_period {
                 tank.fire_timer -= tank.fire_period;
+                tank.shot_count = tank.shot_count.wrapping_add(1);
                 let vis = if tank.on_globe { g_vis } else { m_vis };
-                // Brief bright muzzle flash right at the firing tank
-                if !tank.on_globe {
-                    let p = flat_project(f64::from(tank.lon), f64::from(tank.lat));
-                    let gz = crate::terrain::flat_surface_z(tank.lat, tank.lon);
-                    let flash_s = map_unit_scale(map_h, 0.46);
-                    commands.spawn((
-                        Name::new("TankMuzzleFlash"),
-                        MapSurface,
-                        m_vis,
-                        Mesh3d(palette.unit_sphere.clone()),
-                        MeshMaterial3d(palette.explosion_core.clone()),
-                        Transform::from_xyz(p.x, p.y, gz + 0.18).with_scale(Vec3::splat(flash_s)),
-                        BattleExplosion {
-                            elapsed: 0.0,
-                            duration: 0.20,
-                            start_scale: flash_s * 0.72,
-                            peak_scale: flash_s * 1.35,
-                        },
-                        Pickable::IGNORE,
-                    ));
+                let seed = tank.shot_count as f32 * 1.37 + tank.fire_period;
+                // Tight realistic ballistic dispersion right onto the opposing tank!
+                let spread_lat = (seed * 5.7).sin() * 0.032;
+                let spread_lon = (seed * 7.3).cos() * 0.032;
+                let tgt_lat = tank.target_lat + spread_lat;
+                let tgt_lon = tank.target_lon + spread_lon;
+
+                if tank.on_globe {
+                    let from_3d = lat_lon_to_vec3(tank.lat, tank.lon, GLOBE_RADIUS + 0.022);
+                    let to_3d = lat_lon_to_vec3(tgt_lat, tgt_lon, GLOBE_RADIUS + 0.022);
+                    spawn_direct_tank_shell(
+                        &mut commands,
+                        &palette,
+                        true,
+                        vis,
+                        from_3d,
+                        to_3d,
+                        tank.lat,
+                        tank.lon,
+                        tgt_lat,
+                        tgt_lon,
+                        0.004,
+                        map_h,
+                    );
+                } else {
+                    let tank_s = map_unit_scale(map_h, tank.base_scale);
+                    let p_from_xy = flat_project(f64::from(tank.lon), f64::from(tank.lat));
+                    let p_to_xy = flat_project(f64::from(tgt_lon), f64::from(tgt_lat));
+                    let fwd_xy = (p_to_xy - p_from_xy).normalize_or(Vec2::X);
+                    let foot_r = (tank_s * 0.55).clamp(0.18, 0.42);
+                    let gz_from = crate::terrain::flat_surface_z_xy(p_from_xy.x, p_from_xy.y).max(
+                        crate::terrain::flat_footprint_max_z_xy(
+                            p_from_xy.x,
+                            p_from_xy.y,
+                            foot_r * 0.72,
+                        ) - 0.02,
+                    ) + 0.045;
+                    let gz_to = crate::terrain::flat_surface_z_xy(p_to_xy.x, p_to_xy.y).max(
+                        crate::terrain::flat_footprint_max_z_xy(
+                            p_to_xy.x,
+                            p_to_xy.y,
+                            foot_r * 0.72,
+                        ) - 0.02,
+                    ) + 0.045;
+
+                    // Launch directly from the 120mm gun barrel muzzle tip!
+                    let muzzle_xy = p_from_xy + fwd_xy * (tank_s * 0.76);
+                    let muzzle_3d = Vec3::new(muzzle_xy.x, muzzle_xy.y, gz_from + tank_s * 0.34);
+                    let hit_3d = Vec3::new(p_to_xy.x, p_to_xy.y, gz_to + tank_s * 0.22);
+
+                    // Stay razor-straight unless a tall Alpine peak rises strictly
+                    // between the two tanks, in which case skim just above the ridge!
+                    let ridge_peak =
+                        crate::terrain::max_terrain_z_along_segment_xy(muzzle_xy, p_to_xy, 10);
+                    let mid_z = (muzzle_3d.z + hit_3d.z) * 0.5;
+                    let ridge_clearance = (ridge_peak + 0.14 - mid_z).max(0.0);
+
+                    // Brief volumetric muzzle blast + curling gunsmoke puff at barrel tip!
+                    if let Some(vfx) = volumetric.as_deref() {
+                        let flash_s = map_unit_scale(map_h, 0.52);
+                        commands.spawn((
+                            Name::new("TankMuzzleVolumetricFlash"),
+                            MapSurface,
+                            m_vis,
+                            Mesh3d(vfx.billboard_quad.clone()),
+                            MeshMaterial3d(vfx.fireball_for_age(0.06)),
+                            Transform::from_translation(muzzle_3d).with_scale(Vec3::splat(flash_s)),
+                            BillboardVfx {
+                                roll: seed * 2.9,
+                                roll_speed: 1.1,
+                                cloud_layer: false,
+                            },
+                            VolumetricBattleParticle {
+                                kind: VolumetricParticleKind::Fireball,
+                                elapsed: 0.0,
+                                duration: 0.16,
+                                start_scale: flash_s * 0.75,
+                                peak_scale: flash_s * 1.45,
+                                rise_speed: 0.04,
+                                drift: fwd_xy * 0.18,
+                                on_globe: false,
+                                last_stage: 0,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                        commands.spawn((
+                            Name::new("TankMuzzleGunsmoke"),
+                            MapSurface,
+                            m_vis,
+                            Mesh3d(vfx.billboard_quad.clone()),
+                            MeshMaterial3d(vfx.steam_for_age(0.12)),
+                            Transform::from_translation(muzzle_3d + Vec3::new(0.0, 0.0, 0.04))
+                                .with_scale(Vec3::splat(flash_s * 0.72)),
+                            BillboardVfx {
+                                roll: seed * 4.1,
+                                roll_speed: -0.45,
+                                cloud_layer: false,
+                            },
+                            VolumetricBattleParticle {
+                                kind: VolumetricParticleKind::MissileExhaust,
+                                elapsed: 0.0,
+                                duration: 0.95,
+                                start_scale: flash_s * 0.65,
+                                peak_scale: flash_s * 1.65,
+                                rise_speed: 0.18,
+                                drift: fwd_xy * 0.14 + Vec2::new(0.05, 0.03),
+                                on_globe: false,
+                                last_stage: 1,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
+
+                    spawn_direct_tank_shell(
+                        &mut commands,
+                        &palette,
+                        false,
+                        vis,
+                        muzzle_3d,
+                        hit_3d,
+                        tank.lat,
+                        tank.lon,
+                        tgt_lat,
+                        tgt_lon,
+                        ridge_clearance,
+                        map_h,
+                    );
                 }
-                // Slightly vary impact offset around opposing tank platoon for organic fire
-                let jitter = ((tank.fire_period * 17.3).sin()) * 0.16;
-                spawn_battle_tracer(
-                    &mut commands,
-                    &palette,
-                    tank.on_globe,
-                    vis,
-                    (tank.lat, tank.lon),
-                    (tank.target_lat + jitter, tank.target_lon - jitter),
-                    if tank.on_globe { 0.020 } else { 0.18 },
-                    if tank.on_globe { 0.016 } else { 0.40 },
-                    0.52,
-                    false,
-                );
             }
         }
     }
 
-    // 2. Move glowing tank tracers & falling air-strike bombs to impact!
+    // 2. Advance straight direct-fire APFSDS tank shells to impact!
     for (entity, mut tr, mut tf) in &mut tracers {
         if *phase != PlayPhase::Running {
             commands.entity(entity).despawn();
@@ -1613,106 +2364,200 @@ pub(crate) fn animate_battle_combat(
         }
         tr.elapsed += time.delta_secs();
         let u = (tr.elapsed / tr.duration).clamp(0.0, 1.0);
+        let u_next = (u + 0.05).min(1.0);
+
         if tr.on_globe {
             let a = lat_lon_to_vec3(tr.from_lat, tr.from_lon, 1.0).normalize_or(Vec3::Y);
             let b = lat_lon_to_vec3(tr.to_lat, tr.to_lon, 1.0).normalize_or(Vec3::X);
             let dir = a.lerp(b, u).normalize_or(Vec3::Y);
-            let lift = if tr.is_bomb {
-                tr.start_alt * (1.0 - u * u) + 0.018
-            } else {
-                0.020 + (u * PI).sin() * tr.arc_height
-            };
-            tf.translation = dir * (GLOBE_RADIUS + lift);
-            tf.scale = Vec3::splat(if tr.is_bomb { 0.010 } else { 0.007 });
+            let next_dir = a.lerp(b, u_next).normalize_or(Vec3::Y);
+            let pos = dir * (GLOBE_RADIUS + 0.022 + (u * PI).sin() * tr.ridge_clearance);
+            let next_pos =
+                next_dir * (GLOBE_RADIUS + 0.022 + (u_next * PI).sin() * tr.ridge_clearance);
+            tf.translation = pos;
+            tf.look_to((next_pos - pos).normalize_or(Vec3::X), dir);
+            tf.scale = Vec3::new(0.005, 0.005, 0.024);
         } else {
-            let a = flat_project(f64::from(tr.from_lon), f64::from(tr.from_lat));
-            let b = flat_project(f64::from(tr.to_lon), f64::from(tr.to_lat));
-            let pos = a.lerp(b, u);
-            let cur_lat = tr.from_lat + (tr.to_lat - tr.from_lat) * u;
-            let cur_lon = tr.from_lon + (tr.to_lon - tr.from_lon) * u;
-            let gz = crate::terrain::flat_surface_z(cur_lat, cur_lon);
-            let z = if tr.is_bomb {
-                gz + tr.start_alt * (1.0 - u * u) + 0.05
-            } else {
-                gz + tr.start_alt * (1.0 - u) + (u * PI).sin() * tr.arc_height + 0.06
+            let eval = |s: f32| {
+                let mut p = tr.from_3d.lerp(tr.to_3d, s);
+                p.z += (s * PI).sin() * tr.ridge_clearance;
+                let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
+                p.z = p.z.max(gz + 0.08);
+                p
             };
-            let dir = (b - a).normalize_or(Vec2::X);
-            let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
-            let bolt = map_unit_scale(map_h, if tr.is_bomb { 0.34 } else { 0.24 });
-            tf.translation = Vec3::new(pos.x, pos.y, z);
-            tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
-            // Vivid elongated glowing tracer streak along flight vector!
-            tf.scale = Vec3::new(
-                bolt * 0.65,
-                bolt * 0.65,
-                bolt * if tr.is_bomb { 2.2 } else { 3.8 },
-            );
+            let pos = eval(u);
+            let next_pos = eval(u_next);
+            let vel = (next_pos - pos).normalize_or(Vec3::X);
+            let bolt = map_unit_scale(map_h, 0.42);
+            tf.translation = pos;
+            tf.look_to(vel, Vec3::Z);
+            tf.scale = Vec3::new(bolt * 0.46, bolt * 0.46, bolt * 2.15);
         }
 
         if u >= 1.0 {
             let vis = if tr.on_globe { g_vis } else { m_vis };
-            spawn_battle_explosion(
+            spawn_volumetric_explosion(
                 &mut commands,
                 &palette,
+                volumetric.as_deref(),
                 tr.on_globe,
                 vis,
                 tr.to_lat,
                 tr.to_lon,
                 map_h,
-                tr.is_bomb,
+                false,
+                tr.to_lat * 3.1 + tr.to_lon * 1.7,
             );
             commands.entity(entity).despawn();
         }
     }
 
-    // 3. Expand & collapse fiery explosion flashes
-    for (entity, mut ex, mut tf) in &mut explosions {
-        if *phase != PlayPhase::Running {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        ex.elapsed += time.delta_secs();
-        let u = (ex.elapsed / ex.duration).clamp(0.0, 1.0);
-        if u >= 1.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let s = if u < 0.30 {
-            let k = u / 0.30;
-            ex.start_scale + (ex.peak_scale - ex.start_scale) * k
-        } else {
-            let k = (u - 0.30) / 0.70;
-            ex.peak_scale * (1.0 - k * k)
-        };
-        tf.scale = Vec3::splat(s.max(1e-4));
-    }
-
-    // 4. Rise, drift & dissolve dark battle smoke plumes
-    for (entity, mut sm, mut tf) in &mut smokes {
+    // 3. Advance sculpted 3D Air-to-Ground Tactical Missiles + live volumetric exhaust!
+    for (entity, mut msl, mut tf) in &mut missiles {
         if *phase != PlayPhase::Running {
             commands.entity(entity).despawn();
             continue;
         }
         let step_dt = time.delta_secs();
-        sm.elapsed += step_dt;
-        let u = (sm.elapsed / sm.duration).clamp(0.0, 1.0);
+        msl.elapsed += step_dt;
+        let u = (msl.elapsed / msl.duration).clamp(0.0, 1.0);
+        // Accelerating rocket boost curve (authentic guided missile dive!)
+        let accel_u = u * (0.68 + 0.32 * u);
+        let next_u = ((u + 0.03).min(1.0)) * (0.68 + 0.32 * (u + 0.03).min(1.0));
+
+        if msl.on_globe {
+            let a = lat_lon_to_vec3(msl.from_lat, msl.from_lon, 1.0).normalize_or(Vec3::Y);
+            let b = lat_lon_to_vec3(msl.to_lat, msl.to_lon, 1.0).normalize_or(Vec3::X);
+            let dir = a.lerp(b, accel_u).normalize_or(Vec3::Y);
+            let next_dir = a.lerp(b, next_u).normalize_or(Vec3::Y);
+            let lift = msl.start_alt_globe * (1.0 - accel_u * accel_u) + 0.018;
+            let next_lift = msl.start_alt_globe * (1.0 - next_u * next_u) + 0.018;
+            let pos = dir * (GLOBE_RADIUS + lift);
+            let next_pos = next_dir * (GLOBE_RADIUS + next_lift);
+            tf.translation = pos;
+            tf.look_to((next_pos - pos).normalize_or(Vec3::X), dir);
+            tf.scale = Vec3::splat(0.016);
+        } else {
+            let eval = |s: f32| {
+                let mut p = msl.from_3d.lerp(msl.to_3d, s);
+                // Smooth realistic lofted-to-dive guided missile arc
+                p.z += (s * PI).sin() * 0.14;
+                let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
+                p.z = p.z.max(gz + 0.08);
+                p
+            };
+            let pos = eval(accel_u);
+            let next_pos = eval(next_u);
+            let vel = (next_pos - pos).normalize_or(Vec3::NEG_Z);
+            let m_scale = map_unit_scale(map_h, 0.44);
+            tf.translation = pos;
+            tf.look_to(vel, Vec3::Z);
+            tf.scale = Vec3::splat(m_scale);
+
+            // Emit continuous wispy volumetric white-grey rocket motor exhaust trail!
+            if dt > 0.0 && *view == MapView::Map {
+                msl.exhaust_timer += step_dt;
+                if msl.exhaust_timer >= 0.042 {
+                    msl.exhaust_timer = 0.0;
+                    if let Some(vfx) = volumetric.as_deref() {
+                        let nozzle_pos = pos - vel * (m_scale * 0.62);
+                        commands.spawn((
+                            Name::new("MissileRocketExhaust"),
+                            MapSurface,
+                            m_vis,
+                            Mesh3d(vfx.billboard_quad.clone()),
+                            MeshMaterial3d(vfx.steam_for_age(0.08)),
+                            Transform::from_translation(nozzle_pos)
+                                .with_scale(Vec3::splat(m_scale * 0.58)),
+                            BillboardVfx {
+                                roll: (msl.elapsed * 9.7).rem_euclid(TAU),
+                                roll_speed: 0.55,
+                                cloud_layer: false,
+                            },
+                            VolumetricBattleParticle {
+                                kind: VolumetricParticleKind::MissileExhaust,
+                                elapsed: 0.0,
+                                duration: 1.25,
+                                start_scale: m_scale * 0.50,
+                                peak_scale: m_scale * 1.45,
+                                rise_speed: 0.08,
+                                drift: Vec2::new(0.04, 0.02),
+                                on_globe: false,
+                                last_stage: 0,
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
+                }
+            }
+        }
+
+        if u >= 1.0 {
+            let vis = if msl.on_globe { g_vis } else { m_vis };
+            spawn_volumetric_explosion(
+                &mut commands,
+                &palette,
+                volumetric.as_deref(),
+                msl.on_globe,
+                vis,
+                msl.to_lat,
+                msl.to_lon,
+                map_h,
+                true,
+                msl.to_lat * 5.3 + msl.to_lon * 2.9,
+            );
+            commands.entity(entity).despawn();
+        }
+    }
+
+    // 4. Advance GPU-shader volumetric smoke, fireballs & missile exhaust plumes!
+    let vfx_ref = volumetric.as_deref();
+    for (entity, mut p, mut tf, mut mat_h) in &mut vol_particles {
+        if *phase != PlayPhase::Running {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let step_dt = time.delta_secs();
+        p.elapsed += step_dt;
+        let u = (p.elapsed / p.duration).clamp(0.0, 1.0);
         if u >= 1.0 {
             commands.entity(entity).despawn();
             continue;
         }
-        if !sm.on_globe {
-            tf.translation.x += sm.drift.x * step_dt;
-            tf.translation.y += sm.drift.y * step_dt;
-            tf.translation.z += sm.rise_speed * step_dt;
+        if !p.on_globe {
+            tf.translation.x += p.drift.x * step_dt;
+            tf.translation.y += p.drift.y * step_dt;
+            tf.translation.z += p.rise_speed * step_dt;
         }
-        let s = if u < 0.35 {
-            let k = u / 0.35;
-            sm.start_scale + (sm.peak_scale - sm.start_scale) * k
-        } else {
-            let k = (u - 0.35) / 0.65;
-            sm.peak_scale * (1.0 - k * k)
-        };
+        // Real smoke swells smoothly and stays broad while the WGSL shader
+        // erodes it organically into delicate wispy tendrils!
+        let grow = 1.0 - (1.0 - u).powf(2.2);
+        let s = p.start_scale + (p.peak_scale - p.start_scale) * grow;
         tf.scale = Vec3::splat(s.max(1e-4));
+
+        if let Some(vfx) = vfx_ref {
+            let (stage, next_handle) = match p.kind {
+                VolumetricParticleKind::BattleSmoke => {
+                    let st = ((u * crate::vfx_smoke::BATTLE_SMOKE_STAGES as f32) as usize)
+                        .min(crate::vfx_smoke::BATTLE_SMOKE_STAGES - 1);
+                    (st, vfx.battle_smoke_for_age(u))
+                }
+                VolumetricParticleKind::Fireball => {
+                    let st = ((u * crate::vfx_smoke::FIREBALL_STAGES as f32) as usize)
+                        .min(crate::vfx_smoke::FIREBALL_STAGES - 1);
+                    (st, vfx.fireball_for_age(u))
+                }
+                VolumetricParticleKind::MissileExhaust => {
+                    let st = ((u * crate::vfx_smoke::STEAM_STAGES as f32) as usize)
+                        .min(crate::vfx_smoke::STEAM_STAGES - 1);
+                    (st, vfx.steam_for_age(u))
+                }
+            };
+            if stage != p.last_stage {
+                p.last_stage = stage;
+                mat_h.0 = next_handle;
+            }
+        }
     }
 }
 
@@ -1735,7 +2580,6 @@ pub(crate) fn animate_trail_particles(
             commands.entity(entity).despawn();
             continue;
         }
-        // Smooth swell from start_scale -> peak_scale, then graceful dissolve to 0
         let s = if u < 0.35 {
             let k = u / 0.35;
             p.start_scale + (p.peak_scale - p.start_scale) * k
@@ -1790,6 +2634,131 @@ mod tests {
             "Advancing moves north into Austria ({:?}) while counter-attack moves south into Italy ({:?})",
             f50.contact,
             fm50.contact
+        );
+        // Fighters must stay compact around the active front (never flying to Moscow/Kyiv!)
+        let (cas_o, cas_e, _) = compute_cas_corridor((46.0, 12.2), (47.0, 12.8), 1.0);
+        let air_span = ((cas_e.0 - cas_o.0).powi(2) + (cas_e.1 - cas_o.1).powi(2)).sqrt();
+        assert!(
+            air_span < 4.5,
+            "Fighter CAS corridor must stay tight around the frontline, got {air_span:.2}°"
+        );
+    }
+
+    #[test]
+    fn russia_ukraine_and_italy_neighbors_place_tanks_on_both_sides_without_overlap() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let borders = crate::map::build_map_land_borders_for_test(&shapes);
+        let land = CountryLandIndex::from_shapes(&shapes);
+
+        // 1. Russia (643) vs Ukraine (804) at Day-0 (12% progress):
+        //    Russian tanks MUST sit inside Russia and Ukrainian tanks MUST sit inside Ukraine!
+        let ru_ua = resolve_frontline_tank_pairs(
+            "643",
+            "804",
+            (55.75, 37.62),
+            (50.45, 30.52),
+            12.0,
+            Some(&borders),
+            Some(&land),
+            &[],
+        );
+        assert!(
+            !ru_ua.is_empty(),
+            "Russia-Ukraine front must produce opposing tank pairs"
+        );
+        for (i, pair) in ru_ua.iter().enumerate() {
+            assert!(
+                land.contains_point("643", f64::from(pair.att_pos.1), f64::from(pair.att_pos.0)),
+                "Russian tank #{i} {:?} must be inside Russia, not inside Ukraine!",
+                pair.att_pos
+            );
+            assert!(
+                land.contains_point("804", f64::from(pair.def_pos.1), f64::from(pair.def_pos.0)),
+                "Ukrainian tank #{i} {:?} must be inside Ukraine!",
+                pair.def_pos
+            );
+        }
+
+        // 2. Italy (380) attacking France (250), Switzerland (756), Austria (040):
+        //    every pair places Italian tanks inside Italy & defenders inside enemy land,
+        //    and all tanks stay cleanly separated without overlapping!
+        for (def_iso, def_cap) in [
+            ("250", (48.85, 2.35)),
+            ("756", (46.95, 7.45)),
+            ("040", (48.20, 16.37)),
+        ] {
+            let pairs = resolve_frontline_tank_pairs(
+                "380",
+                def_iso,
+                (41.9, 12.5),
+                def_cap,
+                0.0,
+                Some(&borders),
+                Some(&land),
+                &[],
+            );
+            assert!(
+                !pairs.is_empty(),
+                "Italy vs {def_iso} must spawn opposing tank pairs"
+            );
+            let mut all_xy = Vec::new();
+            for p in &pairs {
+                assert!(
+                    land.contains_point("380", f64::from(p.att_pos.1), f64::from(p.att_pos.0)),
+                    "Italy vs {def_iso}: attacker tank {:?} must sit inside Italy",
+                    p.att_pos
+                );
+                assert!(
+                    land.contains_point(def_iso, f64::from(p.def_pos.1), f64::from(p.def_pos.0)),
+                    "Italy vs {def_iso}: defender tank {:?} must sit inside {def_iso}",
+                    p.def_pos
+                );
+                all_xy.push(flat_project(f64::from(p.att_pos.1), f64::from(p.att_pos.0)));
+                all_xy.push(flat_project(f64::from(p.def_pos.1), f64::from(p.def_pos.0)));
+            }
+            for i in 0..all_xy.len() {
+                for j in (i + 1)..all_xy.len() {
+                    assert!(
+                        all_xy[i].distance(all_xy[j]) >= 0.60,
+                        "Italy vs {def_iso}: tanks {i} and {j} overlap!"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn war_occupation_mesh_grows_monotonically_in_ukraine_with_progress() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let borders = crate::map::build_map_land_borders_for_test(&shapes);
+        let ukraine = shapes
+            .iter()
+            .find(|c| c.iso_num == "804")
+            .expect("Ukraine polygon");
+        let shared = borders.shared_border_points("643", "804");
+        let b12 = crate::map::build_war_occupation_meshes(
+            &ukraine.polygons,
+            None,
+            &shared,
+            (55.75, 37.62),
+            0.12,
+        )
+        .expect("12% Russian occupation mesh in Ukraine");
+        let b50 = crate::map::build_war_occupation_meshes(
+            &ukraine.polygons,
+            None,
+            &shared,
+            (55.75, 37.62),
+            0.50,
+        )
+        .expect("50% Russian occupation mesh in Ukraine");
+        assert!(b12.fill_mesh.count_vertices() > 30);
+        assert!(b12.frontline_mesh.is_some());
+        assert!(
+            b50.fill_mesh.count_vertices() > b12.fill_mesh.count_vertices(),
+            "Conquered 3D territory must expand smoothly as Russia advances: 12%={} vs 50%={}",
+            b12.fill_mesh.count_vertices(),
+            b50.fill_mesh.count_vertices()
         );
     }
 

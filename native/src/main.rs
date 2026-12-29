@@ -39,6 +39,7 @@ mod ships;
 mod terrain;
 mod theme;
 mod ui;
+mod vfx_smoke;
 mod view;
 mod war;
 mod water;
@@ -109,7 +110,11 @@ fn main() {
             brightness: 460.0,
             ..default()
         })
-        .add_plugins((WaterPlugin, hdri::HdriPlugin))
+        .add_plugins((
+            WaterPlugin,
+            hdri::HdriPlugin,
+            vfx_smoke::VolumetricVfxPlugin,
+        ))
         .add_plugins((
             GlobePlugin,
             CountriesPlugin,
