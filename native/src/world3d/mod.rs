@@ -6,6 +6,7 @@ pub mod infra;
 pub mod military;
 pub mod models;
 pub mod sculpt;
+pub mod textures;
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -45,14 +46,14 @@ impl Plugin for World3dPlugin {
                     military::sync_war_front_units,
                     military::drain_tactical_vfx,
                     military::animate_military_and_vfx,
+                    military::animate_trail_particles,
                 ),
             );
     }
 }
 
-/// Transform that seats a Y-up 3D miniature flush on the 2.5D flat map plane
-/// (`z = altitude`, with Blender `+Y` rotated onto map `+Z` up and `heading_rad`
-/// rotating around the vertical axis).
+/// Transform that seats a Y-up 3D land miniature flush on the 2.5D raised
+/// landmass + 3D terrain elevation (`z = flat_surface_z(lat, lon) + altitude`).
 pub(crate) fn map_ground_transform(
     lat: f32,
     lon: f32,
@@ -61,10 +62,31 @@ pub(crate) fn map_ground_transform(
     heading_rad: f32,
 ) -> Transform {
     let p = flat_project(f64::from(lon), f64::from(lat));
+    let ground_z = crate::terrain::flat_surface_z(lat, lon);
     let yaw = Quat::from_rotation_z(heading_rad);
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     Transform {
-        translation: Vec3::new(p.x, p.y, altitude),
+        translation: Vec3::new(p.x, p.y, ground_z + altitude),
+        rotation: yaw * y_up_to_z_up,
+        scale: Vec3::splat(scale),
+    }
+}
+
+/// Transform that seats a Y-up 3D maritime vessel flush on the lowered 2.5D
+/// ocean water surface (`z = sea_z + altitude`).
+pub(crate) fn map_sea_transform(
+    lat: f32,
+    lon: f32,
+    sea_z: f32,
+    altitude: f32,
+    scale: f32,
+    heading_rad: f32,
+) -> Transform {
+    let p = flat_project(f64::from(lon), f64::from(lat));
+    let yaw = Quat::from_rotation_z(heading_rad);
+    let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
+    Transform {
+        translation: Vec3::new(p.x, p.y, sea_z + altitude),
         rotation: yaw * y_up_to_z_up,
         scale: Vec3::splat(scale),
     }

@@ -2,24 +2,27 @@
 //! Divisions & Fighter Sorties, Crisis Smoke/Grid Rings, and live Tactical VFX
 //! (Cyber-Attack Arcs, Drone Strike Formations, Naval Escorts, AI Site Pulses).
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
 
 use crate::camera::MapCamera;
 use crate::countries::{lat_lon_to_vec3, GlobeSurface, MapSurface, Nation};
 use crate::economy::{player_iso, NationEconomy};
-use crate::game::{MapView, PlayPhase};
+use crate::game::{GlobePresentation, MapView, PlayPhase};
 use crate::globe::GLOBE_RADIUS;
 use crate::map::flat_project;
 use crate::nexus::{ChokepointId, ChokepointStatus, NexusState, TacticalVfxEvent};
 use crate::settings::GameSettings;
 use crate::war::{ActiveWars, WarPhase};
+use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
     spawn_fighter_children, spawn_tank_children, spawn_warship_children, BlenderModelOverrides,
     BuiltinGlbCatalog, PulseGlow, RisingPuff, World3dPalette,
 };
-use crate::world3d::{globe_surface_transform, map_ground_transform, map_unit_scale};
+use crate::world3d::{
+    globe_surface_transform, map_ground_transform, map_sea_transform, map_unit_scale,
+};
 
 #[derive(Resource, Default)]
 pub(crate) struct Military3dSync {
@@ -27,13 +30,29 @@ pub(crate) struct Military3dSync {
     war_key: String,
 }
 
+/// Strictly over-water sea-channel patrol corridors for the 6 strategic
+/// chokepoints (replaces old circular orbits that clipped Taiwan, China,
+/// Cairo/Sinai, and Baltic coasts).
+pub(crate) fn chokepoint_patrol_corridor(id: ChokepointId) -> ((f32, f32), (f32, f32)) {
+    match id {
+        ChokepointId::BalticSpine => ((55.25, 16.40), (56.60, 19.60)),
+        ChokepointId::Suez => ((26.80, 35.00), (22.60, 37.50)),
+        ChokepointId::TaiwanStrait => ((22.90, 118.60), (25.45, 120.55)),
+        ChokepointId::Hormuz => ((26.05, 56.95), (24.60, 59.10)),
+        ChokepointId::Malacca => ((3.40, 100.65), (5.45, 98.95)),
+        ChokepointId::Panama => ((8.15, -79.45), (6.40, -80.10)),
+    }
+}
+
 #[derive(Component)]
 pub(crate) struct ChokepointFleet {
-    center_lat: f32,
-    center_lon: f32,
-    orbit_radius_deg: f32,
-    angular_speed: f32,
+    from_lat: f32,
+    from_lon: f32,
+    to_lat: f32,
+    to_lon: f32,
+    speed: f32,
     phase: f32,
+    wake_timer: f32,
     on_globe: bool,
     base_scale: f32,
 }
@@ -49,7 +68,18 @@ pub(crate) struct WarCombatSortie {
     to_lon: f32,
     phase: f32,
     speed: f32,
+    wake_timer: f32,
     on_globe: bool,
+}
+
+/// Short-lived expanding & dissolving particle for ship sea-foam wakes and
+/// fighter/airliner high-altitude contrails.
+#[derive(Component)]
+pub(crate) struct TrailParticle {
+    pub elapsed: f32,
+    pub duration: f32,
+    pub start_scale: f32,
+    pub peak_scale: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -105,6 +135,7 @@ pub(crate) fn sync_chokepoint_fleets(
     mut commands: Commands,
     phase: Res<PlayPhase>,
     view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
@@ -142,39 +173,39 @@ pub(crate) fn sync_chokepoint_fleets(
     let map_h = cameras.iter().next().map_or(48.0, |c| c.height);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
+    let sea_z = crate::terrain::map_sea_z(*presentation);
 
     for (idx, cp) in nexus.chokepoints.iter().enumerate() {
-        let (lat, lon) = cp.id.lat_lon();
+        let ((from_lat, from_lon), (to_lat, to_lon)) = chokepoint_patrol_corridor(cp.id);
         let (is_carrier, ring_mat, ship_count) = match cp.status {
             ChokepointStatus::Open => (false, None, 1usize),
             ChokepointStatus::Tension => (true, Some(palette.neon_amber.clone()), 2usize),
             ChokepointStatus::Blockaded => (true, Some(palette.neon_crimson.clone()), 2usize),
         };
-        let orbit_r = match cp.id {
-            ChokepointId::Hormuz | ChokepointId::Suez | ChokepointId::Panama => 1.35,
-            _ => 1.85,
-        };
 
         for s_idx in 0..ship_count {
             let carrier_here = is_carrier && s_idx == 0;
-            let phase_init = idx as f32 * 0.9 + s_idx as f32 * PI;
-            let base_map_scale = if carrier_here { 0.78 } else { 0.60 };
+            let phase_init = ((idx as f32) * 0.29 + (s_idx as f32) * 0.34).rem_euclid(2.0);
+            let base_map_scale = if carrier_here { 0.48 } else { 0.36 };
             let m_scale = map_unit_scale(map_h, base_map_scale);
             let ring = if s_idx == 0 { ring_mat.clone() } else { None };
+            let patrol_speed = if carrier_here { 0.14 } else { 0.19 };
 
-            // 2.5D Flat Map warship
+            // 2.5D Flat Map warship sailing strictly inside open-water sea channel
             commands
                 .spawn((
                     Name::new(format!("MapChokepointFleet {}", cp.id.short_label())),
                     MapSurface,
                     m_vis,
-                    map_ground_transform(lat, lon, 0.028, m_scale, 0.0),
+                    map_sea_transform(from_lat, from_lon, sea_z, 0.022, m_scale, 0.0),
                     ChokepointFleet {
-                        center_lat: lat,
-                        center_lon: lon,
-                        orbit_radius_deg: orbit_r,
-                        angular_speed: if carrier_here { 0.32 } else { 0.48 },
+                        from_lat,
+                        from_lon,
+                        to_lat,
+                        to_lon,
+                        speed: patrol_speed,
                         phase: phase_init,
+                        wake_timer: (s_idx as f32) * 0.07,
                         on_globe: false,
                         base_scale: base_map_scale,
                     },
@@ -192,19 +223,21 @@ pub(crate) fn sync_chokepoint_fleets(
                 });
 
             // 3D Globe warship
-            let g_scale = if carrier_here { 0.036 } else { 0.026 };
+            let g_scale = if carrier_here { 0.022 } else { 0.017 };
             commands
                 .spawn((
                     Name::new(format!("GlobeChokepointFleet {}", cp.id.short_label())),
                     GlobeSurface,
                     g_vis,
-                    globe_surface_transform(lat, lon, 0.022, g_scale, 0.0),
+                    globe_surface_transform(from_lat, from_lon, 0.018, g_scale, 0.0),
                     ChokepointFleet {
-                        center_lat: lat,
-                        center_lon: lon,
-                        orbit_radius_deg: orbit_r,
-                        angular_speed: if carrier_here { 0.32 } else { 0.48 },
+                        from_lat,
+                        from_lon,
+                        to_lat,
+                        to_lon,
+                        speed: patrol_speed,
                         phase: phase_init,
+                        wake_timer: (s_idx as f32) * 0.07,
                         on_globe: true,
                         base_scale: g_scale,
                     },
@@ -283,9 +316,10 @@ pub(crate) fn sync_war_front_units(
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
-    let tank_map_scale = map_unit_scale(map_h, 0.72);
+    let tank_base_scale = 0.34;
+    let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
 
-    // 1. Active War Fronts: Facing 3D Armored Tanks + Clash Ring + Fighter Sorties.
+    // 1. Active War Fronts: Compact PBR-Camo 3D Armored Tanks + Subtle Clash Ring + Stealth Fighter Sorties.
     for (idx, front) in wars
         .fronts
         .iter()
@@ -312,19 +346,22 @@ pub(crate) fn sync_war_front_units(
         let att_friendly = front.attacker == p_iso;
         let def_friendly = front.defender == p_iso;
 
-        // Offset attacker and defender tanks slightly on each side of the contact line.
+        // Offset attacker and defender armored groups tightly along the contact line.
         let dir = Vec2::new(d_lon - a_lon, d_lat - a_lat).normalize_or(Vec2::X);
-        let a_pos = (mid_lat - dir.y * 0.9, mid_lon - dir.x * 0.9);
-        let d_pos = (mid_lat + dir.y * 0.9, mid_lon + dir.x * 0.9);
+        let a_pos = (mid_lat - dir.y * 0.55, mid_lon - dir.x * 0.55);
+        let d_pos = (mid_lat + dir.y * 0.55, mid_lon + dir.x * 0.55);
 
-        // Flat-map tanks + clash beacon
+        // Flat-map tanks (zoom-responsive via MapInfraRoot) + subtle clash beacon
         commands
             .spawn((
                 Name::new(format!("WarTankAtt {}", front.attacker)),
                 MapSurface,
+                MapInfraRoot {
+                    base_scale: tank_base_scale,
+                },
                 WarFrontEntity,
                 m_vis,
-                map_ground_transform(a_pos.0, a_pos.1, 0.022, tank_map_scale, heading),
+                map_ground_transform(a_pos.0, a_pos.1, 0.018, tank_map_scale, heading),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -334,9 +371,12 @@ pub(crate) fn sync_war_front_units(
             .spawn((
                 Name::new(format!("WarTankDef {}", front.defender)),
                 MapSurface,
+                MapInfraRoot {
+                    base_scale: tank_base_scale,
+                },
                 WarFrontEntity,
                 m_vis,
-                map_ground_transform(d_pos.0, d_pos.1, 0.022, tank_map_scale, heading + PI),
+                map_ground_transform(d_pos.0, d_pos.1, 0.018, tank_map_scale, heading + PI),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -349,11 +389,11 @@ pub(crate) fn sync_war_front_units(
             m_vis,
             Mesh3d(palette.thin_torus.clone()),
             MeshMaterial3d(palette.neon_crimson.clone()),
-            map_ground_transform(mid_lat, mid_lon, 0.032, tank_map_scale * 0.90, 0.0),
+            map_ground_transform(mid_lat, mid_lon, 0.024, tank_map_scale * 0.65, 0.0),
             PulseGlow {
-                min_scale: tank_map_scale * 0.65,
-                max_scale: tank_map_scale * 1.15,
-                speed: 3.6,
+                min_scale: tank_map_scale * 0.52,
+                max_scale: tank_map_scale * 0.92,
+                speed: 3.4,
                 phase: idx as f32,
             },
             Pickable::IGNORE,
@@ -366,7 +406,7 @@ pub(crate) fn sync_war_front_units(
                 GlobeSurface,
                 WarFrontEntity,
                 g_vis,
-                globe_surface_transform(a_pos.0, a_pos.1, 0.022, 0.030, 0.0),
+                globe_surface_transform(a_pos.0, a_pos.1, 0.016, 0.017, 0.0),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -378,14 +418,14 @@ pub(crate) fn sync_war_front_units(
                 GlobeSurface,
                 WarFrontEntity,
                 g_vis,
-                globe_surface_transform(d_pos.0, d_pos.1, 0.022, 0.030, PI),
+                globe_surface_transform(d_pos.0, d_pos.1, 0.016, 0.017, PI),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
                 spawn_tank_children(parent, &palette, &builtins, &overrides, def_friendly);
             });
 
-        // Combat Fighter Sorties flying arcs on BOTH map and globe!
+        // 5th-Gen Stealth Combat Fighter Sorties flying arcs with contrails!
         for (s_i, on_globe) in [(0, false), (1, true)] {
             let mut entity = commands.spawn((
                 Name::new(format!("WarSortieFighter {idx}_{s_i}")),
@@ -398,12 +438,13 @@ pub(crate) fn sync_war_front_units(
                     to_lon: d_lon,
                     phase: (idx as f32 * 0.31) % 1.0,
                     speed: 0.24,
+                    wake_timer: 0.0,
                     on_globe,
                 },
                 Transform::from_scale(Vec3::splat(if on_globe {
-                    0.045
+                    0.024
                 } else {
-                    tank_map_scale * 0.85
+                    map_unit_scale(map_h, 0.42)
                 })),
                 Pickable::IGNORE,
             ));
@@ -563,7 +604,7 @@ pub(crate) fn drain_tactical_vfx(
                         let mut entity = commands.spawn((
                             Name::new(format!("StrikeDroneVfx {d}")),
                             if on_globe { g_vis } else { m_vis },
-                            Transform::from_scale(Vec3::splat(if on_globe { 0.048 } else { 0.92 })),
+                            Transform::from_scale(Vec3::splat(if on_globe { 0.024 } else { 0.46 })),
                             TacticalArcProjectile {
                                 kind: TacticalProjectileKind::StrikeDrone,
                                 from_lat: from_lat + spread * 0.3,
@@ -599,7 +640,7 @@ pub(crate) fn drain_tactical_vfx(
                     let mut entity = commands.spawn((
                         Name::new("NavalEscortStrikeGroup"),
                         if on_globe { g_vis } else { m_vis },
-                        Transform::from_scale(Vec3::splat(if on_globe { 0.056 } else { 1.15 })),
+                        Transform::from_scale(Vec3::splat(if on_globe { 0.028 } else { 0.52 })),
                         TacticalArcProjectile {
                             kind: TacticalProjectileKind::EscortWave,
                             from_lat,
@@ -680,6 +721,7 @@ pub(crate) fn animate_military_and_vfx(
     time: Res<Time>,
     phase: Res<PlayPhase>,
     view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
@@ -727,25 +769,104 @@ pub(crate) fn animate_military_and_vfx(
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
+    let sea_z = crate::terrain::map_sea_z(*presentation);
 
-    // 1. Orbiting naval task forces at the 6 chokepoints
+    // 1. Over-water sea-channel naval task forces at the 6 strategic chokepoints
     for (mut fleet, mut tf) in &mut fleets {
-        fleet.phase = (fleet.phase + fleet.angular_speed * dt) % TAU;
-        let lat = fleet.center_lat + fleet.phase.sin() * (fleet.orbit_radius_deg * 0.65);
-        let lon = fleet.center_lon + fleet.phase.cos() * fleet.orbit_radius_deg;
-        let tangent_lat = fleet.phase.cos();
-        let tangent_lon = -fleet.phase.sin();
-        if fleet.on_globe {
-            let heading = tangent_lon.atan2(tangent_lat);
-            *tf = globe_surface_transform(lat, lon, 0.022, fleet.base_scale, heading);
+        fleet.phase = (fleet.phase + fleet.speed * dt).rem_euclid(2.0);
+        let (raw_u, rev) = if fleet.phase <= 1.0 {
+            (fleet.phase, false)
         } else {
+            (2.0 - fleet.phase, true)
+        };
+        // Smooth deceleration near channel turnaround buoys while staying 100% in water
+        let u = raw_u * raw_u * (3.0 - 2.0 * raw_u);
+        let lat = fleet.from_lat + (fleet.to_lat - fleet.from_lat) * u;
+        let lon = fleet.from_lon + (fleet.to_lon - fleet.from_lon) * u;
+        let mut d_lat = fleet.to_lat - fleet.from_lat;
+        let mut d_lon = fleet.to_lon - fleet.from_lon;
+        if rev {
+            d_lat = -d_lat;
+            d_lon = -d_lon;
+        }
+        if fleet.on_globe {
+            let dir = lat_lon_to_vec3(lat, lon, 1.0).normalize_or(Vec3::Y);
+            let next_lat = lat + d_lat * 0.02;
+            let next_lon = lon + d_lon * 0.02;
+            let next_dir = lat_lon_to_vec3(next_lat, next_lon, 1.0).normalize_or(Vec3::Y);
+            let fwd = (next_dir - dir).normalize_or(Vec3::X);
+            tf.translation = dir * (GLOBE_RADIUS + 0.018);
+            tf.look_to(fwd, dir);
+            tf.scale = Vec3::splat(fleet.base_scale);
+
+            if dt > 0.0 && *view == MapView::Globe {
+                fleet.wake_timer += dt;
+                if fleet.wake_timer >= 0.20 {
+                    fleet.wake_timer = 0.0;
+                    let stern_pos =
+                        (dir * (GLOBE_RADIUS + 0.014)) - fwd * (fleet.base_scale * 0.60);
+                    let up = stern_pos.normalize_or(Vec3::Y);
+                    commands.spawn((
+                        Name::new("GlobeWarshipWake"),
+                        GlobeSurface,
+                        g_vis,
+                        Mesh3d(palette.contact_shadow_quad.clone()),
+                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                        Transform::from_translation(stern_pos)
+                            .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
+                            .with_scale(Vec3::splat(fleet.base_scale * 0.35)),
+                        TrailParticle {
+                            elapsed: 0.0,
+                            duration: 1.4,
+                            start_scale: fleet.base_scale * 0.32,
+                            peak_scale: fleet.base_scale * 0.85,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
+        } else {
+            let a = flat_project(f64::from(fleet.from_lon), f64::from(fleet.from_lat));
+            let b = flat_project(f64::from(fleet.to_lon), f64::from(fleet.to_lat));
+            let pos = a.lerp(b, u);
+            let mut dir = (b - a).normalize_or(Vec2::X);
+            if rev {
+                dir = -dir;
+            }
             let s = map_unit_scale(map_h, fleet.base_scale);
-            let heading = tangent_lat.atan2(tangent_lon) - FRAC_PI_2;
-            *tf = map_ground_transform(lat, lon, 0.030, s, heading);
+            let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
+            tf.translation = Vec3::new(pos.x, pos.y, sea_z + 0.022);
+            tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
+            tf.scale = Vec3::splat(s);
+
+            if dt > 0.0 && *view == MapView::Map {
+                fleet.wake_timer += dt;
+                if fleet.wake_timer >= 0.16 {
+                    fleet.wake_timer = 0.0;
+                    let stern = pos - dir * (s * 0.56);
+                    commands.spawn((
+                        Name::new("MapWarshipWake"),
+                        MapSurface,
+                        m_vis,
+                        Mesh3d(palette.contact_shadow_quad.clone()),
+                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                        Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
+                            .with_rotation(y_up_to_z_up)
+                            .with_scale(Vec3::splat(s * 0.30)),
+                        TrailParticle {
+                            elapsed: 0.0,
+                            duration: 1.55,
+                            start_scale: s * 0.28,
+                            peak_scale: s * 0.82,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
         }
     }
 
-    // 2. Active war combat sorties
+    // 2. Active war 5th-gen stealth combat sorties + trailing high-altitude contrails
     for (mut sortie, mut tf) in &mut sorties {
         sortie.phase = (sortie.phase + sortie.speed * dt).rem_euclid(2.0);
         let (u, rev) = if sortie.phase <= 1.0 {
@@ -763,24 +884,77 @@ pub(crate) fn animate_military_and_vfx(
                 (u + 0.02).min(1.0)
             };
             let next_dir = a.lerp(b, next_u).normalize_or(Vec3::Y);
-            let lift = 0.06 + (u * PI).sin() * 0.22;
+            let lift = 0.05 + (u * PI).sin() * 0.16;
             let pos = dir * (GLOBE_RADIUS + lift);
             let fwd = (next_dir - dir).normalize_or(Vec3::X);
             tf.translation = pos;
             tf.look_to(fwd, dir);
+            tf.scale = Vec3::splat(0.024);
+
+            if dt > 0.0 && *view == MapView::Globe {
+                sortie.wake_timer += dt;
+                if sortie.wake_timer >= 0.09 {
+                    sortie.wake_timer = 0.0;
+                    let tail = pos - fwd * 0.015;
+                    let up = tail.normalize_or(Vec3::Y);
+                    commands.spawn((
+                        Name::new("GlobeFighterContrail"),
+                        GlobeSurface,
+                        g_vis,
+                        Mesh3d(palette.contact_shadow_quad.clone()),
+                        MeshMaterial3d(palette.contrail_mat.clone()),
+                        Transform::from_translation(tail)
+                            .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
+                            .with_scale(Vec3::splat(0.008)),
+                        TrailParticle {
+                            elapsed: 0.0,
+                            duration: 0.95,
+                            start_scale: 0.007,
+                            peak_scale: 0.020,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
         } else {
             let a = flat_project(f64::from(sortie.from_lon), f64::from(sortie.from_lat));
             let b = flat_project(f64::from(sortie.to_lon), f64::from(sortie.to_lat));
             let pos = a.lerp(b, u);
-            let z = 0.4 + (u * PI).sin() * 4.2;
+            let z = 0.65 + (u * PI).sin() * 2.6;
             let mut dir = (b - a).normalize_or(Vec2::X);
             if rev {
                 dir = -dir;
             }
+            let s = map_unit_scale(map_h, 0.42);
             let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
             tf.translation = Vec3::new(pos.x, pos.y, z);
             tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
-            tf.scale = Vec3::splat(map_unit_scale(map_h, 0.85));
+            tf.scale = Vec3::splat(s);
+
+            if dt > 0.0 && *view == MapView::Map {
+                sortie.wake_timer += dt;
+                if sortie.wake_timer >= 0.08 {
+                    sortie.wake_timer = 0.0;
+                    let tail = pos - dir * (s * 0.50);
+                    commands.spawn((
+                        Name::new("MapFighterContrail"),
+                        MapSurface,
+                        m_vis,
+                        Mesh3d(palette.contact_shadow_quad.clone()),
+                        MeshMaterial3d(palette.contrail_mat.clone()),
+                        Transform::from_xyz(tail.x, tail.y, z - 0.02)
+                            .with_rotation(y_up_to_z_up)
+                            .with_scale(Vec3::splat(s * 0.16)),
+                        TrailParticle {
+                            elapsed: 0.0,
+                            duration: 1.05,
+                            start_scale: s * 0.14,
+                            peak_scale: s * 0.48,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            }
         }
     }
 
@@ -876,6 +1050,60 @@ pub(crate) fn animate_military_and_vfx(
         tf.scale = Vec3::splat(s);
         if u >= 1.0 {
             commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// Smoothly expands and dissolves trailing sea-foam wakes and jet contrails.
+pub(crate) fn animate_trail_particles(
+    mut commands: Commands,
+    time: Res<Time>,
+    phase: Res<PlayPhase>,
+    mut trails: Query<(Entity, &mut TrailParticle, &mut Transform)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut p, mut tf) in &mut trails {
+        if *phase != PlayPhase::Running {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        p.elapsed += dt;
+        let u = (p.elapsed / p.duration).clamp(0.0, 1.0);
+        if u >= 1.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        // Smooth swell from start_scale -> peak_scale, then graceful dissolve to 0
+        let s = if u < 0.35 {
+            let k = u / 0.35;
+            p.start_scale + (p.peak_scale - p.start_scale) * k
+        } else {
+            let k = (u - 0.35) / 0.65;
+            p.peak_scale * (1.0 - k * k)
+        };
+        tf.scale = Vec3::splat(s.max(1e-4));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chokepoint_patrol_corridors_stay_strictly_in_open_water() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let land = crate::countries::CountryLandIndex::from_shapes(&shapes);
+        for id in ChokepointId::ALL {
+            let ((lat0, lon0), (lat1, lon1)) = chokepoint_patrol_corridor(id);
+            for step in 0..=10 {
+                let t = step as f32 / 10.0;
+                let lat = lat0 + (lat1 - lat0) * t;
+                let lon = lon0 + (lon1 - lon0) * t;
+                assert!(
+                    !land.is_any_land(f64::from(lon), f64::from(lat)),
+                    "{id:?} patrol point step={step} ({lat:.2}, {lon:.2}) clipped land!"
+                );
+            }
         }
     }
 }

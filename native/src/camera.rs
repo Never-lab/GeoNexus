@@ -1,8 +1,11 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::anti_alias::fxaa::Fxaa;
-use bevy::camera::ScalingMode;
+use bevy::camera::{Hdr, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::GeneratedEnvironmentMapLight;
+use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
+use bevy::post_process::bloom::Bloom;
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
@@ -43,7 +46,7 @@ const MAP_MAX_HEIGHT: f32 = 229.36;
 const MAP_WORLD_WIDTH: f32 = 360.0;
 /// Distance from the map ground plane (`z = 0`) along the camera viewing ray.
 /// Large enough to prevent near-plane clipping of tilted 3D miniatures and arcs.
-const MAP_CAMERA_DIST: f32 = 90.0;
+pub(crate) const MAP_CAMERA_DIST: f32 = 90.0;
 /// Above this orthographic height the flat map stays pure top-down (0° tilt)
 /// so global framing fits edge-to-edge; below it the camera smoothly tilts into
 /// a dramatic 2.5D tabletop War Room angle (up to ~44° at regional diorama zoom)
@@ -181,7 +184,7 @@ pub fn nation_focus_target(iso: &str, fallback_lat: f32, fallback_lon: f32) -> (
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
+fn spawn_camera(mut commands: Commands, hdri: Option<Res<crate::hdri::ProceduralHdri>>) {
     let (start_yaw, start_pitch) = yaw_pitch_for_lat_lon(START_EUROPE_LAT, START_EUROPE_LON);
     let orbit = OrbitCamera {
         yaw: start_yaw,
@@ -194,10 +197,21 @@ fn spawn_camera(mut commands: Commands) {
         selected_iso: Some(crate::economy::player_iso().to_string()),
     };
     let europe_flat = crate::map::flat_project(12.0, 44.0);
-    commands.spawn((
+    let mut cam = commands.spawn((
         Name::new("OrbitCamera"),
         Camera3d::default(),
+        Hdr,
+        Msaa::Off,
         Tonemapping::TonyMcMapface,
+        Bloom {
+            intensity: 0.13,
+            ..Bloom::NATURAL
+        },
+        ScreenSpaceAmbientOcclusion {
+            quality_level: ScreenSpaceAmbientOcclusionQualityLevel::High,
+            radius: 0.35,
+            constant_object_thickness: 0.22,
+        },
         Fxaa::default(),
         orbit_transform(&orbit),
         orbit,
@@ -208,6 +222,14 @@ fn spawn_camera(mut commands: Commands) {
             initial_frame_set: false,
         },
     ));
+    if let Some(hdri) = hdri {
+        cam.insert(GeneratedEnvironmentMapLight {
+            environment_map: hdri.sky_cubemap.clone(),
+            intensity: 440.0,
+            rotation: Quat::from_rotation_x(-FRAC_PI_2),
+            affects_lightmapped_mesh_diffuse: true,
+        });
+    }
 }
 
 fn sync_camera_mode(

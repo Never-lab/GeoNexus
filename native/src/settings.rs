@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::anti_alias::fxaa::Fxaa;
+use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
 use bevy::prelude::*;
 use bevy::window::{
     Monitor, MonitorSelection, PrimaryMonitor, PrimaryWindow, WindowMode, WindowPosition,
@@ -275,20 +276,34 @@ pub fn windowed_size(monitor_width: f32, monitor_height: f32) -> (f32, f32) {
 pub struct GraphicsProfile {
     pub fxaa: bool,
     pub msaa: Msaa,
+    pub ssao: Option<ScreenSpaceAmbientOcclusionQualityLevel>,
     pub atmosphere: bool,
     pub stars: bool,
 }
 
 pub fn graphics_profile(settings: &GraphicsSettings) -> GraphicsProfile {
-    let (fxaa, msaa, scene) = match settings.quality {
-        GraphicsQuality::High => (true, Msaa::Sample4, true),
-        GraphicsQuality::Balanced => (true, Msaa::Sample2, true),
-        GraphicsQuality::Performance => (false, Msaa::Off, false),
+    // Bevy 0.20 Screen Space Ambient Occlusion (VBAO/XeGTAO) requires `Msaa::Off`
+    // and pairs with FXAA for smooth anti-aliased edges + real-time contact AO.
+    let (fxaa, msaa, ssao, scene) = match settings.quality {
+        GraphicsQuality::High => (
+            true,
+            Msaa::Off,
+            Some(ScreenSpaceAmbientOcclusionQualityLevel::High),
+            true,
+        ),
+        GraphicsQuality::Balanced => (
+            true,
+            Msaa::Off,
+            Some(ScreenSpaceAmbientOcclusionQualityLevel::Medium),
+            true,
+        ),
+        GraphicsQuality::Performance => (false, Msaa::Off, None, false),
     };
     if settings.cap_dpr {
         GraphicsProfile {
             fxaa: false,
             msaa: Msaa::Off,
+            ssao: None,
             atmosphere: scene,
             stars: scene,
         }
@@ -296,6 +311,7 @@ pub fn graphics_profile(settings: &GraphicsSettings) -> GraphicsProfile {
         GraphicsProfile {
             fxaa,
             msaa,
+            ssao,
             atmosphere: scene,
             stars: scene,
         }
@@ -439,6 +455,17 @@ fn apply_graphics_profile(
             commands.entity(entity).remove::<Fxaa>();
         }
         commands.entity(entity).insert(profile.msaa);
+        if let Some(quality_level) = profile.ssao {
+            commands.entity(entity).insert(ScreenSpaceAmbientOcclusion {
+                quality_level,
+                radius: 0.35,
+                constant_object_thickness: 0.22,
+            });
+        } else {
+            commands
+                .entity(entity)
+                .remove::<ScreenSpaceAmbientOcclusion>();
+        }
     }
 }
 
@@ -620,19 +647,28 @@ mod tests {
         let mut graphics = GraphicsSettings::default();
         let high = graphics_profile(&graphics);
         assert!(high.fxaa);
-        assert_eq!(high.msaa, Msaa::Sample4);
+        assert_eq!(high.msaa, Msaa::Off);
+        assert_eq!(
+            high.ssao,
+            Some(ScreenSpaceAmbientOcclusionQualityLevel::High)
+        );
         assert!(high.atmosphere && high.stars);
 
         graphics.quality = GraphicsQuality::Balanced;
         let balanced = graphics_profile(&graphics);
         assert!(balanced.fxaa);
-        assert_eq!(balanced.msaa, Msaa::Sample2);
+        assert_eq!(balanced.msaa, Msaa::Off);
+        assert_eq!(
+            balanced.ssao,
+            Some(ScreenSpaceAmbientOcclusionQualityLevel::Medium)
+        );
         assert!(balanced.atmosphere && balanced.stars);
 
         graphics.quality = GraphicsQuality::Performance;
         let performance = graphics_profile(&graphics);
         assert!(!performance.fxaa);
         assert_eq!(performance.msaa, Msaa::Off);
+        assert_eq!(performance.ssao, None);
         assert!(!performance.atmosphere && !performance.stars);
 
         graphics.quality = GraphicsQuality::High;
@@ -640,6 +676,7 @@ mod tests {
         let capped = graphics_profile(&graphics);
         assert!(!capped.fxaa);
         assert_eq!(capped.msaa, Msaa::Off);
+        assert_eq!(capped.ssao, None);
         assert!(capped.atmosphere && capped.stars);
 
         graphics.quality = GraphicsQuality::Performance;

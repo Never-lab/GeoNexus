@@ -63,3 +63,20 @@ Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione
 Avvia il gioco: i file caricati vengono registrati nel log di avvio con:
 `World3d: loaded Blender override models/<nome>.glb`
 e sostituiscono subito la miniatura corrispondente in partita.
+
+---
+
+## Standard di creazione scene e asset 3D realistici in Blender (Look-Dev & Pipeline)
+
+Per qualsiasi script Python Blender, scena promozionale o asset 3D creato per GeoNexus 2026 si applica questa checklist in 8 punti:
+
+1. **Struttura modulare & confronti**: separare veicolo/edificio/strada/luci in funzioni Python distinte, usare misure metriche reali (es. piano edificio ~3,5 m; auto ~4,5 m × 1,9 m) e mantenere una camera fissa di riferimento per valutare ogni modifica una alla volta.
+2. **Geometry Nodes & modellazione curata**: ambienti modulari leggeri distribuiti come istanze con variazione di altezze/tinte/dettagli; per i veicoli curare carrozzeria continua, passaruota, bevel, fessure pannelli, fanali con profondità e cerchi; booleane con solutore **Manifold** un taglio alla volta; ispezione isolata (retro e tre quarti) prima dell'inserimento in scena.
+3. **Materiali PBR (2K CC0 / Poly Haven)**: **Albedo/Base Color** in `sRGB`, **Roughness** e **Normal Map OpenGL (`nor_gl`)** in **`Non-Color`**, scala metrica reale con variazione lenta di tono anti-ripetizione; vernici metallizzate di tono medio leggibili anche in ombra con micro-graffi sui bordi.
+4. **Practical Lighting**: nelle scene serali/notturne eliminare luci fittizie e illuminare solo tramite sorgenti visibili (lampioni con vetro separato dalla sorgente interna, finestre, fari) con decadimento fisico e zone d'ombra di stacco.
+5. **Clearcoat Shading**: strato lucido trasparente su superfici bagnate/pozzanghere (~25% lisce con riflesso nitido, resto umido e ruvido) e clearcoat più leggero su carrozzerie, vetri e scafi navali.
+6. **Volumetric Scattering**: foschia atmosferica leggera (densità ~`0,005`, anisotropia ~`0,5`, preservando i neri profondi), coni volumetrici locali sotto i faretti e denoiser attivo con campioni adeguati.
+7. **Motion Blur**: otturatore `0,5` (o `0,25` su camere veloci), rotazione fisica coerente delle ruote e luci fanali leggermente esterne alla carrozzeria / invisibili a camera e vetro.
+8. **Adattamento Cycles vs Motore Real-Time (Bevy 0.20)**:
+   - **Blender (Cycles)**: fotorealismo per look-dev, render promozionali e cutscene.
+   - **Bevy 0.20 (real-time in `native/`)**: esportare mesh pulite, UV e mappe PBR (`sRGB` albedo, `Non-Color` normal/roughness), mentre acqua animata (`shaders/water.wgsl`), clearcoat PBR (`world3d/models.rs`), bloom HDR (`camera.rs`), atmosfera Fresnel (`shaders/atmosphere.wgsl`) e particelle scia/contrail girano nativamente sul motore real-time.

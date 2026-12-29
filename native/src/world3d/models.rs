@@ -1,21 +1,19 @@
-//! Embedded CC0 1.0 sculpted `.glb` catalog + custom-sculpted bespoke 2026
-//! heroes (hyperbolic nuclear cooling towers, Nimitz-class angled carrier,
-//! curved arch hydro dam) + soft contact shadows + user Blender `.glb` override.
-//!
-//! Priority for each slot:
-//! 1. User Blender override in `<runtime_base_dir>/models/<slot>.glb`
-//! 2. Embedded CC0 1.0 `.glb` in `native/src/assets/models/`
-//! 3. Bespoke smooth-shaded sculpted mesh (`world3d/sculpt.rs`)
+//! Realistic PBR-textured 3D War Room models (modern camouflaged MBT tanks,
+//! 5th-gen stealth fighters with tinted canopy & blooming afterburners,
+//! naval steel frigates & Nimitz-class carriers with runway deck markings,
+//! Panamax corrugated-steel container ships, illuminated glass skyscrapers,
+//! and realistic player-only power plants) plus optional user Blender `.glb`
+//! drop-in overrides (`<runtime_base_dir>/models/<slot>.glb`).
 
 use std::collections::HashMap;
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, TAU};
 use std::path::PathBuf;
 
 use bevy::{prelude::*, world_serialization::WorldInstanceReady};
 
 use crate::economy::PlantKind;
 use crate::save::runtime_base_dir;
-use crate::world3d::sculpt;
+use crate::world3d::{sculpt, textures};
 
 /// Asset source name registered in `main.rs` pointing at `<runtime_base_dir>/models`.
 pub const BLENDER_ASSET_SOURCE: &str = "blender";
@@ -108,65 +106,27 @@ impl BlenderModelOverrides {
     }
 }
 
-/// Embedded CC0 1.0 `.glb` scenes preloaded once at startup (self-contained in
-/// the release binary — zero external files required).
+/// Legacy resource kept for startup wiring compatibility (realistic PBR
+/// sculpted meshes are now the primary visuals unless user `.glb` overrides exist).
 #[derive(Resource, Default)]
 pub(crate) struct BuiltinGlbCatalog {
     scenes: HashMap<ModelSlot, WorldAssetRoot>,
 }
 
 impl BuiltinGlbCatalog {
+    #[allow(dead_code)]
     pub fn get(&self, slot: ModelSlot) -> Option<&WorldAssetRoot> {
         self.scenes.get(&slot)
     }
 }
 
 pub(crate) fn load_builtin_glb_models(
-    asset_server: Res<AssetServer>,
-    mut catalog: ResMut<BuiltinGlbCatalog>,
+    _asset_server: Res<AssetServer>,
+    _catalog: ResMut<BuiltinGlbCatalog>,
 ) {
-    let entries: [(ModelSlot, &str); 9] = [
-        (
-            ModelSlot::Wind,
-            "embedded://geonexus_native/assets/models/wind.glb",
-        ),
-        (
-            ModelSlot::Solar,
-            "embedded://geonexus_native/assets/models/solar.glb",
-        ),
-        (
-            ModelSlot::AiDatacenter,
-            "embedded://geonexus_native/assets/models/ai_datacenter.glb",
-        ),
-        (
-            ModelSlot::Gas,
-            "embedded://geonexus_native/assets/models/gas.glb",
-        ),
-        (
-            ModelSlot::Coal,
-            "embedded://geonexus_native/assets/models/coal.glb",
-        ),
-        (
-            ModelSlot::CitySkyline,
-            "embedded://geonexus_native/assets/models/city_skyline.glb",
-        ),
-        (
-            ModelSlot::Tank,
-            "embedded://geonexus_native/assets/models/tank.glb",
-        ),
-        (
-            ModelSlot::Fighter,
-            "embedded://geonexus_native/assets/models/fighter.glb",
-        ),
-        (
-            ModelSlot::Frigate,
-            "embedded://geonexus_native/assets/models/frigate.glb",
-        ),
-    ];
-    for (slot, uri) in entries {
-        let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
-        catalog.scenes.insert(slot, WorldAssetRoot(handle));
-    }
+    // Realistic sculpted & PBR-textured models render natively without loading
+    // cartoonish space-kit/city-kit `.glb` packs; user Blender overrides still
+    // load via `scan_blender_glb_overrides`.
 }
 
 /// Scans `<runtime_base_dir>/models/` at startup and preloads any present
@@ -190,7 +150,7 @@ pub(crate) fn scan_blender_glb_overrides(
     }
 }
 
-/// Animation components shared across models, ships, and tactical VFX.
+/// Animation components shared across models, ships, aircraft, and VFX.
 #[derive(Component)]
 pub(crate) struct SpinningRotor {
     pub speed: f32,
@@ -217,22 +177,20 @@ pub(crate) struct RadarSweep {
     pub speed: f32,
 }
 
-/// Marker attached to a wind-turbine GLB wrapper so `WorldInstanceReady` wires
-/// live blade rotation onto KayKit's `windturbine_tall_fan` node automatically.
-#[derive(Component)]
-struct WindGlbRotorSpeed(f32);
-
-/// Shared meshes & PBR materials allocated ONCE at Startup so hundreds of
-/// physical 3D miniatures render with near-zero CPU/memory overhead.
+/// Shared sculpted meshes & high-detail procedural PBR materials allocated ONCE
+/// at Startup so hundreds of physical 3D entities render cleanly at high FPS.
 #[derive(Resource)]
 pub(crate) struct World3dPalette {
-    // Sculpted custom meshes
+    // Sculpted realistic meshes with proper UVs
     pub cooling_tower: Handle<Mesh>,
     pub reactor_dome: Handle<Mesh>,
     pub carrier_hull: Handle<Mesh>,
     pub frigate_hull: Handle<Mesh>,
+    pub cargo_hull: Handle<Mesh>,
     pub fighter_jet: Handle<Mesh>,
     pub airliner: Handle<Mesh>,
+    pub mbt_hull: Handle<Mesh>,
+    pub mbt_turret: Handle<Mesh>,
     pub arch_dam: Handle<Mesh>,
     pub contact_shadow_quad: Handle<Mesh>,
 
@@ -244,8 +202,22 @@ pub(crate) struct World3dPalette {
     pub ring_torus: Handle<Mesh>,
     pub thin_torus: Handle<Mesh>,
 
-    // Materials
+    // High-detail procedural PBR materials
     pub contact_shadow_mat: Handle<StandardMaterial>,
+    pub wake_foam_mat: Handle<StandardMaterial>,
+    pub contrail_mat: Handle<StandardMaterial>,
+    pub tank_camo_friendly: Handle<StandardMaterial>,
+    pub tank_camo_hostile: Handle<StandardMaterial>,
+    pub tank_tracks: Handle<StandardMaterial>,
+    pub fighter_friendly: Handle<StandardMaterial>,
+    pub fighter_hostile: Handle<StandardMaterial>,
+    pub canopy_glass: Handle<StandardMaterial>,
+    pub naval_hull: Handle<StandardMaterial>,
+    pub carrier_deck: Handle<StandardMaterial>,
+    pub cargo_containers: Handle<StandardMaterial>,
+    pub skyscraper_lit: Handle<StandardMaterial>,
+    pub skyscraper_blackout: Handle<StandardMaterial>,
+    pub solar_cells: Handle<StandardMaterial>,
     pub concrete: Handle<StandardMaterial>,
     pub concrete_dark: Handle<StandardMaterial>,
     pub steel_light: Handle<StandardMaterial>,
@@ -256,12 +228,13 @@ pub(crate) struct World3dPalette {
     pub neon_cyan: Handle<StandardMaterial>,
     pub neon_amber: Handle<StandardMaterial>,
     pub neon_crimson: Handle<StandardMaterial>,
+    pub afterburner_blue: Handle<StandardMaterial>,
+    pub afterburner_orange: Handle<StandardMaterial>,
     pub water_cyan: Handle<StandardMaterial>,
     pub steam_white: Handle<StandardMaterial>,
     pub smoke_dark: Handle<StandardMaterial>,
     pub city_window_gold: Handle<StandardMaterial>,
     pub city_window_blackout: Handle<StandardMaterial>,
-    pub deck_gray: Handle<StandardMaterial>,
     pub gantry_amber: Handle<StandardMaterial>,
 }
 
@@ -272,13 +245,29 @@ pub(crate) fn init_world3d_palette(
     mut images: ResMut<Assets<Image>>,
 ) {
     let shadow_tex = images.add(sculpt::contact_shadow_image());
+    let wake_tex = images.add(textures::wake_puff_image());
+    let tank_f_tex = images.add(textures::tank_camo_image(true));
+    let tank_h_tex = images.add(textures::tank_camo_image(false));
+    let fighter_f_tex = images.add(textures::fighter_livery_image(true));
+    let fighter_h_tex = images.add(textures::fighter_livery_image(false));
+    let naval_tex = images.add(textures::naval_hull_image());
+    let deck_tex = images.add(textures::carrier_deck_image());
+    let cargo_tex = images.add(textures::cargo_container_image());
+    let sky_lit_tex = images.add(textures::skyscraper_facade_image(false));
+    let sky_dark_tex = images.add(textures::skyscraper_facade_image(true));
+    let solar_tex = images.add(textures::solar_cells_image());
+    let concrete_tex = images.add(textures::concrete_panel_image());
+
     let palette = World3dPalette {
         cooling_tower: meshes.add(sculpt::hyperbolic_cooling_tower_mesh()),
         reactor_dome: meshes.add(sculpt::reactor_dome_mesh()),
         carrier_hull: meshes.add(sculpt::carrier_hull_mesh()),
         frigate_hull: meshes.add(sculpt::frigate_hull_mesh()),
+        cargo_hull: meshes.add(sculpt::cargo_hull_mesh()),
         fighter_jet: meshes.add(sculpt::fighter_jet_mesh()),
         airliner: meshes.add(sculpt::airliner_mesh()),
+        mbt_hull: meshes.add(sculpt::mbt_hull_mesh()),
+        mbt_turret: meshes.add(sculpt::mbt_turret_mesh()),
         arch_dam: meshes.add(sculpt::arch_hydro_dam_mesh()),
         contact_shadow_quad: meshes.add(sculpt::contact_shadow_quad_mesh()),
 
@@ -286,8 +275,6 @@ pub(crate) fn init_world3d_palette(
         unit_cyl: meshes.add(Cylinder::new(0.5, 1.0)),
         unit_cone: meshes.add(Cone::new(0.5, 1.0)),
         unit_sphere: meshes.add(Sphere::new(0.5)),
-        // Bevy Torus::new(inner_radius, outer_radius): crisp thin tactical halo rings
-        // (NOT solid filled discs!).
         ring_torus: meshes.add(Torus::new(0.84, 0.95)),
         thin_torus: meshes.add(Torus::new(0.89, 0.96)),
 
@@ -299,39 +286,150 @@ pub(crate) fn init_world3d_palette(
             depth_bias: -1.0,
             ..default()
         }),
-        concrete: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.80, 0.82, 0.84),
+        wake_foam_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.90, 0.96, 1.0, 0.62),
+            base_color_texture: Some(wake_tex.clone()),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        }),
+        contrail_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.92, 0.96, 1.0, 0.45),
+            base_color_texture: Some(wake_tex),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        }),
+        tank_camo_friendly: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(tank_f_tex),
+            perceptual_roughness: 0.68,
+            metallic: 0.28,
+            ..default()
+        }),
+        tank_camo_hostile: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(tank_h_tex),
             perceptual_roughness: 0.72,
-            metallic: 0.08,
+            metallic: 0.26,
+            ..default()
+        }),
+        tank_tracks: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.14, 0.15, 0.16),
+            perceptual_roughness: 0.88,
+            metallic: 0.32,
+            ..default()
+        }),
+        fighter_friendly: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(fighter_f_tex),
+            perceptual_roughness: 0.34,
+            metallic: 0.62,
+            clearcoat: 0.48,
+            clearcoat_perceptual_roughness: 0.16,
+            ..default()
+        }),
+        fighter_hostile: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(fighter_h_tex),
+            perceptual_roughness: 0.38,
+            metallic: 0.58,
+            clearcoat: 0.42,
+            clearcoat_perceptual_roughness: 0.18,
+            ..default()
+        }),
+        canopy_glass: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.16, 0.24, 0.34),
+            emissive: LinearRgba::rgb(0.05, 0.12, 0.18),
+            perceptual_roughness: 0.08,
+            metallic: 0.85,
+            clearcoat: 1.0,
+            clearcoat_perceptual_roughness: 0.04,
+            ..default()
+        }),
+        naval_hull: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(naval_tex),
+            perceptual_roughness: 0.44,
+            metallic: 0.54,
+            clearcoat: 0.32,
+            clearcoat_perceptual_roughness: 0.22,
+            ..default()
+        }),
+        carrier_deck: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(deck_tex),
+            perceptual_roughness: 0.76,
+            metallic: 0.14,
+            ..default()
+        }),
+        cargo_containers: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(cargo_tex),
+            perceptual_roughness: 0.62,
+            metallic: 0.34,
+            ..default()
+        }),
+        skyscraper_lit: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(sky_lit_tex),
+            emissive: LinearRgba::rgb(0.24, 0.20, 0.12),
+            perceptual_roughness: 0.26,
+            metallic: 0.55,
+            clearcoat: 0.82,
+            clearcoat_perceptual_roughness: 0.10,
+            ..default()
+        }),
+        skyscraper_blackout: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(sky_dark_tex),
+            perceptual_roughness: 0.42,
+            metallic: 0.40,
+            ..default()
+        }),
+        solar_cells: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(solar_tex),
+            perceptual_roughness: 0.16,
+            metallic: 0.68,
+            clearcoat: 0.92,
+            clearcoat_perceptual_roughness: 0.06,
+            ..default()
+        }),
+        concrete: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            base_color_texture: Some(concrete_tex),
+            perceptual_roughness: 0.78,
+            metallic: 0.06,
             ..default()
         }),
         concrete_dark: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.40, 0.43, 0.48),
-            perceptual_roughness: 0.82,
+            base_color: Color::srgb(0.32, 0.35, 0.40),
+            perceptual_roughness: 0.84,
             metallic: 0.14,
             ..default()
         }),
         steel_light: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.88, 0.91, 0.95),
-            perceptual_roughness: 0.32,
-            metallic: 0.58,
+            base_color: Color::srgb(0.86, 0.89, 0.94),
+            perceptual_roughness: 0.30,
+            metallic: 0.64,
             ..default()
         }),
         steel_navy: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.32, 0.41, 0.50),
+            base_color: Color::srgb(0.32, 0.39, 0.47),
             perceptual_roughness: 0.40,
-            metallic: 0.62,
+            metallic: 0.60,
             ..default()
         }),
         obsidian_ai: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.10, 0.11, 0.18),
-            perceptual_roughness: 0.25,
-            metallic: 0.75,
+            base_color: Color::srgb(0.10, 0.12, 0.19),
+            perceptual_roughness: 0.22,
+            metallic: 0.78,
             ..default()
         }),
         neon_violet: materials.add(StandardMaterial {
             base_color: Color::srgb(0.68, 0.42, 1.0),
-            emissive: LinearRgba::rgb(1.45, 0.65, 2.8),
+            emissive: LinearRgba::rgb(1.85, 0.85, 3.4),
             unlit: true,
             ..default()
         }),
@@ -342,19 +440,31 @@ pub(crate) fn init_world3d_palette(
         }),
         neon_cyan: materials.add(StandardMaterial {
             base_color: Color::srgb(0.24, 0.88, 0.98),
-            emissive: LinearRgba::rgb(0.35, 1.9, 2.4),
+            emissive: LinearRgba::rgb(0.45, 2.2, 2.9),
             unlit: true,
             ..default()
         }),
         neon_amber: materials.add(StandardMaterial {
             base_color: Color::srgb(0.98, 0.74, 0.22),
-            emissive: LinearRgba::rgb(2.2, 1.35, 0.18),
+            emissive: LinearRgba::rgb(2.6, 1.55, 0.22),
             unlit: true,
             ..default()
         }),
         neon_crimson: materials.add(StandardMaterial {
             base_color: Color::srgb(0.96, 0.24, 0.26),
-            emissive: LinearRgba::rgb(2.5, 0.25, 0.25),
+            emissive: LinearRgba::rgb(2.8, 0.30, 0.30),
+            unlit: true,
+            ..default()
+        }),
+        afterburner_blue: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.50, 0.88, 1.0),
+            emissive: LinearRgba::rgb(1.2, 2.8, 4.4),
+            unlit: true,
+            ..default()
+        }),
+        afterburner_orange: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.68, 0.24),
+            emissive: LinearRgba::rgb(4.2, 2.1, 0.42),
             unlit: true,
             ..default()
         }),
@@ -363,41 +473,37 @@ pub(crate) fn init_world3d_palette(
             emissive: LinearRgba::rgb(0.10, 0.55, 0.72),
             perceptual_roughness: 0.15,
             metallic: 0.3,
+            clearcoat: 0.95,
+            clearcoat_perceptual_roughness: 0.05,
             ..default()
         }),
         steam_white: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.92, 0.96, 1.0, 0.52),
+            base_color: Color::srgba(0.92, 0.96, 1.0, 0.48),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             ..default()
         }),
         smoke_dark: materials.add(StandardMaterial {
-            base_color: Color::srgba(0.20, 0.21, 0.25, 0.58),
+            base_color: Color::srgba(0.20, 0.21, 0.25, 0.55),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             ..default()
         }),
         city_window_gold: materials.add(StandardMaterial {
             base_color: Color::srgb(0.98, 0.84, 0.46),
-            emissive: LinearRgba::rgb(1.45, 1.05, 0.34),
+            emissive: LinearRgba::rgb(2.0, 1.45, 0.45),
             unlit: true,
             ..default()
         }),
         city_window_blackout: materials.add(StandardMaterial {
             base_color: Color::srgb(0.42, 0.14, 0.12),
-            emissive: LinearRgba::rgb(0.55, 0.12, 0.08),
+            emissive: LinearRgba::rgb(0.75, 0.16, 0.10),
             unlit: true,
-            ..default()
-        }),
-        deck_gray: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.26, 0.30, 0.35),
-            perceptual_roughness: 0.62,
-            metallic: 0.35,
             ..default()
         }),
         gantry_amber: materials.add(StandardMaterial {
             base_color: Color::srgba(0.98, 0.72, 0.20, 0.82),
-            emissive: LinearRgba::rgb(1.5, 0.9, 0.12),
+            emissive: LinearRgba::rgb(1.8, 1.1, 0.15),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             ..default()
@@ -406,34 +512,20 @@ pub(crate) fn init_world3d_palette(
     commands.insert_resource(palette);
 }
 
-/// Ensures any `.glb` scene loaded from embedded assets or user Blender files
-/// never intercepts map/country clicks, and attaches live blade rotation when
-/// loading KayKit's `windturbine_tall.glb`.
 fn on_glb_instance_ready(
     ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
-    names: Query<&Name>,
-    wind_speeds: Query<&WindGlbRotorSpeed>,
     mut commands: Commands,
 ) {
-    let wind_speed = wind_speeds.get(ready.entity).ok().map(|w| w.0);
     for descendant in children.iter_descendants(ready.entity) {
         if meshes.get(descendant).is_ok() {
             commands.entity(descendant).insert(Pickable::IGNORE);
         }
-        if let Some(speed) = wind_speed {
-            if let Ok(name) = names.get(descendant) {
-                if name.as_str().contains("fan") {
-                    commands.entity(descendant).insert(SpinningRotor { speed });
-                }
-            }
-        }
     }
 }
 
-/// Soft grounded radial contact shadow disc so every 3D miniature sits firmly
-/// anchored on the 2.5D terrain instead of looking like it floats.
+/// Soft grounded radial contact shadow disc beneath every 3D miniature.
 pub(crate) fn spawn_contact_shadow(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
@@ -462,25 +554,24 @@ pub(crate) fn try_attach_blender_override(
     true
 }
 
-/// Spawns a real embedded CC0 `.glb` or bespoke sculpted 3D power plant
-/// (respecting any user Blender `.glb` override first).
+/// Spawns a sleek, realistic PBR-textured power plant (player-only, ultra-compact).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_plant_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    builtins: &BuiltinGlbCatalog,
+    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     kind: PlantKind,
     under_construction: bool,
     seed: f32,
 ) {
-    spawn_contact_shadow(parent, palette, 1.35);
+    spawn_contact_shadow(parent, palette, 1.15);
 
     if under_construction {
         parent.spawn((
             Mesh3d(palette.ring_torus.clone()),
             MeshMaterial3d(palette.gantry_amber.clone()),
-            Transform::from_xyz(0.0, 0.12, 0.0).with_scale(Vec3::new(0.95, 0.55, 0.95)),
+            Transform::from_xyz(0.0, 0.10, 0.0).with_scale(Vec3::new(0.85, 0.50, 0.85)),
             RadarSweep { speed: 1.4 },
             Pickable::IGNORE,
         ));
@@ -493,137 +584,148 @@ pub(crate) fn spawn_plant_children(
 
     match kind {
         PlantKind::Nuclear => {
-            // Bespoke smooth-shaded twin hyperbolic cooling towers + reactor dome + steam.
-            parent.spawn((
-                Mesh3d(palette.unit_cyl.clone()),
-                MeshMaterial3d(palette.concrete_dark.clone()),
-                Transform::from_xyz(0.0, 0.03, 0.0).with_scale(Vec3::new(1.18, 0.06, 1.18)),
-                Pickable::IGNORE,
-            ));
-            for (x, z, h) in [(-0.27, -0.10, 0.90), (0.27, -0.10, 0.78)] {
+            for (x, z, h) in [(-0.26, -0.08, 0.86), (0.26, -0.08, 0.74)] {
                 parent.spawn((
                     Mesh3d(palette.cooling_tower.clone()),
                     MeshMaterial3d(palette.concrete.clone()),
-                    Transform::from_xyz(x, 0.05, z).with_scale(Vec3::new(0.76, h, 0.76)),
+                    Transform::from_xyz(x, 0.02, z).with_scale(Vec3::new(0.70, h, 0.70)),
                     Pickable::IGNORE,
                 ));
                 if !under_construction {
                     parent.spawn((
                         Mesh3d(palette.unit_sphere.clone()),
                         MeshMaterial3d(palette.steam_white.clone()),
-                        Transform::from_xyz(x, h + 0.14, z).with_scale(Vec3::splat(0.22)),
+                        Transform::from_xyz(x, h + 0.12, z).with_scale(Vec3::splat(0.18)),
                         RisingPuff {
-                            base_y: h + 0.10,
-                            rise: 0.52,
-                            speed: 0.62,
+                            base_y: h + 0.08,
+                            rise: 0.45,
+                            speed: 0.58,
                             phase: seed + x * 2.1,
                         },
                         Pickable::IGNORE,
                     ));
                 }
             }
-            // Smooth hemispherical containment dome
             parent.spawn((
                 Mesh3d(palette.reactor_dome.clone()),
                 MeshMaterial3d(palette.steel_light.clone()),
-                Transform::from_xyz(0.0, 0.05, 0.28).with_scale(Vec3::splat(0.56)),
-                Pickable::IGNORE,
-            ));
-            // Cherenkov cyan energy ring
-            parent.spawn((
-                Mesh3d(palette.thin_torus.clone()),
-                MeshMaterial3d(palette.neon_cyan.clone()),
-                Transform::from_xyz(0.0, 0.14, 0.28).with_scale(Vec3::splat(0.32)),
-                PulseGlow {
-                    min_scale: 0.29,
-                    max_scale: 0.36,
-                    speed: 2.2,
-                    phase: seed,
-                },
+                Transform::from_xyz(0.0, 0.02, 0.26).with_scale(Vec3::splat(0.50)),
                 Pickable::IGNORE,
             ));
         }
         PlantKind::Wind => {
-            if let Some(scene) = builtins.get(ModelSlot::Wind) {
-                let speed = if under_construction { 0.0 } else { 2.7 };
-                for (x, z, sc, mult) in [(-0.24, -0.06, 0.54, 1.0), (0.24, 0.14, 0.44, 1.25)] {
-                    parent
-                        .spawn((
-                            scene.clone(),
-                            Transform::from_xyz(x, 0.0, z).with_scale(Vec3::splat(sc)),
-                            WindGlbRotorSpeed(speed * mult),
-                            Pickable::IGNORE,
-                        ))
-                        .observe(on_glb_instance_ready);
-                }
+            // Sleek realistic offshore/onshore white tubular steel wind turbines
+            let speed = if under_construction { 0.0 } else { 2.6 };
+            for (x, z, h, mult) in [(-0.22, -0.06, 0.82, 1.0), (0.22, 0.12, 0.68, 1.2)] {
+                parent.spawn((
+                    Mesh3d(palette.unit_cyl.clone()),
+                    MeshMaterial3d(palette.steel_light.clone()),
+                    Transform::from_xyz(x, h * 0.5, z).with_scale(Vec3::new(0.06, h, 0.06)),
+                    Pickable::IGNORE,
+                ));
+                parent.spawn((
+                    Mesh3d(palette.unit_cube.clone()),
+                    MeshMaterial3d(palette.steel_light.clone()),
+                    Transform::from_xyz(x, h, z).with_scale(Vec3::new(0.09, 0.09, 0.18)),
+                    Pickable::IGNORE,
+                ));
+                parent
+                    .spawn((
+                        Transform::from_xyz(x, h, z - 0.10),
+                        SpinningRotor {
+                            speed: speed * mult,
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|hub| {
+                        for b in 0..3 {
+                            let angle = (b as f32 / 3.0) * TAU;
+                            hub.spawn((
+                                Mesh3d(palette.unit_cube.clone()),
+                                MeshMaterial3d(palette.steel_light.clone()),
+                                Transform::from_rotation(Quat::from_rotation_z(angle))
+                                    * Transform::from_xyz(0.0, 0.22, 0.0)
+                                        .with_scale(Vec3::new(0.032, 0.44, 0.012)),
+                                Pickable::IGNORE,
+                            ));
+                        }
+                    });
             }
         }
         PlantKind::Solar => {
-            if let Some(scene) = builtins.get(ModelSlot::Solar) {
-                for (x, z) in [(-0.26, -0.18), (0.26, -0.18), (-0.26, 0.22), (0.26, 0.22)] {
-                    parent
-                        .spawn((
-                            scene.clone(),
-                            Transform::from_xyz(x, 0.0, z).with_scale(Vec3::splat(0.58)),
-                            Pickable::IGNORE,
-                        ))
-                        .observe(on_glb_instance_ready);
-                }
+            // Sleek tilted monocrystalline sapphire-blue photovoltaic arrays
+            for (x, z) in [(-0.25, -0.18), (0.25, -0.18), (-0.25, 0.20), (0.25, 0.20)] {
+                parent.spawn((
+                    Mesh3d(palette.unit_cube.clone()),
+                    MeshMaterial3d(palette.concrete_dark.clone()),
+                    Transform::from_xyz(x, 0.06, z).with_scale(Vec3::new(0.06, 0.12, 0.06)),
+                    Pickable::IGNORE,
+                ));
+                parent.spawn((
+                    Mesh3d(palette.unit_cube.clone()),
+                    MeshMaterial3d(palette.solar_cells.clone()),
+                    Transform::from_xyz(x, 0.14, z)
+                        .with_rotation(Quat::from_rotation_x(0.38))
+                        .with_scale(Vec3::new(0.38, 0.025, 0.26)),
+                    Pickable::IGNORE,
+                ));
             }
         }
         PlantKind::Gas => {
-            if let Some(scene) = builtins.get(ModelSlot::Gas) {
-                parent
-                    .spawn((
-                        scene.clone(),
-                        Transform::from_scale(Vec3::splat(0.58)),
-                        Pickable::IGNORE,
-                    ))
-                    .observe(on_glb_instance_ready);
-            }
+            // Modern combined-cycle gas turbine hall + twin stainless exhaust stacks
             parent.spawn((
-                Mesh3d(palette.unit_sphere.clone()),
-                MeshMaterial3d(palette.neon_amber.clone()),
-                Transform::from_xyz(0.18, 0.96, -0.10).with_scale(Vec3::splat(0.10)),
+                Mesh3d(palette.unit_cube.clone()),
+                MeshMaterial3d(palette.steel_navy.clone()),
+                Transform::from_xyz(-0.06, 0.18, 0.04).with_scale(Vec3::new(0.56, 0.34, 0.40)),
                 Pickable::IGNORE,
             ));
+            for (x, z, h) in [(0.26, -0.10, 0.66), (0.26, 0.12, 0.56)] {
+                parent.spawn((
+                    Mesh3d(palette.unit_cyl.clone()),
+                    MeshMaterial3d(palette.steel_light.clone()),
+                    Transform::from_xyz(x, h * 0.5, z).with_scale(Vec3::new(0.10, h, 0.10)),
+                    Pickable::IGNORE,
+                ));
+            }
         }
         PlantKind::Hydro => {
-            // Bespoke smooth curved concrete arch dam + shimmering spillway.
             parent.spawn((
                 Mesh3d(palette.arch_dam.clone()),
                 MeshMaterial3d(palette.concrete.clone()),
-                Transform::from_scale(Vec3::splat(1.12)),
+                Transform::from_scale(Vec3::splat(1.05)),
                 Pickable::IGNORE,
             ));
             parent.spawn((
                 Mesh3d(palette.unit_cube.clone()),
                 MeshMaterial3d(palette.water_cyan.clone()),
-                Transform::from_xyz(0.0, 0.24, 0.06)
+                Transform::from_xyz(0.0, 0.22, 0.06)
                     .with_rotation(Quat::from_rotation_x(0.42))
-                    .with_scale(Vec3::new(0.62, 0.48, 0.07)),
+                    .with_scale(Vec3::new(0.58, 0.44, 0.06)),
                 Pickable::IGNORE,
             ));
         }
         PlantKind::Coal => {
-            if let Some(scene) = builtins.get(ModelSlot::Coal) {
-                parent
-                    .spawn((
-                        scene.clone(),
-                        Transform::from_scale(Vec3::splat(0.62)),
-                        Pickable::IGNORE,
-                    ))
-                    .observe(on_glb_instance_ready);
-            }
+            parent.spawn((
+                Mesh3d(palette.unit_cube.clone()),
+                MeshMaterial3d(palette.concrete_dark.clone()),
+                Transform::from_xyz(-0.08, 0.20, 0.0).with_scale(Vec3::new(0.54, 0.38, 0.42)),
+                Pickable::IGNORE,
+            ));
+            parent.spawn((
+                Mesh3d(palette.unit_cyl.clone()),
+                MeshMaterial3d(palette.concrete.clone()),
+                Transform::from_xyz(0.24, 0.44, 0.0).with_scale(Vec3::new(0.13, 0.88, 0.13)),
+                Pickable::IGNORE,
+            ));
             if !under_construction {
                 parent.spawn((
                     Mesh3d(palette.unit_sphere.clone()),
                     MeshMaterial3d(palette.smoke_dark.clone()),
-                    Transform::from_xyz(0.0, 1.12, 0.0).with_scale(Vec3::splat(0.22)),
+                    Transform::from_xyz(0.24, 0.94, 0.0).with_scale(Vec3::splat(0.18)),
                     RisingPuff {
-                        base_y: 1.08,
-                        rise: 0.48,
-                        speed: 0.55,
+                        base_y: 0.90,
+                        rise: 0.44,
+                        speed: 0.52,
                         phase: seed,
                     },
                     Pickable::IGNORE,
@@ -633,26 +735,25 @@ pub(crate) fn spawn_plant_children(
     }
 }
 
-/// Spawns a futuristic Sovereign AI Super-Data Center using KayKit's sculpted
-/// sci-fi `basemodule_a.glb` crowned with pulsing violet/cyan neural rings
-/// (dims cleanly when placed in Standby!).
+/// Spawns a sleek obsidian-glass Sovereign AI Super-Data Center with blooming
+/// violet/cyan neural core (goes dark cleanly when placed in Standby!).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_ai_datacenter_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    builtins: &BuiltinGlbCatalog,
+    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     active: bool,
     under_construction: bool,
     seed: f32,
 ) {
-    spawn_contact_shadow(parent, palette, 1.75);
+    spawn_contact_shadow(parent, palette, 1.35);
 
     if under_construction {
         parent.spawn((
             Mesh3d(palette.ring_torus.clone()),
             MeshMaterial3d(palette.gantry_amber.clone()),
-            Transform::from_xyz(0.0, 0.16, 0.0).with_scale(Vec3::new(1.05, 0.55, 1.05)),
+            Transform::from_xyz(0.0, 0.14, 0.0).with_scale(Vec3::new(0.95, 0.50, 0.95)),
             RadarSweep { speed: 1.5 },
             Pickable::IGNORE,
         ));
@@ -662,24 +763,13 @@ pub(crate) fn spawn_ai_datacenter_children(
         return;
     }
 
-    if let Some(scene) = builtins.get(ModelSlot::AiDatacenter) {
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_scale(Vec3::splat(0.52)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
-    } else {
-        parent.spawn((
-            Mesh3d(palette.unit_cyl.clone()),
-            MeshMaterial3d(palette.obsidian_ai.clone()),
-            Transform::from_xyz(0.0, 0.20, 0.0).with_scale(Vec3::new(1.10, 0.40, 1.10)),
-            Pickable::IGNORE,
-        ));
-    }
-
-    // Neural spire + pulsing holographic ring (goes dark in Standby!)
+    // Twin obsidian hyperscale server halls + cooling spine
+    parent.spawn((
+        Mesh3d(palette.unit_cube.clone()),
+        MeshMaterial3d(palette.obsidian_ai.clone()),
+        Transform::from_xyz(0.0, 0.16, 0.0).with_scale(Vec3::new(0.86, 0.30, 0.62)),
+        Pickable::IGNORE,
+    ));
     let spire_mat = if active && !under_construction {
         palette.neon_cyan.clone()
     } else {
@@ -688,17 +778,17 @@ pub(crate) fn spawn_ai_datacenter_children(
     parent.spawn((
         Mesh3d(palette.unit_cyl.clone()),
         MeshMaterial3d(spire_mat),
-        Transform::from_xyz(0.0, 0.68, 0.0).with_scale(Vec3::new(0.14, 0.56, 0.14)),
+        Transform::from_xyz(0.0, 0.54, 0.0).with_scale(Vec3::new(0.11, 0.48, 0.11)),
         Pickable::IGNORE,
     ));
     if active && !under_construction {
         parent.spawn((
             Mesh3d(palette.thin_torus.clone()),
             MeshMaterial3d(palette.neon_violet.clone()),
-            Transform::from_xyz(0.0, 0.72, 0.0).with_scale(Vec3::splat(0.62)),
+            Transform::from_xyz(0.0, 0.58, 0.0).with_scale(Vec3::splat(0.54)),
             PulseGlow {
-                min_scale: 0.54,
-                max_scale: 0.74,
+                min_scale: 0.48,
+                max_scale: 0.64,
                 speed: 2.6,
                 phase: seed,
             },
@@ -707,72 +797,67 @@ pub(crate) fn spawn_ai_datacenter_children(
     }
 }
 
-/// Spawns an illuminated 3D City Skyline using Kenney's sculpted commercial
-/// `building_skyscraper_b.glb`, scaling height with GDP and flipping the crown
-/// beacon to blackout crimson-amber during grid deficits.
+/// Spawns sleek architectural glass-and-steel City Skylines textured with
+/// illuminated office windows (switches to dark blackout windows on grid deficit).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_city_skyline_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    builtins: &BuiltinGlbCatalog,
+    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     height_mult: f32,
     blackout: bool,
 ) {
-    spawn_contact_shadow(parent, palette, 1.25);
+    spawn_contact_shadow(parent, palette, 1.05);
 
     if try_attach_blender_override(parent, overrides, ModelSlot::CitySkyline) {
         return;
     }
 
+    let facade_mat = if blackout {
+        palette.skyscraper_blackout.clone()
+    } else {
+        palette.skyscraper_lit.clone()
+    };
     let beacon_mat = if blackout {
         palette.city_window_blackout.clone()
     } else {
         palette.city_window_gold.clone()
     };
 
-    if let Some(scene) = builtins.get(ModelSlot::CitySkyline) {
-        let h_main = (0.28 * height_mult).clamp(0.20, 0.38);
-        let h_side = h_main * 0.72;
-        let h_third = h_main * 0.56;
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::new(0.30, h_main, 0.30)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_xyz(-0.26, 0.0, 0.12)
-                    .with_rotation(Quat::from_rotation_y(FRAC_PI_2))
-                    .with_scale(Vec3::new(0.24, h_side, 0.24)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_xyz(0.24, 0.0, -0.10)
-                    .with_rotation(Quat::from_rotation_y(PI))
-                    .with_scale(Vec3::new(0.20, h_third, 0.20)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
-        // Subtle illuminated rooftop aviation beacon (gold normally, dark red on blackout)
+    let h_main = (1.10 * height_mult).clamp(0.75, 1.45);
+    let towers = [
+        (0.0, 0.0, 0.24, h_main, 0.24),
+        (-0.24, 0.10, 0.19, h_main * 0.72, 0.19),
+        (0.22, -0.08, 0.17, h_main * 0.58, 0.17),
+        (0.04, 0.22, 0.14, h_main * 0.46, 0.16),
+    ];
+    for (x, z, sx, sy, sz) in towers {
         parent.spawn((
-            Mesh3d(palette.unit_sphere.clone()),
-            MeshMaterial3d(beacon_mat),
-            Transform::from_xyz(0.0, h_main * 4.55, 0.0).with_scale(Vec3::splat(0.08)),
+            Mesh3d(palette.unit_cube.clone()),
+            MeshMaterial3d(facade_mat.clone()),
+            Transform::from_xyz(x, sy * 0.5, z).with_scale(Vec3::new(sx, sy, sz)),
             Pickable::IGNORE,
         ));
     }
+    // Spire + subtle blooming rooftop aviation beacon
+    parent.spawn((
+        Mesh3d(palette.unit_cyl.clone()),
+        MeshMaterial3d(palette.steel_light.clone()),
+        Transform::from_xyz(0.0, h_main + 0.14, 0.0).with_scale(Vec3::new(0.025, 0.28, 0.025)),
+        Pickable::IGNORE,
+    ));
+    parent.spawn((
+        Mesh3d(palette.unit_sphere.clone()),
+        MeshMaterial3d(beacon_mat),
+        Transform::from_xyz(0.0, h_main + 0.28, 0.0).with_scale(Vec3::splat(0.065)),
+        Pickable::IGNORE,
+    ));
 }
 
-/// Spawns a bespoke sculpted Nimitz-class Aircraft Carrier (with angled flight
-/// deck, island bridge, spinning radar, and parked jets) or Kenney's sculpted
-/// modern Patrol Frigate `.glb`.
+/// Spawns a PBR-textured Nimitz-class Aircraft Carrier (runway deck markings,
+/// haze-gray steel hull, island bridge, parked stealth fighters) or a stealth
+/// Guided-Missile Destroyer/Frigate (replaces cartoon cruise liner).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_warship_children(
     parent: &mut ChildSpawnerCommands,
@@ -782,7 +867,7 @@ pub(crate) fn spawn_warship_children(
     is_carrier: bool,
     alert_color: Option<Handle<StandardMaterial>>,
 ) {
-    spawn_contact_shadow(parent, palette, if is_carrier { 1.85 } else { 1.35 });
+    spawn_contact_shadow(parent, palette, if is_carrier { 1.45 } else { 1.15 });
 
     let slot = if is_carrier {
         ModelSlot::Carrier
@@ -793,11 +878,11 @@ pub(crate) fn spawn_warship_children(
         parent.spawn((
             Mesh3d(palette.thin_torus.clone()),
             MeshMaterial3d(ring_mat),
-            Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(1.18)),
+            Transform::from_xyz(0.0, 0.04, 0.0).with_scale(Vec3::splat(1.05)),
             PulseGlow {
-                min_scale: 0.96,
-                max_scale: 1.40,
-                speed: 2.8,
+                min_scale: 0.88,
+                max_scale: 1.24,
+                speed: 2.6,
                 phase: 0.0,
             },
             Pickable::IGNORE,
@@ -809,81 +894,76 @@ pub(crate) fn spawn_warship_children(
     }
 
     if is_carrier {
-        // Bespoke sculpted Nimitz-class flared hull + angled flight deck
         parent.spawn((
             Mesh3d(palette.carrier_hull.clone()),
-            MeshMaterial3d(palette.steel_navy.clone()),
-            Transform::from_scale(Vec3::splat(1.12)),
+            MeshMaterial3d(palette.naval_hull.clone()),
+            Transform::from_scale(Vec3::splat(1.08)),
             Pickable::IGNORE,
         ));
-        // Dark asphalt flight deck overlay
+        // Textured asphalt runway flight deck with catapult & landing markings
         parent.spawn((
             Mesh3d(palette.unit_cube.clone()),
-            MeshMaterial3d(palette.deck_gray.clone()),
-            Transform::from_xyz(-0.02, 0.255, -0.02).with_scale(Vec3::new(0.44, 0.025, 1.32)),
+            MeshMaterial3d(palette.carrier_deck.clone()),
+            Transform::from_xyz(-0.02, 0.245, -0.02).with_scale(Vec3::new(0.42, 0.022, 1.28)),
             Pickable::IGNORE,
         ));
-        // Angled runway catapult stripe
+        // Starboard island superstructure + rotating radar
         parent.spawn((
             Mesh3d(palette.unit_cube.clone()),
-            MeshMaterial3d(palette.neon_amber.clone()),
-            Transform::from_xyz(-0.06, 0.272, -0.04)
-                .with_rotation(Quat::from_rotation_y(0.11))
-                .with_scale(Vec3::new(0.035, 0.012, 1.12)),
-            Pickable::IGNORE,
-        ));
-        // Starboard island superstructure + rotating radar dish
-        parent.spawn((
-            Mesh3d(palette.unit_cube.clone()),
-            MeshMaterial3d(palette.steel_light.clone()),
-            Transform::from_xyz(0.18, 0.40, 0.10).with_scale(Vec3::new(0.11, 0.28, 0.30)),
+            MeshMaterial3d(palette.naval_hull.clone()),
+            Transform::from_xyz(0.17, 0.38, 0.10).with_scale(Vec3::new(0.10, 0.26, 0.28)),
             Pickable::IGNORE,
         ));
         parent.spawn((
             Mesh3d(palette.unit_cube.clone()),
             MeshMaterial3d(palette.neon_cyan.clone()),
-            Transform::from_xyz(0.18, 0.58, 0.10).with_scale(Vec3::new(0.18, 0.04, 0.05)),
+            Transform::from_xyz(0.17, 0.55, 0.10).with_scale(Vec3::new(0.16, 0.035, 0.04)),
             RadarSweep { speed: 2.4 },
             Pickable::IGNORE,
         ));
-        // Two parked carrier jets ready on the flight deck
-        for z in [-0.30, 0.28] {
+        // Parked carrier stealth jets
+        for z in [-0.28, 0.26] {
             parent.spawn((
-                Mesh3d(palette.unit_cone.clone()),
-                MeshMaterial3d(palette.steel_light.clone()),
-                Transform::from_xyz(-0.10, 0.29, z)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                    .with_scale(Vec3::new(0.12, 0.22, 0.06)),
+                Mesh3d(palette.fighter_jet.clone()),
+                MeshMaterial3d(palette.fighter_friendly.clone()),
+                Transform::from_xyz(-0.08, 0.27, z).with_scale(Vec3::splat(0.22)),
                 Pickable::IGNORE,
             ));
         }
     } else {
-        // Bespoke sculpted modern stealth Guided-Missile Frigate (replaces cruise liner).
         parent.spawn((
             Mesh3d(palette.frigate_hull.clone()),
-            MeshMaterial3d(palette.steel_navy.clone()),
+            MeshMaterial3d(palette.naval_hull.clone()),
             Transform::from_scale(Vec3::splat(1.05)),
             Pickable::IGNORE,
         ));
-        // Stealth bridge superstructure + rotating mast radar
+        // Stealth tumblehome bridge + forward naval gun + aft helipad + rotating radar
         parent.spawn((
             Mesh3d(palette.unit_cube.clone()),
-            MeshMaterial3d(palette.steel_light.clone()),
-            Transform::from_xyz(0.0, 0.24, -0.02).with_scale(Vec3::new(0.14, 0.16, 0.30)),
+            MeshMaterial3d(palette.naval_hull.clone()),
+            Transform::from_xyz(0.0, 0.22, -0.02).with_scale(Vec3::new(0.14, 0.16, 0.32)),
+            Pickable::IGNORE,
+        ));
+        parent.spawn((
+            Mesh3d(palette.unit_cyl.clone()),
+            MeshMaterial3d(palette.steel_navy.clone()),
+            Transform::from_xyz(0.0, 0.19, -0.40)
+                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                .with_scale(Vec3::new(0.025, 0.16, 0.025)),
             Pickable::IGNORE,
         ));
         parent.spawn((
             Mesh3d(palette.unit_cube.clone()),
             MeshMaterial3d(palette.neon_cyan.clone()),
-            Transform::from_xyz(0.0, 0.37, -0.04).with_scale(Vec3::new(0.14, 0.03, 0.04)),
+            Transform::from_xyz(0.0, 0.35, -0.04).with_scale(Vec3::new(0.14, 0.028, 0.036)),
             RadarSweep { speed: 2.8 },
             Pickable::IGNORE,
         ));
     }
 }
 
-/// Spawns a bespoke sculpted 5th-gen Stealth Fighter Jet (nose along `-Z`) with
-/// subtle afterburner glow (respects any user Blender `fighter.glb` override).
+/// Spawns a PBR-textured 5th-gen Stealth Air-Superiority Fighter Jet (nose
+/// along `-Z`) with glossy dark canopy glass and blooming twin afterburners.
 pub(crate) fn spawn_fighter_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
@@ -895,110 +975,172 @@ pub(crate) fn spawn_fighter_children(
         return;
     }
 
-    let glow_mat = if friendly {
-        palette.neon_cyan.clone()
+    let livery = if friendly {
+        palette.fighter_friendly.clone()
     } else {
-        palette.neon_amber.clone()
+        palette.fighter_hostile.clone()
+    };
+    let burner = if friendly {
+        palette.afterburner_blue.clone()
+    } else {
+        palette.afterburner_orange.clone()
     };
 
     parent.spawn((
         Mesh3d(palette.fighter_jet.clone()),
-        MeshMaterial3d(palette.steel_navy.clone()),
+        MeshMaterial3d(livery),
         Transform::from_scale(Vec3::splat(1.05)),
         Pickable::IGNORE,
     ));
+    // Tinted glass cockpit canopy bubble
     parent.spawn((
         Mesh3d(palette.unit_sphere.clone()),
-        MeshMaterial3d(glow_mat),
-        Transform::from_xyz(0.0, 0.05, 0.47).with_scale(Vec3::new(0.07, 0.07, 0.16)),
+        MeshMaterial3d(palette.canopy_glass.clone()),
+        Transform::from_xyz(0.0, 0.11, -0.22).with_scale(Vec3::new(0.09, 0.065, 0.24)),
         Pickable::IGNORE,
     ));
+    // Twin HDR-blooming afterburner exhaust plumes
+    for x in [-0.055, 0.055] {
+        parent.spawn((
+            Mesh3d(palette.unit_cone.clone()),
+            MeshMaterial3d(burner.clone()),
+            Transform::from_xyz(x, 0.05, 0.50)
+                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                .with_scale(Vec3::new(0.048, 0.18, 0.048)),
+            Pickable::IGNORE,
+        ));
+    }
 }
 
-/// Spawns a sleek sculpted commercial jet Airliner (nose along `-Z`) for civil
-/// trade airways (never reuses a sci-fi space racer or military fighter).
+/// Spawns a sleek metallic commercial jet Airliner (nose along `-Z`).
 pub(crate) fn spawn_airliner_children(parent: &mut ChildSpawnerCommands, palette: &World3dPalette) {
     parent.spawn((
         Mesh3d(palette.airliner.clone()),
         MeshMaterial3d(palette.steel_light.clone()),
-        Transform::from_scale(Vec3::splat(0.95)),
+        Transform::from_scale(Vec3::splat(0.92)),
         Pickable::IGNORE,
     ));
     parent.spawn((
         Mesh3d(palette.unit_sphere.clone()),
-        MeshMaterial3d(palette.neon_cyan.clone()),
-        Transform::from_xyz(0.0, 0.06, -0.10).with_scale(Vec3::splat(0.05)),
+        MeshMaterial3d(palette.canopy_glass.clone()),
+        Transform::from_xyz(0.0, 0.09, -0.34).with_scale(Vec3::new(0.075, 0.045, 0.14)),
         Pickable::IGNORE,
     ));
 }
 
-/// Spawns a well-proportioned 3D armored tank division with subtle tactical ring.
+/// Spawns a compact, realistic PBR-camouflaged Modern Main Battle Tank
+/// (sloped armor hull, dark tracks, composite wedge turret, long 120mm gun barrel).
 pub(crate) fn spawn_tank_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    builtins: &BuiltinGlbCatalog,
+    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
-    spawn_contact_shadow(parent, palette, 1.05);
+    spawn_contact_shadow(parent, palette, 0.92);
 
     if try_attach_blender_override(parent, overrides, ModelSlot::Tank) {
         return;
     }
 
+    let camo = if friendly {
+        palette.tank_camo_friendly.clone()
+    } else {
+        palette.tank_camo_hostile.clone()
+    };
     let badge = if friendly {
         palette.neon_cyan.clone()
     } else {
         palette.neon_crimson.clone()
     };
 
-    if let Some(scene) = builtins.get(ModelSlot::Tank) {
-        // Refined tactical miniature scale (~0.82u instead of Godzilla-sized 1.40u).
+    // Subtle thin tactical ground marker
+    parent.spawn((
+        Mesh3d(palette.thin_torus.clone()),
+        MeshMaterial3d(badge),
+        Transform::from_xyz(0.0, 0.02, 0.0).with_scale(Vec3::splat(0.62)),
+        Pickable::IGNORE,
+    ));
+    // Left & right armored rubber-steel tracks
+    for x in [-0.24, 0.24] {
         parent.spawn((
-            Mesh3d(palette.thin_torus.clone()),
-            MeshMaterial3d(badge),
-            Transform::from_xyz(0.0, 0.03, 0.0).with_scale(Vec3::splat(0.66)),
+            Mesh3d(palette.unit_cube.clone()),
+            MeshMaterial3d(palette.tank_tracks.clone()),
+            Transform::from_xyz(x, 0.08, 0.0).with_scale(Vec3::new(0.11, 0.14, 0.94)),
             Pickable::IGNORE,
         ));
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_xyz(0.0, 0.03, 0.0)
-                    .with_rotation(Quat::from_rotation_y(FRAC_PI_2))
-                    .with_scale(Vec3::splat(0.048)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
     }
+    // Sloped composite MBT hull
+    parent.spawn((
+        Mesh3d(palette.mbt_hull.clone()),
+        MeshMaterial3d(camo.clone()),
+        Transform::from_xyz(0.0, 0.03, 0.0),
+        Pickable::IGNORE,
+    ));
+    // Angular wedge turret + 120mm smoothbore gun barrel + bore evacuator
+    parent.spawn((
+        Mesh3d(palette.mbt_turret.clone()),
+        MeshMaterial3d(camo.clone()),
+        Transform::from_xyz(0.0, 0.25, -0.02),
+        Pickable::IGNORE,
+    ));
+    parent.spawn((
+        Mesh3d(palette.unit_cyl.clone()),
+        MeshMaterial3d(palette.tank_tracks.clone()),
+        Transform::from_xyz(0.0, 0.32, -0.46)
+            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+            .with_scale(Vec3::new(0.042, 0.62, 0.042)),
+        Pickable::IGNORE,
+    ));
+    parent.spawn((
+        Mesh3d(palette.unit_cyl.clone()),
+        MeshMaterial3d(camo),
+        Transform::from_xyz(0.0, 0.32, -0.42)
+            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+            .with_scale(Vec3::new(0.068, 0.14, 0.068)),
+        Pickable::IGNORE,
+    ));
 }
 
-/// Cargo ship on the 2.5D flat map (uses embedded Kenney `ship_cargo_a.glb`,
-/// or user Blender `cargo_ship.glb` override) with soft water contact shadow.
+/// Realistic PBR-textured Panamax Merchant Container Ship (dark steel hull with
+/// red waterline, corrugated shipping container stacks, realistic white bridge).
 pub(crate) fn spawn_flat_cargo_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
     overrides: &BlenderModelOverrides,
-    kenney_scene: Option<&WorldAssetRoot>,
+    _kenney_scene: Option<&WorldAssetRoot>,
 ) {
-    spawn_contact_shadow(parent, palette, 1.40);
+    spawn_contact_shadow(parent, palette, 1.15);
 
     if try_attach_blender_override(parent, overrides, ModelSlot::CargoShip) {
         return;
     }
-    if let Some(scene) = kenney_scene {
-        parent
-            .spawn((
-                scene.clone(),
-                Transform::from_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::splat(0.070)),
-                Pickable::IGNORE,
-            ))
-            .observe(on_glb_instance_ready);
-        return;
+    parent.spawn((
+        Mesh3d(palette.cargo_hull.clone()),
+        MeshMaterial3d(palette.naval_hull.clone()),
+        Transform::from_scale(Vec3::splat(1.0)),
+        Pickable::IGNORE,
+    ));
+    // Realistic corrugated maritime container stack bays (fore & midship)
+    for z in [-0.20, 0.06] {
+        parent.spawn((
+            Mesh3d(palette.unit_cube.clone()),
+            MeshMaterial3d(palette.cargo_containers.clone()),
+            Transform::from_xyz(0.0, 0.21, z).with_scale(Vec3::new(0.24, 0.14, 0.24)),
+            Pickable::IGNORE,
+        ));
     }
+    // Realistic aft wheelhouse & bridge superstructure + funnel
     parent.spawn((
         Mesh3d(palette.unit_cube.clone()),
-        MeshMaterial3d(palette.steel_navy.clone()),
-        Transform::from_xyz(0.0, 0.10, 0.0).with_scale(Vec3::new(0.28, 0.16, 0.92)),
+        MeshMaterial3d(palette.steel_light.clone()),
+        Transform::from_xyz(0.0, 0.27, 0.34).with_scale(Vec3::new(0.22, 0.24, 0.14)),
+        Pickable::IGNORE,
+    ));
+    parent.spawn((
+        Mesh3d(palette.unit_cube.clone()),
+        MeshMaterial3d(palette.canopy_glass.clone()),
+        Transform::from_xyz(0.0, 0.35, 0.28).with_scale(Vec3::new(0.24, 0.045, 0.04)),
         Pickable::IGNORE,
     ));
 }
@@ -1025,8 +1167,11 @@ mod tests {
             sculpt::reactor_dome_mesh(),
             sculpt::carrier_hull_mesh(),
             sculpt::frigate_hull_mesh(),
+            sculpt::cargo_hull_mesh(),
             sculpt::fighter_jet_mesh(),
             sculpt::airliner_mesh(),
+            sculpt::mbt_hull_mesh(),
+            sculpt::mbt_turret_mesh(),
             sculpt::arch_hydro_dam_mesh(),
             sculpt::contact_shadow_quad_mesh(),
         ] {

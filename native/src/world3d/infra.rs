@@ -10,15 +10,17 @@ use crate::camera::MapCamera;
 use crate::cities::WorldCities;
 use crate::countries::{lat_lon_to_vec3, GlobeSurface, MapSurface, Nation};
 use crate::economy::{player_iso, NationEconomy};
-use crate::game::{sim_days, ClockSpeed, GameClock, GameSpeed, IconTempo, MapView, PlayPhase};
-use crate::globe::resolve_nation_plant_coords;
+use crate::game::{
+    sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView, PlayPhase,
+};
+use crate::globe::{resolve_nation_plant_coords, select_representative_plants};
 use crate::map::flat_project;
 use crate::nexus::NexusState;
-use crate::picking::NationFocus;
 use crate::sea::sea_path;
 use crate::settings::GameSettings;
 use crate::ships::CargoShipScene;
 use crate::ui::vec3_to_lat_lon;
+use crate::world3d::military::TrailParticle;
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_flat_cargo_children, spawn_plant_children, BlenderModelOverrides, BuiltinGlbCatalog,
@@ -66,6 +68,7 @@ pub(crate) struct FlatTradeShip {
     total_len: f32,
     phase: f32,
     speed: f32,
+    wake_timer: f32,
 }
 
 #[derive(Component)]
@@ -75,6 +78,7 @@ pub(crate) struct FlatTradePlane {
     phase: f32,
     speed: f32,
     peak_z: f32,
+    wake_timer: f32,
 }
 
 fn flat_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
@@ -146,7 +150,6 @@ pub(crate) fn sync_map_infrastructure(
     builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     nexus: Res<NexusState>,
-    focus: Option<Res<NationFocus>>,
     cities: Option<Res<WorldCities>>,
     land_index: Option<Res<crate::countries::CountryLandIndex>>,
     nations: Query<(&Nation, &NationEconomy)>,
@@ -168,34 +171,25 @@ pub(crate) fn sync_map_infrastructure(
         return;
     }
 
+    // Show ONLY the player's own energy plants (never foreign nations' plants).
     let p_iso = player_iso();
-    let sel_iso = focus
-        .as_deref()
-        .and_then(|f| f.selected.as_deref())
-        .filter(|s| *s != p_iso);
 
     // Compact deterministic fingerprint so entities are rebuilt only on actual changes.
     let mut key = String::with_capacity(256);
     key.push_str(p_iso);
-    if let Some(sel) = sel_iso {
-        key.push('|');
-        key.push_str(sel);
-    }
-    for iso in [Some(p_iso), sel_iso].into_iter().flatten() {
-        if let Some((_, eco)) = nations.iter().find(|(n, _)| n.iso_num == iso) {
-            key.push(';');
-            key.push_str(iso);
-            key.push(':');
-            for p in eco.plant_infos() {
-                key.push_str(p.kind.key());
-                if p.build_days_left > 0 {
-                    key.push('*');
-                }
-                if let (Some(la), Some(lo)) = (p.lat, p.lon) {
-                    key.push_str(&format!("{:.1},{:.1}", la, lo));
-                }
-                key.push(',');
+    if let Some((_, eco)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) {
+        key.push(';');
+        key.push_str(p_iso);
+        key.push(':');
+        for p in eco.plant_infos() {
+            key.push_str(p.kind.key());
+            if p.build_days_left > 0 {
+                key.push('*');
             }
+            if let (Some(la), Some(lo)) = (p.lat, p.lon) {
+                key.push_str(&format!("{:.1},{:.1}", la, lo));
+            }
+            key.push(',');
         }
     }
     key.push_str("#AI:");
@@ -226,13 +220,15 @@ pub(crate) fn sync_map_infrastructure(
     let map_vis = flat_view_visible(*phase, *view);
     let globe_vis = globe_view_visible(*phase, *view);
 
-    // 1. Spawn physical 3D power plants for player (and inspected nation) on the 2.5D map.
-    for iso in [Some(p_iso), sel_iso].into_iter().flatten() {
-        let Some((nation, eco)) = nations.iter().find(|(n, _)| n.iso_num == iso) else {
-            continue;
-        };
-        let plants = resolve_nation_plant_coords(&nation.iso_num, eco, land_index.as_deref());
-        let base_scale = if iso == p_iso { 0.60 } else { 0.50 };
+    // 1. Spawn subtle, compact 3D power plants ONLY for the player's own nation,
+    // capped to at most 1 representative miniature per regional cell (max 10 total).
+    if let Some((nation, eco)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) {
+        let plants = select_representative_plants(resolve_nation_plant_coords(
+            &nation.iso_num,
+            eco,
+            land_index.as_deref(),
+        ));
+        let base_scale = 0.28;
         let s = map_unit_scale(map_h, base_scale);
         for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
             let (lat, lon) = separate_plant_from_cities(
@@ -267,7 +263,7 @@ pub(crate) fn sync_map_infrastructure(
     }
 
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
-    let ai_map_base = 0.72;
+    let ai_map_base = 0.42;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
         let (dc_lat, dc_lon) = separate_plant_from_cities(
@@ -302,7 +298,7 @@ pub(crate) fn sync_map_infrastructure(
                 GlobeSurface,
                 GlobeInfraRoot,
                 globe_vis,
-                globe_surface_transform(dc.lat, dc.lon, 0.020, 0.042, 0.25),
+                globe_surface_transform(dc.lat, dc.lon, 0.016, 0.026, 0.25),
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
@@ -377,7 +373,7 @@ pub(crate) fn sync_city_skylines(
         let nation_blackout = nation_eco.is_some_and(|e| e.energy_reserve_ratio < 0.96);
         let height_mult = (0.65 + (gdp_b.log10() as f32 - 2.0).max(0.0) * 0.35).clamp(0.65, 1.45)
             * if city.is_capital { 1.12 } else { 0.85 };
-        let base_scale = if city.is_capital { 0.54 } else { 0.40 };
+        let base_scale = if city.is_capital { 0.36 } else { 0.26 };
         let s = map_unit_scale(map_h, base_scale);
         commands
             .spawn((
@@ -428,6 +424,7 @@ pub(crate) fn sync_map_traffic(
     mut commands: Commands,
     phase: Res<PlayPhase>,
     view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     _builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
@@ -460,7 +457,8 @@ pub(crate) fn sync_map_traffic(
         return;
     };
     let partners = player.partner_isos();
-    let key = format!("{p_iso}:{}", partners.join(","));
+    let sea_z = crate::terrain::map_sea_z(*presentation);
+    let key = format!("{p_iso}:{:?}:{}", *presentation, partners.join(","));
     if key == sync.key {
         return;
     }
@@ -476,8 +474,8 @@ pub(crate) fn sync_map_traffic(
 
     let vis = flat_view_visible(*phase, *view);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, 0.40);
-    let plane_scale = map_unit_scale(map_h, 0.42);
+    let ship_scale = map_unit_scale(map_h, 0.30);
+    let plane_scale = map_unit_scale(map_h, 0.28);
     let from_flat = flat_project(player.lon, player.lat);
     let lane_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.46, 0.72, 0.88, 0.30),
@@ -513,7 +511,7 @@ pub(crate) fn sync_map_traffic(
                 let wraps_seam = pts.windows(2).any(|w| (w[1].x - w[0].x).abs() > 140.0);
                 if pts.len() >= 2 && !wraps_seam {
                     used_bearings.push(bearing);
-                    if let Some(ribbon) = flat_ribbon_mesh(&pts, 0.012) {
+                    if let Some(ribbon) = flat_ribbon_mesh(&pts, sea_z + 0.012) {
                         commands.spawn((
                             Name::new(format!("MapSeaLane {partner_iso}")),
                             MapSurface,
@@ -540,7 +538,7 @@ pub(crate) fn sync_map_traffic(
                                 Name::new(format!("MapCargoShip3D {partner_iso}")),
                                 MapSurface,
                                 vis,
-                                Transform::from_xyz(start.x, start.y, 0.020)
+                                Transform::from_xyz(start.x, start.y, sea_z + 0.020)
                                     .with_scale(Vec3::splat(ship_scale)),
                                 FlatTradeShip {
                                     waypoints: std::mem::take(&mut pts),
@@ -548,6 +546,7 @@ pub(crate) fn sync_map_traffic(
                                     total_len: total,
                                     phase: phase_init,
                                     speed,
+                                    wake_timer: (index as f32) * 0.05,
                                 },
                                 Pickable::IGNORE,
                             ))
@@ -580,7 +579,8 @@ pub(crate) fn sync_map_traffic(
                         to: to_flat,
                         phase: phase_init,
                         speed: 0.045 + (index % 3) as f32 * 0.008,
-                        peak_z: (flat_dist * 0.06).clamp(1.2, 5.2),
+                        peak_z: (flat_dist * 0.05).clamp(1.0, 3.6),
+                        wake_timer: (index as f32) * 0.04,
                     },
                     Pickable::IGNORE,
                 ))
@@ -605,12 +605,16 @@ fn sample_polyline(pts: &[Vec2], cum: &[f32], total: f32, u: f32) -> (Vec2, Vec2
     (pts[0], Vec2::X)
 }
 
-/// Advances 3D cargo ships and airliners across the 2.5D flat map.
+/// Advances 3D cargo ships and airliners across the 2.5D flat map, spawning
+/// live trailing sea-foam wakes behind vessels and soft contrails behind jets.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn animate_map_traffic(
+    mut commands: Commands,
     time: Res<Time>,
     phase: Res<PlayPhase>,
     view: Res<MapView>,
+    presentation: Res<GlobePresentation>,
+    palette: Res<World3dPalette>,
     clock: Res<GameClock>,
     time_speed: Res<ClockSpeed>,
     mut tempo: Local<IconTempo>,
@@ -627,8 +631,8 @@ pub(crate) fn animate_map_traffic(
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, 0.40);
-    let plane_scale = map_unit_scale(map_h, 0.42);
+    let ship_scale = map_unit_scale(map_h, 0.30);
+    let plane_scale = map_unit_scale(map_h, 0.28);
     let now_sim = sim_days(&clock, &time_speed);
     let cur_tempo = if reduced {
         tempo.freeze(now_sim)
@@ -641,16 +645,18 @@ pub(crate) fn animate_map_traffic(
     };
     *last_tempo = Some(cur_tempo);
 
+    let dt = time.delta_secs();
     let speed_factor = if reduced {
         0.0
     } else if time_speed.speed == GameSpeed::Paused {
         // Gentle ambient motion while paused so the War Room still feels alive.
-        0.18 * time.delta_secs()
+        0.18 * dt
     } else {
-        (delta_days * 0.85).max(0.18 * time.delta_secs())
+        (delta_days * 0.85).max(0.18 * dt)
     };
 
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
+    let sea_z = crate::terrain::map_sea_z(*presentation);
 
     for (mut ship, mut tf) in &mut ships {
         ship.phase = (ship.phase + speed_factor * ship.speed).rem_euclid(2.0);
@@ -668,9 +674,34 @@ pub(crate) fn animate_map_traffic(
         }
         // Local -Z is ship bow after y_up_to_z_up: align -Z with (dir.x, dir.y)
         let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
-        tf.translation = Vec3::new(pos.x, pos.y, 0.025);
+        tf.translation = Vec3::new(pos.x, pos.y, sea_z + 0.020);
         tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
         tf.scale = Vec3::splat(ship_scale);
+
+        if speed_factor > 0.0 {
+            ship.wake_timer += dt;
+            if ship.wake_timer >= 0.22 {
+                ship.wake_timer = 0.0;
+                let stern = pos - dir * (ship_scale * 0.48);
+                commands.spawn((
+                    Name::new("TradeShipWake"),
+                    MapSurface,
+                    Visibility::Visible,
+                    Mesh3d(palette.contact_shadow_quad.clone()),
+                    MeshMaterial3d(palette.wake_foam_mat.clone()),
+                    Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
+                        .with_rotation(y_up_to_z_up)
+                        .with_scale(Vec3::splat(ship_scale * 0.28)),
+                    TrailParticle {
+                        elapsed: 0.0,
+                        duration: 1.5,
+                        start_scale: ship_scale * 0.26,
+                        peak_scale: ship_scale * 0.72,
+                    },
+                    Pickable::IGNORE,
+                ));
+            }
+        }
     }
 
     for (mut plane, mut tf) in &mut planes {
@@ -681,7 +712,7 @@ pub(crate) fn animate_map_traffic(
             (2.0 - plane.phase, true)
         };
         let pos = plane.from.lerp(plane.to, u);
-        let z = 0.25 + (u * PI).sin() * plane.peak_z;
+        let z = 0.72 + (u * PI).sin() * plane.peak_z;
         let mut dir = (plane.to - plane.from).normalize_or(Vec2::X);
         if reverse {
             dir = -dir;
@@ -690,6 +721,31 @@ pub(crate) fn animate_map_traffic(
         tf.translation = Vec3::new(pos.x, pos.y, z);
         tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
         tf.scale = Vec3::splat(plane_scale);
+
+        if speed_factor > 0.0 {
+            plane.wake_timer += dt;
+            if plane.wake_timer >= 0.16 {
+                plane.wake_timer = 0.0;
+                let tail = pos - dir * (plane_scale * 0.44);
+                commands.spawn((
+                    Name::new("AirlinerContrail"),
+                    MapSurface,
+                    Visibility::Visible,
+                    Mesh3d(palette.contact_shadow_quad.clone()),
+                    MeshMaterial3d(palette.contrail_mat.clone()),
+                    Transform::from_xyz(tail.x, tail.y, z - 0.02)
+                        .with_rotation(y_up_to_z_up)
+                        .with_scale(Vec3::splat(plane_scale * 0.16)),
+                    TrailParticle {
+                        elapsed: 0.0,
+                        duration: 1.15,
+                        start_scale: plane_scale * 0.14,
+                        peak_scale: plane_scale * 0.44,
+                    },
+                    Pickable::IGNORE,
+                ));
+            }
+        }
     }
 }
 

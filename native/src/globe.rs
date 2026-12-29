@@ -86,9 +86,9 @@ pub(crate) struct GlobeTextures {
 #[derive(Resource)]
 pub(crate) struct GlobePresentationAssets {
     pub(crate) political_mesh: Handle<Mesh>,
-    pub(crate) political_material: Handle<StandardMaterial>,
+    pub(crate) political_material: Handle<crate::water::OceanWaterMaterial>,
     pub(crate) geographic_mesh: Handle<Mesh>,
-    pub(crate) geographic_material: Handle<StandardMaterial>,
+    pub(crate) geographic_material: Handle<crate::water::OceanWaterMaterial>,
 }
 
 /// Atmosphere rim alphas (#53): far framing (whole disc, camera ~6-7) uses
@@ -229,48 +229,43 @@ pub(crate) fn setup_globe_textures(world: &mut World) {
     world.insert_resource(GlobeTextures { ocean, relief });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_globe(
     mut commands: Commands,
     textures: Res<GlobeTextures>,
+    water_shared: Res<crate::water::WaterSharedTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut water_materials: ResMut<Assets<crate::water::OceanWaterMaterial>>,
     mut atmosphere_materials: ResMut<Assets<AtmosphereMaterial>>,
     asset_server: Res<AssetServer>,
 ) {
-    let political_mesh = meshes.add(political_ocean_mesh());
-    let political_material = materials.add(StandardMaterial {
-        // Bevy 0.20.1 multiplies vertex COLOR by base_color: white preserves
-        // the linear gradient in ocean_mesh without double-darkening it.
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.85,
-        metallic: 0.0,
-        unlit: true,
-        ..default()
-    });
+    let political_mesh = meshes.add(ocean_mesh());
+    let political_material = water_materials.add(crate::water::make_ocean_material(
+        textures.ocean.clone(),
+        water_shared.globe_coast_mask.clone(),
+        water_shared.wave_normal.clone(),
+        true,
+        false,
+    ));
     let geographic_mesh = meshes.add(geographic_globe_mesh());
-    let geographic_material = materials.add(StandardMaterial {
-        // A single shared embedded image handle; no vertex-color multiplication.
-        // Repeat in U (#53): the default clamp sampler stretches the edge
-        // texel along the antimeridian seam of the equirectangular PNG.
-        base_color: Color::WHITE,
-        base_color_texture: Some(
-            asset_server
-                .load_builder()
-                .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
-                    settings.sampler = bevy::image::ImageSampler::Descriptor(
-                        bevy::image::ImageSamplerDescriptor {
-                            address_mode_u: bevy::image::ImageAddressMode::Repeat,
-                            ..default()
-                        },
-                    );
-                })
-                .load(BLUE_MARBLE_URI),
-        ),
-        perceptual_roughness: 0.85,
-        metallic: 0.0,
-        unlit: true,
-        ..default()
-    });
+    let blue_marble_tex = asset_server
+        .load_builder()
+        .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
+            settings.sampler =
+                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    ..default()
+                });
+        })
+        .load(BLUE_MARBLE_URI);
+    let geographic_material = water_materials.add(crate::water::make_ocean_material(
+        blue_marble_tex,
+        water_shared.globe_coast_mask.clone(),
+        water_shared.wave_normal.clone(),
+        true,
+        true,
+    ));
     commands.insert_resource(GlobePresentationAssets {
         political_mesh: political_mesh.clone(),
         political_material: political_material.clone(),
@@ -282,18 +277,8 @@ fn spawn_globe(
         Name::new("Ocean"),
         Ocean,
         GlobeSurface,
-        Mesh3d(meshes.add(ocean_mesh())),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            // White base color leaves the equirectangular ocean texture
-            // (gradient, coastal shelves, sea noise) untouched; unlit keeps
-            // the war-room palette stable from every camera angle.
-            base_color: Color::WHITE,
-            base_color_texture: Some(textures.ocean.clone()),
-            perceptual_roughness: 0.85,
-            metallic: 0.0,
-            unlit: true,
-            ..default()
-        })),
+        Mesh3d(political_mesh),
+        MeshMaterial3d(political_material),
     ));
 
     // Fresnel rim halo (BackSide shell, flipped normals in the shader):
@@ -373,8 +358,9 @@ fn spawn_globe(
 
     commands.spawn((
         Name::new("Sun"),
+        crate::hdri::SceneSun,
         DirectionalLight {
-            illuminance: 12_000.0,
+            illuminance: 12_500.0,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -387,7 +373,10 @@ fn sync_globe_presentation(
     presentation: Res<GlobePresentation>,
     assets: Res<GlobePresentationAssets>,
     mut ocean: Query<
-        (&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>),
+        (
+            &mut Mesh3d,
+            &mut MeshMaterial3d<crate::water::OceanWaterMaterial>,
+        ),
         (With<Ocean>, With<GlobeSurface>, Without<MapSurface>),
     >,
 ) {
@@ -466,6 +455,7 @@ fn ocean_srgb_at_abs_latitude(abs_lat_deg: f32) -> [f32; 3] {
 /// Linear RGBA for the ocean gradient at `abs_lat_deg`: consumed by the
 /// political ocean mesh vertex colours (and asserted by the gradient test);
 /// the baked texture consumes the sRGB helper above instead.
+#[cfg(test)]
 fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
     let c = ocean_srgb_at_abs_latitude(abs_lat_deg);
     let linear = Color::srgb(c[0], c[1], c[2]).to_linear();
@@ -527,6 +517,7 @@ fn ocean_mesh() -> Mesh {
 /// gradient colours. The political material is textureless white and relies
 /// on vertex COLOR (see `spawn_globe`); without this attribute the swapped
 /// ocean renders white once `sync_globe_presentation` is active.
+#[cfg(test)]
 fn political_ocean_mesh() -> Mesh {
     let mut mesh = ocean_mesh();
     let Some(VertexAttributeValues::Float32x3(positions)) =
@@ -586,6 +577,14 @@ pub fn graticule_segments() -> Vec<(Vec3, Vec3)> {
 
 /// Scanline even-odd land mask at equirectangular resolution, from all
 /// country rings (exteriors + holes). Row 0 = north, column 0 = lon -180.
+pub(crate) fn rasterize_land_equirect_pub(
+    countries: &[CountryShape],
+    tw: usize,
+    th: usize,
+) -> Vec<bool> {
+    rasterize_land_equirect(countries, tw, th)
+}
+
 fn rasterize_land_equirect(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool> {
     let row_of_lat = |lat: f64| (((90.0 - lat) / 180.0) * th as f64 - 0.5).round() as i64;
     let mut row_edges: Vec<Vec<(f64, f64, f64, f64)>> = vec![Vec::new(); th];
@@ -1122,12 +1121,43 @@ pub(crate) fn resolve_nation_plant_coords(
         .collect()
 }
 
+/// Filters a nation's resolved plants down to a clean, uncluttered set of
+/// representative map sites (max 1 visible miniature per ~1.65° spatial region
+/// cell, max 10 total across the country) prioritizing highest-capacity plants
+/// and active construction sites — so building hundreds of solar/wind sites
+/// never floods the map while the simulation tracks every real GW.
+pub(crate) fn select_representative_plants(
+    mut plants: Vec<(PlantInfo, f32, f32)>,
+) -> Vec<(PlantInfo, f32, f32)> {
+    const MAX_VISIBLE_PLANTS: usize = 10;
+    const CELL_DEG: f32 = 1.65;
+    plants.sort_by(|a, b| {
+        b.0.capacity_gw
+            .total_cmp(&a.0.capacity_gw)
+            .then_with(|| b.0.build_days_left.cmp(&a.0.build_days_left))
+    });
+    let mut seen_cells: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
+    let mut kept = Vec::new();
+    for item in plants {
+        let cell = (
+            (item.1 / CELL_DEG).floor() as i32,
+            (item.2 / CELL_DEG).floor() as i32,
+        );
+        if seen_cells.insert(cell) {
+            kept.push(item);
+            if kept.len() >= MAX_VISIBLE_PLANTS {
+                break;
+            }
+        }
+    }
+    kept
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sync_plant_markers(
     mut commands: Commands,
     phase: Res<PlayPhase>,
     view: Res<MapView>,
-    focus: Res<crate::picking::NationFocus>,
     layer: Res<PlantMarkerLayer>,
     assets: Option<Res<PlantMarkerAssets>>,
     land_index: Option<Res<crate::countries::CountryLandIndex>>,
@@ -1152,22 +1182,21 @@ fn sync_plant_markers(
         return;
     };
 
-    let mut wanted_isos: Vec<String> = vec![player_iso().to_string()];
-    if let Some(selected) = focus.selected.as_ref() {
-        if selected != player_iso() {
-            wanted_isos.push(selected.clone());
-        }
-    }
+    // Only display the player's own energy infrastructure (never foreign nations').
+    let wanted_isos: [&str; 1] = [player_iso()];
 
     let mut desired: Vec<(PlantMarkerInfo, f32, f32)> = Vec::new();
-    for iso in &wanted_isos {
-        let Some((nation, economy)) = economies.iter().find(|(nation, _)| nation.iso_num == *iso)
+    for iso in wanted_isos {
+        let Some((nation, economy)) = economies.iter().find(|(nation, _)| nation.iso_num == iso)
         else {
             continue;
         };
-        for (plant, lat, lon) in
-            resolve_nation_plant_coords(&nation.iso_num, economy, land_index.as_deref())
-        {
+        let rep = select_representative_plants(resolve_nation_plant_coords(
+            &nation.iso_num,
+            economy,
+            land_index.as_deref(),
+        ));
+        for (plant, lat, lon) in rep {
             desired.push((
                 PlantMarkerInfo::from_plant(
                     &nation.iso_num,

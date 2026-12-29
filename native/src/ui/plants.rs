@@ -264,12 +264,9 @@ pub(crate) fn draw_plant_badges_overlay(
         MapView::Globe => 7.5,
     };
 
-    let mut wanted_isos: Vec<String> = vec![player_iso().to_string()];
-    if let Some(sel) = selected_iso {
-        if sel != player_iso() {
-            wanted_isos.push(sel.to_string());
-        }
-    }
+    // Only render energy badges/hitboxes for the player's own nation (never foreign nations').
+    let wanted_isos: [&str; 1] = [player_iso()];
+    let _ = selected_iso;
 
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Middle,
@@ -278,11 +275,15 @@ pub(crate) fn draw_plant_badges_overlay(
     let mut hovered_info: Option<PlantMarkerInfo> = None;
     let mut clicked_plant_region: Option<Option<String>> = None;
 
-    for iso in &wanted_isos {
-        let Some((nation, economy)) = economies.iter().find(|(n, _)| n.iso_num == *iso) else {
+    for iso in wanted_isos {
+        let Some((nation, economy)) = economies.iter().find(|(n, _)| n.iso_num == iso) else {
             continue;
         };
-        let plants = resolve_nation_plant_coords(&nation.iso_num, economy, land_index);
+        let plants = crate::globe::select_representative_plants(resolve_nation_plant_coords(
+            &nation.iso_num,
+            economy,
+            land_index,
+        ));
         for (plant, raw_lat, raw_lon) in plants {
             let (lat, lon) = if view == MapView::Map {
                 crate::world3d::infra::separate_plant_from_cities(
@@ -923,8 +924,10 @@ pub(crate) fn draw_nexus_map_overlay(
                 egui::Color32::from_rgba_unmultiplied(200, 174, 116, 128)
             };
             if let Some(cap_screen) = project_geo(cap_pos.0, cap_pos.1, 0.024) {
-                let plants = resolve_nation_plant_coords(&econ.iso_num, econ, land_index);
-                for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().take(12).enumerate() {
+                let plants = crate::globe::select_representative_plants(
+                    resolve_nation_plant_coords(&econ.iso_num, econ, land_index),
+                );
+                for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
                     let (lat, lon) = if view == MapView::Map {
                         crate::world3d::infra::separate_plant_from_cities(
                             &econ.iso_num,

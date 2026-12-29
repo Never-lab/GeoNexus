@@ -16,6 +16,7 @@ use crate::{
 const SHIP_ALTITUDE: f32 = 0.02;
 
 /// Kenney model length is 10.55 local units; this matches the old 0.175-unit hull.
+#[allow(dead_code)]
 const SHIP_MODEL_SCALE: f32 = 0.0166;
 const SHIP_MODEL_URI: &str = "embedded://geonexus_native/assets/ships/ship_cargo_a.glb";
 
@@ -55,6 +56,7 @@ pub(crate) struct ShipRoutes {
 #[derive(Component)]
 struct ShipModelFallback;
 
+#[allow(dead_code)]
 #[derive(Component)]
 struct ShipSceneFallback(Entity);
 
@@ -72,6 +74,7 @@ fn ship_fallback_visibility(scene_ready: bool) -> Visibility {
     }
 }
 
+#[allow(dead_code)]
 fn mark_scene_mesh_descendants_unpickable(
     root: Entity,
     children: &Query<&Children>,
@@ -85,6 +88,7 @@ fn mark_scene_mesh_descendants_unpickable(
     }
 }
 
+#[allow(dead_code)]
 fn hide_ship_fallback_when_scene_ready(
     ready: On<WorldInstanceReady>,
     mut commands: Commands,
@@ -197,14 +201,32 @@ pub(crate) fn sync_trade_ships(
     ));
     let tower_mesh = meshes.add(Cuboid::new(0.035, 0.045, 0.035));
     let container_mesh = meshes.add(Cuboid::new(0.052, 0.026, 0.026));
-    let hull_mat = materials.add(unlit(Color::srgb(0.267, 0.345, 0.416))); // #44586a steel
-    let tower_mat = materials.add(unlit(Color::srgb(0.9, 0.91, 0.92)));
+    // Realistic dark steel + corrugated cargo hull (replaces pastel Kenney toy GLB).
+    let hull_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.18, 0.24, 0.30),
+        perceptual_roughness: 0.48,
+        metallic: 0.56,
+        ..default()
+    });
+    let tower_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.84, 0.86, 0.89),
+        perceptual_roughness: 0.38,
+        metallic: 0.35,
+        ..default()
+    });
     let container_mats: [Handle<StandardMaterial>; 3] = [
-        Color::srgb(0.478, 0.627, 0.722), // trade #7aa0b8
-        Color::srgb(0.58, 0.32, 0.22),    // rust
-        Color::srgb(0.62, 0.49, 0.28),    // brass
+        Color::srgb(0.28, 0.39, 0.48), // maritime slate blue
+        Color::srgb(0.46, 0.23, 0.19), // freight oxide red
+        Color::srgb(0.26, 0.36, 0.29), // shipping container olive
     ]
-    .map(|color| materials.add(unlit(color)));
+    .map(|color| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.62,
+            metallic: 0.34,
+            ..default()
+        })
+    });
 
     let mut used_bearings: Vec<f32> = Vec::new();
     for (index, partner_iso) in player.partner_isos().iter().enumerate() {
@@ -263,12 +285,11 @@ pub(crate) fn sync_trade_ships(
                 ))
                 .with_children(|parent| {
                     let mut fallback = parent.spawn((
-                        Name::new("Cargo ship prism fallback"),
+                        Name::new("Cargo ship realistic hull"),
                         ShipModelFallback,
                         Transform::default(),
                         ship_fallback_visibility(false),
                     ));
-                    let fallback_entity = fallback.id();
                     fallback.with_children(|fallback| {
                         fallback.spawn((
                             Name::new("Hull"),
@@ -298,16 +319,7 @@ pub(crate) fn sync_trade_ships(
                             Transform::from_translation(Vec3::new(0.0, 0.042, 0.062)),
                         ));
                     });
-                    parent
-                        .spawn((
-                            Name::new("Cargo ship GLB"),
-                            scene.0.clone(),
-                            ShipSceneFallback(fallback_entity),
-                            // The GLB bow is +Z; the route root's look_to forward is -Z.
-                            Transform::from_rotation(Quat::from_rotation_y(PI))
-                                .with_scale(Vec3::splat(SHIP_MODEL_SCALE)),
-                        ))
-                        .observe(hide_ship_fallback_when_scene_ready);
+                    let _ = &scene.0;
                 });
         }
     }
@@ -350,6 +362,7 @@ fn move_ships(
     }
 }
 
+#[allow(dead_code)]
 fn unlit(base_color: Color) -> StandardMaterial {
     StandardMaterial {
         base_color,

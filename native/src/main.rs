@@ -13,6 +13,7 @@ mod flags;
 mod foreign;
 mod game;
 mod globe;
+mod hdri;
 mod icon_mesh;
 mod icons;
 mod intel;
@@ -35,10 +36,12 @@ mod save;
 mod sea;
 mod settings;
 mod ships;
+mod terrain;
 mod theme;
 mod ui;
 mod view;
 mod war;
+mod water;
 mod world3d;
 
 use audio::WarRoomAudioPlugin;
@@ -59,6 +62,7 @@ use ships::ShipsPlugin;
 use theme::apply_theme;
 use ui::NationUiPlugin;
 use view::ViewPlugin;
+use water::WaterPlugin;
 use world3d::World3dPlugin;
 
 fn apply_egui_theme(mut contexts: EguiContexts) {
@@ -100,6 +104,12 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/frigate.glb");
     app.insert_resource(settings)
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.86, 0.91, 0.98),
+            brightness: 460.0,
+            ..default()
+        })
+        .add_plugins((WaterPlugin, hdri::HdriPlugin))
         .add_plugins((
             GlobePlugin,
             CountriesPlugin,

@@ -2,8 +2,8 @@
 
 **Proprietario:** direzione artistica globale  
 **Ambito:** tutto il motore Rust in `native/` (UI, illustrazioni, mappe, globo, HUD, schede, modali, log)  
-**Stato:** bozza — in attesa di ok da Nicholas prima di implementare  
-**Regola aurea:** un solo stile, una sola palette, un solo linguaggio visivo. Nessun elemento deve sembrare proveniente da un progetto diverso.
+**Stato:** aggiornata (2026-12-29) con banner fotografici HD War Room 2026 + miniature editoriali  
+**Regola aurea:** un solo sistema centralizzato (`artwork.rs`), una sola palette (`theme.rs`), un solo linguaggio visivo. Nessun elemento deve sembrare proveniente da un progetto diverso.
 
 ---
 
@@ -46,26 +46,24 @@ Tutti i colori vivono in `native/src/theme.rs`. Le illustrazioni **devono usare 
 
 ---
 
-## 3. Stile illustrazioni
+## 3. Stile visuale: banner fotografici HD e miniature editoriali
 
-Tutte le illustrazioni del progetto seguono un unico stile:
+Tutti i media UI del progetto sono gestiti in modo centralizzato da `native/src/artwork.rs` tramite `ArtKey` (zero file esterni a runtime, zero dipendenze aggiuntive, decodifica PNG nativa via `bevy::image::Image::from_buffer`):
 
-| Attributo | Specifiche |
+| Categoria | Specifiche |
 |---|---|
-| **Tecnica** | Vettoriale piatto (flat vector), contorni netti, riempimenti solidi. |
-| **Realismo** | Niente foto ritagliate, niente render 3D, niente acquerello, niente pixel art. |
-| **Sfumature** | Evitate. Al massimo un dégradé sottile derivato da due colori della palette. |
-| **Ombre** | Nessuna ombra proiettata realistica. Eventuale profondità data solo da contorni o sovrapposizioni piatte. |
-| **Formato** | RGBA8888 raw, embeddato nel binario con `include_bytes!` (zero dipendenze, zero file esterni). |
-| **Dimensioni standard** | Banner: `360×120`. Thumbnail: `160×90` (già definite in `artwork.rs`). |
-| **Composizione** | Spazio negativo, soggetto centrato, leggibile anche a dimensioni piccole (thumbnail). |
-| **Palette** | Colori della palette tema (vedi §2). Un accent (spesso brass) per il dettaglio chiave. |
+| **Banner tab & Sala Strategica** (`native/assets/art_hd/`) | Fotografia istituzionale/strategica reale in Pubblico Dominio / CC0, color-grading uniforme War Room 2026 (ombre slate scuro, vignette perimetrali e accenti ottone da `theme.rs`). Formato PNG `1080×360` embedded. Rendering tramite `paint_art_cover` + `cover_uv` (ritaglio centrato con rapporto d'aspetto bloccato: **mai stirato**). |
+| **Card Ruolo e Scenari 2026** (`native/assets/art_hd/`) | Fotografia reale color-graded in formato PNG `720×405` (16:9) embedded, resa con `paint_art_cover` su `Governo Subito`, `All'Opposizione` e i 5 scenari giocabili. |
+| **Miniature Campagna & Notizie** (`native/assets/art_rgba/`) | Illustrazioni editoriali flat `160×90` in RGBA8888 raw embedded, palette da `theme.rs`. |
+| **Nessun testo bruciato** | Tutti i titoli, badge e sottotitoli vengono disegnati via egui con Inter e Noto Serif sopra l'immagine. |
 
-**File attuali** (`native/assets/art_rgba/`): 14 immagini già embeddate e usate:
-- 3 banner (360×120): `war_banner`, `intel_banner`, `pol_banner`
-- 11 thumbnail (160×90): `pol_rally`, `pol_tv`, `pol_social`, `pol_parliament`, `news_war`, `news_intel`, `news_economy`, `news_politics`, `news_energy`, `news_diplomacy`, `news_ai`
+**Asset attuali (27 chiavi `ArtKey::ALL`, crediti in `native/assets/art_hd/CREDITS.md`):**
+- 8 banner HD `1080×360` (`native/assets/art_hd/`): `start_banner`, `government_banner`, `economy_banner`, `energy_banner`, `pol_banner`, `world_banner`, `war_banner`, `intel_banner` (più alias `DiplomacyBanner`)
+- 2 card ruolo HD `720×405` (`native/assets/art_hd/`): `role_government`, `role_opposition`
+- 5 card scenario HD `720×405` (`native/assets/art_hd/`): `scenario_sandbox`, `scenario_energy`, `scenario_ai`, `scenario_debt`, `scenario_storm`
+- 11 miniature editoriali `160×90` (`native/assets/art_rgba/`): `pol_rally`, `pol_tv`, `pol_social`, `pol_parliament`, `news_war`, `news_intel`, `news_economy`, `news_politics`, `news_energy`, `news_diplomacy`, `news_ai`
 
-Tutte caricate da `native/src/artwork.rs` tramite `ArtKey` e renderizzate con `draw_header_banner()` / `draw_art_thumbnail()` / `draw_news_thumbnail()`.
+Tutte caricate da `native/src/artwork.rs` tramite `ArtKey` e renderizzate con `draw_header_banner()`, `paint_art_cover()`, `draw_art_thumbnail()` e `draw_news_thumbnail()`.
 
 ---
 
@@ -124,15 +122,9 @@ Per evitare il frammentamento che l'utente vuole evitare:
 
 ---
 
-## 8. Stato attuale (audit rapido)
+## 8. Stato attuale (audit 2026-12-29)
 
 - ✅ `theme.rs` definisce palette completa, font, radii, bottoni, componenti.
-- ✅ `artwork.rs` gestisce 14 chiavi `ArtKey`, cache texture, banner e thumbnail.
-- ✅ Tutte le 14 immagini `.rgba` esistono in `native/assets/art_rgba/`.
-- ✅ Uso già coerente: Guerra (`WarBanner`), Intelligence (`IntelBanner`), Politica (`PolBanner`), Campagna (5 chiavi), Notizie (7 categorie).
-- ⚠️ Nessun documento di direzione artistica vincolante: le aggiunte future potrebbero deviare.
-- ⚠️ Alcune illustrazioni riutilizzate (es. `PolRally` per più azioni di campagna): accettabile se lo stile è identico, da verificare caso per caso.
-
----
-
-**Prossimo passo:** se Nicholas conferma questa direzione, si passa alla Fase 2 (audit esistenze) e poi all'eventuale allineamento delle illustrazioni esistenti. Nessuna modifica al codice o agli asset viene fatta prima dell'ok.
+- ✅ `artwork.rs` gestisce 27 chiavi `ArtKey`, cache texture, `cover_uv` anti-stretching, banner HD `1080×360`, card `720×405` e miniature `160×90`.
+- ✅ Tutti i 15 PNG HD in `native/assets/art_hd/` (con `CREDITS.md` pubblico dominio/CC0) e le miniature in `native/assets/art_rgba/` superano il test automatico in `artwork.rs`.
+- ✅ Uso coerente su tutte le tab (`Stato`, `Governo`, `Economia`, `Energia`, `Politica`, `Mondo`, `Guerra`, `Intelligence`, `Notizie`) e in Nuova Partita (card ruolo e 5 scenari 2026).

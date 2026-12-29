@@ -15,16 +15,16 @@ use crate::{
 
 pub struct MapPlugin;
 
-/// Flat international land border ribbon: crisp, refined hairline (full 0.072°),
-/// at z just above the flat nations.
-const FLAT_BORDER_HALF_WIDTH: f32 = 0.036;
+/// Flat international land border ribbon: bold, crisp Victoria 3 / HOI4
+/// dark obsidian frontier (full 0.112°), draped smoothly over the 3D terrain.
+const FLAT_BORDER_HALF_WIDTH: f32 = 0.056;
 const FLAT_BORDER_Z: f32 = 0.005;
-/// Finer maritime coastline ribbon so islands and peninsulas stay razor-sharp.
-const COAST_BORDER_HALF_WIDTH: f32 = 0.022;
+/// Crisp maritime coastline rim sitting cleanly on top of the 3D coastal cliffs.
+const COAST_BORDER_HALF_WIDTH: f32 = 0.028;
 const COAST_BORDER_Z: f32 = 0.0044;
-/// Regional (admin-1 province) border ribbon: whisper-fine hairlines below the
-/// country border layer.
-const REGION_BORDER_HALF_WIDTH: f32 = 0.013;
+/// Regional (admin-1 province) border ribbon: refined draped hairlines below
+/// the international border layer.
+const REGION_BORDER_HALF_WIDTH: f32 = 0.016;
 const REGION_BORDER_Z: f32 = 0.0025;
 
 /// Miller cylindrical projection, parity with the web HOI4 map
@@ -70,9 +70,9 @@ fn graticule_color() -> Color {
 #[derive(Resource)]
 struct MapPresentationAssets {
     political_mesh: Handle<Mesh>,
-    political_material: Handle<StandardMaterial>,
+    political_material: Handle<crate::water::OceanWaterMaterial>,
     satellite_mesh: Handle<Mesh>,
-    satellite_material: Handle<StandardMaterial>,
+    satellite_material: Handle<crate::water::OceanWaterMaterial>,
 }
 
 impl Plugin for MapPlugin {
@@ -87,7 +87,11 @@ fn sync_map_presentation(
     presentation: Res<crate::game::GlobePresentation>,
     assets: Option<Res<MapPresentationAssets>>,
     mut map_sea: Query<
-        (&mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>),
+        (
+            &mut Mesh3d,
+            &mut MeshMaterial3d<crate::water::OceanWaterMaterial>,
+            &mut Transform,
+        ),
         (With<Ocean>, With<MapSurface>),
     >,
 ) {
@@ -105,16 +109,21 @@ fn sync_map_presentation(
             (&assets.satellite_mesh, &assets.satellite_material)
         }
     };
-    for (mut m, mut mat_h) in &mut map_sea {
+    let sea_z = crate::terrain::map_sea_z(*presentation);
+    for (mut m, mut mat_h, mut tf) in &mut map_sea {
         m.0 = mesh.clone();
         mat_h.0 = mat.clone();
+        tf.translation.z = sea_z;
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_map(
     mut commands: Commands,
+    water_shared: Res<crate::water::WaterSharedTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut water_materials: ResMut<Assets<crate::water::OceanWaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
 ) {
@@ -124,16 +133,17 @@ fn spawn_map(
         Vec::new()
     });
     let political_mesh = meshes.add(full_flat_quad_mesh());
-    let political_material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        base_color_texture: Some(images.add(generate_terrain_image(&countries))),
-        perceptual_roughness: 0.9,
-        unlit: true,
-        ..default()
-    });
+    let terrain_tex = images.add(generate_terrain_image(&countries));
+    let political_material = water_materials.add(crate::water::make_ocean_material(
+        terrain_tex,
+        water_shared.flat_coast_mask.clone(),
+        water_shared.wave_normal.clone(),
+        false,
+        false,
+    ));
 
     // Optional satellite Earth base: 5400x2700 NASA Blue Marble projected on
-    // the Miller grid mesh when `Satellite` is toggled in the dock.
+    // the Miller grid mesh with animated ocean waves + reflections over water.
     let satellite_tex: Handle<Image> = asset_server
         .load_builder()
         .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
@@ -149,13 +159,13 @@ fn spawn_map(
         })
         .load(crate::globe::BLUE_MARBLE_URI);
     let satellite_mesh = meshes.add(sea_mesh());
-    let satellite_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.04, 1.0, 0.94),
-        base_color_texture: Some(satellite_tex),
-        perceptual_roughness: 0.9,
-        unlit: true,
-        ..default()
-    });
+    let satellite_material = water_materials.add(crate::water::make_ocean_material(
+        satellite_tex,
+        water_shared.globe_coast_mask.clone(),
+        water_shared.wave_normal.clone(),
+        false,
+        true,
+    ));
 
     commands.insert_resource(MapPresentationAssets {
         political_mesh: political_mesh.clone(),
@@ -170,7 +180,7 @@ fn spawn_map(
         MapSurface,
         Mesh3d(political_mesh),
         MeshMaterial3d(political_material),
-        Transform::from_xyz(0.0, 0.0, -0.02),
+        Transform::from_xyz(0.0, 0.0, crate::terrain::MAP_SEA_Z_POLITICAL),
         Visibility::Hidden,
     ));
 
@@ -185,17 +195,33 @@ fn spawn_map(
             unlit: true,
             ..default()
         })),
+        Transform::from_xyz(0.0, 0.0, crate::terrain::MAP_SEA_Z_POLITICAL + 0.015),
         Visibility::Hidden,
     ));
+
+    // Generate paired 2K PBR land textures (sRGB albedo + Non-Color OpenGL
+    // micro-rock normal + Non-Color packed ORM with 8-direction Horizon AO in R)
+    // and smooth inland distance mask so EVERY country's own 3D mesh displaces
+    // seamlessly into sculpted alpine mountain ranges!
+    let (land_relief_img, land_normal_img, land_orm_img, land_mask, inland) =
+        crate::terrain::generate_flat_land_pbr_textures(
+            &countries,
+            TERRAIN_TW as usize,
+            TERRAIN_TH as usize,
+        );
+    let land_relief_tex = images.add(land_relief_img);
+    let land_normal_tex = images.add(land_normal_img);
+    let land_orm_tex = images.add(land_orm_img);
 
     // Same shapes as the flat polygons below; classify shared international
     // frontiers separately from coastlines before consuming `countries`.
     let (land_borders, coastlines) = flat_border_segments_classified(&countries);
     for country in countries {
-        let Some(mesh) = flat_mesh(&country.polygons) else {
+        let Some(mesh) = flat_mesh_with_relief(&country.polygons, Some(&inland)) else {
             continue;
         };
-        // Clean, rich political country fill (no heavy brown mountain overlay).
+        // Raised opaque PBR political state with continuous 3D terrain relief,
+        // 2K OpenGL Non-Color normal map, and 2K glTF ORM (R=Horizon AO, G=Roughness, B=Metallic)!
         let base = crate::countries::with_paint_alpha(
             nation_color(&country.iso_num),
             crate::game::MapMode::Politica,
@@ -212,17 +238,71 @@ fn spawn_map(
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: base,
-                alpha_mode: AlphaMode::Blend,
-                perceptual_roughness: 0.8,
-                unlit: true,
+                base_color_texture: Some(land_relief_tex.clone()),
+                normal_map_texture: Some(land_normal_tex.clone()),
+                flip_normal_map_y: true,
+                occlusion_texture: Some(land_orm_tex.clone()),
+                metallic_roughness_texture: Some(land_orm_tex.clone()),
+                alpha_mode: AlphaMode::Opaque,
+                perceptual_roughness: 1.0,
+                metallic: 1.0,
                 ..default()
             })),
             Visibility::Hidden,
         ));
     }
 
-    // Admin-1 regions of the existing HOI4 web map (admin1.json): faint
-    // regional borders inside countries + label anchors for the UI.
+    // Sculpted 3D rocky coastal cliff skirt dropping from raised states (`z = 0`)
+    // cleanly into the animated ocean (`z = -0.31`) with wet sea-spray clearcoat.
+    if !coastlines.is_empty() {
+        let cliffs_mesh = meshes.add(crate::terrain::build_coastal_cliffs_mesh(
+            &coastlines,
+            &land_mask,
+            TERRAIN_TW as usize,
+            TERRAIN_TH as usize,
+        ));
+        commands.spawn((
+            Name::new("Map CoastalCliffs"),
+            MapSurface,
+            crate::terrain::PoliticalReliefSurface,
+            Pickable::IGNORE,
+            Mesh3d(cliffs_mesh),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.72,
+                metallic: 0.05,
+                clearcoat: 0.24,
+                clearcoat_perceptual_roughness: 0.28,
+                cull_mode: None,
+                ..default()
+            })),
+            Visibility::Hidden,
+        ));
+    }
+
+    // Pure crisp glacier-white alpine snowcaps hugging ONLY the highest peaks
+    // of the sculpted 3D country terrain (zero brown/grey smudge on slopes!).
+    let snow_veil_mesh = meshes.add(crate::terrain::build_conforming_alpine_veil_mesh(&inland));
+    commands.spawn((
+        Name::new("Map AlpineSnowVeil"),
+        MapSurface,
+        crate::terrain::PoliticalReliefSurface,
+        Pickable::IGNORE,
+        Mesh3d(snow_veil_mesh),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.42,
+            metallic: 0.02,
+            clearcoat: 0.42,
+            clearcoat_perceptual_roughness: 0.20,
+            ..default()
+        })),
+        Visibility::Hidden,
+    ));
+
+    // Admin-1 regions of the existing HOI4 web map (admin1.json): refined
+    // regional borders draped over the 3D terrain + label anchors for the UI.
     let provinces = load_provinces().unwrap_or_else(|err| {
         error!("Failed to load map provinces: {err}");
         Vec::new()
@@ -240,14 +320,15 @@ fn spawn_map(
             Name::new("Map RegionBorders"),
             MapSurface,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh_w(
+            Mesh3d(meshes.add(flat_borders_mesh_draped(
                 &region_segments,
                 REGION_BORDER_Z,
                 REGION_BORDER_HALF_WIDTH,
+                &inland,
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                // Whisper-subtle internal regional boundaries.
-                base_color: Color::srgba(32.0 / 255.0, 36.0 / 255.0, 42.0 / 255.0, 0.22),
+                // Refined dark slate regional boundaries draped over 3D relief.
+                base_color: Color::srgba(22.0 / 255.0, 26.0 / 255.0, 32.0 / 255.0, 0.30),
                 metallic: 0.0,
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
@@ -262,14 +343,15 @@ fn spawn_map(
             Name::new("Map Coastlines"),
             MapSurface,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh_w(
+            Mesh3d(meshes.add(flat_borders_mesh_draped(
                 &coastlines,
                 COAST_BORDER_Z,
                 COAST_BORDER_HALF_WIDTH,
+                &inland,
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                // Fine maritime slate shoreline without heavy black outline.
-                base_color: Color::srgba(24.0 / 255.0, 46.0 / 255.0, 62.0 / 255.0, 0.56),
+                // Crisp maritime obsidian shoreline rim on top of the 3D coastal cliffs.
+                base_color: Color::srgba(14.0 / 255.0, 28.0 / 255.0, 42.0 / 255.0, 0.74),
                 metallic: 0.0,
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
@@ -286,10 +368,15 @@ fn spawn_map(
             // this own-material entity.
             MapSurface,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh(&land_borders, FLAT_BORDER_Z))),
+            Mesh3d(meshes.add(flat_borders_mesh_draped(
+                &land_borders,
+                FLAT_BORDER_Z,
+                FLAT_BORDER_HALF_WIDTH,
+                &inland,
+            ))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                // Crisp, refined dark slate-umber international borders (no thick black bars).
-                base_color: Color::srgba(42.0 / 255.0, 38.0 / 255.0, 34.0 / 255.0, 0.72),
+                // Crisp, unmistakable dark obsidian international frontiers.
+                base_color: Color::srgba(14.0 / 255.0, 17.0 / 255.0, 22.0 / 255.0, 0.94),
                 metallic: 0.0,
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
@@ -297,19 +384,20 @@ fn spawn_map(
             })),
             Visibility::Hidden,
         ));
-        // Subtle warm parchment micro-highlight inside international frontiers
-        // for a clean Hearts of Iron IV etched cartographic border feel.
+        // Crisp warm parchment etched inner line inside international frontiers
+        // (Victoria 3 / Hearts of Iron IV cartographic double-border finish).
         commands.spawn((
             Name::new("Map CountryBordersHighlight"),
             MapSurface,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh_w(
+            Mesh3d(meshes.add(flat_borders_mesh_draped(
                 &land_borders,
-                FLAT_BORDER_Z + 0.0005,
-                FLAT_BORDER_HALF_WIDTH * 0.34,
+                FLAT_BORDER_Z + 0.002,
+                FLAT_BORDER_HALF_WIDTH * 0.27,
+                &inland,
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgba(222.0 / 255.0, 210.0 / 255.0, 184.0 / 255.0, 0.22),
+                base_color: Color::srgba(242.0 / 255.0, 232.0 / 255.0, 208.0 / 255.0, 0.28),
                 metallic: 0.0,
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,
@@ -491,10 +579,190 @@ pub(crate) fn clipped_segment_pieces(a: (f64, f64), b: (f64, f64)) -> Vec<(Vec2,
     pieces
 }
 
+/// Symmetric edge-only subdivision predicate so adjacent countries sharing a
+/// border segment ALWAYS emit identical midpoint vertices at identical 3D
+/// terrain elevation (zero cracks or T-junction gaps across all 173 nations!).
+fn should_split_flat_edge(
+    p: Vec2,
+    q: Vec2,
+    inland: &crate::terrain::InlandMask,
+    depth: u8,
+) -> bool {
+    if depth >= 7 {
+        return false;
+    }
+    let len = p.distance(q);
+    if len <= 0.18 {
+        return false;
+    }
+    if len > 3.2 {
+        return true;
+    }
+    // Fast O(1) lookup against the pre-baked 2K mountain activity mask so
+    // flat plains exit instantly while mountain chains subdivide cleanly to 0.18°!
+    let m = (p + q) * 0.5;
+    let q1 = p.lerp(q, 0.25);
+    let q3 = p.lerp(q, 0.75);
+    inland.has_mountain_xy(p.x, p.y)
+        || inland.has_mountain_xy(q.x, q.y)
+        || inland.has_mountain_xy(m.x, m.y)
+        || inland.has_mountain_xy(q1.x, q1.y)
+        || inland.has_mountain_xy(q3.x, q3.y)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn subdivide_flat_triangle(
+    a: Vec2,
+    b: Vec2,
+    c: Vec2,
+    depth: u8,
+    inland: Option<&crate::terrain::InlandMask>,
+    y_max: f32,
+    y_span: f32,
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+    uvs: &mut Vec<[f32; 2]>,
+    tangents: &mut Vec<[f32; 4]>,
+    indices: &mut Vec<u32>,
+) {
+    if let Some(mask) = inland {
+        let sab = should_split_flat_edge(a, b, mask, depth);
+        let sbc = should_split_flat_edge(b, c, mask, depth);
+        let sca = should_split_flat_edge(c, a, mask, depth);
+        let mab = (a + b) * 0.5;
+        let mbc = (b + c) * 0.5;
+        let mca = (c + a) * 0.5;
+        let next = depth + 1;
+        match (sab, sbc, sca) {
+            (true, true, true) => {
+                for (p0, p1, p2) in [(a, mab, mca), (mab, b, mbc), (mca, mbc, c), (mab, mbc, mca)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (true, true, false) => {
+                for (p0, p1, p2) in [(a, mab, c), (mab, b, mbc), (mab, mbc, c)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (false, true, true) => {
+                for (p0, p1, p2) in [(b, mbc, a), (mbc, c, mca), (mbc, mca, a)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (true, false, true) => {
+                for (p0, p1, p2) in [(c, mca, b), (mca, a, mab), (mca, mab, b)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (true, false, false) => {
+                for (p0, p1, p2) in [(a, mab, c), (mab, b, c)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (false, true, false) => {
+                for (p0, p1, p2) in [(b, mbc, a), (mbc, c, a)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (false, false, true) => {
+                for (p0, p1, p2) in [(c, mca, b), (mca, a, b)] {
+                    subdivide_flat_triangle(
+                        p0, p1, p2, next, inland, y_max, y_span, positions, normals, uvs, tangents,
+                        indices,
+                    );
+                }
+                return;
+            }
+            (false, false, false) => {}
+        }
+    }
+
+    let base = positions.len() as u32;
+    let pts3: [Vec3; 3] = if let Some(mask) = inland {
+        [
+            Vec3::new(a.x, a.y, crate::terrain::flat_terrain_z_xy(a.x, a.y, mask)),
+            Vec3::new(b.x, b.y, crate::terrain::flat_terrain_z_xy(b.x, b.y, mask)),
+            Vec3::new(c.x, c.y, crate::terrain::flat_terrain_z_xy(c.x, c.y, mask)),
+        ]
+    } else {
+        [
+            Vec3::new(a.x, a.y, 0.0),
+            Vec3::new(b.x, b.y, 0.0),
+            Vec3::new(c.x, c.y, 0.0),
+        ]
+    };
+    // Crisp sculpted mountain faceting: on flat plains stay 100% smooth (+Z),
+    // while on elevated alpine slopes blend 68% true geometric triangle normal
+    // with 32% analytical terrain normal so every peak, arête ridge, and rocky
+    // spur renders with razor-sharp chiseled alpine facets instead of soft blobs!
+    let mut face_n = (pts3[1] - pts3[0])
+        .cross(pts3[2] - pts3[0])
+        .normalize_or(Vec3::Z);
+    if face_n.z < 0.0 {
+        face_n = -face_n;
+    }
+    for (p, p3) in [a, b, c].into_iter().zip(pts3) {
+        let n = if let Some(mask) = inland {
+            if p3.z > 0.02 || pts3[0].z > 0.02 || pts3[1].z > 0.02 || pts3[2].z > 0.02 {
+                let smooth_n = crate::terrain::flat_terrain_normal_xy(p.x, p.y, mask);
+                let max_z = pts3[0].z.max(pts3[1].z).max(pts3[2].z);
+                let facet_weight = ((max_z - 0.03) / 0.28).clamp(0.0, 1.0) * 0.44;
+                smooth_n.lerp(face_n, facet_weight).normalize_or(Vec3::Z)
+            } else {
+                Vec3::Z
+            }
+        } else {
+            Vec3::Z
+        };
+        let t = (Vec3::X - n * n.x).normalize_or(Vec3::X);
+        positions.push(p3.to_array());
+        normals.push(n.to_array());
+        uvs.push([
+            ((p.x + 180.0) / 360.0).clamp(0.0, 1.0),
+            ((y_max - p.y) / y_span).clamp(0.0, 1.0),
+        ]);
+        tangents.push([t.x, t.y, t.z, -1.0]);
+    }
+    indices.extend([base, base + 1, base + 2]);
+}
+
+#[cfg(test)]
 fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
+    flat_mesh_with_relief(polygons, None)
+}
+
+fn flat_mesh_with_relief(
+    polygons: &[geo::Polygon<f64>],
+    inland: Option<&crate::terrain::InlandMask>,
+) -> Option<Mesh> {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut tangents: Vec<[f32; 4]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let (y_min, y_max) = flat_y_range();
     let y_span = (y_max - y_min).max(1.0);
@@ -512,18 +780,25 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
                 if clipped.len() < 3 {
                     continue;
                 }
-                let base = positions.len() as u32;
-                for &(lon, lat) in &clipped {
-                    let p = flat_project(lon + offset, lat);
-                    positions.push([p.x, p.y, 0.0]);
-                    normals.push([0.0, 0.0, 1.0]);
-                    uvs.push([
-                        ((p.x + 180.0) / 360.0).clamp(0.0, 1.0),
-                        ((y_max - p.y) / y_span).clamp(0.0, 1.0),
-                    ]);
-                }
-                for i in 1..clipped.len() - 1 {
-                    indices.extend([base, base + i as u32, base + i as u32 + 1]);
+                let projected: Vec<Vec2> = clipped
+                    .iter()
+                    .map(|&(lon, lat)| flat_project(lon + offset, lat))
+                    .collect();
+                for i in 1..projected.len() - 1 {
+                    subdivide_flat_triangle(
+                        projected[0],
+                        projected[i],
+                        projected[i + 1],
+                        0,
+                        inland,
+                        y_max,
+                        y_span,
+                        &mut positions,
+                        &mut normals,
+                        &mut uvs,
+                        &mut tangents,
+                        &mut indices,
+                    );
                 }
             }
         }
@@ -541,6 +816,7 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
         .with_inserted_indices(Indices::U32(indices)),
     )
 }
@@ -614,13 +890,13 @@ fn flat_border_segments_classified(
     (land, coast)
 }
 
-/// Pure: triangulated ribbon in the XY plane. Uses minimal cap extension
-/// (`0.35 * half_width`) to close joins cleanly without alpha-blended dark
-/// vertex blobs. Degenerate segments are skipped. Winding faces +Z.
+/// Pure: triangulated ribbon in the XY plane (flat test helper).
+#[cfg(test)]
 fn flat_borders_mesh(segments: &[(Vec2, Vec2)], z: f32) -> Mesh {
     flat_borders_mesh_w(segments, z, FLAT_BORDER_HALF_WIDTH)
 }
 
+#[cfg(test)]
 fn flat_borders_mesh_w(segments: &[(Vec2, Vec2)], z: f32, half_width: f32) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 4);
     let mut indices: Vec<u32> = Vec::with_capacity(segments.len() * 6);
@@ -644,6 +920,62 @@ fn flat_borders_mesh_w(segments: &[(Vec2, Vec2)], z: f32, half_width: f32) -> Me
             positions.push([point.x, point.y, z]);
         }
         indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Triangulated border ribbon subdivided and draped tightly over the continuous
+/// 3D displaced country terrain so frontiers stay razor-crisp across the Alps,
+/// Pyrenees, Andes, and Himalayas with zero clipping!
+fn flat_borders_mesh_draped(
+    segments: &[(Vec2, Vec2)],
+    base_z: f32,
+    half_width: f32,
+    inland: &crate::terrain::InlandMask,
+) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 6);
+    let mut indices: Vec<u32> = Vec::with_capacity(segments.len() * 9);
+    let cap = half_width * 0.35;
+    for &(a, b) in segments {
+        let total_len = a.distance(b);
+        if total_len < 1e-5 {
+            continue;
+        }
+        let dir = (b - a) / total_len;
+        let perp = Vec2::new(-dir.y, dir.x);
+        let mid = (a + b) * 0.5;
+        let in_mountains = inland.has_mountain_xy(a.x, a.y)
+            || inland.has_mountain_xy(b.x, b.y)
+            || inland.has_mountain_xy(mid.x, mid.y);
+        let step_len = if in_mountains { 0.18 } else { 0.34 };
+        let steps = ((total_len / step_len).ceil() as usize).max(1);
+        for s in 0..steps {
+            let t0 = s as f32 / steps as f32;
+            let t1 = (s + 1) as f32 / steps as f32;
+            let p0 = a.lerp(b, t0);
+            let p1 = a.lerp(b, t1);
+            let a_ext = if s == 0 { p0 - dir * cap } else { p0 };
+            let b_ext = if s + 1 == steps { p1 + dir * cap } else { p1 };
+            let quad = [
+                a_ext - perp * half_width,
+                a_ext + perp * half_width,
+                b_ext + perp * half_width,
+                b_ext - perp * half_width,
+            ];
+            let base = positions.len() as u32;
+            for pt in quad {
+                let tz = crate::terrain::flat_terrain_z_xy(pt.x, pt.y, inland);
+                positions.push([pt.x, pt.y, base_z + tz + 0.032]);
+            }
+            indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
     }
     let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
     Mesh::new(
@@ -1096,6 +1428,10 @@ fn miller_inverse_y(y: f64) -> f64 {
 
 /// Scanline even-odd land mask at texture resolution, from all country
 /// rings (exteriors + holes). Row 0 = north (lat ~84) like the image.
+pub(crate) fn rasterize_land_pub(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool> {
+    rasterize_land(countries, tw, th)
+}
+
 fn rasterize_land(countries: &[CountryShape], tw: usize, th: usize) -> Vec<bool> {
     let (y_min, y_max) = flat_y_range();
     let (y_min, y_max) = (y_min as f64, y_max as f64);

@@ -1439,3 +1439,91 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
         "Separated plant must stay strictly on Italian land: ({lat}, {lon})"
     );
 }
+
+#[test]
+fn custom_leader_creator_updates_president_and_party() {
+    let mut italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let custom = CustomLeaderDraft {
+        enabled: true,
+        first_name: "Elena".into(),
+        last_name: "Valenti".into(),
+        party_name: "Alleanza Civica".into(),
+        party_short: "AC".into(),
+        age: 46,
+        ideology_index: 2,
+        portrait_index: 3,
+    };
+    apply_custom_leader(&mut italy, true, &custom);
+    let hog = italy
+        .politicians
+        .iter()
+        .find(|p| p.ministry == Some(Ministry::HeadOfGovernment))
+        .expect("head of government");
+    assert_eq!(hog.first_name, "Elena");
+    assert_eq!(hog.last_name, "Valenti");
+    assert_eq!(hog.age, 46);
+    assert_eq!(hog.ideology_label, CUSTOM_IDEOLOGIES[2].0);
+    assert_eq!(
+        hog.portrait_key.as_deref(),
+        Some(crate::portraits::PORTRAIT_ASSETS[3].key)
+    );
+    let party = italy
+        .parties
+        .iter()
+        .find(|p| p.is_player_party)
+        .expect("player party");
+    assert_eq!(party.name, "Alleanza Civica");
+    assert_eq!(party.short_name, "AC");
+}
+
+#[test]
+fn representative_plants_cap_hundreds_in_same_region() {
+    let mut plants = Vec::new();
+    // Simulate a player spamming 250 solar plants in Lombardia + 50 across other regions.
+    for i in 0..250 {
+        plants.push((
+            crate::economy::PlantInfo {
+                kind: crate::economy::PlantKind::Solar,
+                capacity_gw: 0.4 + (i as f64) * 0.01,
+                build_days_left: 0,
+                lat: Some(45.4 + ((i % 5) as f32) * 0.05),
+                lon: Some(9.2 + ((i % 7) as f32) * 0.05),
+            },
+            45.4 + ((i % 5) as f32) * 0.05,
+            9.2 + ((i % 7) as f32) * 0.05,
+        ));
+    }
+    for r in 0..20 {
+        let lat = 37.5 + (r as f32) * 0.95;
+        let lon = 12.0 + ((r % 4) as f32) * 1.8;
+        plants.push((
+            crate::economy::PlantInfo {
+                kind: crate::economy::PlantKind::Wind,
+                capacity_gw: 1.5,
+                build_days_left: 0,
+                lat: Some(lat),
+                lon: Some(lon),
+            },
+            lat,
+            lon,
+        ));
+    }
+    let kept = crate::globe::select_representative_plants(plants);
+    assert!(
+        kept.len() <= 10,
+        "representative map plants must stay capped at <= 10, got {}",
+        kept.len()
+    );
+    assert!(
+        !kept.is_empty(),
+        "representative map plants must keep top installations"
+    );
+    let lombardy_count = kept
+        .iter()
+        .filter(|(_, la, lo)| (*la - 45.5).abs() < 0.8 && (*lo - 9.3).abs() < 0.8)
+        .count();
+    assert!(
+        lombardy_count <= 1,
+        "250 plants in Lombardia must collapse to at most 1 map miniature, got {lombardy_count}"
+    );
+}

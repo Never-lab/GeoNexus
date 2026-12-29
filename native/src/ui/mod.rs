@@ -193,12 +193,48 @@ pub struct StateUiState {
     pub tab: StateSubTab,
 }
 
+pub const CUSTOM_IDEOLOGIES: [(&str, f64, f64, f64); 5] = [
+    ("Centro Riformista", 0.20, 0.10, 0.35),
+    ("Destra Conservatrice", 0.55, 0.65, -0.20),
+    ("Sinistra Progressista", -0.55, -0.55, 0.55),
+    ("Sovranista Tecnocratico", 0.35, 0.45, 0.05),
+    ("Ecologista Europeo", -0.25, -0.45, 0.85),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomLeaderDraft {
+    pub enabled: bool,
+    pub first_name: String,
+    pub last_name: String,
+    pub party_name: String,
+    pub party_short: String,
+    pub ideology_index: usize,
+    pub age: u32,
+    pub portrait_index: usize,
+}
+
+impl Default for CustomLeaderDraft {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            first_name: "Marco".to_string(),
+            last_name: "Valenti".to_string(),
+            party_name: "Alleanza Civica 2026".to_string(),
+            party_short: "AC26".to_string(),
+            ideology_index: 0,
+            age: 48,
+            portrait_index: 0,
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct StartMenuState {
     pub search: String,
     pub role_government: bool,
     pub view: StartMenuView,
     pub scenario: crate::nexus::ScenarioId,
+    pub custom_leader: CustomLeaderDraft,
 }
 
 impl Default for StartMenuState {
@@ -208,6 +244,7 @@ impl Default for StartMenuState {
             role_government: true,
             view: StartMenuView::Main,
             scenario: crate::nexus::ScenarioId::Sandbox2026,
+            custom_leader: CustomLeaderDraft::default(),
         }
     }
 }

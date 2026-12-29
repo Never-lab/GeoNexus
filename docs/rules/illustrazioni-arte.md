@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "native/assets/art_rgba/*, native/src/artwork.rs, docs/ART-DIRECTION.md"
+globs: "native/assets/art_rgba/*, native/assets/art_hd/*, native/src/artwork.rs, docs/ART-DIRECTION.md"
 description: "Direzione artistica unica per tutte le illustrazioni, banner e loghi del progetto. Uno stile solo, palette da theme.rs, nessun stile misto."
 ---
 
@@ -12,28 +12,29 @@ vincolante per ogni tocco su `native/assets/art_rgba/` o `native/src/artwork.rs`
 
 ## Regole non negoziabili
 
-1. **Un solo stile:** flat vector, sfondo void `#12171d`, accento brass `#c8ae74`,
-   bordi netti, nessuna foto ritagliata, nessun render 3D, nessun acquerello,
-   nessun pixel art. Le illustrazioni non devono sembrare provenire da progetti diversi.
-2. **Palette unica da `theme.rs`:** ogni colore in un'illustrazione deve avere un
-   corrispondente in `native/src/theme.rs` (`ACCENT_BRASS`, `ACCENT_STEEL`,
+1. **Coerenza War Room 2026:** banner e card ruolo/scenario usano fotografia
+   istituzionale/strategica HD in Pubblico Dominio / CC0 (`native/assets/art_hd/`,
+   color-grading slate scuro + vignette e bordi ottone da `theme.rs`, sempre resi
+   con `paint_art_cover`/`cover_uv` senza mai stirare l'immagine); le miniature
+   Campagna/Notizie (`native/assets/art_rgba/`) mantengono stile editoriale flat
+   coerente con `theme.rs`.
+2. **Palette unica da `theme.rs`:** bordi, overlay, vignette e miniature usano i
+   token di `native/src/theme.rs` (`ACCENT_BRASS`, `ACCENT_STEEL`,
    `ACCENT_EMERALD`, `ACCENT_AMBER`, `ACCENT_CRIMSON`, `ACCENT_VIOLET`,
    `TEXT_PRIMARY`, `TEXT_SECONDARY`, `TEXT_MUTED`, `BG_VOID`, `BG_DEEP`).
-   Nessun colore fuori tema senza aggiornare prima `theme.rs`.
-3. **Unico gestore:** tutte le illustrazioni passano attraverso
-   `native/src/artwork.rs` (`ArtKey`, `texture_for`, `draw_header_banner`,
-   `draw_art_thumbnail`, `draw_news_thumbnail`). Nessun sistema parallelo di
-   immagini, nessuna chiave orfana, nessun file orfano.
-4. **Dimensioni standard:** banner `360×120`, thumbnail `160×90` (già definite in
-   `artwork.rs`). Formato raw RGBA8888, embeddato nel binario con
-   `include_bytes!` (zero dipendenze, zero file esterni).
+3. **Unico gestore:** tutte le immagini UI passano attraverso
+   `native/src/artwork.rs` (`ArtKey`, `texture_for`, `paint_art_cover`,
+   `draw_header_banner`, `draw_art_thumbnail`, `draw_news_thumbnail`). Nessun
+   sistema parallelo di immagini, nessuna chiave orfana, nessun file orfano.
+4. **Dimensioni standard:** banner HD `1080×360` PNG (`art_hd/`), card ruolo e
+   scenario `720×405` PNG (`art_hd/`), miniature editoriali `160×90` RGBA8888
+   (`art_rgba/`), tutti embeddati con `include_bytes!` (zero dipendenze extra,
+   zero file esterni).
 5. **Nessun testo bruciato:** il testo viene sovrapposto via egui con i font del
-   tema (Inter + Noto Serif). Le illustrazioni contengono solo grafica.
-6. **Prima di aggiungere una nuova illustrazione:** aggiorna `docs/ART-DIRECTION.md`
-   se serve, aggiungi la chiave a `artwork.rs`, inserisci il file in
-   `native/assets/art_rgba/` con le dimensioni esatte e verifica con `cargo test`
-   (il test `every_editorial_artwork_has_exact_rgba_dimensions_and_loads_cleanly`
-   controlla tutte le chiavi `ArtKey::ALL`).
+   tema (Inter + Noto Serif). Le immagini non contengono testo sovraimpresso.
+6. **Prima di aggiungere una nuova immagine:** aggiorna `docs/ART-DIRECTION.md`
+   e `native/assets/art_hd/CREDITS.md` (se HD), aggiungi la chiave a `artwork.rs`
+   e verifica con `cargo test`.
 
 ## Cosa non fare
 

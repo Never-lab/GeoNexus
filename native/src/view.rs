@@ -13,7 +13,10 @@ impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            sync_view_visibility.after(crate::ships::sync_trade_ships),
+            (
+                sync_view_visibility.after(crate::ships::sync_trade_ships),
+                crate::terrain::sync_political_relief_visibility,
+            ),
         );
     }
 }
@@ -30,9 +33,17 @@ fn sync_view_visibility(
             Without<MapSurface>,
             Without<AtmosphereSurface>,
             Without<StarsSurface>,
+            Without<crate::terrain::PoliticalReliefSurface>,
         ),
     >,
-    mut map: Query<&mut Visibility, (With<MapSurface>, Without<GlobeSurface>)>,
+    mut map: Query<
+        &mut Visibility,
+        (
+            With<MapSurface>,
+            Without<GlobeSurface>,
+            Without<crate::terrain::PoliticalReliefSurface>,
+        ),
+    >,
     mut atmosphere: Query<
         &mut Visibility,
         (

@@ -262,11 +262,93 @@ pub(crate) fn process_save_outcome(
     let _ = app_exit;
 }
 
+/// Applies an optional user-created President / Prime Minister & custom party
+/// identity directly onto the player's starting nation (visible across Stato,
+/// Governo, Parlamento, Crisi, Telefono Rosso, and JSON saves).
+pub(crate) fn apply_custom_leader(
+    nation: &mut NationEconomy,
+    role_government: bool,
+    custom: &CustomLeaderDraft,
+) {
+    if !custom.enabled {
+        return;
+    }
+    let first = custom.first_name.trim();
+    let last = custom.last_name.trim();
+    let party_name = custom.party_name.trim();
+    let party_short = custom.party_short.trim();
+    let (ideo_label, econ_ax, soc_ax, green_ax) =
+        CUSTOM_IDEOLOGIES[custom.ideology_index.min(CUSTOM_IDEOLOGIES.len() - 1)];
+    let portrait_key = crate::portraits::PORTRAIT_ASSETS
+        .get(custom.portrait_index % crate::portraits::PORTRAIT_ASSETS.len())
+        .map(|a| a.key.to_string());
+
+    let mut player_party_id: Option<String> = None;
+    if let Some(party) = nation.parties.iter_mut().find(|p| p.is_player_party) {
+        if !party_name.is_empty() {
+            party.name = party_name.to_string();
+        }
+        if !party_short.is_empty() {
+            party.short_name = party_short.chars().take(6).collect();
+        } else if !party_name.is_empty() {
+            let abbr: String = party_name
+                .split_whitespace()
+                .filter_map(|w| w.chars().next())
+                .take(4)
+                .collect::<String>()
+                .to_uppercase();
+            if !abbr.is_empty() {
+                party.short_name = abbr;
+            }
+        }
+        party.econ_axis = econ_ax;
+        party.social_axis = soc_ax;
+        party.green_axis = green_ax;
+        player_party_id = Some(party.id.clone());
+    }
+
+    let target_idx = if role_government {
+        nation
+            .politicians
+            .iter()
+            .position(|p| p.ministry == Some(Ministry::HeadOfGovernment))
+    } else if let Some(ref pid) = player_party_id {
+        nation
+            .politicians
+            .iter()
+            .position(|p| p.party_id == *pid && p.ministry.is_none())
+            .or_else(|| nation.politicians.iter().position(|p| p.party_id == *pid))
+    } else {
+        nation.politicians.iter().position(|p| p.ministry.is_none())
+    };
+
+    if let Some(pol) = target_idx.and_then(|i| nation.politicians.get_mut(i)) {
+        if !first.is_empty() {
+            pol.first_name = first.to_string();
+        }
+        if !last.is_empty() {
+            pol.last_name = last.to_string();
+        }
+        pol.age = custom.age.clamp(30, 82);
+        pol.ideology_label = ideo_label.to_string();
+        pol.econ_axis = econ_ax;
+        pol.social_axis = soc_ax;
+        pol.green_axis = green_ax;
+        if let Some(key) = portrait_key {
+            pol.portrait_key = Some(key);
+        }
+        if let Some(pid) = player_party_id {
+            pol.party_id = pid;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn begin_run(
     iso: &str,
     role_government: bool,
     scenario: crate::nexus::ScenarioId,
+    custom_leader: &CustomLeaderDraft,
     focus: &mut NationFocus,
     phase: &mut PlayPhase,
     view: &mut MapView,
@@ -323,6 +405,7 @@ pub(crate) fn begin_run(
         world
             .5
             .initialize_role(player_nation, role_government, clock.day);
+        apply_custom_leader(player_nation, role_government, custom_leader);
         for (_, mut economy) in economies.iter_mut() {
             if economy.iso_num == iso {
                 *economy = player_nation.clone();
