@@ -162,6 +162,12 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   Cache CI: `rust-cache` + `sccache` (cache GitHub); linker `lld-link` se presente
   nel runner, altrimenti `link.exe` MSVC. In locale, alias veloci in
   `.cargo/config.toml` (`check-fast`, `run-dev`/`build-dev` con dynamic linking).
+- Release `v1.3.0` pubblicata il 2026-12-29 sul fork `Never-lab/GeoNexus`
+  (tag su `main` @ `fe1e4f2`, bump versione in `native/Cargo.toml`):
+  run `native-release.yml` 52546522143 verde end-to-end (gate, deny, build,
+  publish), asset `GeoNexus-2026-1.3.0-native-windows-x64.exe`
+  (184.380.928 byte). Per le release precedenti il workflow era sempre
+  fallito al gate (`v1.2.0` pubblicata manualmente su upstream).
   La vecchia workflow Electron (`build-windows.yml`) è stata rimossa il 2026-12-24
   (vedi LEGACY-TYPESCRIPT e BUILD).
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
