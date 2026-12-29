@@ -75,10 +75,191 @@ struct MapPresentationAssets {
     satellite_material: Handle<crate::water::OceanWaterMaterial>,
 }
 
+/// Markers for the dynamic 2.5D international border ribbons (rebuilt cleanly
+/// when a nation is annexed so conqueror + annexed territory fuse seamlessly!).
+#[derive(Component)]
+pub(crate) struct MapCountryBordersMain;
+
+#[derive(Component)]
+pub(crate) struct MapCountryBordersHighlight;
+
+/// Shared international frontier edge carrying the two owning ISO-numeric codes.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedFlatBorder {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub iso_a: String,
+    pub iso_b: String,
+}
+
+/// Pre-subdivided draped border sub-segment with baked 3D terrain heights so
+/// internal borders between a conqueror and annexed territories can be rebuilt
+/// in < 2 ms at runtime without recomputing terrain elevation.
+#[derive(Clone, Debug)]
+pub(crate) struct DrapedBorderPiece {
+    pub iso_a: String,
+    pub iso_b: String,
+    pub p0: Vec2,
+    pub p1: Vec2,
+    pub z0: f32,
+    pub z1: f32,
+    pub cap_start: bool,
+    pub cap_end: bool,
+}
+
+/// Stores international border ownership & pre-draped 3D pieces for:
+/// 1. Real geographic war frontline placement between neighboring belligerents
+/// 2. Instant removal of internal international borders upon full annexation!
+#[derive(Resource, Default)]
+pub(crate) struct MapLandBorders {
+    pub raw: Vec<OwnedFlatBorder>,
+    pub draped: Vec<DrapedBorderPiece>,
+}
+
+impl MapLandBorders {
+    /// Returns geographic `(lat, lon)` midpoints of every shared international
+    /// land border segment between two nations (empty if they do not share a
+    /// land frontier).
+    pub(crate) fn shared_border_points(&self, iso1: &str, iso2: &str) -> Vec<(f32, f32)> {
+        let mut pts = Vec::new();
+        for edge in &self.raw {
+            let matches = (edge.iso_a == iso1 && edge.iso_b == iso2)
+                || (edge.iso_a == iso2 && edge.iso_b == iso1);
+            if matches {
+                let mid = (edge.a + edge.b) * 0.5;
+                let lat = inverse_miller_y(f64::from(mid.y)) as f32;
+                pts.push((lat, mid.x));
+            }
+        }
+        pts
+    }
+
+    /// Rebuilds a draped international border ribbon excluding any frontier
+    /// whose two sides belong to the same sovereign owner (e.g. Italy + annexed Austria).
+    pub(crate) fn build_draped_mesh(
+        &self,
+        base_z: f32,
+        half_width: f32,
+        annexed_owners: &BTreeMap<String, String>,
+    ) -> Mesh {
+        let mut positions: Vec<[f32; 3]> = Vec::with_capacity(self.draped.len() * 4);
+        let mut indices: Vec<u32> = Vec::with_capacity(self.draped.len() * 6);
+        let cap = half_width * 0.35;
+        for piece in &self.draped {
+            let owner_a = annexed_owners
+                .get(&piece.iso_a)
+                .map(String::as_str)
+                .unwrap_or(piece.iso_a.as_str());
+            let owner_b = annexed_owners
+                .get(&piece.iso_b)
+                .map(String::as_str)
+                .unwrap_or(piece.iso_b.as_str());
+            if owner_a == owner_b {
+                continue;
+            }
+            let dir = (piece.p1 - piece.p0).normalize_or_zero();
+            if dir == Vec2::ZERO {
+                continue;
+            }
+            let perp = Vec2::new(-dir.y, dir.x);
+            let a_ext = if piece.cap_start {
+                piece.p0 - dir * cap
+            } else {
+                piece.p0
+            };
+            let b_ext = if piece.cap_end {
+                piece.p1 + dir * cap
+            } else {
+                piece.p1
+            };
+            let z0 = base_z + piece.z0 + 0.032;
+            let z1 = base_z + piece.z1 + 0.032;
+            let base = positions.len() as u32;
+            let q0 = a_ext - perp * half_width;
+            let q1 = a_ext + perp * half_width;
+            let q2 = b_ext + perp * half_width;
+            let q3 = b_ext - perp * half_width;
+            positions.push([q0.x, q0.y, z0]);
+            positions.push([q1.x, q1.y, z0]);
+            positions.push([q2.x, q2.y, z1]);
+            positions.push([q3.x, q3.y, z1]);
+            indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+        let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_indices(Indices::U32(indices))
+    }
+}
+
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_map)
-            .add_systems(Update, sync_map_presentation);
+        app.init_resource::<MapLandBorders>()
+            .add_systems(Startup, spawn_map)
+            .add_systems(Update, (sync_map_presentation, sync_annexed_map_borders));
+    }
+}
+
+/// Rebuilds the 2.5D international border ribbons whenever any nation's
+/// annexation status changes so a conqueror and its annexed territory merge
+/// into one continuous borderless nation!
+#[allow(clippy::type_complexity)]
+fn sync_annexed_map_borders(
+    borders: Res<MapLandBorders>,
+    changed: Query<(), Changed<crate::economy::NationEconomy>>,
+    economies: Query<(&Nation, &crate::economy::NationEconomy)>,
+    mut main_q: Query<
+        &mut Mesh3d,
+        (
+            With<MapCountryBordersMain>,
+            Without<MapCountryBordersHighlight>,
+        ),
+    >,
+    mut hi_q: Query<
+        &mut Mesh3d,
+        (
+            With<MapCountryBordersHighlight>,
+            Without<MapCountryBordersMain>,
+        ),
+    >,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut last_sig: Local<Option<String>>,
+) {
+    if borders.draped.is_empty() || (last_sig.is_some() && changed.is_empty()) {
+        return;
+    }
+    let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    for (n, eco) in &economies {
+        if eco.annexed && !eco.controller_iso.is_empty() && eco.controller_iso != n.iso_num {
+            owners.insert(n.iso_num.clone(), eco.controller_iso.clone());
+        }
+    }
+    let sig: String = owners
+        .iter()
+        .map(|(k, v)| format!("{k}>{v}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    if last_sig.as_deref() == Some(sig.as_str()) {
+        return;
+    }
+    *last_sig = Some(sig);
+
+    let main_mesh =
+        meshes.add(borders.build_draped_mesh(FLAT_BORDER_Z, FLAT_BORDER_HALF_WIDTH, &owners));
+    let hi_mesh = meshes.add(borders.build_draped_mesh(
+        FLAT_BORDER_Z + 0.002,
+        FLAT_BORDER_HALF_WIDTH * 0.27,
+        &owners,
+    ));
+    for mut m in &mut main_q {
+        m.0 = main_mesh.clone();
+    }
+    for mut m in &mut hi_q {
+        m.0 = hi_mesh.clone();
     }
 }
 
@@ -203,7 +384,7 @@ fn spawn_map(
     // micro-rock normal + Non-Color packed ORM with 8-direction Horizon AO in R)
     // and smooth inland distance mask so EVERY country's own 3D mesh displaces
     // seamlessly into sculpted alpine mountain ranges!
-    let (land_relief_img, land_normal_img, land_orm_img, land_mask, inland) =
+    let (land_relief_img, land_normal_img, land_orm_img, _land_mask, inland) =
         crate::terrain::generate_flat_land_pbr_textures(
             &countries,
             TERRAIN_TW as usize,
@@ -214,8 +395,10 @@ fn spawn_map(
     let land_orm_tex = images.add(land_orm_img);
 
     // Same shapes as the flat polygons below; classify shared international
-    // frontiers separately from coastlines before consuming `countries`.
-    let (land_borders, coastlines) = flat_border_segments_classified(&countries);
+    // frontiers (with owner ISO pairs) separately from mathematically oriented
+    // coastlines (exact polygon-winding outward normals) before consuming `countries`.
+    let (owned_land_borders, oriented_coastlines) = flat_border_segments_owned(&countries);
+    let coastlines: Vec<(Vec2, Vec2)> = oriented_coastlines.iter().map(|c| (c.a, c.b)).collect();
     for country in countries {
         let Some(mesh) = flat_mesh_with_relief(&country.polygons, Some(&inland)) else {
             continue;
@@ -252,14 +435,11 @@ fn spawn_map(
         ));
     }
 
-    // Sculpted 3D rocky coastal cliff skirt dropping from raised states (`z = 0`)
-    // cleanly into the animated ocean (`z = -0.31`) with wet sea-spray clearcoat.
-    if !coastlines.is_empty() {
+    // Sculpted 3D rocky coastal cliff skirt using exact polygon-winding outward
+    // normals so narrow peninsulas and islands match the exact shape of every state!
+    if !oriented_coastlines.is_empty() {
         let cliffs_mesh = meshes.add(crate::terrain::build_coastal_cliffs_mesh(
-            &coastlines,
-            &land_mask,
-            TERRAIN_TW as usize,
-            TERRAIN_TH as usize,
+            &oriented_coastlines,
         ));
         commands.spawn((
             Name::new("Map CoastalCliffs"),
@@ -273,7 +453,6 @@ fn spawn_map(
                 metallic: 0.05,
                 clearcoat: 0.24,
                 clearcoat_perceptual_roughness: 0.28,
-                cull_mode: None,
                 ..default()
             })),
             Visibility::Hidden,
@@ -361,18 +540,24 @@ fn spawn_map(
         ));
     }
 
-    if !land_borders.is_empty() {
+    let draped_pieces = build_draped_border_pieces(&owned_land_borders, &inland);
+    let land_borders_res = MapLandBorders {
+        raw: owned_land_borders,
+        draped: draped_pieces,
+    };
+    let empty_owners: BTreeMap<String, String> = BTreeMap::new();
+    if !land_borders_res.draped.is_empty() {
         commands.spawn((
             Name::new("Map CountryBorders"),
             // No Nation/NationPaint: recolor_nations_by_mode must not touch
             // this own-material entity.
             MapSurface,
+            MapCountryBordersMain,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh_draped(
-                &land_borders,
+            Mesh3d(meshes.add(land_borders_res.build_draped_mesh(
                 FLAT_BORDER_Z,
                 FLAT_BORDER_HALF_WIDTH,
-                &inland,
+                &empty_owners,
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 // Crisp, unmistakable dark obsidian international frontiers.
@@ -389,12 +574,12 @@ fn spawn_map(
         commands.spawn((
             Name::new("Map CountryBordersHighlight"),
             MapSurface,
+            MapCountryBordersHighlight,
             Pickable::IGNORE,
-            Mesh3d(meshes.add(flat_borders_mesh_draped(
-                &land_borders,
+            Mesh3d(meshes.add(land_borders_res.build_draped_mesh(
                 FLAT_BORDER_Z + 0.002,
                 FLAT_BORDER_HALF_WIDTH * 0.27,
-                &inland,
+                &empty_owners,
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: Color::srgba(242.0 / 255.0, 232.0 / 255.0, 208.0 / 255.0, 0.28),
@@ -406,6 +591,7 @@ fn spawn_map(
             Visibility::Hidden,
         ));
     }
+    commands.insert_resource(land_borders_res);
 }
 
 /// Subdivided Miller-projected grid mesh whose UVs map every `(lon, lat)`
@@ -841,19 +1027,48 @@ fn flat_border_segments(countries: &[CountryShape]) -> Vec<(Vec2, Vec2)> {
     land
 }
 
+#[cfg(test)]
 type FlatSegment2 = (Vec2, Vec2);
 type FlatSegmentKey = ((i64, i64), (i64, i64));
 
-/// Classify deduplicated projected country segments into `(international_land, coastlines)`:
-/// edges shared by >=2 polygons are international frontiers; single-owner edges
-/// are coastlines so they render thinner and crisper.
-fn flat_border_segments_classified(
+/// Twice the 2D signed area of a closed polygon ring (`> 0` => CCW, `< 0` => CW).
+fn ring_signed_area2(ring: &[Coord<f64>]) -> f64 {
+    let mut sum = 0.0f64;
+    for w in ring.windows(2) {
+        sum += w[0].x * w[1].y - w[1].x * w[0].y;
+    }
+    if let (Some(first), Some(last)) = (ring.first(), ring.last()) {
+        if first != last {
+            sum += last.x * first.y - first.x * last.y;
+        }
+    }
+    sum
+}
+
+/// Classify deduplicated projected country segments into:
+/// - `Vec<OwnedFlatBorder>` (international frontiers shared by >= 2 countries,
+///   with both owning ISO-numeric codes preserved for war frontlines & annexation!)
+/// - `Vec<OrientedCoastSegment>` (maritime coastlines with mathematically exact
+///   outward ocean normals derived from each polygon ring's signed area!)
+fn flat_border_segments_owned(
     countries: &[CountryShape],
-) -> (Vec<FlatSegment2>, Vec<FlatSegment2>) {
-    let mut counts: BTreeMap<FlatSegmentKey, (u8, FlatSegment2)> = BTreeMap::new();
+) -> (
+    Vec<OwnedFlatBorder>,
+    Vec<crate::terrain::OrientedCoastSegment>,
+) {
+    struct Entry {
+        a: Vec2,
+        b: Vec2,
+        out_normal: Vec2,
+        iso_a: String,
+        iso_b: Option<String>,
+        count: u8,
+    }
+    let mut counts: BTreeMap<FlatSegmentKey, Entry> = BTreeMap::new();
     for country in countries {
         for polygon in &country.polygons {
             let ring: &[Coord<f64>] = &polygon.exterior().0;
+            let ccw = ring_signed_area2(ring) >= 0.0;
             let mut pairs: Vec<(Coord<f64>, Coord<f64>)> =
                 ring.windows(2).map(|w| (w[0], w[1])).collect();
             if let (Some(first), Some(last)) = (ring.first(), ring.last()) {
@@ -869,25 +1084,117 @@ fn flat_border_segments_classified(
                     if pa == pb {
                         continue;
                     }
+                    let dir = (pb - pa).normalize_or_zero();
+                    if dir == Vec2::ZERO {
+                        continue;
+                    }
+                    // CCW ring -> interior on LEFT, ocean/outward on RIGHT `(dir.y, -dir.x)`.
+                    let out_normal = if ccw {
+                        Vec2::new(dir.y, -dir.x)
+                    } else {
+                        Vec2::new(-dir.y, dir.x)
+                    };
                     let key = segment_key(pa, pb);
                     counts
                         .entry(key)
-                        .and_modify(|e| e.0 = e.0.saturating_add(1))
-                        .or_insert((1, (pa, pb)));
+                        .and_modify(|e| {
+                            e.count = e.count.saturating_add(1);
+                            if e.iso_b.is_none() && e.iso_a != country.iso_num {
+                                e.iso_b = Some(country.iso_num.clone());
+                            }
+                        })
+                        .or_insert_with(|| Entry {
+                            a: pa,
+                            b: pb,
+                            out_normal,
+                            iso_a: country.iso_num.clone(),
+                            iso_b: None,
+                            count: 1,
+                        });
                 }
             }
         }
     }
     let mut land = Vec::new();
     let mut coast = Vec::new();
-    for (_, (count, seg)) in counts {
-        if count >= 2 {
-            land.push(seg);
+    for (_, e) in counts {
+        if e.count >= 2 {
+            let iso_b = e.iso_b.unwrap_or_else(|| e.iso_a.clone());
+            land.push(OwnedFlatBorder {
+                a: e.a,
+                b: e.b,
+                iso_a: e.iso_a,
+                iso_b,
+            });
         } else {
-            coast.push(seg);
+            coast.push(crate::terrain::OrientedCoastSegment {
+                a: e.a,
+                b: e.b,
+                out_normal: e.out_normal,
+            });
         }
     }
     (land, coast)
+}
+
+#[cfg(test)]
+pub(crate) fn build_map_land_borders_for_test(countries: &[CountryShape]) -> MapLandBorders {
+    let (raw, _) = flat_border_segments_owned(countries);
+    MapLandBorders {
+        raw,
+        draped: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+fn flat_border_segments_classified(
+    countries: &[CountryShape],
+) -> (Vec<FlatSegment2>, Vec<FlatSegment2>) {
+    let (land, coast) = flat_border_segments_owned(countries);
+    (
+        land.into_iter().map(|e| (e.a, e.b)).collect(),
+        coast.into_iter().map(|c| (c.a, c.b)).collect(),
+    )
+}
+
+/// Pre-subdivides international border edges over the 3D terrain once at
+/// Startup so runtime border merging on annexation is instant (< 2 ms).
+fn build_draped_border_pieces(
+    borders: &[OwnedFlatBorder],
+    inland: &crate::terrain::InlandMask,
+) -> Vec<DrapedBorderPiece> {
+    let mut out = Vec::with_capacity(borders.len() * 2);
+    for edge in borders {
+        let total_len = edge.a.distance(edge.b);
+        if total_len < 1e-5 {
+            continue;
+        }
+        let mid = (edge.a + edge.b) * 0.5;
+        let in_mountains = inland.has_mountain_xy(edge.a.x, edge.a.y)
+            || inland.has_mountain_xy(edge.b.x, edge.b.y)
+            || inland.has_mountain_xy(mid.x, mid.y);
+        let step_len = if in_mountains { 0.18 } else { 0.34 };
+        let steps = ((total_len / step_len).ceil() as usize).max(1);
+        for s in 0..steps {
+            let t0 = s as f32 / steps as f32;
+            let t1 = (s + 1) as f32 / steps as f32;
+            let p0 = edge.a.lerp(edge.b, t0);
+            let p1 = edge.a.lerp(edge.b, t1);
+            let z0 = crate::terrain::flat_terrain_z_xy(p0.x, p0.y, inland);
+            let z1 = crate::terrain::flat_terrain_z_xy(p1.x, p1.y, inland);
+            out.push(DrapedBorderPiece {
+                iso_a: edge.iso_a.clone(),
+                iso_b: edge.iso_b.clone(),
+                p0,
+                p1,
+                z0,
+                z1,
+                cap_start: s == 0,
+                cap_end: s + 1 == steps,
+            });
+        }
+    }
+    out
 }
 
 /// Pure: triangulated ribbon in the XY plane (flat test helper).

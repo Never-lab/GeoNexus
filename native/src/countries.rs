@@ -589,13 +589,14 @@ fn recolor_nations_by_mode(
             .get(&nation.iso_num)
             .map(String::as_str)
             .unwrap_or("");
+        let effective_iso = effective_color_iso(&nation.iso_num, controller_iso);
         let is_map = map_surface.is_some();
         let surface_presentation = *presentation;
         let color = with_presentation_paint_alpha(
             paint_color_with_context(
                 *mode,
-                &nation.iso_num,
-                metrics.get(&nation.iso_num).copied(),
+                effective_iso,
+                metrics.get(effective_iso).copied(),
                 controller_iso,
                 player,
             ),
@@ -604,8 +605,8 @@ fn recolor_nations_by_mode(
             surface_presentation,
         );
         paint.base = color;
-        let selected = focus.selected.as_deref() == Some(nation.iso_num.as_str());
-        let hovered = focus.hovered.as_deref() == Some(nation.iso_num.as_str());
+        let selected = focus.selected.as_deref() == Some(effective_iso);
+        let hovered = focus.hovered.as_deref() == Some(effective_iso);
         let (look, emissive) = nation_look(color, selected, hovered);
         if let Some(mut asset) = materials.get_mut(&material.0) {
             asset.base_color = look;

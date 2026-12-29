@@ -733,60 +733,58 @@ pub(crate) fn generate_flat_land_pbr_textures(
     )
 }
 
-/// Samples the flat Miller land mask at projected `(x, y)` coordinates.
-fn is_land_xy(land_mask: &[bool], tw: usize, th: usize, p: Vec2, y_min: f32, y_max: f32) -> bool {
-    let u = ((p.x + 180.0) / 360.0).rem_euclid(1.0);
-    let v = ((y_max - p.y) / (y_max - y_min)).clamp(0.0, 0.9999);
-    let px = ((u * tw as f32) as usize).min(tw - 1);
-    let py = ((v * th as f32) as usize).min(th - 1);
-    land_mask[py * tw + px]
+/// Oriented coastline segment derived directly from a country polygon's
+/// mathematical winding order so `out_normal` ALWAYS points strictly toward
+/// the ocean (never inward on narrow peninsulas, bays, or small islands!).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OrientedCoastSegment {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub out_normal: Vec2,
 }
 
-/// Builds a single batched 3D beveled coastal cliff mesh dropping from the
-/// raised states (`z = 0.0`) down below the shimmering ocean (`z = -0.31`),
-/// with outward ocean-facing normals and two-tone rocky/wet-waterline shading.
-pub(crate) fn build_coastal_cliffs_mesh(
-    coastlines: &[(Vec2, Vec2)],
-    land_mask: &[bool],
-    tw: usize,
-    th: usize,
-) -> Mesh {
-    let (y_min, y_max) = flat_y_range();
+/// Builds a single batched 3D beveled coastal cliff mesh dropping cleanly from
+/// the exact vector contour of every raised state (`z = 0.0`) down below the
+/// animated ocean (`z = -0.32`), using exact polygon-winding outward normals
+/// so narrow peninsulas (Italy, Greece, islands) NEVER flip inward or leak water!
+pub(crate) fn build_coastal_cliffs_mesh(coastlines: &[OrientedCoastSegment]) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(coastlines.len() * 6);
     let mut normals: Vec<[f32; 3]> = Vec::with_capacity(coastlines.len() * 6);
     let mut colors: Vec<[f32; 4]> = Vec::with_capacity(coastlines.len() * 6);
     let mut indices: Vec<u32> = Vec::with_capacity(coastlines.len() * 12);
 
-    let z_top = 0.002f32;
-    let z_mid = -0.14f32;
-    let z_bot = MAP_SEA_Z_POLITICAL - 0.05;
-    let bevel_mid = 0.032f32;
-    let bevel_bot = 0.072f32;
+    let z_top = 0.0005f32;
+    let z_mid = -0.145f32;
+    let z_bot = MAP_SEA_Z_POLITICAL - 0.06;
 
     let col_top = Color::srgb(0.46, 0.44, 0.40).to_linear().to_f32_array();
     let col_mid = Color::srgb(0.28, 0.31, 0.31).to_linear().to_f32_array();
     let col_bot = Color::srgb(0.09, 0.16, 0.23).to_linear().to_f32_array();
 
-    for &(a, b) in coastlines {
-        let seg = b - a;
+    for seg_in in coastlines {
+        let seg = seg_in.b - seg_in.a;
         let len = seg.length();
         if len < 1e-4 || len > 10.0 {
             continue;
         }
         let dir = seg / len;
-        let perp = Vec2::new(-dir.y, dir.x);
-        let mid = (a + b) * 0.5;
-        let probe = 0.22f32;
-        let side_pos_land = is_land_xy(land_mask, tw, th, mid + perp * probe, y_min, y_max);
-        let side_neg_land = is_land_xy(land_mask, tw, th, mid - perp * probe, y_min, y_max);
-
-        let (p0, p1, out) = if !side_pos_land && side_neg_land {
-            (a, b, perp)
-        } else if side_pos_land && !side_neg_land {
-            (b, a, -perp)
+        let out = seg_in.out_normal.normalize_or_zero();
+        if out == Vec2::ZERO {
+            continue;
+        }
+        // Orient `(p0, p1)` so `(p1 - p0) x (-Z)` points strictly along `+out`
+        // (guaranteed outward-facing front face toward the ocean!).
+        let right_of_ab = Vec2::new(dir.y, -dir.x);
+        let (p0, p1) = if right_of_ab.dot(out) >= 0.0 {
+            (seg_in.a, seg_in.b)
         } else {
-            (a, b, perp)
+            (seg_in.b, seg_in.a)
         };
+
+        // Tight outward bevel clamped on tiny segments so sharp capes & bays
+        // hug the exact shape of the state without self-intersecting!
+        let bevel_bot = (len * 0.28).min(0.036);
+        let bevel_mid = (bevel_bot * 0.42).min(0.015);
 
         let n_upper = Vec3::new(out.x * 0.96, out.y * 0.96, 0.28).normalize();
         let n_lower = Vec3::new(out.x * 0.92, out.y * 0.92, 0.38).normalize();
@@ -810,6 +808,7 @@ pub(crate) fn build_coastal_cliffs_mesh(
         ]);
         colors.extend_from_slice(&[col_top, col_top, col_mid, col_mid, col_bot, col_bot]);
 
+        // Outward-facing CCW triangles (looking from the ocean toward the cliff)
         indices.extend_from_slice(&[
             base,
             base + 3,
@@ -1069,7 +1068,12 @@ mod tests {
         assert_eq!(flat_terrain_z_xy(ocean_pt.x, ocean_pt.y, &inland), 0.0);
         let a = crate::map::flat_project(12.0, 42.0);
         let b = crate::map::flat_project(12.5, 42.0);
-        let cliffs = build_coastal_cliffs_mesh(&[(a, b)], &land, 256, 120);
+        let _ = &land;
+        let cliffs = build_coastal_cliffs_mesh(&[OrientedCoastSegment {
+            a,
+            b,
+            out_normal: Vec2::NEG_Y,
+        }]);
         assert_eq!(cliffs.count_vertices(), 6);
         let veil = build_conforming_alpine_veil_mesh(&inland);
         assert!(veil.count_vertices() > 20);

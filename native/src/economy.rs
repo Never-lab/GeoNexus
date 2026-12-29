@@ -608,6 +608,11 @@ pub fn advance_world(
     advance_climate(climate, nations);
     let daily_grid = grid_snapshot(nations);
     for nation in nations.iter_mut() {
+        if nation.annexed {
+            // Vanished/annexed territories have been absorbed into their sovereign
+            // owner and no longer run independent economic/political simulation ticks.
+            continue;
+        }
         let (crop_yield, drought) = crop_conditions(nation, climate, month);
         nation.crop_yield = crop_yield;
         nation.drought_severity = drought;
@@ -650,6 +655,24 @@ pub fn advance_world(
         crate::laws::tick_active_bill(nations, campaign.player_government, diplomacy, day)
     {
         war_news.extend(bill_outcome.news);
+    }
+    // Deactivate any treaties or diplomatic proposals referencing states that
+    // have ceased to exist via full annexation.
+    let annexed_isos: std::collections::HashSet<&str> = nations
+        .iter()
+        .filter(|n| n.annexed)
+        .map(|n| n.iso_num.as_str())
+        .collect();
+    if !annexed_isos.is_empty() {
+        for treaty in &mut diplomacy.treaties {
+            if annexed_isos.contains(treaty.a.as_str()) || annexed_isos.contains(treaty.b.as_str())
+            {
+                treaty.active = false;
+            }
+        }
+        diplomacy.proposals.retain(|p| {
+            !annexed_isos.contains(p.from_iso.as_str()) && !annexed_isos.contains(p.to_iso.as_str())
+        });
     }
     let mutated = intel::advance_day(intel, nations, wars, day);
     if !mutated.is_empty() {
@@ -3575,6 +3598,118 @@ impl NationEconomy {
         &self.energy_partner_isos
     }
 
+    /// Total annexation absorption: transfers ALL real economic output (GDP,
+    /// population, positive treasury), strategic resource endowments & balances,
+    /// every power plant + energy grid capacity, and a realistic share of
+    /// captured military/infrastructure assets from `loser` into `self`, then
+    /// erases `loser`'s independent government, leaders, parties, and diplomacy!
+    pub(crate) fn absorb_annexed(&mut self, loser: &mut NationEconomy) -> (f64, f64, usize) {
+        let gained_gdp = round2(loser.gdp_b.max(0.0));
+        let gained_pop = round2(loser.population_m.max(0.0));
+        let gained_treasury = round2(loser.treasury_b.max(0.0));
+
+        // 1. Absorb economy, population, and state treasury
+        self.gdp_b = round2(self.gdp_b + gained_gdp);
+        self.base_gdp_b = round2(self.base_gdp_b + loser.base_gdp_b.max(0.0));
+        self.population_m = round2(self.population_m + gained_pop);
+        self.treasury_b = round2(self.treasury_b + gained_treasury);
+
+        // 2. Absorb strategic resources & endowments (Oil, Gas, Coal, Minerals, Food, Tech, Industry, Renewables)
+        for i in 0..self.endowment.len() {
+            self.endowment[i] = round2(clamp(
+                self.endowment[i] + loser.endowment[i] * 0.45,
+                0.0,
+                100.0,
+            ));
+            loser.endowment[i] = 0.0;
+
+            self.resources[i].production =
+                round2(self.resources[i].production + loser.resources[i].production.max(0.0));
+            self.resources[i].demand =
+                round2(self.resources[i].demand + loser.resources[i].demand.max(0.0));
+            self.resources[i].net_export =
+                round2(self.resources[i].production - self.resources[i].demand);
+            loser.resources[i].production = 0.0;
+            loser.resources[i].demand = 0.0;
+            loser.resources[i].net_export = 0.0;
+        }
+
+        // 3. Absorb EVERY power plant & electrical grid capacity/demand
+        let fallback_lat = loser.lat as f32;
+        let fallback_lon = loser.lon as f32;
+        let transferred_plants = loser.plants.len();
+        for mut plant in loser.plants.drain(..) {
+            if plant.lat.is_none() || plant.lon.is_none() {
+                plant.lat = Some(fallback_lat);
+                plant.lon = Some(fallback_lon);
+            }
+            self.plants.push(plant);
+        }
+        self.energy_supply_gw = round2(self.energy_supply_gw + loser.energy_supply_gw.max(0.0));
+        self.energy_demand_gw = round2(self.energy_demand_gw + loser.energy_demand_gw.max(0.0));
+        self.base_energy_demand_gw =
+            round2(self.base_energy_demand_gw + loser.base_energy_demand_gw.max(0.0));
+        if self.energy_demand_gw > 0.0 {
+            self.energy_reserve_ratio = round2(clamp(
+                self.energy_supply_gw / self.energy_demand_gw,
+                0.0,
+                2.5,
+            ));
+        }
+
+        // 4. Absorb captured military depots & infrastructure boost
+        self.forces.land = round2(clamp(
+            self.forces.land + loser.forces.land * 0.22,
+            0.0,
+            100.0,
+        ));
+        self.forces.air = round2(clamp(self.forces.air + loser.forces.air * 0.22, 0.0, 100.0));
+        self.forces.sea = round2(clamp(self.forces.sea + loser.forces.sea * 0.22, 0.0, 100.0));
+        self.military_strength = round2(clamp(
+            self.military_strength + loser.military_strength * 0.18,
+            0.0,
+            100.0,
+        ));
+        if loser.infrastructure_quality > self.infrastructure_quality {
+            self.infrastructure_quality = round2(clamp(
+                self.infrastructure_quality
+                    + (loser.infrastructure_quality - self.infrastructure_quality) * 0.20,
+                0.0,
+                100.0,
+            ));
+        }
+
+        // 5. Erase the annexed state's independent economy, government & diplomacy
+        loser.gdp_b = 0.0;
+        loser.base_gdp_b = 0.0;
+        loser.population_m = 0.0;
+        loser.treasury_b = 0.0;
+        loser.energy_supply_gw = 0.0;
+        loser.energy_demand_gw = 0.0;
+        loser.base_energy_demand_gw = 0.0;
+        loser.forces = Forces {
+            land: 0.0,
+            air: 0.0,
+            sea: 0.0,
+        };
+        loser.military_strength = 0.0;
+        loser.politicians.clear();
+        loser.parties.clear();
+        loser.leader_title.clear();
+        loser.alliances.clear();
+        loser.partner_isos.clear();
+        loser.energy_partner_isos.clear();
+        loser.strikes.clear();
+        loser.active_bill = None;
+        loser.is_major = false;
+        loser.in_eu = false;
+        loser.in_g7 = false;
+        loser.bloc = None;
+        loser.plant_regions.clear();
+
+        (gained_gdp, gained_pop, transferred_plants)
+    }
+
     pub(crate) fn plant_count(&self) -> u32 {
         self.plants.len() as u32
     }
@@ -5238,11 +5373,17 @@ pub fn build_player_plant_in_region(
             ));
         }
     }
-    // Blocca il posizionamento fuori dalla terraferma nazionale quando le
-    // coordinate sono specificate e l'indice terra è disponibile (#69).
+    // Blocca il posizionamento fuori dalla terraferma nazionale (inclusi
+    // eventuali territori annessi sotto il controllo del giocatore, #69).
     if let (Some(la), Some(lo)) = coords {
         if let Some(land) = land_index {
-            if !land.contains_point(player, lo as f64, la as f64) {
+            let on_owned_land = land.contains_point(player, lo as f64, la as f64)
+                || nations.iter().any(|n| {
+                    n.annexed
+                        && n.controller_iso == player
+                        && land.contains_point(&n.iso_num, lo as f64, la as f64)
+                });
+            if !on_owned_land {
                 return Err(
                     "Sito fuori dalla terraferma nazionale: scegli un punto sul tuo territorio."
                         .into(),

@@ -103,12 +103,15 @@ pub(crate) fn draw_tab_world(
         .filter(|proposal| proposal.to_iso == player_iso)
         .cloned()
         .collect();
+    let sovereign_count = economies.iter().filter(|(_, n)| !n.annexed).count();
+    let world_subtitle =
+        format!("{sovereign_count} stati sovrani, relazioni e scenari internazionali");
     crate::artwork::draw_header_banner(
         ui,
         crate::artwork::ArtKey::WorldBanner,
         112.0,
         "MONDO & NAZIONI",
-        "173 stati sovrani, relazioni e scenari internazionali",
+        &world_subtitle,
         crate::theme::ACCENT_STEEL,
     );
     ui.add_space(6.0);
@@ -256,7 +259,7 @@ pub(crate) fn draw_tab_world(
     let mut rows: Vec<WorldRow> = economies
         .iter()
         .map(|(_, nation)| nation)
-        .filter(|nation| nation.iso_num != player_iso)
+        .filter(|nation| nation.iso_num != player_iso && !nation.annexed)
         .filter_map(|nation| {
             if !q.is_empty()
                 && !nation.name.to_lowercase().contains(&q)

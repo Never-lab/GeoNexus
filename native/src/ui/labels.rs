@@ -10,8 +10,10 @@ pub(crate) fn label_candidates(
     selected: Option<&str>,
     hovered: Option<&str>,
 ) -> Vec<String> {
+    // Fully annexed states cease to exist as separate country names on the map!
     let ranked: Vec<(String, f64)> = economies
         .iter()
+        .filter(|(_, economy)| !economy.annexed)
         .map(|(nation, economy)| (nation.iso_num.clone(), economy.gdp_b))
         .collect();
     label_candidate_order(ranked, player, selected, hovered)
@@ -108,11 +110,12 @@ struct CachedLabelCandidates {
     selected: Option<String>,
     hovered: Option<String>,
     count: usize,
+    annexed_count: usize,
     order: std::sync::Arc<Vec<String>>,
 }
 
 /// Cached GDP-ordered label candidate list (recomputed only when selection,
-/// hover, or player changes, eliminating 173 string allocations + sort per frame).
+/// hover, annexation count, or player changes, eliminating 173 allocations per frame).
 fn label_candidates_cached(
     ctx: &egui::Context,
     economies: &Query<(&Nation, &mut NationEconomy)>,
@@ -122,8 +125,10 @@ fn label_candidates_cached(
 ) -> std::sync::Arc<Vec<String>> {
     let id = egui::Id::new("geonexus_cached_label_candidates");
     let count = economies.iter().len();
+    let annexed_count = economies.iter().filter(|(_, e)| e.annexed).count();
     if let Some(cached) = ctx.data(|d| d.get_temp::<CachedLabelCandidates>(id)) {
         if cached.count == count
+            && cached.annexed_count == annexed_count
             && cached.player == player
             && cached.selected.as_deref() == selected
             && cached.hovered.as_deref() == hovered
@@ -140,6 +145,7 @@ fn label_candidates_cached(
                 selected: selected.map(str::to_string),
                 hovered: hovered.map(str::to_string),
                 count,
+                annexed_count,
                 order: order.clone(),
             },
         );
@@ -1205,16 +1211,18 @@ fn paint_sea_label(
         },
     );
     let galley = painter.layout_job(job);
-    let shadow_color = egui::Color32::from_rgba_unmultiplied(6, 14, 26, (175.0 * alpha) as u8);
+    let shadow_color = egui::Color32::from_rgba_unmultiplied(6, 10, 18, (195.0 * alpha) as u8);
     paint_centered_rotated_galley(
         painter,
-        pos + egui::vec2(1.1, 1.2),
+        pos + egui::vec2(1.1, 1.3),
         galley.clone(),
         shadow_color,
         angle,
     );
+    // Warm antique champagne-gold maritime typography (contrasts cleanly over
+    // deep sapphire oceans like classic grand-strategy nautical charts).
     let sea_fg =
-        egui::Color32::from_rgba_unmultiplied(178, 208, 232, (218.0 * alpha).round() as u8);
+        egui::Color32::from_rgba_unmultiplied(238, 206, 130, (242.0 * alpha).round() as u8);
     paint_centered_rotated_galley(painter, pos, galley, sea_fg, angle);
 }
 
@@ -1397,9 +1405,9 @@ pub(crate) fn draw_globe_labels(
             continue;
         }
         let tier_alpha = match sea.tier {
-            1 => 0.72,
-            2 => 0.66,
-            _ => 0.62,
+            1 => 0.88,
+            2 => 0.82,
+            _ => 0.76,
         };
         paint_sea_label(
             &painter,
@@ -1649,9 +1657,9 @@ pub(crate) fn draw_map_labels(
             continue;
         }
         let base_alpha = match sea.tier {
-            1 => 0.72,
-            2 => 0.66,
-            _ => 0.62,
+            1 => 0.88,
+            2 => 0.82,
+            _ => 0.76,
         };
         paint_sea_label(
             &painter, sea.name, pos, font_size, spacing, angle, base_alpha,

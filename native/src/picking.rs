@@ -4,6 +4,7 @@ use bevy_egui::input::EguiWantsInput;
 use crate::audio::{SfxKind, SfxRequests};
 use crate::camera::MapCamera;
 use crate::countries::{Nation, NationPaint};
+use crate::economy::NationEconomy;
 use crate::game::{MapView, PlayPhase};
 use crate::globe::{PlantMarker, PlantMarkerInfo};
 use crate::map::{inverse_miller_y, wrap_lon, ProvinceIndex};
@@ -219,9 +220,25 @@ fn on_plant_marker_out(out: On<PointerOut>, mut hovered: ResMut<HoveredPlantMark
     }
 }
 
+/// Resolves the sovereign owner ISO for any territory: if `iso` was fully
+/// annexed by another nation, returns its `controller_iso` so hovering and
+/// clicking on annexed land interacts with the unified conquering nation!
+fn resolve_sovereign_iso<'a>(
+    iso: &'a str,
+    economies: &'a Query<(&Nation, &NationEconomy)>,
+) -> &'a str {
+    economies
+        .iter()
+        .find(|(n, _)| n.iso_num == iso)
+        .filter(|(_, eco)| eco.annexed && !eco.controller_iso.is_empty())
+        .map(|(_, eco)| eco.controller_iso.as_str())
+        .unwrap_or(iso)
+}
+
 fn on_nation_over(
     over: On<PointerOver>,
     nations: Query<&Nation>,
+    economies: Query<(&Nation, &NationEconomy)>,
     egui: Res<EguiWantsInput>,
     block: Res<ShellPointerBlock>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -231,11 +248,12 @@ fn on_nation_over(
         return;
     }
     if let Ok(nation) = nations.get(over.entity) {
-        if focus.hovered.as_deref() != Some(nation.iso_num.as_str()) {
+        let effective_iso = resolve_sovereign_iso(&nation.iso_num, &economies);
+        if focus.hovered.as_deref() != Some(effective_iso) {
             focus.hovered_province = None;
             focus.hovered_province_index = None;
         }
-        focus.hovered = Some(nation.iso_num.clone());
+        focus.hovered = Some(effective_iso.to_string());
     }
 }
 
@@ -353,9 +371,17 @@ fn update_hovered_province(
     }
 }
 
-fn on_nation_out(out: On<PointerOut>, nations: Query<&Nation>, mut focus: ResMut<NationFocus>) {
+fn on_nation_out(
+    out: On<PointerOut>,
+    nations: Query<&Nation>,
+    economies: Query<(&Nation, &NationEconomy)>,
+    mut focus: ResMut<NationFocus>,
+) {
     if let Ok(nation) = nations.get(out.entity) {
-        if focus.hovered.as_deref() == Some(nation.iso_num.as_str()) {
+        let effective_iso = resolve_sovereign_iso(&nation.iso_num, &economies);
+        if focus.hovered.as_deref() == Some(effective_iso)
+            || focus.hovered.as_deref() == Some(nation.iso_num.as_str())
+        {
             focus.hovered = None;
             focus.hovered_province = None;
             focus.hovered_province_index = None;
@@ -368,6 +394,7 @@ fn on_nation_click(
     click: On<PointerClick>,
     drag: Res<DragDistance>,
     nations: Query<&Nation>,
+    economies: Query<(&Nation, &NationEconomy)>,
     egui: Res<EguiWantsInput>,
     block: Res<ShellPointerBlock>,
     placement: Option<Res<crate::ui::PlantPlacementState>>,
@@ -387,11 +414,12 @@ fn on_nation_click(
     let Ok(nation) = nations.get(click.entity) else {
         return;
     };
-    if focus.selected.as_deref() != Some(nation.iso_num.as_str()) {
+    let effective_iso = resolve_sovereign_iso(&nation.iso_num, &economies);
+    if focus.selected.as_deref() != Some(effective_iso) {
         sfx.play(SfxKind::NationSelect);
     }
-    focus.selected = Some(nation.iso_num.clone());
-    info!("Selected {} ({})", nation.name, nation.iso_num);
+    focus.selected = Some(effective_iso.to_string());
+    info!("Selected {} ({})", nation.name, effective_iso);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -444,6 +472,7 @@ pub fn nation_look(base: Color, selected: bool, hovered: bool) -> (Color, Linear
 
 fn refresh_nation_look(
     focus: Res<NationFocus>,
+    economies: Query<(&Nation, &NationEconomy)>,
     nations: Query<(&Nation, &NationPaint, &MeshMaterial3d<StandardMaterial>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -454,8 +483,9 @@ fn refresh_nation_look(
         let Some(mut asset) = materials.get_mut(&material.0) else {
             continue;
         };
-        let selected = focus.selected.as_deref() == Some(nation.iso_num.as_str());
-        let hovered = focus.hovered.as_deref() == Some(nation.iso_num.as_str());
+        let effective_iso = resolve_sovereign_iso(&nation.iso_num, &economies);
+        let selected = focus.selected.as_deref() == Some(effective_iso);
+        let hovered = focus.hovered.as_deref() == Some(effective_iso);
         let (desired, emissive) = nation_look(paint.base, selected, hovered);
         if asset.base_color != desired {
             asset.base_color = desired;

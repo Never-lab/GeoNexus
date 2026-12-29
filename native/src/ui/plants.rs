@@ -715,8 +715,14 @@ pub(crate) fn draw_plant_placement_overlay(
 
     let hit = pointer_to_lat_lon(view, camera, cam_transform, pointer);
     let valid_land = hit.is_some_and(|(lat, lon)| {
-        land_index
-            .is_none_or(|idx| idx.contains_point(player_iso(), f64::from(lon), f64::from(lat)))
+        land_index.is_none_or(|idx| {
+            idx.contains_point(player_iso(), f64::from(lon), f64::from(lat))
+                || economies.iter().any(|(_, e)| {
+                    e.annexed
+                        && e.controller_iso == player_iso()
+                        && idx.contains_point(&e.iso_num, f64::from(lon), f64::from(lat))
+                })
+        })
     });
 
     // Resolve the real region under the cursor and its regional energy slot usage.
@@ -833,6 +839,7 @@ pub(crate) fn draw_nexus_map_overlay(
     cities: Option<&crate::cities::WorldCities>,
     land_index: Option<&CountryLandIndex>,
     province_index: Option<&crate::map::ProvinceIndex>,
+    land_borders: Option<&crate::map::MapLandBorders>,
     block: &ShellPointerBlock,
 ) -> Option<LivingMapClick> {
     if block.modal_open {
@@ -1050,8 +1057,10 @@ pub(crate) fn draw_nexus_map_overlay(
     }
 
     // 0B. Physical Provincial War Frontlines (`admin1.json`): progressively
-    //     shades contested border provinces of defending nations as war advances
-    //     and adds a clickable Front tactical marker!
+    //     advances in real time across whichever side is losing ground
+    //     (attacker_progress in -100..+100: >0 = attacker advances into defender;
+    //     <0 = defender counter-attacks into attacker!), shaded with the
+    //     advancing nation's actual political color + clickable Front marker!
     for front in wars
         .fronts
         .iter()
@@ -1063,34 +1072,75 @@ pub(crate) fn draw_nexus_map_overlay(
         let Some((_, def)) = economies.iter().find(|(n, _)| n.iso_num == front.defender) else {
             continue;
         };
-        let progress = front.attacker_progress.clamp(0.0, 1.0) as f32;
+        let p_norm = (front.attacker_progress / 100.0).clamp(-1.0, 1.0) as f32;
+        let geo = crate::world3d::military::compute_war_frontline(
+            &front.attacker,
+            &front.defender,
+            (att.lat as f32, att.lon as f32),
+            (def.lat as f32, def.lon as f32),
+            front.attacker_progress,
+            land_borders,
+        );
+        // Advancing side conquers border provinces of the losing side in real time!
+        let (advancing_iso, losing_iso, advancing_anchor, adv_fraction) = if p_norm >= 0.0 {
+            (
+                front.attacker.as_str(),
+                front.defender.as_str(),
+                (att.lat as f32, att.lon as f32),
+                p_norm,
+            )
+        } else {
+            (
+                front.defender.as_str(),
+                front.attacker.as_str(),
+                (def.lat as f32, def.lon as f32),
+                -p_norm,
+            )
+        };
+        let adv_col_srgba = crate::countries::nation_color(advancing_iso).to_srgba();
+        let adv_r = (adv_col_srgba.red * 255.0).round().clamp(0.0, 255.0) as u8;
+        let adv_g = (adv_col_srgba.green * 255.0).round().clamp(0.0, 255.0) as u8;
+        let adv_b = (adv_col_srgba.blue * 255.0).round().clamp(0.0, 255.0) as u8;
+
         if view == MapView::Map {
-            if let (Some(idx), Some(def_iso2)) = (
-                province_index,
-                crate::cities::iso_num_to_iso2(&front.defender),
-            ) {
-                let mut def_provs: Vec<(&crate::map::ProvinceShape, f32)> = idx
+            if let (Some(idx), Some(losing_iso2)) =
+                (province_index, crate::cities::iso_num_to_iso2(losing_iso))
+            {
+                // Sort losing country's provinces by distance from the shared border /
+                // advancing anchor so conquest rolls organically province-by-province!
+                let mut target_provs: Vec<(&crate::map::ProvinceShape, f32)> = idx
                     .provinces
                     .iter()
-                    .filter(|p| p.iso2.eq_ignore_ascii_case(def_iso2))
+                    .filter(|p| p.iso2.eq_ignore_ascii_case(losing_iso2))
                     .map(|p| {
                         let (_, plat, plon, _) = crate::map::province_anchor(p);
-                        let d2 = (plat - att.lat as f32).powi(2) + (plon - att.lon as f32).powi(2);
-                        (p, d2)
+                        // Distance to the initial border contact + advancing side
+                        let d_contact =
+                            (plat - geo.contact.0).powi(2) + (plon - geo.contact.1).powi(2);
+                        let d_att = (plat - advancing_anchor.0).powi(2)
+                            + (plon - advancing_anchor.1).powi(2);
+                        (p, d_contact * 0.65 + d_att * 0.35)
                     })
                     .collect();
-                def_provs.sort_by(|a, b| a.1.total_cmp(&b.1));
-                let occupied_count = ((def_provs.len() as f32) * (0.14 + progress * 0.68))
-                    .round()
-                    .clamp(1.0, def_provs.len().max(1) as f32)
-                    as usize;
+                target_provs.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let occupied_count = if adv_fraction < 0.02 {
+                    1usize.min(target_provs.len())
+                } else {
+                    ((target_provs.len() as f32) * (0.06 + adv_fraction * 0.90))
+                        .round()
+                        .clamp(1.0, target_provs.len().max(1) as f32) as usize
+                };
                 let front_stroke =
-                    egui::Stroke::new(1.8, egui::Color32::from_rgba_unmultiplied(228, 88, 76, 205));
-                let fill_stroke =
-                    egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(208, 74, 68, 95));
-                for (prov, _) in def_provs.into_iter().take(occupied_count) {
+                    egui::Stroke::new(2.0, egui::Color32::from_rgba_unmultiplied(238, 92, 74, 215));
+                let conquer_fill = egui::Color32::from_rgba_unmultiplied(adv_r, adv_g, adv_b, 138);
+                let hatch_stroke = egui::Stroke::new(
+                    1.2,
+                    egui::Color32::from_rgba_unmultiplied(adv_r, adv_g, adv_b, 200),
+                );
+                for (prov, _) in target_provs.into_iter().take(occupied_count) {
                     for ring in &prov.rings {
-                        // Draw crisp occupied-zone perimeter + subtle diagonal cross-ticks.
+                        // Draw real-time advancing conquest perimeter + crisp occupied fill!
+                        let mut screen_pts: Vec<egui::Pos2> = Vec::with_capacity(ring.len());
                         for pair in ring.windows(2) {
                             if pair[0] == pair[1] {
                                 continue;
@@ -1099,11 +1149,11 @@ pub(crate) fn draw_nexus_map_overlay(
                                 let (Ok(va), Ok(vb)) = (
                                     camera.world_to_viewport(
                                         cam_transform,
-                                        Vec3::new(pa.x, pa.y, 0.008),
+                                        Vec3::new(pa.x, pa.y, 0.026),
                                     ),
                                     camera.world_to_viewport(
                                         cam_transform,
-                                        Vec3::new(pb.x, pb.y, 0.008),
+                                        Vec3::new(pb.x, pb.y, 0.026),
                                     ),
                                 ) else {
                                     continue;
@@ -1112,38 +1162,54 @@ pub(crate) fn draw_nexus_map_overlay(
                                 let b = egui::pos2(vb.x, vb.y);
                                 if rect.expand(40.0).contains(a) || rect.expand(40.0).contains(b) {
                                     painter.line_segment([a, b], front_stroke);
+                                    screen_pts.push(a);
                                 }
                             }
+                        }
+                        if screen_pts.len() >= 3 && screen_pts.len() <= 64 {
+                            // Subtle advancing-color interior tint on captured border provinces
+                            let center = screen_pts
+                                .iter()
+                                .fold(egui::Vec2::ZERO, |acc, p| acc + p.to_vec2())
+                                / screen_pts.len() as f32;
+                            let c_pos = egui::pos2(center.x, center.y);
+                            let radius = screen_pts
+                                .iter()
+                                .map(|p| p.distance(c_pos))
+                                .fold(0.0f32, f32::max)
+                                .clamp(5.0, 26.0);
+                            painter.circle_filled(c_pos, radius * 0.62, conquer_fill);
                         }
                     }
                     let (_, plat, plon, _) = crate::map::province_anchor(prov);
                     if let Some(c) = project_geo(plat, plon, 0.018) {
-                        for off in [-6.0_f32, 0.0, 6.0] {
+                        for off in [-7.0_f32, 0.0, 7.0] {
                             painter.line_segment(
                                 [
-                                    c + egui::vec2(off - 4.0, 4.0),
-                                    c + egui::vec2(off + 4.0, -4.0),
+                                    c + egui::vec2(off - 4.5, 4.5),
+                                    c + egui::vec2(off + 4.5, -4.5),
                                 ],
-                                fill_stroke,
+                                hatch_stroke,
                             );
                         }
                     }
                 }
             }
         }
-        // Clickable War Front badge at the active contact line.
-        let t = (0.35 + progress * 0.30).clamp(0.20, 0.80);
-        let mid_lat = att.lat as f32 + (def.lat as f32 - att.lat as f32) * t;
-        let mid_lon = att.lon as f32 + (def.lon as f32 - att.lon as f32) * t;
+        // Clickable War Front badge riding directly on the real moving contact line!
+        let (mid_lat, mid_lon) = geo.contact;
         if let Some(fpos) = project_geo(mid_lat, mid_lon, 0.036) {
-            let tag = format!(
-                "FRONTE {} · {:.0}%",
-                def.name.to_uppercase(),
-                progress * 100.0
-            );
+            let status_txt = if front.attacker_progress.abs() < 1.5 {
+                "Stallo".to_string()
+            } else if front.attacker_progress > 0.0 {
+                format!("{} +{:.0}%", att.name, front.attacker_progress.abs())
+            } else {
+                format!("{} +{:.0}%", def.name, front.attacker_progress.abs())
+            };
+            let tag = format!("FRONTE {} · {}", def.name.to_uppercase(), status_txt);
             let galley =
                 painter.layout_no_wrap(tag, theme::font_ui_bold(ctx, 10.0), theme::TEXT_PRIMARY);
-            let badge_pos = fpos + egui::vec2(0.0, -18.0);
+            let badge_pos = fpos + egui::vec2(0.0, -40.0);
             let pill_rect =
                 egui::Rect::from_center_size(badge_pos, galley.size() + egui::vec2(12.0, 5.0));
             let hovered = !over_shell
@@ -1165,10 +1231,10 @@ pub(crate) fn draw_nexus_map_overlay(
                 tooltip = Some((
                     badge_pos,
                     format!(
-                        "Fronte Attivo: {} vs {}\nAvanzata offensiva: {:.0}%\nClicca per aprire il Comando Guerra",
+                        "Fronte Attivo: {} vs {}\nSituazione: {}\nClicca per aprire il Comando Guerra",
                         att.name,
                         def.name,
-                        progress * 100.0
+                        status_txt
                     ),
                     theme::ACCENT_CRIMSON,
                 ));

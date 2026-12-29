@@ -13,6 +13,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) cities: Option<Res<'w, crate::cities::WorldCities>>,
     pub(crate) land_index: Option<Res<'w, crate::countries::CountryLandIndex>>,
     pub(crate) province_index: Option<Res<'w, crate::map::ProvinceIndex>>,
+    pub(crate) land_borders: Option<Res<'w, crate::map::MapLandBorders>>,
     pub(crate) placement: ResMut<'w, PlantPlacementState>,
     pub(crate) start_menu: ResMut<'w, StartMenuState>,
     pub(crate) world_ui: ResMut<'w, WorldUiState>,
@@ -1079,7 +1080,9 @@ pub(crate) fn draw_nation_panel(
     // Foreign nation inspector: floating card RIGHT_TOP (-14, 70), 356/324px.
     let mut close_inspector = false;
     let inspector = selected
-        .filter(|nation| nation.iso_num != player_iso())
+        .filter(|nation| {
+            nation.iso_num != player_iso() && !selected_economy.as_ref().is_some_and(|e| e.annexed)
+        })
         .map(|nation| {
             let width = inspector_width(viewport.width());
             let max_height = inspector_max_height(viewport.height());
@@ -1212,6 +1215,7 @@ pub(crate) fn draw_nation_panel(
             shell.cities.as_deref(),
             shell.land_index.as_deref(),
             shell.province_index.as_deref(),
+            shell.land_borders.as_deref(),
             &block,
         ) {
             sfx.play(SfxKind::UiClick);

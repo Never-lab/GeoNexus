@@ -46,6 +46,7 @@ impl Plugin for World3dPlugin {
                     military::sync_war_front_units,
                     military::drain_tactical_vfx,
                     military::animate_military_and_vfx,
+                    military::animate_battle_combat,
                     military::animate_trail_particles,
                 ),
             );

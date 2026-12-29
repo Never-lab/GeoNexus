@@ -84,31 +84,31 @@ fn sample_wave_xy(uv: vec2<f32>) -> vec2<f32> {
 
 // 4-octave anti-repetition wave normal slope (macro swell + cross-swell + wind chop + fine ripples).
 fn ocean_wave_slope(coord: vec2<f32>, t: f32, fine_weight: f32) -> vec3<f32> {
-    // Layer 1: Primary ocean swell drifting SE
-    let uv1 = coord * 0.22 + vec2<f32>(t * 0.015, -t * 0.011);
+    // Layer 1: Primary ocean swell drifting SE (clearly alive, readable wave motion)
+    let uv1 = coord * 0.26 + vec2<f32>(t * 0.052, -t * 0.036);
     let s1 = sample_wave_xy(uv1);
 
     // Layer 2: Cross-swell rotated ~38 deg drifting NE (eliminates visible grid tiling)
     let r2 = rot2(coord, 0.7880, 0.6157);
-    let uv2 = r2 * 0.52 + vec2<f32>(-t * 0.024, t * 0.019);
+    let uv2 = r2 * 0.62 + vec2<f32>(-t * 0.074, t * 0.056);
     let s2 = sample_wave_xy(uv2);
 
     // Layer 3: Mid-scale wind chop rotated ~-26 deg
     let r3 = rot2(coord, 0.8988, -0.4384);
-    let uv3 = r3 * 1.35 + vec2<f32>(t * 0.036, t * 0.028);
+    let uv3 = r3 * 1.48 + vec2<f32>(t * 0.105, t * 0.078);
     let s3 = sample_wave_xy(uv3);
 
-    // Layer 4: Razor-sharp capillary surface ripples rotated ~62 deg (close-zoom diorama detail!)
+    // Layer 4: Crisp capillary surface ripples rotated ~62 deg (close-zoom diorama detail!)
     let r4 = rot2(coord, 0.4695, 0.8829);
-    let uv4 = r4 * 3.10 + vec2<f32>(-t * 0.048, -t * 0.034);
+    let uv4 = r4 * 3.15 + vec2<f32>(-t * 0.125, -t * 0.088);
     let s4 = sample_wave_xy(uv4);
 
     // Slow macro wind-patch mask (anti-repetition tone & roughness variation across oceans)
-    let wind_patch = 0.5 + 0.5 * sin(coord.x * 0.14 + sin(coord.y * 0.12 + t * 0.05) * 1.6)
-        * cos(coord.y * 0.10 - coord.x * 0.06);
+    let wind_patch = 0.5 + 0.5 * sin(coord.x * 0.15 + sin(coord.y * 0.13 + t * 0.22) * 1.6)
+        * cos(coord.y * 0.11 - coord.x * 0.07 + t * 0.14);
 
-    let slope = s1 * 0.46 + s2 * 0.36 + s3 * (0.34 * (0.25 + 0.75 * fine_weight))
-        + s4 * (0.28 * fine_weight * fine_weight);
+    let slope = s1 * 0.56 + s2 * 0.46 + s3 * (0.42 * (0.36 + 0.64 * fine_weight))
+        + s4 * (0.32 * fine_weight * fine_weight);
     return vec3<f32>(slope.x, slope.y, wind_patch);
 }
 
@@ -203,53 +203,54 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Subtle subsurface scattering glow when sunlight catches thin wave crests near shelves
     let l_dir = normalize(params.sun_dir.xyz);
     let ndotl = saturate(dot(n, l_dir));
-    let crest_height = saturate(length(wave_xy) * 1.25);
-    let sss = pow(saturate(dot(v_dir, -l_dir) * 0.5 + 0.5), 2.2) * (0.25 + 0.75 * shallow) * crest_height;
-    water_body += vec3<f32>(0.016, 0.115, 0.145) * sss * (0.35 + 0.65 * detail_lod);
+    let crest_height = saturate(length(wave_xy) * 1.38);
+    let sss = pow(saturate(dot(v_dir, -l_dir) * 0.5 + 0.5), 1.8) * (0.32 + 0.68 * shallow) * crest_height;
+    water_body += vec3<f32>(0.024, 0.155, 0.198) * sss * (0.45 + 0.55 * detail_lod);
 
-    // Crisp wave-facet directional contrast so individual swells & troughs read clearly!
-    let diffuse_light = 0.52 + 0.62 * ndotl;
+    // Pronounced directional wave-facet contrast so sunlit swells & dark troughs clearly ripple!
+    let facet_lit = smoothstep(-0.35, 0.55, wave_xy.x * l_dir.x + wave_xy.y * l_dir.y);
+    let diffuse_light = 0.36 + 0.88 * ndotl + facet_lit * 0.24 * (0.45 + 0.55 * detail_lod);
     var color = water_body * diffuse_light;
 
     // 2. Clearcoat / Schlick Fresnel sky dome reflection (F0 = 0.022 for ocean water)
     // Kept deep & rich (never milky!) so liquid reflections enhance dark maritime blue.
     let ndotv = saturate(dot(n, v_dir));
-    let fresnel = 0.022 + 0.978 * pow(1.0 - ndotv, 4.8);
+    let fresnel = 0.026 + 0.974 * pow(1.0 - ndotv, 4.2);
     let r_dir = reflect(-v_dir, n);
     let sky_t = saturate(dot(r_dir, geom_n) * 0.85 + 0.15);
-    let sky_refl = mix(params.sky_horizon.rgb, params.sky_zenith.rgb, pow(sky_t, 0.75));
-    let refl_strength = clamp(fresnel * 0.68 * (0.85 + 0.25 * (1.0 - wind_patch)), 0.04, 0.44);
+    let sky_refl = mix(params.sky_horizon.rgb, params.sky_zenith.rgb, pow(sky_t, 0.68));
+    let refl_strength = clamp(fresnel * 0.78 * (0.84 + 0.30 * (1.0 - wind_patch)), 0.08, 0.54);
     color = mix(color, sky_refl, refl_strength);
 
     // 3. Dual-lobe GGX specular + Clearcoat sunlit wave glints (crisp broken sparkles!)
     let h_dir = normalize(l_dir + v_dir);
     let ndoth = saturate(dot(n, h_dir));
-    let sun_tint = vec3<f32>(1.0, 0.94, 0.82) * params.sun_dir.w;
+    let sun_tint = vec3<f32>(1.0, 0.96, 0.86) * params.sun_dir.w;
 
-    // Broad rolling-swell glossy sheen (varies across wind patches; soft on globe, crisp on map)
-    let broad_rough = mix(0.16, 0.30, wind_patch);
-    let broad_weight = select(0.068, 0.032, is_globe);
+    // Broad rolling-swell glossy sheen (catches light across moving wave bands even off-axis)
+    let broad_rough = mix(0.18, 0.34, wind_patch);
+    let broad_weight = select(0.145, 0.052, is_globe);
     let spec_broad = d_ggx(ndoth, broad_rough) * broad_weight * ndotl;
 
     // Sharp Clearcoat water micro-glints dancing on individual wave facets
-    let glint_rough = mix(0.038, 0.072, wind_patch);
-    let glint_weight = select(0.032, 0.022, is_globe);
-    let spec_glint = d_ggx(ndoth, glint_rough) * glint_weight * ndotl * (0.35 + 0.65 * detail_lod);
+    let glint_rough = mix(0.036, 0.072, wind_patch);
+    let glint_weight = select(0.072, 0.034, is_globe);
+    let spec_glint = d_ggx(ndoth, glint_rough) * glint_weight * ndotl * (0.45 + 0.55 * detail_lod);
 
-    color += sun_tint * (spec_broad + spec_glint) * (0.40 + 0.60 * fresnel);
+    color += sun_tint * (spec_broad + spec_glint) * (0.48 + 0.52 * fresnel);
 
     // 4. Crisp organic shoreline surf ripples (tight to the coast, modulated by waves — never foggy!)
-    let surf_band = smoothstep(0.82, 0.99, shallow);
-    let foam_breakup = smoothstep(-0.15, 0.65, wave_xy.x * 1.4 - wave_xy.y * 1.2 + wind_patch * 0.45);
-    let surf_wave = sin(shallow * 38.0 - t * 2.2 + wave_xy.x * 5.5 + wave_xy.y * 3.5);
-    let surf_crest = smoothstep(0.45, 0.95, surf_wave) * surf_band * (0.45 + 0.55 * foam_breakup);
-    let shore_edge = smoothstep(0.93, 0.998, shallow) * (0.32 + 0.30 * foam_breakup);
-    let foam_amount = clamp((surf_crest * 0.34 + shore_edge * 0.36) * params.shallow_color.w * (0.20 + 0.80 * detail_lod), 0.0, 0.42);
+    let surf_band = smoothstep(0.76, 0.99, shallow);
+    let foam_breakup = smoothstep(-0.20, 0.60, wave_xy.x * 1.5 - wave_xy.y * 1.3 + wind_patch * 0.45);
+    let surf_wave = sin(shallow * 46.0 - t * 4.6 + wave_xy.x * 6.2 + wave_xy.y * 4.2);
+    let surf_crest = smoothstep(0.32, 0.90, surf_wave) * surf_band * (0.48 + 0.52 * foam_breakup);
+    let shore_edge = smoothstep(0.91, 0.998, shallow) * (0.40 + 0.32 * foam_breakup);
+    let foam_amount = clamp((surf_crest * 0.48 + shore_edge * 0.42) * params.shallow_color.w * (0.30 + 0.70 * detail_lod), 0.0, 0.58);
 
-    // Delicate deep-sea whitecap flecks only on sharpest crests when zoomed in
-    let whitecap = smoothstep(0.66, 0.94, crest_height * (0.65 + 0.35 * wind_patch)) * open_sea * detail_lod * 0.14;
-    let foam_color = vec3<f32>(0.78, 0.89, 0.95) * (0.72 + 0.28 * ndotl);
-    color = mix(color, foam_color, clamp(foam_amount + whitecap, 0.0, 0.48));
+    // Moving open-sea sunlit wave-crest foam flecks so water reads unmistakably liquid & active!
+    let whitecap = smoothstep(0.50, 0.86, crest_height * (0.72 + 0.38 * wind_patch)) * open_sea * (0.35 + 0.65 * detail_lod) * 0.30;
+    let foam_color = vec3<f32>(0.84, 0.94, 1.00) * (0.76 + 0.24 * ndotl);
+    color = mix(color, foam_color, clamp(foam_amount + whitecap, 0.0, 0.62));
 
     // Smooth coastal transition on Satellite mode so shorelines blend seamlessly into continents
     if is_satellite {

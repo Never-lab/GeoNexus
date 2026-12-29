@@ -228,7 +228,7 @@ pub(crate) fn sync_map_infrastructure(
             eco,
             land_index.as_deref(),
         ));
-        let base_scale = 0.28;
+        let base_scale = 0.66;
         let s = map_unit_scale(map_h, base_scale);
         for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
             let (lat, lon) = separate_plant_from_cities(
@@ -263,7 +263,7 @@ pub(crate) fn sync_map_infrastructure(
     }
 
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
-    let ai_map_base = 0.42;
+    let ai_map_base = 0.72;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
         let (dc_lat, dc_lon) = separate_plant_from_cities(
@@ -373,7 +373,7 @@ pub(crate) fn sync_city_skylines(
         let nation_blackout = nation_eco.is_some_and(|e| e.energy_reserve_ratio < 0.96);
         let height_mult = (0.65 + (gdp_b.log10() as f32 - 2.0).max(0.0) * 0.35).clamp(0.65, 1.45)
             * if city.is_capital { 1.12 } else { 0.85 };
-        let base_scale = if city.is_capital { 0.36 } else { 0.26 };
+        let base_scale = if city.is_capital { 0.54 } else { 0.40 };
         let s = map_unit_scale(map_h, base_scale);
         commands
             .spawn((

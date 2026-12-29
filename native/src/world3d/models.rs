@@ -230,6 +230,10 @@ pub(crate) struct World3dPalette {
     pub neon_crimson: Handle<StandardMaterial>,
     pub afterburner_blue: Handle<StandardMaterial>,
     pub afterburner_orange: Handle<StandardMaterial>,
+    pub tracer_shell: Handle<StandardMaterial>,
+    pub explosion_fire: Handle<StandardMaterial>,
+    pub explosion_core: Handle<StandardMaterial>,
+    pub battle_smoke: Handle<StandardMaterial>,
     pub water_cyan: Handle<StandardMaterial>,
     pub steam_white: Handle<StandardMaterial>,
     pub smoke_dark: Handle<StandardMaterial>,
@@ -295,7 +299,7 @@ pub(crate) fn init_world3d_palette(
         }),
         contrail_mat: materials.add(StandardMaterial {
             base_color: Color::srgba(0.92, 0.96, 1.0, 0.45),
-            base_color_texture: Some(wake_tex),
+            base_color_texture: Some(wake_tex.clone()),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             ..default()
@@ -468,6 +472,32 @@ pub(crate) fn init_world3d_palette(
             unlit: true,
             ..default()
         }),
+        tracer_shell: materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.86, 0.42),
+            emissive: LinearRgba::rgb(10.5, 5.4, 1.2),
+            unlit: true,
+            ..default()
+        }),
+        explosion_fire: materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.56, 0.14, 0.92),
+            emissive: LinearRgba::rgb(12.0, 4.2, 0.65),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        }),
+        explosion_core: materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.94, 0.72, 0.96),
+            emissive: LinearRgba::rgb(16.0, 11.5, 4.2),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        }),
+        battle_smoke: materials.add(StandardMaterial {
+            base_color: Color::srgba(0.14, 0.13, 0.15, 0.58),
+            perceptual_roughness: 0.96,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }),
         water_cyan: materials.add(StandardMaterial {
             base_color: Color::srgb(0.20, 0.72, 0.88),
             emissive: LinearRgba::rgb(0.10, 0.55, 0.72),
@@ -632,6 +662,7 @@ pub(crate) fn spawn_plant_children(
                 parent
                     .spawn((
                         Transform::from_xyz(x, h, z - 0.10),
+                        Visibility::Inherited,
                         SpinningRotor {
                             speed: speed * mult,
                         },

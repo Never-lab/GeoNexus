@@ -865,6 +865,18 @@ pub fn apply_treaty_to_nations(
             } else {
                 OccupationKind::Occupied
             };
+            let absorbed = if term == TreatyTerm::Annexation && winner_index != loser_index {
+                let (w_ref, l_ref) = if winner_index < loser_index {
+                    let (left, right) = nations.split_at_mut(loser_index);
+                    (&mut left[winner_index], &mut right[0])
+                } else {
+                    let (left, right) = nations.split_at_mut(winner_index);
+                    (&mut right[0], &mut left[loser_index])
+                };
+                Some(w_ref.absorb_annexed(l_ref))
+            } else {
+                None
+            };
             let loser = &mut nations[loser_index];
             loser.controller_iso = winner_iso.to_string();
             loser.occupied = true;
@@ -873,7 +885,13 @@ pub fn apply_treaty_to_nations(
             loser.stability_pct = round2(clamp(loser.stability_pct - 8.0, 0.0, 100.0));
             end_hostilities(nations, intel, winner_iso, loser_iso);
             if term == TreatyTerm::Annexation {
-                format!("{loser_name} è ammesso come territorio di {winner_name}.")
+                if let Some((g_gdp, g_pop, g_plants)) = absorbed {
+                    format!(
+                        "{loser_name} è annesso come territorio di {winner_name}: assorbiti +{g_gdp:.0} mld $ di PIL, +{g_pop:.1} mln abitanti, {g_plants} centrali e tutte le risorse."
+                    )
+                } else {
+                    format!("{loser_name} è annesso come territorio di {winner_name}.")
+                }
             } else {
                 format!("{winner_name} occupa {loser_name}.")
             }
@@ -921,6 +939,12 @@ pub fn settle_war_treaty(
         .unwrap_or_else(|| war.loser.clone());
     let detail = apply_treaty_to_nations(nations, intel, &war.winner, &war.loser, term);
     wars.fronts.remove(front_index);
+    // If the losing state ceased to exist via full annexation, close any other
+    // lingering war fronts involving that vanished state as well.
+    if term == TreatyTerm::Annexation {
+        wars.fronts
+            .retain(|f| f.attacker != war.loser && f.defender != war.loser);
+    }
     Ok(NewsDraft {
         day,
         category: "war",
@@ -1660,6 +1684,12 @@ mod tests {
         }]);
         let war_exhaustion = find(&nations, "040").war_exhaustion;
         let stability = find(&nations, "040").stability_pct;
+        let it_gdp_before = find(&nations, "380").gdp_b;
+        let it_pop_before = find(&nations, "380").population_m;
+        let it_plants_before = find(&nations, "380").plant_count();
+        let at_gdp_before = find(&nations, "040").gdp_b;
+        let at_pop_before = find(&nations, "040").population_m;
+        let at_plants_before = find(&nations, "040").plant_count();
         let news = settle_war_treaty(
             &mut wars,
             &mut nations,
@@ -1671,11 +1701,33 @@ mod tests {
             42,
         )
         .expect("treaty signed");
+        let italy = find(&nations, "380");
+        assert!(
+            (italy.gdp_b - (it_gdp_before + at_gdp_before)).abs() < 0.05,
+            "Italy must absorb Austria's GDP: before={it_gdp_before}, at={at_gdp_before}, after={}",
+            italy.gdp_b
+        );
+        assert!(
+            (italy.population_m - (it_pop_before + at_pop_before)).abs() < 0.05,
+            "Italy must absorb Austria's population"
+        );
+        assert_eq!(
+            italy.plant_count(),
+            it_plants_before + at_plants_before,
+            "Italy must absorb all of Austria's power plants"
+        );
         let austria = find(&nations, "040");
         assert_eq!(austria.controller_iso, "380");
         assert_eq!(austria.occupation, Some(OccupationKind::Annexed));
         assert!(austria.is_annexed());
         assert!(austria.occupied);
+        assert_eq!(austria.gdp_b, 0.0);
+        assert_eq!(austria.population_m, 0.0);
+        assert_eq!(austria.plant_count(), 0);
+        assert!(
+            austria.politicians.is_empty() && austria.parties.is_empty(),
+            "Annexed state must have no sovereign government/politicians left"
+        );
         let expected_stability = round2(clamp(
             round2(clamp(stability - 8.0, 0.0, 100.0)) + 2.0,
             0.0,
