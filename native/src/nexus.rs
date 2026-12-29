@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cabinet::Ministry;
 use crate::countries::CountryLandIndex;
-use crate::economy::{player_iso, GlobalMarket, NationEconomy};
+use crate::economy::{player_iso, GlobalMarket, NationEconomy, OIL_SHOCK_MAX, TREASURY_MAX_B};
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
 
@@ -813,7 +813,7 @@ pub fn initialize_for_scenario(
                 110,
                 "Attacchi droni nel Mar Rosso: dirottamenti dal Canale di Suez",
             );
-            market.oil_shock = (market.oil_shock + 28.0).min(65.0);
+            market.oil_shock = OIL_SHOCK_MAX;
             player.energy_reserve_ratio = (player.energy_reserve_ratio - 0.06).clamp(0.84, 0.96);
             player.electricity_price_idx = (player.electricity_price_idx + 24.0).min(240.0);
             drafts.push(make_news(
@@ -875,7 +875,7 @@ pub fn initialize_for_scenario(
                 130,
                 "Sabotaggi sospetti ai cavi sottomarini nel Mar Baltico",
             );
-            market.oil_shock = (market.oil_shock + 16.0).min(60.0);
+            market.oil_shock = OIL_SHOCK_MAX;
             drafts.push(make_news(
                 0,
                 "war",
@@ -1295,7 +1295,7 @@ pub fn escort_chokepoint(
         to_lat,
         to_lon,
     });
-    player.approval_pct = (player.approval_pct + 1.5).min(100.0);
+    player.shift_approval(1.5);
     let draft = make_news(
         day,
         "diplomacy",
@@ -1567,7 +1567,7 @@ pub fn tick_nexus_daily(
             (blockaded_count * 1.0 + tension_count * 0.4) * mods.chokepoint_damage_mult;
 
         if chokepoint_stress > 0.05 {
-            market.oil_shock = (market.oil_shock + chokepoint_stress * 3.5).min(75.0);
+            market.oil_shock = (market.oil_shock + chokepoint_stress * 3.5).min(OIL_SHOCK_MAX);
         }
 
         if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
@@ -1601,7 +1601,7 @@ pub fn tick_nexus_daily(
                 }
                 // AI boosts GDP growth & military drone readiness, but stresses workers slightly!
                 let ai_gdp = active_dcs * 0.16;
-                player.gdp_growth_pct = (player.gdp_growth_pct + ai_gdp / 12.0).clamp(-10.0, 12.0);
+                player.gdp_growth_pct = (player.gdp_growth_pct + ai_gdp / 12.0).clamp(-9.5, 11.0);
                 player.military_strength =
                     (player.military_strength + active_dcs * 0.25).min(100.0);
                 if active_dcs >= 2.0 && player.education_quality < 72.0 {
@@ -1611,8 +1611,9 @@ pub fn tick_nexus_daily(
 
             // Doctrine monthly dividends.
             player.gdp_growth_pct =
-                (player.gdp_growth_pct + mods.gdp_growth_bonus * 0.08).clamp(-10.0, 12.0);
-            player.treasury_b = (player.treasury_b + mods.monthly_treasury_bonus_b).max(0.0);
+                (player.gdp_growth_pct + mods.gdp_growth_bonus * 0.08).clamp(-9.5, 11.0);
+            player.treasury_b =
+                (player.treasury_b + mods.monthly_treasury_bonus_b).min(TREASURY_MAX_B);
             player.political_capital =
                 (player.political_capital + mods.monthly_cp_bonus).clamp(0.0, 100.0);
             if mods.spread_bps_delta.abs() > 0.01 {
@@ -1839,6 +1840,13 @@ pub fn open_council_red_phone(
     }
 }
 
+/// Pay an emergency choice from the cash at hand. A treasury already in the red
+/// stays there: a plain `.max(0.0)` would wipe the deficit.
+fn spend_treasury(player: &mut NationEconomy, amount_b: f64) {
+    let floor = player.treasury_b.min(0.0);
+    player.treasury_b = (player.treasury_b - amount_b).max(floor);
+}
+
 pub fn resolve_red_phone_choice(
     nexus: &mut NexusState,
     nations: &mut [NationEconomy],
@@ -1851,9 +1859,9 @@ pub fn resolve_red_phone_choice(
 
     let (msg, headline, cat): (String, String, &'static str) = match choice_id {
         "escort" => {
-            player.treasury_b = (player.treasury_b - 1.8).max(0.0);
+            spend_treasury(player, 1.8);
             player.political_capital = (player.political_capital - 6.0).max(0.0);
-            player.approval_pct = (player.approval_pct + 2.0).min(100.0);
+            player.shift_approval(2.0);
             if let Some(cp_id) = call.chokepoint {
                 let target_state = if player.military_strength >= 55.0 {
                     ChokepointStatus::Open
@@ -1881,9 +1889,9 @@ pub fn resolve_red_phone_choice(
             )
         }
         "reserves" => {
-            player.treasury_b = (player.treasury_b - 2.5).max(0.0);
+            spend_treasury(player, 2.5);
             player.electricity_price_idx = (player.electricity_price_idx - 12.0).max(60.0);
-            player.approval_pct = (player.approval_pct + 2.0).min(100.0);
+            player.shift_approval(2.0);
             (
                 "Scorte strategiche sbloccate: bollette calmierate (-12 idx).".into(),
                 format!(
@@ -1916,7 +1924,7 @@ pub fn resolve_red_phone_choice(
             )
         }
         "spot_import" => {
-            player.treasury_b = (player.treasury_b - 2.4).max(0.0);
+            spend_treasury(player, 2.4);
             player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.07).min(1.45);
             (
                 "Acquisto spot completato: riserva elettrica risalita (+7%).".into(),
@@ -1934,7 +1942,7 @@ pub fn resolve_red_phone_choice(
                 }
             }
             player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.05).min(1.45);
-            player.gdp_growth_pct = (player.gdp_growth_pct - 0.2).max(-10.0);
+            player.gdp_growth_pct = (player.gdp_growth_pct - 0.2).max(-9.5);
             (
                 "Data Center AI messi in standby: rete salvata (+5% riserva).".into(),
                 format!(
@@ -1947,7 +1955,7 @@ pub fn resolve_red_phone_choice(
         "coal_overdrive" => {
             player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.06).min(1.45);
             nudge_social_group(player, "environmentalists", -5.0);
-            player.approval_pct = (player.approval_pct - 1.5).max(0.0);
+            player.shift_approval(-1.5);
             (
                 "Centrali termiche al massimo: riserva +6%, proteste ambientaliste.".into(),
                 format!(
@@ -1959,8 +1967,8 @@ pub fn resolve_red_phone_choice(
         }
         "fiscal_shield" => {
             player.spread_bps = (player.spread_bps - 45.0).max(25.0);
-            player.treasury_b += 1.2;
-            player.approval_pct = (player.approval_pct - 3.5).max(0.0);
+            player.treasury_b = (player.treasury_b + 1.2).min(TREASURY_MAX_B);
+            player.shift_approval(-3.5);
             (
                 "Decreto Rigore varato: Spread -45 bps, cassa +$1.2B, consenso -3.5%.".into(),
                 format!(
@@ -1985,7 +1993,7 @@ pub fn resolve_red_phone_choice(
             )
         }
         "defy_markets" => {
-            player.approval_pct = (player.approval_pct + 3.5).min(100.0);
+            player.shift_approval(3.5);
             player.spread_bps = (player.spread_bps + 20.0).min(650.0);
             (
                 "Linea sovranista: consenso +3.5%, ma lo Spread sale di +20 bps.".into(),
@@ -1997,7 +2005,7 @@ pub fn resolve_red_phone_choice(
             )
         }
         "foreign_energy_pact" => {
-            player.treasury_b = (player.treasury_b - 1.5).max(0.0);
+            spend_treasury(player, 1.5);
             player.political_capital = (player.political_capital - 4.0).max(0.0);
             player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.03).min(1.45);
             nexus.record_leader_memory(
@@ -2036,7 +2044,7 @@ pub fn resolve_red_phone_choice(
             )
         }
         _ => {
-            player.approval_pct = (player.approval_pct + 2.5).min(100.0);
+            player.shift_approval(2.5);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 -12.0,
@@ -2089,6 +2097,41 @@ mod tests {
         let mods = nexus.doctrine_modifiers();
         assert!(mods.energy_reserve_bonus >= 0.13);
         assert!(mods.gdp_growth_bonus >= 0.44);
+    }
+
+    #[test]
+    fn nexus_never_erases_a_deficit_nor_breaks_the_oil_range() {
+        let mut nations = vec![economy_for("380").expect("italy")];
+        let mut market = GlobalMarket::default();
+        let (mut nexus, _) = initialize_for_scenario(
+            ScenarioId::EnergyCrisis2026,
+            &mut nations,
+            &mut market,
+            "380",
+        );
+        assert!(market.oil_shock <= OIL_SHOCK_MAX);
+        nations[0].treasury_b = -60.0;
+        tick_nexus_daily(
+            &mut nexus,
+            &mut nations,
+            &mut market,
+            &ActiveWars::default(),
+            30,
+            true,
+            true,
+        );
+        assert_eq!(nations[0].treasury_b, -60.0);
+        assert!(market.oil_shock <= OIL_SHOCK_MAX);
+
+        let groups_before = nations[0].approval_pct;
+        assert!(nexus.pending_call.is_some());
+        resolve_red_phone_choice(&mut nexus, &mut nations, 30, "escort").expect("resolved");
+        assert_eq!(nations[0].treasury_b, -60.0);
+        assert!(nations[0].approval_pct > groups_before);
+        // The gain lives in the social groups, so the next recompute keeps it.
+        let after = nations[0].approval_pct;
+        nations[0].shift_approval(0.0);
+        assert_eq!(nations[0].approval_pct, after);
     }
 
     #[test]

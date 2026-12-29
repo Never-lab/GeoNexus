@@ -417,7 +417,7 @@ pub(crate) fn animate_cold_weather_clouds(
         let angle = cloud.phase * TAU;
         // Smooth figure-8 gentle prevailing wind drift over the cold region
         let cur_lon = cloud.base_lon + angle.sin() * (cloud.drift_span_lon * 0.5);
-        let cur_lat = (cloud.base_lat + (angle * 0.5).cos() * 0.85).clamp(-80.0, 80.0);
+        let cur_lat = (cloud.base_lat + (angle * 2.0).sin() * 0.85).clamp(-80.0, 80.0);
         let p = flat_project(f64::from(cur_lon), f64::from(cur_lat));
         let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
         let breathe = 0.94 + 0.08 * (angle * 2.0).sin();

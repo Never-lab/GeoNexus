@@ -124,9 +124,9 @@ pub(crate) fn process_save_outcome(
             overlay.refresh_saves();
         }
         SaveOutcome::Load(raw_slot) => {
-            let path = save_path_for(&save_dir(), &sanitize_slot(&raw_slot));
+            let path = existing_slot_path(&save_dir(), &raw_slot);
             match read_save_entry(&path) {
-                Ok((meta, save)) => match save.apply(
+                Ok((_, save)) => match save.apply(
                     clock,
                     &mut world.0,
                     &mut world.1,
@@ -151,7 +151,7 @@ pub(crate) fn process_save_outcome(
                         menu.role_government = world.5.player_government;
                         menu.view = StartMenuView::Main;
                         menu.search.clear();
-                        let message = format!("Partita \"{}\" caricata (in pausa).", meta.slot);
+                        let message = format!("Partita \"{raw_slot}\" caricata (in pausa).");
                         overlay.save_notice = message.clone();
                         overlay.save_notice_is_error = false;
                         notice.message = message;

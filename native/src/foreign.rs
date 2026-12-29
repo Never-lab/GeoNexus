@@ -109,6 +109,12 @@ pub fn act_detailed(
     }
     let player_index = index_of(nations, player).ok_or("Nazione giocatore assente")?;
     let target_index = index_of(nations, target_iso).ok_or("Nazione non trovata")?;
+    if action != ForeignAction::DeclareWar && nations[target_index].is_annexed() {
+        return Err(format!(
+            "{} è un territorio annesso e non conduce politica estera autonoma.",
+            nations[target_index].name
+        ));
+    }
     let relation = intel.relation(player, target_iso);
     let at_war = wars.at_war(player, target_iso);
     let sanctioning = intel.sanctions_against(player, target_iso);

@@ -292,7 +292,7 @@ fn sync_routes(
         .collect::<Vec<_>>()
         .join(",");
     let key = format!(
-        "T:{}|E:{}|W:{}",
+        "P:{player_iso}|T:{}|E:{}|W:{}",
         trade_partners.join(","),
         energy_partners.join(","),
         war_key

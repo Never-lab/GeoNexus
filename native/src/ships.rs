@@ -163,7 +163,8 @@ pub(crate) fn sync_trade_ships(
     else {
         return;
     };
-    let key = player.partner_isos().join(",");
+    // Keyed by player too: loading another nation's save must reroute.
+    let key = format!("{}:{}", player_iso(), player.partner_isos().join(","));
     if key == routes.key {
         return;
     }

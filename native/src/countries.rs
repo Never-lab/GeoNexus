@@ -549,11 +549,13 @@ fn recolor_nations_by_mode(
                     0.0
                 };
                 format!(
-                    "{}:{:.4}:{:.4}:{:.4}",
+                    "{}:{:.4}:{:.4}:{:.4}:{:.4}:{:?}",
                     nation.iso_num,
                     per_capita,
                     economy.energy_reserve_ratio,
-                    economy.debt_to_gdp_pct
+                    economy.debt_to_gdp_pct,
+                    economy.drought(),
+                    economy.bloc
                 )
             })
             .collect();

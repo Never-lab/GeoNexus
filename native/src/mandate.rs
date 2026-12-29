@@ -203,6 +203,7 @@ pub fn evaluate(
         || nation.has_law("nuclear_revival")
         || nation.has_law("energy_price_cap");
     let support = player_party_support(nation).unwrap_or(mandate.baseline_support);
+    let mut newly_done = false;
     for objective in &mut mandate.objectives {
         if objective.done {
             continue;
@@ -276,6 +277,7 @@ pub fn evaluate(
         };
         if fulfilled {
             objective.done = true;
+            newly_done = true;
             objective.failed = false;
             objective.progress = 100;
         } else {
@@ -287,7 +289,12 @@ pub fn evaluate(
     }
     update_promises(mandate, nation, campaign, day, new_laws, support);
 
-    if mandate.objectives.len() == 3 && mandate.objectives.iter().all(|objective| objective.done) {
+    // Only the evaluation that closes the last objective is a victory: once the
+    // player acknowledges it the game goes on and defeats stay possible.
+    if newly_done
+        && mandate.objectives.len() == 3
+        && mandate.objectives.iter().all(|objective| objective.done)
+    {
         mandate.outcome = Some("Mandato compiuto".into());
         return;
     }
@@ -1009,6 +1016,27 @@ mod tests {
         assert_eq!(mandate.baseline_plants, 6);
         assert_eq!(mandate.baseline_debt, 137.0);
         assert!(mandate.outcome.is_none());
+    }
+
+    #[test]
+    fn acknowledged_victory_does_not_fire_again() {
+        let mut nation = italy();
+        let mut campaign = CampaignState::default();
+        let mut mandate = MandateState::default();
+        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        mandate.objectives[0].done = true;
+        mandate.objectives[1].done = true;
+        nation.monthly_balance_b = 1.0;
+        nation.spread_bps = 100.0;
+        evaluate(&mut mandate, &nation, &campaign, 1, false);
+        assert_eq!(mandate.outcome.as_deref(), Some("Mandato compiuto"));
+        acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, 1);
+        evaluate(&mut mandate, &nation, &campaign, 2, false);
+        assert!(mandate.outcome.is_none(), "victory modal must not loop");
+        // The game goes on, defeats included.
+        nation.treasury_b = -130.0;
+        evaluate(&mut mandate, &nation, &campaign, 30, true);
+        assert_eq!(mandate.outcome.as_deref(), Some("Default sovrano"));
     }
 
     #[test]
