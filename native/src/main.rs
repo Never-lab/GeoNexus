@@ -110,6 +110,7 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/drone.glb");
     bevy::asset::embedded_asset!(app, "assets/models/construction.glb");
     bevy::asset::embedded_asset!(app, "assets/models/port.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/globe.glb");
     app.insert_resource(settings)
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
         .insert_resource(GlobalAmbientLight {
