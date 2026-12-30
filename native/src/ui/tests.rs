@@ -510,6 +510,15 @@ fn enter_loaded_world_keeps_drawer_open_and_pause() {
 }
 
 #[test]
+fn map_cursor_shows_what_can_be_clicked() {
+    use egui::CursorIcon::{Crosshair, PointingHand};
+    assert_eq!(map_cursor_icon(false, true, false), Some(PointingHand));
+    assert_eq!(map_cursor_icon(true, true, false), Some(Crosshair));
+    assert_eq!(map_cursor_icon(false, false, false), None);
+    assert_eq!(map_cursor_icon(false, true, true), None);
+}
+
+#[test]
 fn switch_map_view_clears_hover_but_keeps_selection() {
     let mut view = MapView::Globe;
     let mut focus = NationFocus {

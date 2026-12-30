@@ -1104,6 +1104,7 @@ pub(crate) fn draw_nexus_map_overlay(
                     ),
                     theme::ACCENT_CRIMSON,
                 ));
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 if clicked_frame {
                     clicked_target = Some(LivingMapClick::WarFront);
                 }
@@ -1217,6 +1218,7 @@ pub(crate) fn draw_nexus_map_overlay(
                 ),
                 accent,
             ));
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             if clicked_frame {
                 clicked_target = Some(LivingMapClick::Chokepoint);
             }
@@ -1271,6 +1273,7 @@ pub(crate) fn draw_nexus_map_overlay(
                 ),
                 accent,
             ));
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             if clicked_frame {
                 clicked_target = Some(LivingMapClick::AiDataCenter);
             }

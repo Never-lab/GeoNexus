@@ -1,4 +1,8 @@
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy::{
+    picking::{hover::HoverMap, pointer::PointerId},
+    prelude::*,
+    window::PrimaryWindow,
+};
 use bevy_egui::input::EguiWantsInput;
 
 use crate::audio::{SfxKind, SfxRequests};
@@ -36,6 +40,7 @@ impl Plugin for PickingPlugin {
                     attach_nation_picking,
                     attach_plant_marker_picking,
                     clear_hover_over_ui,
+                    update_hovered_nation,
                     update_hovered_province,
                     refresh_nation_look,
                     update_window_title,
@@ -179,11 +184,7 @@ fn track_drag_distance(
 
 fn attach_nation_picking(mut commands: Commands, nations: Query<Entity, Added<Nation>>) {
     for entity in &nations {
-        commands
-            .entity(entity)
-            .observe(on_nation_over)
-            .observe(on_nation_out)
-            .observe(on_nation_click);
+        commands.entity(entity).observe(on_nation_click);
     }
 }
 
@@ -235,8 +236,13 @@ fn resolve_sovereign_iso<'a>(
         .unwrap_or(iso)
 }
 
-fn on_nation_over(
-    over: On<PointerOver>,
+/// Follows the entity under the pointer every frame. Enter and leave events are
+/// not enough: a click, a wheel step or a panel clears the hover while the
+/// pointer stays on the same nation, and no new enter event would restore it.
+#[allow(clippy::too_many_arguments)]
+fn update_hovered_nation(
+    hover_map: Res<HoverMap>,
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
     nations: Query<&Nation>,
     economies: Query<(&Nation, &NationEconomy)>,
     egui: Res<EguiWantsInput>,
@@ -244,16 +250,17 @@ fn on_nation_over(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<NationFocus>,
 ) {
-    if shell_blocks_pointer(&egui, &block, windows.iter().next()) {
-        return;
-    }
-    if let Ok(nation) = nations.get(over.entity) {
-        let effective_iso = resolve_sovereign_iso(&nation.iso_num, &economies);
-        if focus.hovered.as_deref() != Some(effective_iso) {
-            focus.hovered_province = None;
-            focus.hovered_province_index = None;
-        }
-        focus.hovered = Some(effective_iso.to_string());
+    let blocked = mouse_buttons.pressed(MouseButton::Left)
+        || shell_blocks_pointer(&egui, &block, windows.iter().next());
+    let under_pointer = hover_map
+        .get(&PointerId::Mouse)
+        .filter(|_| !blocked)
+        .and_then(|hits| hits.keys().find_map(|entity| nations.get(*entity).ok()));
+    let iso = under_pointer.map(|nation| resolve_sovereign_iso(&nation.iso_num, &economies));
+    if focus.hovered.as_deref() != iso {
+        let iso = iso.map(str::to_string);
+        clear_map_hover(&mut focus);
+        focus.hovered = iso;
     }
 }
 
@@ -279,15 +286,10 @@ fn clear_hover_over_ui(
     }
 }
 
-/// Pure zoom/gate check for the admin-1 hover name (web `cam.zoom >= 1.35`
-/// and only on the flat map, never under modals).
-pub fn province_hover_allowed(
-    ortho_height: f32,
-    map_view: bool,
-    running: bool,
-    modal_open: bool,
-) -> bool {
-    running && map_view && !modal_open && ortho_height <= PROVINCE_HOVER_MAX_HEIGHT
+/// Pure zoom/gate check for the admin-1 hover name (web `cam.zoom >= 1.35`,
+/// never under modals). `visible_height` is in map degrees for both views.
+pub fn province_hover_allowed(visible_height: f32, running: bool, modal_open: bool) -> bool {
+    running && !modal_open && visible_height <= PROVINCE_HOVER_MAX_HEIGHT
 }
 
 /// Pure zoom/gate check for the admin-1 hover outline (web `cam.zoom >= 2.2`).
@@ -333,13 +335,11 @@ fn update_hovered_province(
 ) {
     let window = windows.iter().next();
     let cam_info = cameras.iter().next();
-    let height = cam_info.map_or(f32::MAX, |(_, _, map)| map.height);
-    let allowed = province_hover_allowed(
-        height,
-        *view == MapView::Map,
-        *phase == PlayPhase::Running,
-        block.modal_open,
-    );
+    let height = cam_info.map_or(f32::MAX, |(_, transform, map)| match *view {
+        MapView::Map => map.height,
+        MapView::Globe => crate::camera::globe_visible_height(transform.translation().length()),
+    });
+    let allowed = province_hover_allowed(height, *phase == PlayPhase::Running, block.modal_open);
     if !(allowed && focus.hovered.is_some() && !shell_blocks_pointer(&egui, &block, window)) {
         *last_probe = None;
         if focus.hovered_province.is_some() || focus.hovered_province_index.is_some() {
@@ -367,9 +367,11 @@ fn update_hovered_province(
     }
     *last_probe = Some((cursor, cam_pos, height, focus.hovered.clone()));
     let hit = index.as_deref().and_then(|index| {
-        crate::camera::map_cursor_to_world(camera, cam_transform, cursor)
-            .and_then(cursor_world_to_lon_lat)
-            .and_then(|(lon, lat)| crate::map::find_province_with_index(index, lon, lat))
+        let pointer = bevy_egui::egui::pos2(cursor.x, cursor.y);
+        crate::ui::pointer_to_lat_lon(*view, camera, cam_transform, pointer)
+            .and_then(|(lat, lon)| {
+                crate::map::find_province_with_index(index, f64::from(lon), f64::from(lat))
+            })
             .map(|(idx, province)| (idx, province.name.clone()))
     });
     let next_index = hit.as_ref().map(|(idx, _)| *idx);
@@ -377,24 +379,6 @@ fn update_hovered_province(
     if focus.hovered_province != next_name || focus.hovered_province_index != next_index {
         focus.hovered_province = next_name;
         focus.hovered_province_index = next_index;
-    }
-}
-
-fn on_nation_out(
-    out: On<PointerOut>,
-    nations: Query<&Nation>,
-    economies: Query<(&Nation, &NationEconomy)>,
-    mut focus: ResMut<NationFocus>,
-) {
-    if let Ok(nation) = nations.get(out.entity) {
-        let effective_iso = resolve_sovereign_iso(&nation.iso_num, &economies);
-        if focus.hovered.as_deref() == Some(effective_iso)
-            || focus.hovered.as_deref() == Some(nation.iso_num.as_str())
-        {
-            focus.hovered = None;
-            focus.hovered_province = None;
-            focus.hovered_province_index = None;
-        }
     }
 }
 
@@ -677,14 +661,71 @@ mod tests {
 
     #[test]
     fn province_hover_gate_matches_zoom_170_threshold() {
-        assert!(province_hover_allowed(170.0, true, true, false));
-        assert!(!province_hover_allowed(170.1, true, true, false));
-        assert!(!province_hover_allowed(100.0, false, true, false));
-        assert!(!province_hover_allowed(100.0, true, false, false));
-        assert!(!province_hover_allowed(100.0, true, true, true));
+        assert!(province_hover_allowed(170.0, true, false));
+        assert!(!province_hover_allowed(170.1, true, false));
+        assert!(!province_hover_allowed(100.0, false, false));
+        assert!(!province_hover_allowed(100.0, true, true));
         assert!(province_highlight_allowed(104.0, true, true, false));
         assert!(!province_highlight_allowed(104.1, true, true, false));
         assert!(!province_highlight_allowed(80.0, true, true, true));
+    }
+
+    #[test]
+    fn hover_returns_under_a_still_pointer_and_drops_when_it_leaves() {
+        use bevy::picking::backend::HitData;
+        let mut app = App::new();
+        app.init_resource::<HoverMap>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<EguiWantsInput>()
+            .init_resource::<ShellPointerBlock>()
+            .init_resource::<NationFocus>()
+            .add_systems(Update, update_hovered_nation);
+        let nation = |iso: &str| Nation {
+            iso_num: iso.into(),
+            name: iso.into(),
+        };
+        let italy = app.world_mut().spawn(nation("380")).id();
+        let france = app.world_mut().spawn(nation("250")).id();
+        let point_at = |app: &mut App, entity: Option<Entity>| {
+            let hits = entity
+                .map(|entity| (entity, HitData::new(Entity::PLACEHOLDER, 0.0, None, None)))
+                .into_iter()
+                .collect();
+            let mut map = app.world_mut().resource_mut::<HoverMap>();
+            map.insert(PointerId::Mouse, hits);
+            app.update();
+        };
+        let hovered = |app: &App| app.world().resource::<NationFocus>().hovered.clone();
+        point_at(&mut app, Some(italy));
+        assert_eq!(hovered(&app).as_deref(), Some("380"));
+        // A click clears the hover; the pointer has not moved.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(hovered(&app), None);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.update();
+        assert_eq!(hovered(&app).as_deref(), Some("380"));
+        // The province of the previous nation never survives the change.
+        let mut focus = app.world_mut().resource_mut::<NationFocus>();
+        focus.hovered_province = Some("Lazio".into());
+        point_at(&mut app, Some(france));
+        assert_eq!(hovered(&app).as_deref(), Some("250"));
+        assert_eq!(app.world().resource::<NationFocus>().hovered_province, None);
+        // An open modal and an empty spot both drop it.
+        app.world_mut()
+            .resource_mut::<ShellPointerBlock>()
+            .modal_open = true;
+        app.update();
+        assert_eq!(hovered(&app), None);
+        app.world_mut()
+            .resource_mut::<ShellPointerBlock>()
+            .modal_open = false;
+        point_at(&mut app, None);
+        assert_eq!(hovered(&app), None);
     }
 
     #[test]
