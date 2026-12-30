@@ -184,6 +184,17 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Colori mappa (#106)**: `MapMode` cambia solo quando il giocatore sceglie un'altra vista.
 - **Oceano (#106)**: con le animazioni ridotte i materiali non vengono riscritti a ogni frame.
 
+## Decreti e promesse: `#59`, `#60` (2026-12-30, branch `feat/v1.7.0-directives-promises`)
+
+- **Decreti (`#59`)**: riepilogo ed effetto nascono dalla stessa funzione
+  (`cabinet::directive_effects`), calcolata sullo stato del momento: ministri sotto soglia,
+  scandalo in arrivo, discorso destinato a fallire, indici già a 0 o 100. Prima di emanare
+  compare la conferma ambra con il compromesso e le conseguenze nel tempo.
+- **Promesse (`#60`)**: avanzamento, scadenza, credibilità e sondaggi di maggioranza e
+  opposizione stanno in un solo riquadro, nelle schede Governo e Stato.
+- **Rapporto trimestrale (`#60`)**: prima di aprirsi dice perché è arrivato, a cosa serve e
+  che non cambia nessun valore; si può saltare.
+
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
 Corrette le 13 issue `#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

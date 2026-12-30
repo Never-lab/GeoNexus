@@ -1910,3 +1910,24 @@ fn accepting_a_foreign_treaty_plays_the_signature_once() {
         assert!(expected == 0 || treaties > 0);
     }
 }
+
+#[test]
+fn issue60_promise_status_counts_down_until_it_is_settled() {
+    let nation = crate::economy::opening_snapshot("380", true)
+        .nations
+        .into_iter()
+        .find(|nation| nation.iso_num == "380")
+        .unwrap();
+    let mut promise = crate::mandate::preview_opening_promises(&nation, true).remove(0);
+    let deadline = promise.deadline_day;
+    assert_eq!(
+        promise_status_text(&promise, deadline - 12),
+        "In corso · 12g alla scadenza"
+    );
+    assert_eq!(
+        promise_status_text(&promise, deadline + 5),
+        "In corso · in scadenza"
+    );
+    promise.status = crate::mandate::PromiseStatus::Kept;
+    assert_eq!(promise_status_text(&promise, deadline), "Mantenuta");
+}
