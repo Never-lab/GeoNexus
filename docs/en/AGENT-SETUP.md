@@ -10,7 +10,7 @@ Antigravity reads from the repository root:
 
 - `AGENTS.md` — always-on rules, the source of the non-negotiable ones;
 - `.agents/skills.json` → points to `docs/skills/`: loads the 6 skills;
-- `.agents/rules.json` → points to `docs/rules/`: loads the 7 triggered rules.
+- `.agents/rules.json` → points to `docs/rules/`: loads the 8 triggered rules.
 
 The real files stay in `docs/skills/<name>/SKILL.md` and `docs/rules/*.md`; the
 `.agents/` manifests avoid duplicates. The reasoning is in
@@ -21,9 +21,9 @@ The real files stay in `docs/skills/<name>/SKILL.md` and `docs/rules/*.md`; the
 1. Open the `GeoNexus` folder as a workspace (repository root).
 2. Settings → Projects → select the project → **Customizations**.
 3. Check:
-   - **Rules**: `AGENTS.md` (always on) plus 7 rules from `docs/rules`:
+   - **Rules**: `AGENTS.md` (always on) plus 8 rules from `docs/rules`:
      `frozen-typescript`, `rust-gates`, `dependencies-policy`, `docs-truth`,
-     `ui-theme-tokens`, `graph-update`, `illustrazioni-arte`;
+     `ui-theme-tokens`, `graph-update`, `illustrazioni-arte`, `performance`;
    - **Skills**: `rust-native-dev`, `port-web-to-native`, `visual-qa`, `docs-keeper`,
      `dependency-radar`, `issue-pr-flow`.
 4. If a skill is missing: check that the manifest is valid JSON, that the path exists,

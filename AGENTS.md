@@ -46,6 +46,9 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
     qualcosa di non ovvio sul progetto, scrivi una nota in
     `docs/apprendimenti/YYYY-MM-DD-<tema>.md` (solo locale, non committare,
     non pushare).
+12. **MUST** rispettare `docs/rules/performance.md` per sistemi per frame, tick,
+    memoria, asset e I/O: niente lavoro invisibile o copie ingiustificate; ogni
+    ottimizzazione performance-sensitive richiede misure prima/dopo nei casi previsti.
 
 ## Comandi rapidi (da `native/`)
 

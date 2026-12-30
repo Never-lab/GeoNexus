@@ -16,6 +16,12 @@
 - [ ] `cargo test` (in `native/`) — risultato: `___ passed, ___ failed`
 - [ ] Test/esito runtime allegato se tocca UI, mappa, audio o risparmi (screenshot in `docs/`)
 
+## Performance (per sistemi per frame, tick, save/load, asset, shader o build)
+
+- [ ] Conforme a `docs/rules/performance.md`: niente lavoro invisibile, asset per frame o copie ingiustificate
+- [ ] Prima/dopo allegati con build, hardware, scenario e percentili; RAM/VRAM incluse se pertinenti
+- [ ] Se una misura manca: `skipped: ___ , add when ___` (nessun miglioramento dichiarato senza dati)
+
 ## Regole GeoNexus
 
 - [ ] Solo lavoro sul motore Rust in `native/`; nessun file `src/`, `electron/` o npm toccato (TypeScript congelato)

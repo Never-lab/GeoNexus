@@ -15,7 +15,7 @@ inventate qui.
   "fatto".
 - **Prova su hardware audio reale** e dei 3 display mode / F11.
 - **Apertura del repo in Antigravity** da parte del collega: preferenze
-  Settings → Customizations con `AGENTS.md`, 6 skill e 7 regole caricate.
+  Settings → Customizations con `AGENTS.md`, 6 skill e 8 regole caricate.
 
 ## Issue GitHub aperte
 

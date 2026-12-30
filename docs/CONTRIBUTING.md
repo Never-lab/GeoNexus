@@ -31,6 +31,9 @@ agenti sono in [`../AGENTS.md`](../AGENTS.md); le regole con trigger Antigravity
    inglese in `docs/en/`, da aggiornare nella stessa PR; fa fede l'italiano.
 8. **Documentazione viva**: se cambia lo stato, aggiorna [STATUS.md](STATUS.md); se
    è un porting, aggiorna il track; niente numeri o "verificato" inventati.
+9. **Performance e memoria**: segui [rules/performance.md](rules/performance.md).
+   Per sistemi per frame, tick, save/load, asset e shader evita lavoro invisibile e
+   copie ingiustificate; allega misure prima/dopo secondo i budget e i casi previsti.
 
 ## Flusso di lavoro
 

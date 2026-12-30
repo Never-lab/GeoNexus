@@ -12,7 +12,7 @@ delivered.
   audio, map and globe, HUD, treaty negotiator, modals. The approver declares "done".
 - **Test on real audio hardware**, and of the 3 display modes and F11.
 - **Opening the repository in Antigravity**: Settings → Customizations with `AGENTS.md`,
-  6 skills and 7 rules loaded.
+  6 skills and 8 rules loaded.
 
 ## Open GitHub issues
 

@@ -30,6 +30,9 @@ skills in `docs/skills/` (all in Italian).
    in `docs/en/`, to be updated in the same PR; the Italian one prevails.
 8. **Living documentation**: if the state changes, update [STATUS.md](../STATUS.md); for a
    port, update the track. No invented numbers and no invented "verified".
+9. **Performance and memory**: follow [rules/performance.md](../rules/performance.md)
+   (Italian). For frame systems, ticks, save/load, assets and shaders, avoid invisible
+   work and unnecessary copies; attach before/after measurements for the required cases.
 
 ## Workflow
 
