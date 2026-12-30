@@ -35,7 +35,10 @@ impl Plugin for EconomyPlugin {
 
 /// Daily and monthly economy for every nation in the 2026 world.
 /// Daily and monthly books for the 2026 world.
-#[derive(Component, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+///
+/// `Default` is only the empty shell left in an entity while the clock works on
+/// the real value (`ui::actions::take_nations`): it is not a playable nation.
+#[derive(Component, Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NationEconomy {
     pub iso_num: String,
     #[serde(default)]
@@ -578,8 +581,8 @@ pub(crate) fn world_briefs() -> Vec<NationBrief> {
 /// Upper bound of `GlobalMarket::oil_shock`: every writer must stay inside it,
 /// saves outside the model range are rejected by `save::validate`.
 pub(crate) const OIL_SHOCK_MAX: f64 = 5.0;
-/// Upper bound of `NationEconomy::treasury_b`, shared with `save::validate`.
-pub(crate) const TREASURY_MAX_B: f64 = 2500.0;
+/// Lowest cap of `NationEconomy::treasury_b`: read it through `treasury_bounds_for_gdp`.
+const TREASURY_MAX_B: f64 = 2500.0;
 
 /// GDP-proportional `(floor, cap)` bounds for `NationEconomy::treasury_b` (Bug #1).
 /// Prevents giant economies (USA, China) from hitting a flat `-$250B` wall before
@@ -3980,6 +3983,18 @@ impl NationEconomy {
         &self.energy_partner_isos
     }
 
+    /// Adds an income or takes a cost. An income stops at the cap for this GDP
+    /// and never lowers a treasury that is already above it.
+    pub(crate) fn move_treasury(&mut self, delta_b: f64) {
+        let next = round2(self.treasury_b + delta_b);
+        self.treasury_b = if delta_b > 0.0 {
+            let (_, cap) = treasury_bounds_for_gdp(self.gdp_b);
+            next.min((cap * 100.0).floor() / 100.0).max(self.treasury_b)
+        } else {
+            next
+        };
+    }
+
     /// Total annexation absorption: transfers ALL real economic output (GDP,
     /// population, positive treasury), strategic resource endowments & balances,
     /// every power plant + energy grid capacity, and a realistic share of
@@ -4001,7 +4016,7 @@ impl NationEconomy {
         self.gdp_b = round2(self.gdp_b + gained_gdp);
         self.base_gdp_b = round2(self.base_gdp_b + loser.base_gdp_b.max(0.0));
         self.population_m = round2(self.population_m + gained_pop);
-        self.treasury_b = round2((self.treasury_b + gained_treasury).min(TREASURY_MAX_B));
+        self.move_treasury(gained_treasury);
 
         // 2. Absorb strategic resources & endowments (Oil, Gas, Coal, Minerals, Food, Tech, Industry, Renewables)
         for i in 0..self.endowment.len() {
@@ -5253,9 +5268,9 @@ fn run_major_ai(
 
     // Issue #88: living AI geopolitics — rare regional friction, diplomatic
     // alignment shifts, and bounded AI war declarations with explicit causes.
-    // Starts from month 4 (day >= 120) AFTER existing RNG draws so the opening
-    // quarter and deterministic 120-day parity fixtures stay untouched.
-    if day >= 120 {
+    // Starts from the fourth month end AFTER existing RNG draws so the opening
+    // quarter and deterministic parity fixtures stay untouched.
+    if day >= AI_GEOPOLITICS_START_DAY {
         ai_news.extend(run_ai_geopolitics_step(
             nations, wars, diplomacy, intel, &majors, day, rng,
         ));
@@ -5263,6 +5278,9 @@ fn run_major_ai(
 
     ai_news
 }
+
+/// 30 April 2026, the fourth month end.
+const AI_GEOPOLITICS_START_DAY: u32 = 119;
 
 /// Great-circle distance in kilometers between two `(lat, lon)` points in degrees.
 pub(crate) fn geo_distance_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
@@ -5360,7 +5378,7 @@ fn run_ai_geopolitics_step(
             },
             nation_iso: strain.iso.clone(),
         });
-    } else if day >= 120 && rng() < 0.10 {
+    } else if day >= AI_GEOPOLITICS_START_DAY && rng() < 0.10 {
         let mut shifted = false;
         let strained = nations
             .iter()
@@ -5437,7 +5455,7 @@ fn run_ai_geopolitics_step(
     }
 
     // 3. Bounded AI war declarations (Issue #88):
-    //    Requires day >= 120, < 3 active fighting fronts worldwide, and explicit
+    //    Requires AI_GEOPOLITICS_START_DAY, < 3 active fighting fronts worldwide, and explicit
     //    hostility + proximity + force balance + low exhaustion gates.
     let active_fronts = wars
         .fronts
@@ -5445,7 +5463,7 @@ fn run_ai_geopolitics_step(
         .filter(|f| f.phase == WarPhase::Fighting)
         .count();
     let crisis = wars.crisis.take();
-    if day < 120 || (active_fronts >= 3 && crisis.is_none()) {
+    if day < AI_GEOPOLITICS_START_DAY || (active_fronts >= 3 && crisis.is_none()) {
         return drafts;
     }
 
@@ -6051,7 +6069,7 @@ pub fn decommission_player_plant(
         })
         .collect();
     nations[nation_index].plant_regions = shifted_regions;
-    nations[nation_index].treasury_b = round2(nations[nation_index].treasury_b + refund);
+    nations[nation_index].move_treasury(refund);
     if plant.kind == PlantKind::Coal {
         nations[nation_index]
             .shift_groups(&[(SocialGroupId::Greens, 3.0), (SocialGroupId::Youth, 1.0)]);
@@ -7240,6 +7258,7 @@ mod tests {
         IntelState,
         DiplomacyState,
     ) {
+        let _web = crate::game::WebCalendar::start();
         let mut clock = GameClock::default();
         let mut market = legacy_raw_market();
         let mut climate = ClimateState::default();
@@ -7976,6 +7995,7 @@ mod tests {
         days: u32,
         roll: f64,
     ) -> (Vec<NationEconomy>, crate::campaign::CampaignState) {
+        let _web = crate::game::WebCalendar::start();
         let mut clock = GameClock::default();
         let mut market = legacy_raw_market();
         let mut climate = ClimateState::default();

@@ -69,11 +69,16 @@ pub(crate) fn return_to_main_menu(
     overlay.refresh_saves();
 }
 
-/// Apply a successfully loaded save: pause the clock, close the modal stack
+/// Apply a successfully loaded save: pause the clock at the saved hour, close the modal stack
 /// but keep the command drawer open on the current tab so the load notice is
 /// visible (web load keeps the drawer; issue #29/A14).
-pub(crate) fn enter_loaded_world(overlay: &mut UiOverlayState, time_speed: &mut ClockSpeed) {
+pub(crate) fn enter_loaded_world(
+    overlay: &mut UiOverlayState,
+    time_speed: &mut ClockSpeed,
+    hour: u8,
+) {
     time_speed.reset_clock();
+    time_speed.hour = hour.min(23);
     overlay.close_all_overlays();
     overlay.drawer_open = true;
     overlay.pause_last_running_speed = GameSpeed::X1;
@@ -104,8 +109,20 @@ pub(crate) fn process_save_outcome(
         SaveOutcome::Close => overlay.close_save_load(),
         SaveOutcome::Save(raw_slot) => {
             let snapshot = NativeSave::capture(
-                clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5, &world.6,
-                &world.7, &world.8, &world.9, news, economies,
+                clock,
+                time_speed.hour,
+                &world.0,
+                &world.1,
+                &world.2,
+                &world.3,
+                &world.4,
+                &world.5,
+                &world.6,
+                &world.7,
+                &world.8,
+                &world.9,
+                news,
+                economies,
             );
             match write_save_slot(&save_dir(), &raw_slot, &snapshot) {
                 Ok(meta) => {
@@ -144,7 +161,7 @@ pub(crate) fn process_save_outcome(
                 ) {
                     Ok(()) => {
                         economy_ui.draft.clear();
-                        enter_loaded_world(overlay, time_speed);
+                        enter_loaded_world(overlay, time_speed, save.hour);
                         *phase = PlayPhase::Running;
                         focus.hovered = None;
                         focus.hovered_province = None;

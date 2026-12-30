@@ -139,6 +139,7 @@ Requisiti utente:
 | TST05 | Test war: directive -> staff (`war.test.ts:151-170`) | hold vs offensive: push land>hold land, directive offensive; hold auto 29/32/21, offensive 75/66/44 | assente | `war.rs:1098-1157` | `war::directive_recomputes_player_commit_and_gates_requests` (`war.rs:1098`) | portato |
 | TST06 | Test war: high priority more land (`war.test.ts:172-193`) | high>low land; sum<=100 (effort 75/25 -> 54/18) | assente | `war.rs:1159-1174` | `war::priority_splits_multiple_fronts_and_caps_total_share` (`war.rs:1159`) | portato |
 | TST07 | Test war: weak supply frontBrief (`war.test.ts:195-224`) | strained supply < baseline; cause contiene petrolio | assente | `war.rs:1508-1566` | `war::side_power_and_front_brief_match_typescript_rules` (`war.rs:1508`) | portato |
+| SIM05 | Chiusura mensile (`nextDay % 30 === 0`, `simulation.ts`) | Web: ogni 30 giorni, 121 chiusure in dieci anni, staccate dalla data mostrata | deviazione voluta (#102) | `GameClock::is_month_end` (`game.rs`): ultimo giorno del mese mostrato, 12 chiusure l'anno; rapporto trimestrale a fine trimestre; soglie di 30, 60 e 120 giorni riallineate al numero di chiusure | `game::every_month_closes_once_on_its_last_day` | portato |
 
 ### Review Blocco 1
 Gate verificati in sessione il 2026-12-24 (cartella `native/`, exit code 0 per tutti):

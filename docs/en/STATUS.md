@@ -159,6 +159,25 @@ Only automated tests have run (507): **there has been no on-screen check**.
   helpers, `set_commit`, the always empty GLB catalogue with its startup system, and
   `ship_cargo_a.glb`, which nothing displayed. No gameplay change.
 
+## Calendar, saves and treasury v1.8.0: `#102`, `#103`, `#128` (2026-12-30, branch `fix/v1.8.0-calendar-save-treasury`)
+
+- **Month (`#102`)**: accounts, research, cabinet, AI and council close on the last day of
+  the displayed month, 12 times a year; the quarterly report at the end of March, June,
+  September and December. They used to run every 30 and 90 days.
+- **Saves (`#103`)**: a loaded game is identical to the saved one and stays equal for the
+  next 75 days (tested with Italy, USA and Russia). The HUD hour and the full news, with
+  title and nation, are kept. Older saves still load.
+- **Treasury (`#128`)**: every income outside the monthly close goes through
+  `NationEconomy::move_treasury`: GDP-proportional cap, never a loss.
+
+## Advancing the day without copies: `#105` (2026-12-30, branch `feat/v1.8.0-day-without-clones`)
+
+- The clock moves the economies out of the entities and back (`take_nations`/`put_nations`
+  in `ui/actions.rs`) without cloning them. A normal day goes from 7.6 to 0.23 ms (median),
+  a month end from 11.8 to 3.4 ms.
+- Same final state after 1095 days with the same seed. Repeatable measure: test
+  `day_cost_timing`. UI actions still clone, but only on a click.
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.

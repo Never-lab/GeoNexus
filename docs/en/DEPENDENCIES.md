@@ -13,13 +13,15 @@ Checked on crates.io on 2026-12-24: **all were at the latest stable version**.
 | `geo` | 0.34.0 | MIT OR Apache-2.0 | Polygon geometry (earcut, triangulation) | https://github.com/georust/geo |
 | `geojson` | 1.0.0 | MIT/Apache-2.0 | Parsing the embedded 50m borders | https://github.com/georust/geojson |
 | `serde` (derive) | 1.0.230 | MIT OR Apache-2.0 | Serialising saves and state | https://github.com/serde-rs/serde |
-| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | World JSON, saves, settings | https://github.com/serde-rs/json |
+| `serde_json` (feature `float_roundtrip`) | 1.0.157 | MIT OR Apache-2.0 | World JSON, saves, settings | https://github.com/serde-rs/json |
 
 Notes:
 
 - `bevy` and `bevy_egui` go together: the `bevy_egui` compatibility table pairs Bevy 0.20
   with `bevy_egui` 0.43. Never update one without the other.
 - `native/Cargo.lock` is committed and CI builds use `--locked` where needed.
+- `serde_json/float_roundtrip` (#103): reads back every decimal exactly as written, so a
+  loaded save equals the original. No extra crate.
 - `bevy/dynamic_linking` is available only behind the `dev` feature, for local rebuilds.
 - `cargo-deny` needs `[licenses.private] ignore = true` for the private crate
   `geonexus-native` (`publish = false`).

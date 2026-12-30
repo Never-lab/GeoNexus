@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::campaign::{CampaignState, CareerRank};
 use crate::choices::{self, Area, Choice};
 use crate::economy::{NationEconomy, SocialGroupId};
+use crate::game::GameClock;
 use crate::news::{NewsDraft, NewsLog};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -331,8 +332,6 @@ const BROKEN_CREDIBILITY: f64 = -10.0;
 const BROKEN_APPROVAL: f64 = -2.0;
 /// Points the governing coalition loses in the polls for a broken promise.
 const BROKEN_COALITION_POLLS: f64 = 1.8;
-/// Days covered by one quarterly report.
-const QUARTER_DAYS: u32 = 90;
 
 /// How promises are judged and what they move, for the panels (#60).
 pub fn promise_rules() -> String {
@@ -377,7 +376,11 @@ pub fn poll_summary(nation: &NationEconomy) -> PollSummary {
 
 /// Days until the next quarterly report.
 pub fn days_to_quarterly_report(day: u32) -> u32 {
-    QUARTER_DAYS - day % QUARTER_DAYS
+    let mut end = day + GameClock { day }.days_to_month_end();
+    while !(GameClock { day: end }).is_quarter_end() {
+        end += GameClock { day: end }.days_to_month_end();
+    }
+    end - day
 }
 
 /// Why a quarterly report is waiting, what it is for and what it changes:
@@ -387,7 +390,7 @@ pub fn quarterly_report_intro(report: &QuarterlyReport) -> [(&'static str, Strin
         (
             "Perché ora",
             format!(
-                "Si è chiuso il trimestre {}: il rapporto arriva ogni {QUARTER_DAYS} giorni e copre i giorni {}–{}.",
+                "Si è chiuso il trimestre {}: il rapporto arriva l'ultimo giorno di marzo, giugno, settembre e dicembre e copre i giorni {}–{}.",
                 report.quarter_number, report.start_day, report.end_day
             ),
         ),
@@ -893,7 +896,7 @@ pub fn evaluate(
 }
 
 /// Evaluate mandate + apply legislature promise credibility/poll consequences
-/// and generate the optional quarterly briefing every 90 days (Issue #38).
+/// and generate the optional briefing at the end of each quarter (Issue #38).
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_live(
     mandate: &mut MandateState,
@@ -913,8 +916,9 @@ pub fn evaluate_live(
         let warn_hard = nation.treasury_b <= hard_floor * 0.65;
         let warn_spread = nation.spread_bps >= 320.0 && nation.treasury_b <= spread_floor * 0.65;
         let warn_debt = nation.debt_to_gdp_pct >= 170.0 && nation.treasury_b <= debt_floor * 0.65;
+        // Every other month end: the shortest pair of months has 59 days.
         let cooldown_ok =
-            mandate.last_default_warning_day == 0 || day >= mandate.last_default_warning_day + 60;
+            mandate.last_default_warning_day == 0 || day >= mandate.last_default_warning_day + 59;
         if (warn_hard || warn_spread || warn_debt) && cooldown_ok {
             mandate.last_default_warning_day = day;
             drafts.push(NewsDraft {
@@ -976,7 +980,7 @@ pub fn evaluate_live(
             PromiseStatus::Active => {}
         }
     }
-    if day >= QUARTER_DAYS && day.is_multiple_of(QUARTER_DAYS) && day > mandate.last_quarterly_day {
+    if (GameClock { day }).is_quarter_end() && day > mandate.last_quarterly_day {
         mandate.last_quarterly_day = day;
         let report = build_quarterly_report(mandate, nation, campaign, news, day);
         mandate.quarterly_baseline = Some(snapshot_baseline(nation, day));
@@ -997,7 +1001,7 @@ pub fn build_quarterly_report(
     let baseline = mandate
         .quarterly_baseline
         .clone()
-        .unwrap_or_else(|| snapshot_baseline(nation, day.saturating_sub(QUARTER_DAYS)));
+        .unwrap_or_else(|| snapshot_baseline(nation, day.saturating_sub(90)));
     let start_day = baseline.day;
     let gdp_delta_pct = if baseline.gdp_b > 0.0 {
         round2(((nation.gdp_b - baseline.gdp_b) / baseline.gdp_b) * 100.0)
@@ -1038,8 +1042,10 @@ pub fn build_quarterly_report(
     if highlights.is_empty() {
         highlights.push("Trimestre senza emergenze gravi registrate in agenda.".into());
     }
+    let (year, month, _) = GameClock { day }.date_parts();
     QuarterlyReport {
-        quarter_number: (day / QUARTER_DAYS).max(1),
+        // Counted from the first quarter of 2026.
+        quarter_number: (year - 2026) * 4 + u32::from(month).div_ceil(3),
         start_day,
         end_day: day,
         nation_name: nation.name.clone(),
@@ -1974,14 +1980,14 @@ mod tests {
             &mut campaign,
             &[],
             &news,
-            90,
+            89,
             true,
             true,
         );
         let report = mandate
             .pending_quarterly_report
             .clone()
-            .expect("quarterly report at day 90");
+            .expect("quarterly report on 31 March");
         assert_eq!(report.quarter_number, 1);
         assert!(report.gdp_delta_pct > 0.0);
         assert_eq!(report.promises_kept, 1);
@@ -2052,9 +2058,9 @@ mod tests {
 
     #[test]
     fn issue60_quarterly_report_is_introduced_and_polls_are_split_by_side() {
-        assert_eq!(days_to_quarterly_report(0), 90);
-        assert_eq!(days_to_quarterly_report(89), 1);
-        assert_eq!(days_to_quarterly_report(90), 90);
+        assert_eq!(days_to_quarterly_report(0), 89);
+        assert_eq!(days_to_quarterly_report(88), 1);
+        assert_eq!(days_to_quarterly_report(89), 91);
 
         let mut nation = italy();
         let polls = poll_summary(&nation);
@@ -2081,7 +2087,7 @@ mod tests {
         }
         let report = mandate.pending_quarterly_report.unwrap();
         let [(_, why), _, (_, effect)] = quarterly_report_intro(&report);
-        assert!(why.contains("trimestre 1") && why.contains("ogni 90 giorni"));
+        assert!(why.contains("trimestre 1") && why.contains("l'ultimo giorno di marzo"));
         assert!(effect.contains(&format!("{} in corso", report.promises_active)));
     }
 

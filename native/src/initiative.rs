@@ -638,7 +638,7 @@ pub fn open_ultimatum<'a>(wars: &'a ActiveWars, player: &str) -> Option<&'a AiCr
 
 /// Disputes move at month end.
 pub fn ultimatum_days_left(day: u32) -> u32 {
-    30 - day % 30
+    crate::game::GameClock { day }.days_to_month_end()
 }
 
 pub const ULTIMATUM_CALL: &str = "call_ultimatum";
