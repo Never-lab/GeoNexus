@@ -1,7 +1,9 @@
 # Documentazione GeoNexus
 
+**Italiano** · [English](en/README.md)
+
 Indice unico del reparto documentazione. Il motore di riferimento è quello Rust in
-`native/`; il vecchio frontend TypeScript è congelato come riferimento storico
+`native/`; il vecchio frontend TypeScript è stato rimosso e resta nella storia git
 (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## Documenti canonici (da leggere per primi)
@@ -14,7 +16,11 @@ Indice unico del reparto documentazione. Il motore di riferimento è quello Rust
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Regole di lavoro, flusso issue/branch/PR, gate obbligatori |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Dipendenze Cargo, tooling, politica aggiornamenti e sicurezza |
 | [ROADMAP.md](ROADMAP.md) | Issue aperte, verifiche in attesa e prossimi passi tracciati |
-| [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md) | Cosa è congelato, perché e criteri di rimozione |
+| [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md) | Cosa è stato rimosso, perché e come consultarlo |
+| [ART-DIRECTION.md](ART-DIRECTION.md) | Direzione artistica unica War Room 2026 |
+| [BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md) | Come sostituire i modelli 3D con file `.glb` propri |
+| [Asset 3D originali](../native/assets/authoring/README.md) | Processo obbligatorio e censimento dei modelli |
+| [GRAPH.md](GRAPH.md) | Come rigenerare e interrogare il grafo del progetto |
 
 ## Agenti
 
@@ -29,7 +35,7 @@ Indice unico del reparto documentazione. Il motore di riferimento è quello Rust
 ## Migrazione e specifiche
 
 - [TRACK-MIGRAZIONE-NATIVA.md](TRACK-MIGRAZIONE-NATIVA.md) — registro 1-1 del porting
-  web → Rust per i Blocchi 1-4 (storico, aggiornato durante il porting).
+  web → Rust per i Blocchi 1-5 (storico, aggiornato durante il porting).
 - [track/](track/) — inventari e audit di supporto (incluso l'audit UI del 2026-12-24).
 - [UI-NATIVE-2026-12-24.md](UI-NATIVE-2026-12-24.md) — piano a settori della UI nativa.
 - [UI-NATIVE-MAP-SPEC.md](UI-NATIVE-MAP-SPEC.md) — spec grafica mappa/globo dal web.
@@ -56,12 +62,34 @@ necessariamente lo stato attuale. Portano un banner in testa.
 - [BACKLOG-2026-12-22.md](BACKLOG-2026-12-22.md)
 - [GUERRA-STATO-2026-12-22.md](GUERRA-STATO-2026-12-22.md)
 - [GRAFICA-STATO-2026-12-24.md](GRAFICA-STATO-2026-12-24.md)
-- [GRAPH.md](GRAPH.md) — come rigenerare il grafo (risorsa di sviluppo)
 
 ## Immagini storiche
 
 Screenshot di sessioni chiuse (2026-12-24 / 2026-12-27): vedi [`_storico/`](_storico/).
 
+## Italiano e inglese
+
+L'italiano è la lingua principale: si scrive e si aggiorna prima lì. `docs/en/`
+contiene la versione inglese dei documenti utili a chi non legge l'italiano; se le due
+versioni non coincidono, vale quella italiana.
+
+| Italiano | Inglese |
+|---|---|
+| [`../README.md`](../README.md) | [`../README.en.md`](../README.en.md) |
+| [README.md](README.md) | [en/README.md](en/README.md) |
+| [STATUS.md](STATUS.md) | [en/STATUS.md](en/STATUS.md) (sintesi, senza il diario delle sessioni) |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | [en/ARCHITECTURE.md](en/ARCHITECTURE.md) |
+| [BUILD.md](BUILD.md) | [en/BUILD.md](en/BUILD.md) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | [en/CONTRIBUTING.md](en/CONTRIBUTING.md) |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | [en/DEPENDENCIES.md](en/DEPENDENCIES.md) |
+| [ROADMAP.md](ROADMAP.md) | [en/ROADMAP.md](en/ROADMAP.md) |
+| [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md) | [en/LEGACY-TYPESCRIPT.md](en/LEGACY-TYPESCRIPT.md) |
+| [AGENT-SETUP.md](AGENT-SETUP.md) | [en/AGENT-SETUP.md](en/AGENT-SETUP.md) |
+| [BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md) | [en/BLENDER-ASSETS-GUIDE.md](en/BLENDER-ASSETS-GUIDE.md) |
+| [GRAPH.md](GRAPH.md) | [en/GRAPH.md](en/GRAPH.md) |
+
+Restano solo in italiano: track, inventari, audit, piani, documenti storici, regole e
+skill degli agenti, direzione artistica e censimento degli asset.
 
 ## Regole di manutenzione della documentazione
 
@@ -72,3 +100,4 @@ Screenshot di sessioni chiuse (2026-12-24 / 2026-12-27): vedi [`_storico/`](_sto
 4. I documenti datati non si cancellano: si spostano in storico o si aggiunge un banner.
 5. Le decisioni architetturali nuove vanno in `docs/adr/NNNN-titolo.md`.
 6. La ricerca su dipendenze/crate va in `docs/research/` con data e fonti.
+7. Chi cambia un documento con versione inglese aggiorna `docs/en/` nella stessa PR.

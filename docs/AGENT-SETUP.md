@@ -1,5 +1,7 @@
 # Setup agenti e Antigravity
 
+**Italiano** · [English](en/AGENT-SETUP.md)
+
 Guida per il collega (e per chiunque usi Antigravity, OpenCode o Claude).
 
 ## Cosa carica Antigravity da solo
@@ -8,7 +10,7 @@ Antigravity legge dalla radice del repo:
 
 - `AGENTS.md` — regole sempre attive (fonte delle verità non negoziabili);
 - `.agents/skills.json` → punta a `docs/skills/`: carica le 6 skill;
-- `.agents/rules.json` → punta a `docs/rules/`: carica le 5 regole con trigger.
+- `.agents/rules.json` → punta a `docs/rules/`: carica le 7 regole con trigger.
 
 I file veri restano in `docs/skills/<nome>/SKILL.md` e `docs/rules/*.md`; i manifest
 in `.agents/` evitano copie duplicate. Dettaglio della scelta:
@@ -19,9 +21,9 @@ in `.agents/` evitano copie duplicate. Dettaglio della scelta:
 1. Apri la cartella `GeoNexus` come workspace in Antigravity (radice repo).
 2. Settings → sezione Projects → seleziona il progetto → **Customizations**.
 3. Controlla:
-   - **Rules**: `AGENTS.md` (always-on) più 5 regole da `docs/rules`:
+   - **Rules**: `AGENTS.md` (always-on) più 7 regole da `docs/rules`:
      `frozen-typescript`, `rust-gates`, `dependencies-policy`, `docs-truth`,
-     `ui-theme-tokens`;
+     `ui-theme-tokens`, `graph-update`, `illustrazioni-arte`;
    - **Skills**: `rust-native-dev`, `port-web-to-native`, `visual-qa`,
      `docs-keeper`, `dependency-radar`, `issue-pr-flow`.
 4. Se una skill non compare: controlla che il JSON del manifest sia valido, che il
@@ -41,7 +43,7 @@ sottocartelle né skill a due livelli (i manifest possono caricarli, ma evita).
 - Ordine di precedenza: richiesta esplicita in sessione → regole repo
   (`AGENTS.md`, `docs/rules`) → regole personali/globali. In conflitto vince il repo
   per il lavoro su GeoNexus.
-- Le regole del repo vietano di modificare il TypeScript congelato, di aggiungere
+- Le regole del repo vietano di reintrodurre il vecchio TypeScript, di aggiungere
   dipendenze o fare commit/push senza ok esplicito, e di dichiarare "fatto" al
   posto suo.
 

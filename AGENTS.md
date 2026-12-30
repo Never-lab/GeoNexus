@@ -16,7 +16,8 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
 2. **MUST NOT** modificare il TypeScript congelato: `src/`, `electron/`,
    `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`,
    `index.html`, `scripts/*.mjs`/`*.ps1` legacy. Nessun npm install/update/fix.
-   Il TypeScript si legge solo come riferimento storico 1-1.
+   Questi file sono stati rimossi (`20ecc39`): non reintrodurli. Si leggono dalla
+   storia git solo come riferimento 1-1 (`docs/LEGACY-TYPESCRIPT.md`).
 3. **MUST** eseguire e riportare i gate prima di dire che una modifica è pronta:
    in `native/` → `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
    `cargo test`. Se tocchi dipendenze/config: anche `cargo deny check`.
@@ -33,7 +34,8 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
    sessione non è verificato.
    Build verde ≠ testato. La verifica visiva/uditiva è manuale.
 8. **MUST** rispondere in italiano; codice, nomi file, commit e PR in
-   inglese. UI e documentazione in italiano.
+   inglese. UI e documentazione in italiano; `docs/en/` è la versione inglese e va
+   aggiornata insieme all'originale (fa fede l'italiano).
 9. **MUST NOT** committare `native/target/`, `saves/`, `_userdata/`, `_cache/`,
    `release/`, `dist/`, `node_modules/`, segreti o `.env`.
 10. **MUST** cambiare poco e in modo veritiero: niente refactor fuori perimetro,

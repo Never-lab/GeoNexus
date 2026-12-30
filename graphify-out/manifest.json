@@ -1,1192 +1,1932 @@
 {
   "README.md": {
-    "mtime": 1798404360.4668047,
-    "ast_hash": "4f5ecc32c47f9bfe5d1f4ce668a1b88d",
+    "mtime": 1798626821.3598828,
+    "ast_hash": "2ead2ff887ada29306cb7cef24d1b79f",
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
-    "mtime": 1798404360.4678018,
-    "ast_hash": "ce6d2c05f3a49234cbcc54abdd84442c",
+    "mtime": 1798626998.395536,
+    "ast_hash": "8bdc4596d3fa24b05f520ffaa6cf4011",
     "semantic_hash": ""
   },
   "docs/BUILD.md": {
-    "mtime": 1798404360.4678018,
-    "ast_hash": "ba10c06977a0bf108c34ef380dc668cd",
+    "mtime": 1798626998.395536,
+    "ast_hash": "2b0bf24dde071eaea82fdb6a3df03c91",
     "semantic_hash": ""
   },
   "docs/GRAPH.md": {
-    "mtime": 1798396049.679453,
-    "ast_hash": "15c488c3ac8219e5b22051bcb3fe742f",
-    "semantic_hash": "15c488c3ac8219e5b22051bcb3fe742f"
+    "mtime": 1798626998.3966925,
+    "ast_hash": "5bf3b3bf4f9ac10689889b448dc8d284",
+    "semantic_hash": ""
   },
   "native/assets/world_2026.json": {
-    "mtime": 1798209202.7374356,
-    "ast_hash": "2169df95549158f3b11404120110e71e",
+    "mtime": 1798626679.5070984,
+    "ast_hash": "7bd61a31be95fd5b7cd17488cee35987",
     "semantic_hash": ""
   },
   "native/src/blocs.rs": {
-    "mtime": 1798056766.839778,
-    "ast_hash": "e38b840e699770eae6ad162b62f93797",
+    "mtime": 1798626679.6146705,
+    "ast_hash": "6a7acdb0593df6844fc9c86cfc428fcf",
     "semantic_hash": ""
   },
   "native/src/cabinet.rs": {
-    "mtime": 1798406011.5539768,
-    "ast_hash": "94dd9fd9908a24c93490f97e4ae1f0f0",
+    "mtime": 1798626679.6269677,
+    "ast_hash": "d1b31de1d74591f0bf9a9dc6f77fa86b",
     "semantic_hash": ""
   },
   "native/src/camera.rs": {
-    "mtime": 1798404360.61604,
-    "ast_hash": "e71c1d1e0ab8a460963c20f57fc55412",
+    "mtime": 1798626679.6269677,
+    "ast_hash": "f09f18b1a67255d6ca72ae45bcff8212",
     "semantic_hash": ""
   },
   "native/src/campaign.rs": {
-    "mtime": 1798144586.8082848,
+    "mtime": 1798626679.6276958,
     "ast_hash": "63cdc66fa2607159461649a93b2cac2e",
     "semantic_hash": ""
   },
   "native/src/countries.rs": {
-    "mtime": 1798404360.6174293,
-    "ast_hash": "4bb9f5f7f8228f33781770b5426ef32b",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "916dbd0bf2ad1b7613cf4f6d5064e32e",
     "semantic_hash": ""
   },
   "native/src/diplomacy.rs": {
-    "mtime": 1798209202.7404354,
+    "mtime": 1798626679.6276958,
     "ast_hash": "1a033084dfa191ed09f04aa51fb3f6d7",
     "semantic_hash": ""
   },
   "native/src/economy.rs": {
-    "mtime": 1798406011.5559762,
-    "ast_hash": "1d577a2aca06e107e271f48ca36fb3d0",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "23edcf1c9601f5bdf6081cc5985c4631",
     "semantic_hash": ""
   },
   "native/src/events.rs": {
-    "mtime": 1798146181.9764965,
-    "ast_hash": "0a38df120650c4d6cb9721473a8c1a2a",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "f40f2e4705ddd3ea687307b1a7d7491d",
     "semantic_hash": ""
   },
   "native/src/foreign.rs": {
-    "mtime": 1798209202.7414348,
-    "ast_hash": "5c629f233cf2a29403b06b67f29e305f",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "921063a005169254ed468c2894472a76",
     "semantic_hash": ""
   },
   "native/src/game.rs": {
-    "mtime": 1798404360.6199336,
-    "ast_hash": "dfbbf8d9f1ec21725554ab843f51e59e",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "fc0275466be3e58c82078a2f2bd09431",
     "semantic_hash": ""
   },
   "native/src/globe.rs": {
-    "mtime": 1798406011.5559762,
-    "ast_hash": "d66b6390139dcf825858df1dbc428e7f",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "609bde0d9d3fb4e28166ac8e56385444",
     "semantic_hash": ""
   },
   "native/src/intel.rs": {
-    "mtime": 1798404360.6199336,
-    "ast_hash": "e02e8b3391430b2a774ce99d1e5dd826",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "0376e4b6ba3d3db5336606db54bf46a3",
     "semantic_hash": ""
   },
   "native/src/laws.rs": {
-    "mtime": 1798209202.7424347,
-    "ast_hash": "ac36410ae652ddc385ec0f640dd0b72c",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "9d1baabd8faff4ffd7b174c06338bcff",
     "semantic_hash": ""
   },
   "native/src/main.rs": {
-    "mtime": 1798404360.6199336,
-    "ast_hash": "44450409aab8f03a3ff2d4e86ed25f75",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "2f19e6dc8cb8c9c228cd1e8aea42008e",
     "semantic_hash": ""
   },
   "native/src/mandate.rs": {
-    "mtime": 1798209202.743435,
-    "ast_hash": "0827ed5f42b73e5fffc8c8693d3ca243",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "87b4f0413c356e80d177a6a6a1770b01",
     "semantic_hash": ""
   },
   "native/src/map.rs": {
-    "mtime": 1798404360.6209402,
-    "ast_hash": "ec3b2dd9d85a68852fef2627487c9858",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "0189e5d432aaf18fc36c8d01f6f778d7",
     "semantic_hash": ""
   },
   "native/src/picking.rs": {
-    "mtime": 1798404360.6224442,
-    "ast_hash": "045dee5614bfac65f1cf598a10dd5d5f",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "0c5a4ec05f7854fb034f2fcc4efe9882",
     "semantic_hash": ""
   },
   "native/src/planes.rs": {
-    "mtime": 1798404360.6224442,
-    "ast_hash": "f61e9e46b8e886e2a2857b86325f94d5",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "51103f00b4569ccf2fac7343f4fbf8f3",
     "semantic_hash": ""
   },
   "native/src/politics.rs": {
-    "mtime": 1798209202.744434,
+    "mtime": 1798626679.6276958,
     "ast_hash": "05a9b75f376f18a1af2bf8fba0709742",
     "semantic_hash": ""
   },
   "native/src/routes.rs": {
-    "mtime": 1798121813.7541513,
-    "ast_hash": "095ef711476a0f23705df7866ce822f3",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "0ef67ee2e96af44bd634b6f0a738c9c9",
     "semantic_hash": ""
   },
   "native/src/save.rs": {
-    "mtime": 1798404360.6234457,
-    "ast_hash": "f75963bf6c0d77c959bbef8b660521eb",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "d9b384bb4caf1fa0ef295da1eed312c0",
     "semantic_hash": ""
   },
   "native/src/ships.rs": {
-    "mtime": 1798218176.82602,
-    "ast_hash": "679510e056bd227b0f4231844d707cab",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "c778961d0815c467b3fa4c3ce923b199",
     "semantic_hash": ""
   },
   "native/src/theme.rs": {
-    "mtime": 1798404360.624446,
-    "ast_hash": "1d48105a6e89977ff0718dce07835d93",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "8601525b807fd5ee23faea468c5a9d0e",
     "semantic_hash": ""
   },
   "native/src/view.rs": {
-    "mtime": 1798404360.6324632,
-    "ast_hash": "2ea1e093d05a0a8755f47c70d9bdd8b1",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "0b1b5fdfb0c963985feb84a4baecbb94",
     "semantic_hash": ""
   },
   "native/src/war.rs": {
-    "mtime": 1798209202.754555,
-    "ast_hash": "05bab6a91138c13385d840692fb89c26",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "41708d8f3466b654044ee387407e0a73",
     "semantic_hash": ""
   },
   ".github/workflows/native.yml": {
-    "mtime": 1798209202.7304308,
+    "mtime": 1798626679.0625443,
     "ast_hash": "3ba7ec3822d4e6e8b2d11c81e48d021c",
     "semantic_hash": ""
   },
   "docs/AUDIT-2026-12-22.md": {
-    "mtime": 1798145918.9862633,
-    "ast_hash": "2a498e1a23c44d91db8e11313fb9d833",
+    "mtime": 1798626679.0655446,
+    "ast_hash": "bfc81642658bb722d8cf495d2de246bc",
     "semantic_hash": ""
   },
   "docs/BACKLOG-2026-12-22.md": {
-    "mtime": 1798145918.988264,
-    "ast_hash": "bc61c6b85b6f4d0b6473f9a5606d35f8",
+    "mtime": 1798626679.0655446,
+    "ast_hash": "0434ea2bf42acaf9ec7e109ed336172f",
     "semantic_hash": ""
   },
   "docs/GUERRA-STATO-2026-12-22.md": {
-    "mtime": 1798145918.988264,
-    "ast_hash": "4b938df22cc11ce9d58252ec815ac542",
+    "mtime": 1798626679.06697,
+    "ast_hash": "d8a7b2722b5942d4a56ddd57f99287e4",
     "semantic_hash": ""
   },
   "docs/UI-NATIVE-2026-12-24.md": {
-    "mtime": 1798404360.4698021,
+    "mtime": 1798626679.0684752,
     "ast_hash": "9fb29bf8ccc5c3d591110b23a3a762f3",
     "semantic_hash": ""
   },
   "docs/UI-NATIVE-MAP-SPEC.md": {
-    "mtime": 1798105923.978709,
-    "ast_hash": "81baf62e7319d9fdf30949fd821bb99e",
+    "mtime": 1798626679.0684752,
+    "ast_hash": "9b0dd3fa3fe86aefeb2667bb4b3e9ac7",
     "semantic_hash": ""
   },
   "docs/UI-NATIVE-SHELL-SPEC.md": {
-    "mtime": 1798105831.8413947,
-    "ast_hash": "60bf057688096c4c55b8e69b00e75fb9",
+    "mtime": 1798626679.0684752,
+    "ast_hash": "3b03bcd6c6b7c30f8623bd8b8e5f1658",
     "semantic_hash": ""
   },
   ".agents/rules.json": {
-    "mtime": 1798145956.8741703,
-    "ast_hash": "6d96c80b8f1ea3b7e010c22ab70c8502",
+    "mtime": 1798626679.0615432,
+    "ast_hash": "6a5c853e0208bc870daf601930d1fce8",
     "semantic_hash": ""
   },
   ".agents/skills.json": {
-    "mtime": 1798145956.8741703,
-    "ast_hash": "b43ffd1fbf84e79422a6045d0eecfbdc",
+    "mtime": 1798626679.0615432,
+    "ast_hash": "375a7ffc5c12013e3776b0e5935bb7f3",
     "semantic_hash": ""
   },
   "native/assets/admin1.json": {
-    "mtime": 1798045469.4645746,
+    "mtime": 1798626679.1743424,
     "ast_hash": "70bbd400024540a696f3b5d1d19bb54d",
     "semantic_hash": ""
   },
   "native/src/artwork.rs": {
-    "mtime": 1798404360.61604,
-    "ast_hash": "84d7d88165e33c5dfe0e27714616a2c7",
+    "mtime": 1798626679.5075574,
+    "ast_hash": "ec755dfe16a66d62b245b2f3e19316ff",
     "semantic_hash": ""
   },
   "native/src/audio.rs": {
-    "mtime": 1798209202.7384346,
+    "mtime": 1798626679.6146705,
     "ast_hash": "548f410ce3eb060e7d482ec79db2452b",
     "semantic_hash": ""
   },
   "native/src/cities.rs": {
-    "mtime": 1798404360.6174293,
+    "mtime": 1798626679.6276958,
     "ast_hash": "071e23c6a16ac393b24a579c4b9f13a6",
     "semantic_hash": ""
   },
   "native/src/flags.rs": {
-    "mtime": 1798404360.6184292,
-    "ast_hash": "c6dd0a82ee2e6af488116c42f5163dcc",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "1d76d9eac7820ab012f857dc5a638741",
     "semantic_hash": ""
   },
   "native/src/icon_mesh.rs": {
-    "mtime": 1798119298.040171,
-    "ast_hash": "cd6f18b22eebcb8ebab4b97b500d16b4",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "48d40c162c2c261bfbaeb4e4cbaa1a28",
     "semantic_hash": ""
   },
   "native/src/icons.rs": {
-    "mtime": 1798152846.8470902,
+    "mtime": 1798626679.6276958,
     "ast_hash": "a737755003ca653fcd009c89d1e08ef2",
     "semantic_hash": ""
   },
   "native/src/modals.rs": {
-    "mtime": 1798404360.6224442,
-    "ast_hash": "78231482ab4add0a4505e25a9bf90b22",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "63d0ca8594c4ac591c45088db312c2fd",
     "semantic_hash": ""
   },
   "native/src/news.rs": {
-    "mtime": 1798146466.9328587,
-    "ast_hash": "89112dd0e59a4484f4abc64fb67661e9",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "96f491f409eb99dd46af281dad9d18f3",
     "semantic_hash": ""
   },
   "native/src/overlay.rs": {
-    "mtime": 1798404360.6224442,
-    "ast_hash": "df21771d50e7d1e85e177ff23d50c04f",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "21bb08fd68b935a9fb1a1712e115057f",
     "semantic_hash": ""
   },
   "native/src/politician_pools.rs": {
-    "mtime": 1798209202.744434,
-    "ast_hash": "5014f0f82cee74d9b8a1ed79d5a1dc76",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "76ea180c350fcea1f0636968e123a497",
     "semantic_hash": ""
   },
   "native/src/politicians.rs": {
-    "mtime": 1798209202.744434,
-    "ast_hash": "6bdb6996922377920395ef9a41583000",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "42919938b0c37a45b62478c597217205",
     "semantic_hash": ""
   },
   "native/src/portraits.rs": {
-    "mtime": 1798404360.6234457,
-    "ast_hash": "cdf0b12219697894561e3a499edb1c40",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "8f8bdbd67f8e83317af55fbd5f0f90cc",
     "semantic_hash": ""
   },
   "native/src/sea.rs": {
-    "mtime": 1798119383.0049417,
-    "ast_hash": "62c3a0b57bdcf214fd14821cff0510c1",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "bc3fcc238de319fa4e88cba97df7e584",
     "semantic_hash": ""
   },
   "native/src/settings.rs": {
-    "mtime": 1798209202.745435,
-    "ast_hash": "5fa131710a2ae5a96defbdd1448e1c74",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "c8e74a0e15816c50b52e0fc72005ff44",
     "semantic_hash": ""
   },
   "native/src/ui/actions.rs": {
-    "mtime": 1798406011.5569768,
-    "ast_hash": "f58d0b89b7cb512622d0d2243a5d2e20",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "575d6698e15ef8c78054d286e9b6ee29",
     "semantic_hash": ""
   },
   "native/src/ui/clock.rs": {
-    "mtime": 1798209202.7464337,
-    "ast_hash": "dca45968adb3dbff0fcdd9df62da3bf0",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "b703a0295c804e73e95198fa435d113b",
     "semantic_hash": ""
   },
   "native/src/ui/crisis.rs": {
-    "mtime": 1798404360.624446,
-    "ast_hash": "deaa9629fe408868ec807f22326ca67c",
+    "mtime": 1798626679.6276958,
+    "ast_hash": "4a9ad710b01d780ba334ff0e17d5fde3",
     "semantic_hash": ""
   },
   "native/src/ui/drawer.rs": {
-    "mtime": 1798209202.7464337,
+    "mtime": 1798626679.6276958,
     "ast_hash": "6ae807b50f1f3d24ed94fffd3e925c94",
     "semantic_hash": ""
   },
   "native/src/ui/hud.rs": {
-    "mtime": 1798404360.6254451,
+    "mtime": 1798626679.6276958,
     "ast_hash": "b65a95713cde8568e3e27b086fe040a8",
     "semantic_hash": ""
   },
   "native/src/ui/inspector/diplomacy.rs": {
-    "mtime": 1798404360.6254451,
+    "mtime": 1798626679.640378,
     "ast_hash": "e3f0dd34a6d622ce941b1087b4cbe52a",
     "semantic_hash": ""
   },
   "native/src/ui/inspector/intel.rs": {
-    "mtime": 1798404360.6254451,
+    "mtime": 1798626679.640378,
     "ast_hash": "374ceadcd4d5854f3b389be9422aa5ed",
     "semantic_hash": ""
   },
   "native/src/ui/inspector/mod.rs": {
-    "mtime": 1798404360.6259482,
-    "ast_hash": "1f2263d2e532d01e00a3f0c0aa06de99",
+    "mtime": 1798626679.640378,
+    "ast_hash": "61fd8295c79e449452d811d9324fe4ca",
     "semantic_hash": ""
   },
   "native/src/ui/inspector/negotiator.rs": {
-    "mtime": 1798404360.6259482,
+    "mtime": 1798626679.640378,
     "ast_hash": "5a7a5bc7d33c64e22e8cf2d7e9916eff",
     "semantic_hash": ""
   },
   "native/src/ui/labels.rs": {
-    "mtime": 1798404360.6259482,
-    "ast_hash": "2863a71be55a342c2af62d44f3fcf202",
+    "mtime": 1798626679.6413825,
+    "ast_hash": "320f388c97de1d86f28bb0a1a14bd89a",
     "semantic_hash": ""
   },
   "native/src/ui/map_controls.rs": {
-    "mtime": 1798404360.6269524,
+    "mtime": 1798626679.6413825,
     "ast_hash": "37ad9a9f228ab03946fa642319919d11",
     "semantic_hash": ""
   },
   "native/src/ui/mod.rs": {
-    "mtime": 1798404360.6269524,
-    "ast_hash": "7e324fbcf7155e435cfe85f1013d6883",
+    "mtime": 1798626679.6413825,
+    "ast_hash": "db4456cbaca110cc19bd574ac8815f85",
     "semantic_hash": ""
   },
   "native/src/ui/plants.rs": {
-    "mtime": 1798406011.5569768,
-    "ast_hash": "d4b00f69390248e59d49552e7f73a7be",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "e821e20bf8abe4e0728e92aaa2fac6b2",
     "semantic_hash": ""
   },
   "native/src/ui/rail.rs": {
-    "mtime": 1798404360.6269524,
-    "ast_hash": "c7522d7a0e457b3ad4b1ea07f0e27763",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "341fed5f88fd06f6a4d3936e5f388fca",
     "semantic_hash": ""
   },
   "native/src/ui/session.rs": {
-    "mtime": 1798404360.6269524,
-    "ast_hash": "c283bbc1ca4a84796de1b462fc371edc",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "696b2f4e61df796853203048b5a1b14f",
     "semantic_hash": ""
   },
   "native/src/ui/shell.rs": {
-    "mtime": 1798404360.6279519,
-    "ast_hash": "e2e296a077411dbb71690cdb12d6bcbb",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "76f86df4d1f155bb409588c0251b30e3",
     "semantic_hash": ""
   },
   "native/src/ui/start.rs": {
-    "mtime": 1798404360.6279519,
-    "ast_hash": "6d8312338dd831d4f24a476936c7385e",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "f652f1defce2ff24394b6d8667f634ff",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/economy.rs": {
-    "mtime": 1798404360.6279519,
-    "ast_hash": "824cf03dd1626cbac2e4871738c6143a",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "e58a6590cfae0b4d1dc45d94cd61c857",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/energy.rs": {
-    "mtime": 1798404360.628952,
-    "ast_hash": "3473a3387119b697956a3a629b800a80",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "a3e2e589e11584ae21a0e6e60d981531",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/government.rs": {
-    "mtime": 1798404360.628952,
-    "ast_hash": "4101d43b972a61df9b8d89a89bf3e85b",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "74a559cb79e354fbcd5a44eaf38e8d54",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/intelligence.rs": {
-    "mtime": 1798404360.6299527,
+    "mtime": 1798626679.6420043,
     "ast_hash": "8488c1ef12c2a2c7df508ed5473e19ba",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/mod.rs": {
-    "mtime": 1798209202.7514563,
+    "mtime": 1798626679.6420043,
     "ast_hash": "22e9b00843fb14a1c7c6b57fb455604f",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/news.rs": {
-    "mtime": 1798404360.6299527,
+    "mtime": 1798626679.6420043,
     "ast_hash": "652a5c747e36777e44ca3b3a35dfd49d",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/politics.rs": {
-    "mtime": 1798404360.6299527,
+    "mtime": 1798626679.6420043,
     "ast_hash": "7290a1b7659c3f5e34aed9b28ecf9397",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/state.rs": {
-    "mtime": 1798404360.630956,
-    "ast_hash": "32906736bf0390a85330667b9a842c67",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "3af79fbdafbcdfa78fbc9777464c56b2",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/war.rs": {
-    "mtime": 1798404360.630956,
-    "ast_hash": "7917d0455eb93218fed692f5a1f7c83c",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "5e214014fcf27cb75c9b2b10c9984acd",
     "semantic_hash": ""
   },
   "native/src/ui/tabs/world.rs": {
-    "mtime": 1798404360.630956,
-    "ast_hash": "f6aed1c50a321c8ec5defb0cc758c00b",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "7529a760b0b6b688c3616751f83a5117",
     "semantic_hash": ""
   },
   "native/src/ui/tests.rs": {
-    "mtime": 1798404360.630956,
-    "ast_hash": "5dd4a586873c02705695431abd6778e1",
+    "mtime": 1798626679.6420043,
+    "ast_hash": "44a1d86e816bc7aaf8f8a95f16db306f",
     "semantic_hash": ""
   },
   "native/src/ui/ticker.rs": {
-    "mtime": 1798404360.63196,
+    "mtime": 1798626679.6420043,
     "ast_hash": "8635abf68c8c6d697d8422c325df687c",
     "semantic_hash": ""
   },
   "native/src/ui/tooltip.rs": {
-    "mtime": 1798404360.63196,
+    "mtime": 1798626679.6420043,
     "ast_hash": "d8314336ea1c83715f4516b711f4f691",
     "semantic_hash": ""
   },
   "native/src/ui/widgets.rs": {
-    "mtime": 1798404360.6324632,
+    "mtime": 1798626679.6420043,
     "ast_hash": "babd813de58dd05d3aaa85c5c30d7ac1",
     "semantic_hash": ""
   },
   "scripts/validate-agent-assets.py": {
-    "mtime": 1798146003.8220756,
-    "ast_hash": "a6635972c61f4a1548326e58ef3c2fec",
+    "mtime": 1798626679.654204,
+    "ast_hash": "527bc72f047397a81975e11f6f35192e",
     "semantic_hash": ""
   },
   ".github/ISSUE_TEMPLATE/bug_report.md": {
-    "mtime": 1798145518.8093407,
-    "ast_hash": "3c7a554e3869ef1377797aaa8f92b1a5",
+    "mtime": 1798626679.0625443,
+    "ast_hash": "f9be7c5f51a3eb60e7b3f0dba0179a0a",
     "semantic_hash": ""
   },
   ".github/ISSUE_TEMPLATE/feature_request.md": {
-    "mtime": 1798145518.8093407,
-    "ast_hash": "09d34bf316ba40bd1cbcf4d80a2cd0f6",
+    "mtime": 1798626679.0625443,
+    "ast_hash": "885ab8eb4b4117d1c6068480877a0368",
     "semantic_hash": ""
   },
   ".github/dependabot.yml": {
-    "mtime": 1798145518.8032284,
-    "ast_hash": "78646d97d0ed03fa658a61e7a6b369f1",
+    "mtime": 1798626679.0625443,
+    "ast_hash": "85683e7fac048f9d745ca95dc046bbe0",
     "semantic_hash": ""
   },
   ".github/pull_request_template.md": {
-    "mtime": 1798404360.4668047,
+    "mtime": 1798626679.0625443,
     "ast_hash": "db052bc3dbf2fa4dca98404913397ba8",
     "semantic_hash": ""
   },
   ".github/workflows/native-release.yml": {
-    "mtime": 1798196473.7053826,
-    "ast_hash": "3c49759da5f004e3b69294936a76e8a8",
+    "mtime": 1798626679.0625443,
+    "ast_hash": "329dd494b019199eeb52c592bc750b75",
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1798406032.9156184,
-    "ast_hash": "8fc7334fdefcffef3b52c824dc51b401",
+    "mtime": 1798626996.879393,
+    "ast_hash": "3acb24aa5d8f77665f9c9f11fba9e1f9",
     "semantic_hash": ""
   },
   "docs/AGENT-SETUP.md": {
-    "mtime": 1798404360.4668047,
-    "ast_hash": "9da24f1039b9cacb68dc0779e3b7bef8",
+    "mtime": 1798626998.3966925,
+    "ast_hash": "8c37b8f0ea1e8227d7658ecbf4107206",
     "semantic_hash": ""
   },
   "docs/CONTRIBUTING.md": {
-    "mtime": 1798404360.4678018,
-    "ast_hash": "61b5575c11c27e5e2a926aa8d6f2a6fc",
+    "mtime": 1798626998.395536,
+    "ast_hash": "2560a2deb346c030f2ac0ab371dbc518",
     "semantic_hash": ""
   },
   "docs/DEPENDENCIES.md": {
-    "mtime": 1798404360.4688017,
-    "ast_hash": "13ca16fcd194b3b93a4fa3d2a412c105",
+    "mtime": 1798626998.3966925,
+    "ast_hash": "2fb50b817e169768556cd0247f57df41",
     "semantic_hash": ""
   },
   "docs/GRAFICA-STATO-2026-12-24.md": {
-    "mtime": 1798145918.990266,
-    "ast_hash": "dcb059d5fe65e1565586b4884dd4f8bd",
+    "mtime": 1798626679.066543,
+    "ast_hash": "7f81dff4ee0c4f378552b82caac0a5a3",
     "semantic_hash": ""
   },
   "docs/LEGACY-TYPESCRIPT.md": {
-    "mtime": 1798404360.4688017,
-    "ast_hash": "da9edfd2c5546ba14a77860b277d7c89",
+    "mtime": 1798626998.3966925,
+    "ast_hash": "a3bddfa44dee1831516750a265f6b44c",
     "semantic_hash": ""
   },
   "docs/README.md": {
-    "mtime": 1798405988.4582858,
-    "ast_hash": "dbc2c4d912ab8cc7a1e1b55fd76d5ba5",
+    "mtime": 1798626821.3608825,
+    "ast_hash": "af63fe98505eaf682be7166b50196774",
     "semantic_hash": ""
   },
   "docs/ROADMAP.md": {
-    "mtime": 1798404360.4688017,
-    "ast_hash": "d40a591486914e452e61739a2148bd9a",
+    "mtime": 1798626998.3966925,
+    "ast_hash": "8aa8786243c6654a2408eb3506274795",
     "semantic_hash": ""
   },
   "docs/STATUS.md": {
-    "mtime": 1798406011.5539768,
-    "ast_hash": "9a66231e1cc60ace497d5fbcfcea1ed1",
+    "mtime": 1798626998.395536,
+    "ast_hash": "06874e7b271c6a221b7bdcaa98405e21",
     "semantic_hash": ""
   },
   "docs/TRACK-MIGRAZIONE-NATIVA.md": {
-    "mtime": 1798404360.4698021,
+    "mtime": 1798626679.0684752,
     "ast_hash": "1038622b7242f07d3b821f64bc835f6b",
     "semantic_hash": ""
   },
   "docs/adr/0001-rust-only-typescript-frozen.md": {
-    "mtime": 1798404360.4698021,
+    "mtime": 1798626679.0684752,
     "ast_hash": "82c9ee2b6f3d6a5cdb2f2a531d888c01",
     "semantic_hash": ""
   },
   "docs/adr/0002-antigravity-agent-assets.md": {
-    "mtime": 1798404360.470802,
+    "mtime": 1798626679.0684752,
     "ast_hash": "0ccb8b37f45632df1ec0a3a41e59a0f1",
     "semantic_hash": ""
   },
   "docs/plans/2026-12-24-scheletro-repo-docs-skill.md": {
-    "mtime": 1798404360.470802,
+    "mtime": 1798626679.0684752,
     "ast_hash": "442e5b110864d66f8238e3399aeac603",
     "semantic_hash": ""
   },
   "docs/plans/2026-12-24-upgrade-visivo-geonexus.md": {
-    "mtime": 1798404360.470802,
+    "mtime": 1798626679.0684752,
     "ast_hash": "4a433a9cd19aeefa1367ede1de5a00cd",
     "semantic_hash": ""
   },
   "docs/research/2026-12-24-ecosystem-tools.md": {
-    "mtime": 1798404360.470802,
+    "mtime": 1798626679.0684752,
     "ast_hash": "48a5bfcc5790f086a235097885d5dea3",
     "semantic_hash": ""
   },
   "docs/rules/dependencies-policy.md": {
-    "mtime": 1798404360.470802,
+    "mtime": 1798626679.0684752,
     "ast_hash": "7114ad4b1e6404b26202da8019aacf63",
     "semantic_hash": ""
   },
   "docs/rules/docs-truth.md": {
-    "mtime": 1798404360.4718015,
-    "ast_hash": "b1d803cd340d0441a731527a6a49040c",
+    "mtime": 1798626822.4720447,
+    "ast_hash": "a6b52b54c3f571fafcc874cec2d223f5",
     "semantic_hash": ""
   },
   "docs/rules/frozen-typescript.md": {
-    "mtime": 1798405943.5753782,
+    "mtime": 1798626679.0684752,
     "ast_hash": "9fec1745d9676a55dd3bf721aad4c0e2",
     "semantic_hash": ""
   },
   "docs/rules/graph-update.md": {
-    "mtime": 1798404360.4718015,
-    "ast_hash": "dee52b6f9ae05b3bf499f82f0b114769",
+    "mtime": 1798626822.4720447,
+    "ast_hash": "2fb77ecf9991d6b256360afd9e9a9387",
     "semantic_hash": ""
   },
   "docs/rules/rust-gates.md": {
-    "mtime": 1798405934.7382064,
+    "mtime": 1798626679.0684752,
     "ast_hash": "eb0423f06cb49510408de6eed1f353be",
     "semantic_hash": ""
   },
   "docs/skills/dependency-radar/SKILL.md": {
-    "mtime": 1798404360.4728093,
+    "mtime": 1798626679.147735,
     "ast_hash": "2e43d27babd16473362b5943880f1483",
     "semantic_hash": ""
   },
   "docs/skills/docs-keeper/SKILL.md": {
-    "mtime": 1798404360.4728093,
+    "mtime": 1798626679.147735,
     "ast_hash": "649ddac612f752b4f53e1f643bd53336",
     "semantic_hash": ""
   },
   "docs/skills/issue-pr-flow/SKILL.md": {
-    "mtime": 1798404360.4728093,
+    "mtime": 1798626679.147735,
     "ast_hash": "61f25450855f8f1173b0b4e098c200f9",
     "semantic_hash": ""
   },
   "docs/skills/port-web-to-native/SKILL.md": {
-    "mtime": 1798404360.4728093,
+    "mtime": 1798626679.147735,
     "ast_hash": "5556e9fe838bc4c6ff4a047f6b5354be",
     "semantic_hash": ""
   },
   "docs/skills/rust-native-dev/SKILL.md": {
-    "mtime": 1798404360.4728093,
+    "mtime": 1798626679.1487837,
     "ast_hash": "122d4d8234b654282b9feb38d99ab33d",
     "semantic_hash": ""
   },
   "docs/skills/visual-qa/SKILL.md": {
-    "mtime": 1798404360.4728093,
+    "mtime": 1798626679.1487837,
     "ast_hash": "b5e03516c4725a422b5591c661806d49",
     "semantic_hash": ""
   },
   "docs/track/audit-track-b1-b2.md": {
-    "mtime": 1798404360.473814,
+    "mtime": 1798626679.1487837,
     "ast_hash": "739295d44eacfb09c505385960bc2323",
     "semantic_hash": ""
   },
   "docs/track/blocco1-inventario.md": {
-    "mtime": 1798121756.1406887,
-    "ast_hash": "cde39d70404c7585f8f87680796eab54",
+    "mtime": 1798626679.1497836,
+    "ast_hash": "bb16c811f25d6472128f12647e3b5931",
     "semantic_hash": ""
   },
   "docs/track/blocco2-inventario.md": {
-    "mtime": 1798121967.4755516,
-    "ast_hash": "504f7e290b8cbea1e3ca6ed9dad00d03",
+    "mtime": 1798626679.1497836,
+    "ast_hash": "5b978f513d46ecaed62f6336e14a29e6",
     "semantic_hash": ""
   },
   "docs/track/blocco3-inventario-addendum.md": {
-    "mtime": 1798123563.9509325,
-    "ast_hash": "858f84174f85bf009d2b64685c8489a9",
+    "mtime": 1798626679.1497836,
+    "ast_hash": "66015d58e21596acf59fe1150b729a74",
     "semantic_hash": ""
   },
   "docs/track/blocco3-inventario.md": {
-    "mtime": 1798121834.440648,
-    "ast_hash": "6fdc09975d94fec4188da4523040fd56",
+    "mtime": 1798626679.1507845,
+    "ast_hash": "c663b4e61616b3b83f1beb3fd6a16895",
     "semantic_hash": ""
   },
   "docs/track/blocco4-inventario-dettaglio.md": {
-    "mtime": 1798123762.9120078,
-    "ast_hash": "6403ac287c0b4be9688add93b7c6803e",
+    "mtime": 1798626679.1514716,
+    "ast_hash": "6ce54abfa70b325db1041711e5eedfb5",
     "semantic_hash": ""
   },
   "docs/track/blocco4-inventario.md": {
-    "mtime": 1798121491.1105075,
-    "ast_hash": "9098ee2d906699cf05c73cb8a68bb958",
+    "mtime": 1798626679.1514716,
+    "ast_hash": "bc43d91fd4df455cc3dea8bd65d1dc9d",
     "semantic_hash": ""
   },
   "docs/track/blocco5-573eaa5-inventario.md": {
-    "mtime": 1798404360.473814,
+    "mtime": 1798626679.1514716,
     "ast_hash": "4391b4c477615edbd21add939e3c98ab",
     "semantic_hash": ""
   },
   "docs/track/ui-audit-2026-12-24.md": {
-    "mtime": 1798404360.473814,
+    "mtime": 1798626679.1524754,
     "ast_hash": "d1a9111ed2d5d47920db6e7bc1303b31",
     "semantic_hash": ""
   },
-  "graphify-out/memory/query_20261224_212530_vedendo_il_progetto_riesci_a_fare_un_clone_ma_con.md": {
-    "mtime": 1798147530.8551846,
-    "ast_hash": "795aaa1c1d3d4efda3c18692e120eb25",
-    "semantic_hash": ""
-  },
-  "graphify-out/memory/query_20261224_213433_migliora_l_attuale_usando_lo_stesso_motore_e_aggiu.md": {
-    "mtime": 1798148073.2709057,
-    "ast_hash": "290ec56c29170a271c7be47d1e3dad31",
-    "semantic_hash": ""
-  },
   "native/src/assets/earth/CREDITS.md": {
-    "mtime": 1798218176.7835035,
+    "mtime": 1798626679.5075574,
     "ast_hash": "23f6b30321263eaeecf2c154de2bf2a4",
     "semantic_hash": ""
   },
   "native/src/assets/ships/CREDITS.md": {
-    "mtime": 1798218176.823516,
+    "mtime": 1798626679.6146705,
     "ast_hash": "c09734ccec4dd724cfe2adbf9dd4b0b4",
     "semantic_hash": ""
   },
   "native/src/assets/ships/LICENSE-CC0-1.0.txt": {
-    "mtime": 1798218176.823516,
+    "mtime": 1798626679.6146705,
     "ast_hash": "473a7959b44c2f42c375d904305b6307",
     "semantic_hash": ""
   },
   "native/test_check.txt": {
-    "mtime": 1798404360.6324632,
+    "mtime": 1798626679.6420043,
     "ast_hash": "9e460046882afbe6c3ec9c64e48b15b3",
     "semantic_hash": ""
   },
   "native/test_output.txt": {
-    "mtime": 1798404360.6324632,
+    "mtime": 1798626679.6420043,
     "ast_hash": "658fdcc135bef0cc91ae255e7dc27cf8",
     "semantic_hash": ""
   },
-  "native/assets/portraits/cn_president.jpg": {
-    "mtime": 1798144586.8674543,
-    "ast_hash": "6d2b44f238d80406dca360e10e4b4445",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/de_chancellor.jpg": {
-    "mtime": 1798144586.8684595,
-    "ast_hash": "5f0b5d123861074d0becfeae8f311e19",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/fr_president.jpg": {
-    "mtime": 1798144586.8684595,
-    "ast_hash": "94a67caf48381f3c55a6b47f745d289d",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_defense.jpg": {
-    "mtime": 1798144586.8684595,
-    "ast_hash": "0ef5f871d6cd7024b1294daaa0f46bfc",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_economy.jpg": {
-    "mtime": 1798144586.8684595,
-    "ast_hash": "86a5f91b9366bcd2654d6a3db876751d",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_energy.jpg": {
-    "mtime": 1798144586.8694613,
-    "ast_hash": "660c8917e24d6160e401cf978f367c55",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_foreign.jpg": {
-    "mtime": 1798144586.8694613,
-    "ast_hash": "5dfd7b38c67a9cca751e5fa69e17b5c2",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_intel.jpg": {
-    "mtime": 1798144586.8694613,
-    "ast_hash": "2090c44a75d8a45a0f48e297dec5fbe1",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_interior.jpg": {
-    "mtime": 1798144586.8694613,
-    "ast_hash": "46da471d58d55213b1463e65b0996e43",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_opposition.jpg": {
-    "mtime": 1798144586.8694613,
-    "ast_hash": "ce76298d745c8ad3721bdb070e35c3a4",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/it_premier.jpg": {
-    "mtime": 1798144586.8704588,
-    "ast_hash": "9416c494a8af652439bd0f8bf56e4167",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_f_1.jpg": {
-    "mtime": 1798144586.8704588,
-    "ast_hash": "64d096397c3fe2b920d253c5753b74de",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_f_2.jpg": {
-    "mtime": 1798144586.8704588,
-    "ast_hash": "92f9f64ea0c7970237f0553ef00d0e53",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_f_3.jpg": {
-    "mtime": 1798144586.8704588,
-    "ast_hash": "8e7e9ce680a147fcbb928c9514c3bd71",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_m_1.jpg": {
-    "mtime": 1798144586.8714585,
-    "ast_hash": "fa63ccd50e0fb5cdd4f3f7dad4b6b5ad",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_m_2.jpg": {
-    "mtime": 1798144586.8714585,
-    "ast_hash": "eafeb8a32daa15d7bbc8f979987b1f5a",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_m_3.jpg": {
-    "mtime": 1798144586.8714585,
-    "ast_hash": "f99e297c94c226fe8be879a9b79147ca",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_m_4.jpg": {
-    "mtime": 1798144586.8714585,
-    "ast_hash": "f39a8881d2ed6c499051a2635ce2abc9",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_m_5.jpg": {
-    "mtime": 1798144586.8714585,
-    "ast_hash": "70822f88bb269dec2eb0f80023bcb05e",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/pool_m_6.jpg": {
-    "mtime": 1798144586.8724587,
-    "ast_hash": "562c62a5a985d1c9e3589aaa65626480",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/ru_president.jpg": {
-    "mtime": 1798144586.8724587,
-    "ast_hash": "edf78612d3b966255750a1a2a026a4cf",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/uk_pm.jpg": {
-    "mtime": 1798144586.8724587,
-    "ast_hash": "40c1cd637a702eef0b3cfdf317ae6cf8",
-    "semantic_hash": ""
-  },
-  "native/assets/portraits/us_president.jpg": {
-    "mtime": 1798144586.8724587,
-    "ast_hash": "07ebf608a369bd78cc8519c0ca98289e",
-    "semantic_hash": ""
-  },
   "native/assets/portraits_hd/ar_president.png": {
-    "mtime": 1798404360.5223346,
-    "ast_hash": "45c11952f460ee18142cc7eb1110494f",
+    "mtime": 1798626679.2836456,
+    "ast_hash": "558e2590cc9913df0e30fee3e01f6a21",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/bg_president.png": {
-    "mtime": 1798404360.5233374,
-    "ast_hash": "61b88511f500c7b54f7d237937d3ec91",
+    "mtime": 1798626679.2935357,
+    "ast_hash": "c0098700573ad4ab2adc7c2f24ab7c00",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/bo_president.png": {
-    "mtime": 1798404360.525339,
-    "ast_hash": "56ebe353229d69c71a0eecc6d99ab6d2",
+    "mtime": 1798626679.2960968,
+    "ast_hash": "72c8f54e50b92c6311520cbddea9cb28",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/br_president.png": {
-    "mtime": 1798404360.5264912,
-    "ast_hash": "527b15de46c9124053e829c56743f6ab",
+    "mtime": 1798626679.2980986,
+    "ast_hash": "56879216dc7bfc669d8d3b90ceb6bfbe",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/by_president.png": {
-    "mtime": 1798404360.5274928,
-    "ast_hash": "52e09322d8984eb81fedac7fc125ed96",
+    "mtime": 1798626679.3010962,
+    "ast_hash": "b3e03f8f031b5d9c8d510ab1ce6a29fb",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/cn_president.png": {
-    "mtime": 1798404360.5284908,
-    "ast_hash": "276381cc974657887021747d424541a8",
+    "mtime": 1798626679.303575,
+    "ast_hash": "5c9cc85dd1b3d3c02dd8317b3a3b63f4",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/de_chancellor.png": {
-    "mtime": 1798404360.5309985,
-    "ast_hash": "81890d0a2080a86b5eeb172e8d1bd143",
+    "mtime": 1798626679.3055782,
+    "ast_hash": "c39d49daa28dbecff8368b0630bc95ec",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/ec_president.png": {
-    "mtime": 1798404360.5325005,
-    "ast_hash": "fe3ee8b9f33dffdab2e26e86f92df271",
+    "mtime": 1798626679.3078022,
+    "ast_hash": "a723c9158a9b93d496d6dcf64f0896b7",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/es_pm.png": {
-    "mtime": 1798404360.5330029,
-    "ast_hash": "c00c18001207eeb7933e590e445d8116",
+    "mtime": 1798626679.3088086,
+    "ast_hash": "8a871afb33eb96d2bbac906821dcd54d",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/fr_president.png": {
-    "mtime": 1798404360.5355408,
-    "ast_hash": "4e141d95579572e031d17cd0795c45c9",
+    "mtime": 1798626679.3088086,
+    "ast_hash": "013825db973e850290d369014fb98b07",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_defense.png": {
-    "mtime": 1798404360.536541,
-    "ast_hash": "3464b9ac84ca716fa314d5e8aa313d80",
+    "mtime": 1798626679.3088086,
+    "ast_hash": "256279571a7b38a2ddb06d98a81a57db",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_economy.png": {
-    "mtime": 1798404360.5385394,
-    "ast_hash": "0ac9764c9ff6deab99aafb4560169a30",
+    "mtime": 1798626679.3088086,
+    "ast_hash": "bcc26bb6334d19ca9e9db1a537c5bb7a",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_energy.png": {
-    "mtime": 1798404360.5400417,
-    "ast_hash": "b21076d913e701742ac183ab82a2c8a2",
+    "mtime": 1798626679.3202286,
+    "ast_hash": "0a5e9fa912a43a1c2451b8fb1d13a486",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_foreign.png": {
-    "mtime": 1798404360.5415468,
-    "ast_hash": "ff7bdaf6189a68dc4d20ba8d24c50da9",
+    "mtime": 1798626679.322712,
+    "ast_hash": "36d06ca2120ceccd90d57af1764153c3",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_health.png": {
-    "mtime": 1798404360.5425508,
-    "ast_hash": "2464354f1856e35172d6611e3c6195c6",
+    "mtime": 1798626679.324711,
+    "ast_hash": "96334d91444fc65aae6cff9728f21305",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_intel.png": {
-    "mtime": 1798404360.5435505,
-    "ast_hash": "f96cb16a76c9ed875b55a973ec195c31",
+    "mtime": 1798626679.3267112,
+    "ast_hash": "0c4bc7427d74e57ceb77a8a732903eb0",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_interior.png": {
-    "mtime": 1798404360.545553,
-    "ast_hash": "6e06f2f4575081772ba57c317de46498",
+    "mtime": 1798626679.3292148,
+    "ast_hash": "a173eaf2229de8d4442c58bd9344eba5",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_justice.png": {
-    "mtime": 1798404360.5465531,
-    "ast_hash": "a36d80552fc94086f6973bf95da65ce0",
+    "mtime": 1798626679.331856,
+    "ast_hash": "6b9621639d2e9b332ff7ae1d79e27fa7",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_opp_avs.png": {
-    "mtime": 1798404360.5475528,
-    "ast_hash": "397fe63c34025ca93bf6b0b648c05d2c",
+    "mtime": 1798626679.3340538,
+    "ast_hash": "e1f614dadf05c6ba9fe692e20d2efe0f",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_opp_az.png": {
-    "mtime": 1798404360.5500581,
-    "ast_hash": "395948b6f80f2103347b6c12476cedea",
+    "mtime": 1798626679.336928,
+    "ast_hash": "bd01e986a590d02445b0b4646202036d",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_opp_m5s.png": {
-    "mtime": 1798404360.5515609,
-    "ast_hash": "60e518f3727740cfe69531d8f085dfd3",
+    "mtime": 1798626679.3390007,
+    "ast_hash": "1db294ba37f73d94e79920835879f51a",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_opposition.png": {
-    "mtime": 1798404360.5535634,
-    "ast_hash": "e4e12dbeaf51f8589946f6eb55a52f72",
+    "mtime": 1798626679.3415978,
+    "ast_hash": "acf64f9ca0c36857ad5757173645cf23",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_premier.png": {
-    "mtime": 1798404360.5560696,
-    "ast_hash": "d4fabbfe2b45c43bf1307d92beaec8ed",
+    "mtime": 1798626679.3431888,
+    "ast_hash": "ddf6e37d7a0e7e6120dc3d807a840fb8",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_res_fdi.png": {
-    "mtime": 1798404360.5570698,
-    "ast_hash": "136760432ea173226e1f529fd2b89772",
+    "mtime": 1798626679.3431888,
+    "ast_hash": "bed61a0c26e70099f9a94af412b9175e",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_res_lega.png": {
-    "mtime": 1798404360.558069,
-    "ast_hash": "33d84e9e52a12b5a6f3e42cfa16581f8",
+    "mtime": 1798626679.3484118,
+    "ast_hash": "65f2ae2727b303c2001b9014075062d6",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_res_pd.png": {
-    "mtime": 1798404360.560574,
-    "ast_hash": "3d76e514f4b13370aa16f2d672373936",
+    "mtime": 1798626679.3514123,
+    "ast_hash": "662a2f8e2ace0982e483aaa3c6b3ff2b",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/it_tech_energy.png": {
-    "mtime": 1798404360.5620766,
-    "ast_hash": "c826b6d083fe004152fb015354f8798a",
+    "mtime": 1798626679.3534112,
+    "ast_hash": "3299aa4c117f43292d8a3bf2d8b79b1b",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/kg_president.png": {
-    "mtime": 1798404360.5630794,
-    "ast_hash": "ac6a9be0471ffa029ce296ffc427e0b8",
+    "mtime": 1798626679.355414,
+    "ast_hash": "1da702506e453bedc602a51fa20a68a2",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/kz_president.png": {
-    "mtime": 1798404360.5650787,
-    "ast_hash": "8c5cfe0d230b7dacd2cbc097f8e87f4e",
+    "mtime": 1798626679.357414,
+    "ast_hash": "a77692b903fdfbb8d5ad347f2b779127",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/mil_m_1.png": {
-    "mtime": 1798404360.5660794,
-    "ast_hash": "25155b31b931cca6639fc2575da64fab",
+    "mtime": 1798626679.360175,
+    "ast_hash": "145fbb63bb0155bf2c0b0928f2f76a4c",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pl_pm.png": {
-    "mtime": 1798404360.5675833,
-    "ast_hash": "f8cf49b31cbf90dc23337f02dde9ed90",
+    "mtime": 1798626679.3647313,
+    "ast_hash": "fa6e2b0ca40a0899449ee35808a831b2",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_1.png": {
-    "mtime": 1798404360.568586,
-    "ast_hash": "0069c8a73ff57d38e0fc984cfc699609",
+    "mtime": 1798626679.3657331,
+    "ast_hash": "8a4844a07b0802e5fa5f514bc254433c",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_2.png": {
-    "mtime": 1798404360.5700884,
-    "ast_hash": "af0f680c4212f47a8f70372b80bf8601",
+    "mtime": 1798626679.3667328,
+    "ast_hash": "ab58bf46b8c5fdad91e4bffdc29a8c89",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_3.png": {
-    "mtime": 1798404360.5715916,
-    "ast_hash": "9b1b0f00a4d1e03bdb497f5095c80b1d",
+    "mtime": 1798626679.3667328,
+    "ast_hash": "e5d3037e8718c42c8aad92b7b602348f",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_af_1.png": {
-    "mtime": 1798404360.5731027,
-    "ast_hash": "69ace48d77f94de571f51fe2d1d7bad9",
+    "mtime": 1798626679.369023,
+    "ast_hash": "dcf5f2e9f36058b7467774c40e7cc4ad",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_ea_1.png": {
-    "mtime": 1798404360.5758736,
-    "ast_hash": "e33d3afec884e490ee3ad2d458c3e78b",
+    "mtime": 1798626679.3735335,
+    "ast_hash": "14f36ba1cecd787d611e3a194672b027",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_ea_2.png": {
-    "mtime": 1798404360.5768738,
-    "ast_hash": "552c2656f873a27abae431bbb740149f",
+    "mtime": 1798626679.373907,
+    "ast_hash": "91e6f42113dea0db052b2f774ecf7e24",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_eu_1.png": {
-    "mtime": 1798404360.5788734,
-    "ast_hash": "215b351f4512e62beaf1d0a1fee9b91a",
+    "mtime": 1798626679.373907,
+    "ast_hash": "21d6fe3569deb0fb1aacba1c3a3df1d1",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_eu_2.png": {
-    "mtime": 1798404360.5803752,
-    "ast_hash": "7b0d85b81ff7812c62d9ad8e6c217a62",
+    "mtime": 1798626679.3844755,
+    "ast_hash": "41edcbb100e5c89df7d8c11b3ea0a610",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_eu_3.png": {
-    "mtime": 1798404360.5818841,
-    "ast_hash": "8ebd8b6bfd2c20fe4e66f7eee0cdb232",
+    "mtime": 1798626679.3876846,
+    "ast_hash": "8474fad8e61103c342e6bfdc00d98d92",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_eu_4.png": {
-    "mtime": 1798404360.5833943,
-    "ast_hash": "fdbb879d7d7091b73ba65519cdcdf450",
+    "mtime": 1798626679.3887217,
+    "ast_hash": "8b92b3e68e1cf398287fbfc43a6522c9",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_lat_1.png": {
-    "mtime": 1798404360.5848963,
-    "ast_hash": "ac9bfc7559e5359dd8fefcbb65ac89da",
+    "mtime": 1798626679.3977222,
+    "ast_hash": "313a799c1a0c52a060d540fcd5e61ece",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_mena_1.png": {
-    "mtime": 1798404360.5864418,
-    "ast_hash": "aaaf2bcd5f24d90af67a22c345fb87f6",
+    "mtime": 1798626679.404542,
+    "ast_hash": "abfc0438e757651456bc4925c6ff357a",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_sa_1.png": {
-    "mtime": 1798404360.587445,
-    "ast_hash": "efa827fd17350f7d4ec93971cb282e77",
+    "mtime": 1798626679.412553,
+    "ast_hash": "0288eb6db0f30ef97ae374c506704303",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_slav_1.png": {
-    "mtime": 1798404360.588445,
-    "ast_hash": "6d22fbfc35b828aec61b1679741f32cb",
+    "mtime": 1798626679.4184127,
+    "ast_hash": "7d016fee00205c2da3aea7fc0a8f1133",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_slav_2.png": {
-    "mtime": 1798404360.590951,
-    "ast_hash": "f4c9b4740cf2b67802a09fb639663a8c",
+    "mtime": 1798626679.4184127,
+    "ast_hash": "51ac85376c592adfaf9efc47c4085cdb",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_f_slav_3.png": {
-    "mtime": 1798404360.5924532,
-    "ast_hash": "8d2df4aa85e9f146d73dd9c8b4d94011",
+    "mtime": 1798626679.4184127,
+    "ast_hash": "cc032ce884ed7ce1d8ea41d061ac860b",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_1.png": {
-    "mtime": 1798404360.5934563,
-    "ast_hash": "b1c33553e8bae5a681d7fb0d4f51e1fe",
+    "mtime": 1798626679.429158,
+    "ast_hash": "a88faf1faa14fa96145f91777ac82b07",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_2.png": {
-    "mtime": 1798404360.5954583,
-    "ast_hash": "cacbd6e0b00f1861bdefcb5fc8793aea",
+    "mtime": 1798626679.429158,
+    "ast_hash": "a7e4a1cd69d508248ca615c659323934",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_3.png": {
-    "mtime": 1798404360.5964584,
-    "ast_hash": "b8ceb9996318547160d72875b119dc76",
+    "mtime": 1798626679.429158,
+    "ast_hash": "b9a3c6cdb2cf17daf5f1565bc4e425b8",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_4.png": {
-    "mtime": 1798404360.5984583,
-    "ast_hash": "5aa77a3a9ebffb19bf2ddb596991baa6",
+    "mtime": 1798626679.429158,
+    "ast_hash": "cfe2b570b4e9dbbb6709d7f54b235766",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_5.png": {
-    "mtime": 1798404360.5984583,
-    "ast_hash": "d2ce29a51a47df1378c0772378f0ef82",
+    "mtime": 1798626679.429158,
+    "ast_hash": "3801736a091f20abf835b91d04ab7eb6",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_6.png": {
-    "mtime": 1798404360.6009643,
-    "ast_hash": "330921798f76e8897ccdede970e164e9",
+    "mtime": 1798626679.429158,
+    "ast_hash": "31f4a6975f60053cbf0727f1f6935f1c",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/pool_m_sa_1.png": {
-    "mtime": 1798404360.60247,
-    "ast_hash": "6dbdfa317374c21ebf800af695d27375",
+    "mtime": 1798626679.4683697,
+    "ast_hash": "47318917a2163b9efe9e8b7b6e6a1d1f",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/py_president.png": {
-    "mtime": 1798404360.603472,
-    "ast_hash": "1cfdbb5788476e9f7566ec7249c98fc8",
+    "mtime": 1798626679.4813766,
+    "ast_hash": "aafe85cf9a6fec6ceb73d7f7d22e45e5",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/ro_president.png": {
-    "mtime": 1798404360.6054702,
-    "ast_hash": "2a27375fb9f15f894015e98e15b1035c",
+    "mtime": 1798626679.4833758,
+    "ast_hash": "b705a378662b4ab2a8b4c6da0ab792cd",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/ru_president.png": {
-    "mtime": 1798404360.6069758,
-    "ast_hash": "1ad06504793f503dcc2ec723045f345d",
+    "mtime": 1798626679.485376,
+    "ast_hash": "f3ba424484419de7d88dd129d6fad26e",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/tm_president.png": {
-    "mtime": 1798404360.6079762,
-    "ast_hash": "7d56145b6c037a7f466b2ffc20250d6d",
+    "mtime": 1798626679.488376,
+    "ast_hash": "757a4c4f2a0416cea083de3d134ad6d7",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/tr_president.png": {
-    "mtime": 1798404360.6099756,
-    "ast_hash": "16b113ca3fcb213c2835bea5907b3072",
+    "mtime": 1798626679.490376,
+    "ast_hash": "907f257cc9e0fb534c8fd1c84829632d",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/ua_president.png": {
-    "mtime": 1798404360.6119773,
-    "ast_hash": "13f8818ba1e6ddd21ab8b1acca218b56",
+    "mtime": 1798626679.493376,
+    "ast_hash": "4c9c7dc707932b89e29920f48b65aecd",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/uk_pm.png": {
-    "mtime": 1798404360.6134818,
-    "ast_hash": "b53ee7a74f60799504a038e53c1069cb",
+    "mtime": 1798626679.4952557,
+    "ast_hash": "d95cd0d3c5cb5a7ac07124a131cc940f",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/us_president.png": {
-    "mtime": 1798404360.615036,
-    "ast_hash": "963c4eb3764f4232929bed48e8be14c9",
+    "mtime": 1798626679.497254,
+    "ast_hash": "c234ee747048a92d7a0d6299038ca31f",
     "semantic_hash": ""
   },
   "native/assets/portraits_hd/ve_president.png": {
-    "mtime": 1798404360.61604,
-    "ast_hash": "60350e0369f0d28da9d0a16b4fa23515",
+    "mtime": 1798626679.500254,
+    "ast_hash": "b3d63c4cb0969b7d32e47e02f4195422",
     "semantic_hash": ""
   },
   "native/src/assets/earth/world.topo.bathy.200401.3x5400x2700.png": {
-    "mtime": 1798218176.8225157,
+    "mtime": 1798626679.5478017,
     "ast_hash": "778f8c9f85973450d4a9c967f58e6132",
     "semantic_hash": ""
   },
   "native/src/render_headless.rs": {
-    "mtime": 1798404360.6234457,
+    "mtime": 1798626679.6276958,
     "ast_hash": "b7f80cf4026d01f1a654c642dc049ccb",
     "semantic_hash": ""
   },
   "docs/ART-DIRECTION.md": {
-    "mtime": 1798404360.4678018,
-    "ast_hash": "74570ada50678b9a6db503f7dfb8ef0d",
+    "mtime": 1798626679.064543,
+    "ast_hash": "a19257c2c4c2a69d2c0e9496ac90631a",
     "semantic_hash": ""
   },
   "docs/_storico/README.md": {
-    "mtime": 1798405988.4572866,
-    "ast_hash": "bc030ee691b66a457217c483e2ac49a6",
+    "mtime": 1798626679.0684752,
+    "ast_hash": "c00faa08654b583010dd00eb0c20d4d4",
     "semantic_hash": ""
   },
   "docs/rules/illustrazioni-arte.md": {
-    "mtime": 1798406011.1928704,
-    "ast_hash": "ad1b74d4dbd52112d210f6bf70100c2f",
+    "mtime": 1798626679.0684752,
+    "ast_hash": "45d3ccdbace0e3a85b4d965b7b995e8d",
     "semantic_hash": ""
   },
-  "temp/art_png/intel_banner.png": {
-    "mtime": 1798403526.0826833,
-    "ast_hash": "0bcdb6da18f5b132818e9ce112685521",
+  "native/assets/authoring/globe/globe_texture_sources.json": {
+    "mtime": 1798626679.242492,
+    "ast_hash": "9f1d059afa5e029d91a7c697469a49b2",
     "semantic_hash": ""
   },
-  "temp/art_png/news_ai.png": {
-    "mtime": 1798403526.1036658,
-    "ast_hash": "735070fe0152894c00127d54a0ea3206",
+  "native/src/credits.rs": {
+    "mtime": 1798626679.6276958,
+    "ast_hash": "bb96bad31ac822631575aa18601ec193",
     "semantic_hash": ""
   },
-  "temp/art_png/news_diplomacy.png": {
-    "mtime": 1798403526.1021626,
-    "ast_hash": "ab2ab42ea0fc8a6b7a275706357b8b88",
+  "native/src/hdri.rs": {
+    "mtime": 1798626679.6276958,
+    "ast_hash": "53ab0bd8d7af9a3c53a4eda3fcd9f5ee",
     "semantic_hash": ""
   },
-  "temp/art_png/news_economy.png": {
-    "mtime": 1798403526.098104,
-    "ast_hash": "7f81278c293b3b8a4d279d2818d0e3ec",
+  "native/src/nexus.rs": {
+    "mtime": 1798626679.6276958,
+    "ast_hash": "60c9d5c477cb97477be8a4ad678340f1",
     "semantic_hash": ""
   },
-  "temp/art_png/news_energy.png": {
-    "mtime": 1798403526.1011617,
-    "ast_hash": "327c0a49c0d61604afbd7602709b7f92",
+  "native/src/terrain.rs": {
+    "mtime": 1798626679.6276958,
+    "ast_hash": "b1c332e83aa6717bc6afc4bb4b78355e",
     "semantic_hash": ""
   },
-  "temp/art_png/news_intel.png": {
-    "mtime": 1798403526.0955956,
-    "ast_hash": "801af8f471ac3fb208aaee150a853b41",
+  "native/src/vfx_smoke.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "1eb08863ecf24bd0736caa04730c3893",
     "semantic_hash": ""
   },
-  "temp/art_png/news_politics.png": {
-    "mtime": 1798403526.099162,
-    "ast_hash": "0b3f6bb726be2b50c9c0476409b0c376",
+  "native/src/water.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "4eb33aab3ff8ddd3a0ee57020853ba1f",
     "semantic_hash": ""
   },
-  "temp/art_png/news_war.png": {
-    "mtime": 1798403526.0945919,
-    "ast_hash": "ced579c714a09c828353dd80ec170eaf",
+  "native/src/world3d/infra.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "c5a87eab2ccb06ed2a009994f46dfe69",
     "semantic_hash": ""
   },
-  "temp/art_png/pol_banner.png": {
-    "mtime": 1798403526.085696,
-    "ast_hash": "c2ca8e7c57cfd55e41f88a24ddf230e4",
+  "native/src/world3d/military.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "c9d0527877b4716df5fd09aaad891173",
     "semantic_hash": ""
   },
-  "temp/art_png/pol_parliament.png": {
-    "mtime": 1798403526.093086,
-    "ast_hash": "983c82a560362363ee14d76609b0bd54",
+  "native/src/world3d/mod.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "285c3509b743a94dc7dc7f0dbd78a199",
     "semantic_hash": ""
   },
-  "temp/art_png/pol_rally.png": {
-    "mtime": 1798403526.088087,
-    "ast_hash": "197de89d3cd33393933713b01305de0f",
+  "native/src/world3d/models.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "86c728a70750b03a52b9c8b3b7fa37be",
     "semantic_hash": ""
   },
-  "temp/art_png/pol_social.png": {
-    "mtime": 1798403526.0910873,
-    "ast_hash": "6163d5778c1dc35ffc0aa51a66f64931",
+  "native/src/world3d/sculpt.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "db55cbcfd1b23c12dc549cccf4ae0ddb",
     "semantic_hash": ""
   },
-  "temp/art_png/pol_tv.png": {
-    "mtime": 1798403526.0890875,
-    "ast_hash": "346e39d7b9607d97f09da674ebb6fb1d",
+  "native/src/world3d/textures.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "d404264a88cd6ab115c3f428ee30ba64",
     "semantic_hash": ""
   },
-  "temp/art_png/war_banner.png": {
-    "mtime": 1798403526.0781755,
-    "ast_hash": "c15a187d506bc19e8ea40d7921ce7390",
+  "native/src/world3d/weather.rs": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "7b2ae6e4a6bd7aa58480cdff3de45510",
+    "semantic_hash": ""
+  },
+  "native/tools/apply_fictional_parties.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "ad70aff4840cbd1be301a1d180618ee2",
+    "semantic_hash": ""
+  },
+  "native/tools/art_render.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "26810f6f3f917482311d81c837547b43",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_ai_datacenter.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "2f9859969918133ead2d2c1592e90c45",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_airliner.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "d26d2cf3618d98d61e2002035767f772",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_carrier.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "a342a9a62cdc36acf745a7a40dce3d67",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_city_skyline.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "5f12cf5ec095d78c0a2272c23d3f49fe",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_coal.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "d462ae7c79208794d2bf7ed38798c08e",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_construction.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "b8c6b5190578eea198c49d87c21da499",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_drone.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "1b2403eed9506276922c71a629b55960",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_gas.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "cc4e9922a44f773fae2d1bb72224250e",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_globe.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "1076766ffdcfc85d220b95e2d84b14ce",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_hydro.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "3e0e87ba4289213a297c37a6d218570f",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_kit.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "3d9db65fe33508372865d9706f5f8871",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_nuclear.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "31035a7a86fd36225b7f4c3fe4f31d10",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_port.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "df00b0d77457e9d93a574f2f33dc436a",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_solar.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "05033bc3f4ddd7b95cf2c67f322028ff",
+    "semantic_hash": ""
+  },
+  "native/tools/asset_wind.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "6f88b77a41ea179be9bc6332f7cd3a2a",
+    "semantic_hash": ""
+  },
+  "native/tools/check_globe_textures.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "e939dc46a4838220b6f9d8827ac083b7",
+    "semantic_hash": ""
+  },
+  "native/tools/generate_nuclear_asset.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "0c155bdfbf9ce68fa8a4cfb98fcc90f6",
+    "semantic_hash": ""
+  },
+  "native/tools/generate_portraits.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "df32458d216198962c785ae79a218506",
+    "semantic_hash": ""
+  },
+  "native/tools/generate_scenes.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "2fe8d8cd6020597155afb3dc54f23172",
+    "semantic_hash": ""
+  },
+  "native/tools/generate_third_party_licenses.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "a5184bb8b6d8b14d96c37ffe006c8b2e",
+    "semantic_hash": ""
+  },
+  "native/tools/globe_texture_sources.py": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "20210e66181b7b1528f19f7f41bb89b6",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/src/body.rs": {
+    "mtime": 1798626679.6536639,
+    "ast_hash": "5505e70861e8d797cc640ce913ba5655",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/src/hair.rs": {
+    "mtime": 1798626679.6536639,
+    "ast_hash": "4896289146a0607112bdb433eb4cb641",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/src/main.rs": {
+    "mtime": 1798626679.6536639,
+    "ast_hash": "7475deed294b5f3a73b08adedd95c580",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/src/math.rs": {
+    "mtime": 1798626679.654204,
+    "ast_hash": "a863843271fd6ebb503e01b2a34c341d",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/src/paint.rs": {
+    "mtime": 1798626679.654204,
+    "ast_hash": "6ace9172fefa6e01c4d2768e9cc76ee5",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/src/render.rs": {
+    "mtime": 1798626679.654204,
+    "ast_hash": "f6b5211c2c7de7ffc82b68902298ce8d",
+    "semantic_hash": ""
+  },
+  "native/tools/standardize_models.py": {
+    "mtime": 1798626679.654204,
+    "ast_hash": "1fe5c677bd57fed292004787b8d06e76",
+    "semantic_hash": ""
+  },
+  "docs/ANALISI-CRITICA.md": {
+    "mtime": 1798626679.064543,
+    "ast_hash": "32caaef44318aa49ec825bf49181d5e3",
+    "semantic_hash": ""
+  },
+  "docs/ANALISI-GEOPLANETICAL.md": {
+    "mtime": 1798626679.064543,
+    "ast_hash": "a6571f196c331868e94d5d95cc698c0a",
+    "semantic_hash": ""
+  },
+  "docs/BLENDER-ASSETS-GUIDE.md": {
+    "mtime": 1798626998.3966925,
+    "ast_hash": "5a326681d9eb50c2048a23a3af7e086a",
+    "semantic_hash": ""
+  },
+  "docs/track/storico-giorni-2026-12.md": {
+    "mtime": 1798626679.1524754,
+    "ast_hash": "b00b39e08b2a867658ce6894d45eda96",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/CREDITS.md": {
+    "mtime": 1798626679.1743424,
+    "ast_hash": "cf8a76c3ad1c3c0cbc213c9d36a9d26a",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/README.md": {
+    "mtime": 1798626679.2001798,
+    "ast_hash": "ca7e48b40c12564523707344781c7af1",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/README.md": {
+    "mtime": 1798626679.2540915,
+    "ast_hash": "25c0eab9e76b559698b495542851ee38",
+    "semantic_hash": ""
+  },
+  "native/assets/licenses/OFL-1.1.txt": {
+    "mtime": 1798626679.2836456,
+    "ast_hash": "3cf4a8b158355bfaf4d7e987669cec0b",
+    "semantic_hash": ""
+  },
+  "native/assets/licenses/THIRD-PARTY-LICENSES.txt": {
+    "mtime": 1798626679.2836456,
+    "ast_hash": "4d4b4641467ee3ada0180adedee853e6",
+    "semantic_hash": ""
+  },
+  "native/src/assets/models/CREDITS.md": {
+    "mtime": 1798626679.5478017,
+    "ast_hash": "97e12bcab1f4afc6446786ef17807005",
+    "semantic_hash": ""
+  },
+  "native/src/assets/models/LICENSE-CC0-1.0.txt": {
+    "mtime": 1798626679.5478017,
+    "ast_hash": "473a7959b44c2f42c375d904305b6307",
+    "semantic_hash": ""
+  },
+  "native/tools/portrait_studio/README.md": {
+    "mtime": 1798626679.6420043,
+    "ast_hash": "a31e49ec7304ed9b5a42c56fbfe2f1b1",
+    "semantic_hash": ""
+  },
+  "docs/rust-focus-spagna-2026-12-28.png": {
+    "mtime": 1798626679.0684752,
+    "ast_hash": "280d67bf7b218f93347c6bc0bd068a8f",
+    "semantic_hash": ""
+  },
+  "docs/rust-globe-water-2026-12-29.png": {
+    "mtime": 1798626679.0863435,
+    "ast_hash": "d4dee7f2071046f9cc917d308945d930",
+    "semantic_hash": ""
+  },
+  "docs/rust-mappa-piatta-italia-2026-12-28.png": {
+    "mtime": 1798626679.091343,
+    "ast_hash": "f6ce3ec023531c21c00ca5dc97e648b6",
+    "semantic_hash": ""
+  },
+  "docs/rust-new-game-water-2026-12-29.png": {
+    "mtime": 1798626679.1011615,
+    "ast_hash": "6476717ed85e3a885c7a25ceadceebd5",
+    "semantic_hash": ""
+  },
+  "docs/rust-palette-globo-2026-12-28.png": {
+    "mtime": 1798626679.1061573,
+    "ast_hash": "40fa92a9da25d0def806a4dc1af68147",
+    "semantic_hash": ""
+  },
+  "docs/rust-running-globe-water-2026-12-29.png": {
+    "mtime": 1798626679.1155584,
+    "ast_hash": "ce1e67a7d48e520600c8bf44103c7854",
+    "semantic_hash": ""
+  },
+  "docs/rust-running-satellite-water-2026-12-29.png": {
+    "mtime": 1798626679.1263428,
+    "ast_hash": "3c59ed99d2a27ed0db53071337656a49",
+    "semantic_hash": ""
+  },
+  "docs/rust-running-water-2026-12-29.png": {
+    "mtime": 1798626679.1345217,
+    "ast_hash": "3fe1785a3a4183d22cb45c5c8a75c1ae",
+    "semantic_hash": ""
+  },
+  "docs/rust-velocita-05x-2026-12-28.png": {
+    "mtime": 1798626679.1345217,
+    "ast_hash": "b85ee23957a2a89e770f3410abc0d96a",
+    "semantic_hash": ""
+  },
+  "docs/rust-water-fixed-political-2026-12-29.png": {
+    "mtime": 1798626679.1467314,
+    "ast_hash": "c34e9dd775efa517f2ae821df12762e4",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/economy_banner.png": {
+    "mtime": 1798626679.1868265,
+    "ast_hash": "18c05c115f1d347f7943c98baf5abbe6",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/energy_banner.png": {
+    "mtime": 1798626679.1878204,
+    "ast_hash": "50680cbbd3d4d595eb62e8747917588c",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/government_banner.png": {
+    "mtime": 1798626679.18888,
+    "ast_hash": "0147fe603a0f287a9999a4f1c23977f2",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/intel_banner.png": {
+    "mtime": 1798626679.18888,
+    "ast_hash": "7c8e6830d7cdc7bf92088f8886057bdf",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/pol_banner.png": {
+    "mtime": 1798626679.190269,
+    "ast_hash": "38fe95aa31a7a67b725d54fc53eaa4da",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/role_government.png": {
+    "mtime": 1798626679.190269,
+    "ast_hash": "86d65e910bc3356d06c370554cf2898f",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/role_opposition.png": {
+    "mtime": 1798626679.191275,
+    "ast_hash": "d31a0a392cfdaf915d3edbd8ccb5c511",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/scenario_ai.png": {
+    "mtime": 1798626679.191275,
+    "ast_hash": "89b172a4d3a1ded29d89e3489d660da8",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/scenario_debt.png": {
+    "mtime": 1798626679.192275,
+    "ast_hash": "579e82bd8fd11246225f8648c12f513a",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/scenario_energy.png": {
+    "mtime": 1798626679.192275,
+    "ast_hash": "ff593e5ad12375aed7c5067284df3d8c",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/scenario_sandbox.png": {
+    "mtime": 1798626679.1932733,
+    "ast_hash": "42ad34be39ab9ddb5b3e7bb8a84c054a",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/scenario_storm.png": {
+    "mtime": 1798626679.1932733,
+    "ast_hash": "cea2144dfb4c35ade9f30ed44e2deec6",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/start_banner.png": {
+    "mtime": 1798626679.1942728,
+    "ast_hash": "97f038c4408c670e9e4cbf47a674352f",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/war_banner.png": {
+    "mtime": 1798626679.1952734,
+    "ast_hash": "d74d93b087e65a789b40fa549ed20cec",
+    "semantic_hash": ""
+  },
+  "native/assets/art_hd/world_banner.png": {
+    "mtime": 1798626679.1962738,
+    "ast_hash": "44b6c4aac1a7d196760ef483f11b472e",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/ai_datacenter/ai_datacenter_site_plan.png": {
+    "mtime": 1798626679.2012305,
+    "ast_hash": "9bd827486182065185c373b976259c84",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/ai_datacenter/ai_datacenter_textured_215.png": {
+    "mtime": 1798626679.2022302,
+    "ast_hash": "ed149c1b00d109b064af8dc8a10daa18",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/ai_datacenter/ai_datacenter_textured_35.png": {
+    "mtime": 1798626679.2042296,
+    "ast_hash": "7570e10aea962641eda929502570b2fa",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/airliner/airliner_site_plan.png": {
+    "mtime": 1798626679.2042296,
+    "ast_hash": "d15564001e86f610fd495b77f90fbedf",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/airliner/airliner_textured_215.png": {
+    "mtime": 1798626679.2042296,
+    "ast_hash": "be0133e6ab29ec71e630d0f52701f153",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/airliner/airliner_textured_35.png": {
+    "mtime": 1798626679.2042296,
+    "ast_hash": "2317834a02363b117b32ef5ba9fc3706",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/carrier/carrier_site_plan.png": {
+    "mtime": 1798626679.2107403,
+    "ast_hash": "5b2f7c5cd146d66aeb41d6176edc96b1",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/carrier/carrier_textured_215.png": {
+    "mtime": 1798626679.2107403,
+    "ast_hash": "9e4a7ecdf76711ec064fa8b2d3e2a05b",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/carrier/carrier_textured_35.png": {
+    "mtime": 1798626679.2107403,
+    "ast_hash": "11f2a02bba2bed79ac4701a598304763",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/city_skyline/city_skyline_site_plan.png": {
+    "mtime": 1798626679.2144513,
+    "ast_hash": "4f78f3008bb6508f211e8719ce7b6140",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/city_skyline/city_skyline_textured_215.png": {
+    "mtime": 1798626679.215505,
+    "ast_hash": "2fe4316003f8ab2bacbf9efa739c919a",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/city_skyline/city_skyline_textured_35.png": {
+    "mtime": 1798626679.2170947,
+    "ast_hash": "98f19a09549cb8f7e108f9af806c4f02",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/coal/coal_site_plan.png": {
+    "mtime": 1798626679.2180996,
+    "ast_hash": "5105e0e65e07c9a8e84b8683fc4e1caf",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/coal/coal_textured_215.png": {
+    "mtime": 1798626679.2190988,
+    "ast_hash": "03b9f1d4b258720a4420949c956caf39",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/coal/coal_textured_35.png": {
+    "mtime": 1798626679.2200987,
+    "ast_hash": "76d02e11f47bb998be4c83ee0ab1883f",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/construction/construction_site_plan.png": {
+    "mtime": 1798626679.2244563,
+    "ast_hash": "3073feaf4846ffc05eca84c930df7510",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/construction/construction_textured_215.png": {
+    "mtime": 1798626679.2254567,
+    "ast_hash": "7820d9453ad45b030c68a18bab165551",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/construction/construction_textured_35.png": {
+    "mtime": 1798626679.2267902,
+    "ast_hash": "eefebd2f072e066d1de73973ee97d54a",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/drone/drone_site_plan.png": {
+    "mtime": 1798626679.229705,
+    "ast_hash": "51b4d380a40f918031b4ca4a792222d4",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/drone/drone_textured_215.png": {
+    "mtime": 1798626679.2307055,
+    "ast_hash": "f9db21054b68d6317185b1d8be6baf2e",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/drone/drone_textured_35.png": {
+    "mtime": 1798626679.2307055,
+    "ast_hash": "e521fa4b0e823aa5010d3e310e1da46c",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/gas/gas_site_plan.png": {
+    "mtime": 1798626679.235426,
+    "ast_hash": "bbf217507219ee095dbddc7f70d4e5a5",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/gas/gas_textured_215.png": {
+    "mtime": 1798626679.2364283,
+    "ast_hash": "8cc63dde6e5da9ffa94997bc3f5db0f5",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/gas/gas_textured_35.png": {
+    "mtime": 1798626679.2374282,
+    "ast_hash": "e0c11853892f5b98463e024a3726bfd2",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/artcraft/globe_ocean_ambientOcclusion.png": {
+    "mtime": 1798626679.2384262,
+    "ast_hash": "4d5330365e7644d7f8b933d5ff10b0a4",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/artcraft/globe_ocean_baseColor.png": {
+    "mtime": 1798626679.2384262,
+    "ast_hash": "9df4c075fd13985ba9d99a995f1dc23c",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/artcraft/globe_ocean_roughness.png": {
+    "mtime": 1798626679.239426,
+    "ast_hash": "36f9ae7d42eb8f147a59fd549c101037",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/artcraft/normal.png": {
+    "mtime": 1798626679.241469,
+    "ast_hash": "8aa3f9f23368459a548157ec553fc204",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/globe_latitude.png": {
+    "mtime": 1798626679.242076,
+    "ast_hash": "8cea6ac1df1c88621532049d0a5771b8",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/globe_site_plan.png": {
+    "mtime": 1798626679.242492,
+    "ast_hash": "3ae6a95e414310aba3a0fefc2a75f3be",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/globe_textured_215.png": {
+    "mtime": 1798626679.242492,
+    "ast_hash": "42a990ba4541b142ac9a8a887118c699",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/globe_textured_35.png": {
+    "mtime": 1798626679.242492,
+    "ast_hash": "5d6640c0e11c818f4896925cad272f8d",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/globe/globe_wave_height.png": {
+    "mtime": 1798626679.242492,
+    "ast_hash": "96fe1d6cf770deb68c0f790cb65eea52",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/hydro/hydro_site_plan.png": {
+    "mtime": 1798626679.2501583,
+    "ast_hash": "4981c16bc23b1e2cf9ef45e56d16d3e6",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/hydro/hydro_textured_215.png": {
+    "mtime": 1798626679.2511623,
+    "ast_hash": "a5b2f6a044097878dbb90dc0ee304fa6",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/hydro/hydro_textured_35.png": {
+    "mtime": 1798626679.2511623,
+    "ast_hash": "771d046eae45c3f1b466852272d0cef9",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_preview.png": {
+    "mtime": 1798626679.2540915,
+    "ast_hash": "a2d9e42e672454671bd5d08d3fb73ce9",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_preview_before.png": {
+    "mtime": 1798626679.2551396,
+    "ast_hash": "c15461ae00ee34e9780ad49cb1dd4131",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_preview_loop1.png": {
+    "mtime": 1798626679.2551396,
+    "ast_hash": "8492c8e2e6f586f4afa58ef173e496ca",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_preview_loop2.png": {
+    "mtime": 1798626679.2551396,
+    "ast_hash": "298a4e7757b77c82e2334a731238cae5",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_site_plan.png": {
+    "mtime": 1798626679.2561398,
+    "ast_hash": "6db22939bb2d993b0667aee0741f1ec4",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_textured_215.png": {
+    "mtime": 1798626679.2571383,
+    "ast_hash": "f1ffc60008c2626e50c064c580f034a9",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/nuclear/nuclear_textured_35.png": {
+    "mtime": 1798626679.2581384,
+    "ast_hash": "0d6f8787cb0a60a798534fd867b48f29",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/port/port_site_plan.png": {
+    "mtime": 1798626679.2621381,
+    "ast_hash": "3db424b0f82db5aa285717cf344f357e",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/port/port_textured_215.png": {
+    "mtime": 1798626679.2631385,
+    "ast_hash": "9b49b4105abfca586feea1b0aa122f99",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/port/port_textured_35.png": {
+    "mtime": 1798626679.2641385,
+    "ast_hash": "0aacf787aa5d186c5124fbfb963399f2",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/solar/solar_site_plan.png": {
+    "mtime": 1798626679.2652903,
+    "ast_hash": "74ecc9619114359d74903416b62d9a75",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/solar/solar_textured_215.png": {
+    "mtime": 1798626679.2668264,
+    "ast_hash": "571fb9183ead8c20d740acad0dd3b772",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/solar/solar_textured_35.png": {
+    "mtime": 1798626679.2683828,
+    "ast_hash": "4750bc4f634e9706e4c6c376661c19ab",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/wind/wind_site_plan.png": {
+    "mtime": 1798626679.2703876,
+    "ast_hash": "32e1f3f963508a5683f1ca09aa0d7671",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/wind/wind_textured_215.png": {
+    "mtime": 1798626679.2703876,
+    "ast_hash": "d3f72c5c087df7285fc65bef8efc73ac",
+    "semantic_hash": ""
+  },
+  "native/assets/authoring/wind/wind_textured_35.png": {
+    "mtime": 1798626679.2703876,
+    "ast_hash": "6d26f6b554ac1b2db141c9e96c65f462",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/mil_m_2.png": {
+    "mtime": 1798626679.3627317,
+    "ast_hash": "9f31a086ae18baf2080e4f2dd2eaf79b",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_af_2.png": {
+    "mtime": 1798626679.371027,
+    "ast_hash": "539b194c956e1c303435354cbaff26f8",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_af_3.png": {
+    "mtime": 1798626679.3720279,
+    "ast_hash": "91f3a69af09086874e98a8a3af553ab0",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_ea_3.png": {
+    "mtime": 1798626679.373907,
+    "ast_hash": "c8fc66b1253bd10f4494242985dc4a23",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_ea_4.png": {
+    "mtime": 1798626679.373907,
+    "ast_hash": "5e1014a405bedd810984c0c80b51a918",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_ea_5.png": {
+    "mtime": 1798626679.373907,
+    "ast_hash": "1440e21d8edb7804434dd60edbad42f3",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_eu_5.png": {
+    "mtime": 1798626679.390723,
+    "ast_hash": "8ecbc4e3ca32d2017b5d8010c9e54c98",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_eu_6.png": {
+    "mtime": 1798626679.3927212,
+    "ast_hash": "9ee42ad91eac3af937d9b5f5a9447211",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_eu_7.png": {
+    "mtime": 1798626679.3947227,
+    "ast_hash": "2bd42311a47bf02320700ff6c36fe350",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_eu_8.png": {
+    "mtime": 1798626679.3967223,
+    "ast_hash": "8b03621bfb5c2bb84ae3e46ca80ee252",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_lat_2.png": {
+    "mtime": 1798626679.400238,
+    "ast_hash": "f1da5d1595355a997f4d9a461fcd03f8",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_lat_3.png": {
+    "mtime": 1798626679.4018006,
+    "ast_hash": "856ee927fe449122fa9f678d641807b0",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_lat_4.png": {
+    "mtime": 1798626679.404542,
+    "ast_hash": "c7b4bb709d3ddec3351cd2c7434ead23",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_mena_2.png": {
+    "mtime": 1798626679.4065454,
+    "ast_hash": "d75aa304132c7390d09140682e0406b4",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_mena_3.png": {
+    "mtime": 1798626679.408548,
+    "ast_hash": "0dca8e86f697e4760008a05f59a88715",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_mena_4.png": {
+    "mtime": 1798626679.4105504,
+    "ast_hash": "10f2629d639ff5eeed5fbae284e98aaa",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_sa_2.png": {
+    "mtime": 1798626679.4145901,
+    "ast_hash": "994a8cdb454876389a061fe26a76b7f3",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_sa_3.png": {
+    "mtime": 1798626679.4165902,
+    "ast_hash": "63c8c5569648d90fd62b14630126670b",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_slav_4.png": {
+    "mtime": 1798626679.4184127,
+    "ast_hash": "64bb26135e2f568d6b63c26abd31f710",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_slav_5.png": {
+    "mtime": 1798626679.4184127,
+    "ast_hash": "baedfb5cfe17e8db9af9336f43561abe",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_f_slav_6.png": {
+    "mtime": 1798626679.426896,
+    "ast_hash": "8d742e60f9cc487aa17cac33c855cb8f",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_af_1.png": {
+    "mtime": 1798626679.4410634,
+    "ast_hash": "af29caae2429fdf87eb3b1eabf19708e",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_af_2.png": {
+    "mtime": 1798626679.4410634,
+    "ast_hash": "6fd8aa4ecfece1e13b9cf08672144558",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_ea_1.png": {
+    "mtime": 1798626679.4410634,
+    "ast_hash": "75580d92c296038967f97b4afb515a83",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_ea_2.png": {
+    "mtime": 1798626679.4410634,
+    "ast_hash": "b517d2e0d6284007fecbd599b6dfe076",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_ea_3.png": {
+    "mtime": 1798626679.4410634,
+    "ast_hash": "84042529a04706bf537b338e25039034",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_eu_1.png": {
+    "mtime": 1798626679.4410634,
+    "ast_hash": "4f2818f7719d6fd5e3f4c3e57945eff2",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_eu_2.png": {
+    "mtime": 1798626679.454795,
+    "ast_hash": "4b103986e47345ff26011aac34db78a3",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_eu_3.png": {
+    "mtime": 1798626679.4567983,
+    "ast_hash": "9e5f17ae856f6eec7cd070a63672d9c9",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_eu_4.png": {
+    "mtime": 1798626679.4577982,
+    "ast_hash": "2463eadb2d5074fc6c178647c26292a2",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_lat_1.png": {
+    "mtime": 1798626679.459798,
+    "ast_hash": "cd705f08d8ac486c58f661d96e60b3c5",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_lat_2.png": {
+    "mtime": 1798626679.4617982,
+    "ast_hash": "5a9259a6d3d1fcfbcd671d458072cc81",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_lat_3.png": {
+    "mtime": 1798626679.463798,
+    "ast_hash": "3d5a6d700cda5915fdc1aef2c54b4ac0",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_mena_1.png": {
+    "mtime": 1798626679.465798,
+    "ast_hash": "355c22ad35c912a5b38e589d8a20ac68",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_mena_2.png": {
+    "mtime": 1798626679.4683697,
+    "ast_hash": "59d3fde72b7fec42e9f9d4fbdbf2c702",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_mena_3.png": {
+    "mtime": 1798626679.4683697,
+    "ast_hash": "05667fe6a57287411270a371dbbb27f4",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_sa_2.png": {
+    "mtime": 1798626679.4683697,
+    "ast_hash": "16c92152ab3e685f25c67d64335f4b24",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_slav_1.png": {
+    "mtime": 1798626679.4683697,
+    "ast_hash": "78f27f16e5b9d67a16600ff022484991",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_slav_2.png": {
+    "mtime": 1798626679.4683697,
+    "ast_hash": "09aea7e913da95d5f8f69a40a28b9dab",
+    "semantic_hash": ""
+  },
+  "native/assets/portraits_hd/pool_m_slav_3.png": {
+    "mtime": 1798626679.4683697,
+    "ast_hash": "2406ac029a9f6a8ced86e9a008634854",
+    "semantic_hash": ""
+  },
+  "native/src/assets/earth/globe_ocean_artcraft.png": {
+    "mtime": 1798626679.5075574,
+    "ast_hash": "9df4c075fd13985ba9d99a995f1dc23c",
+    "semantic_hash": ""
+  },
+  "native/src/assets/earth/globe_wave_normal_artcraft.png": {
+    "mtime": 1798626679.5075574,
+    "ast_hash": "8aa3f9f23368459a548157ec553fc204",
+    "semantic_hash": ""
+  },
+  "README.en.md": {
+    "mtime": 1798626996.962129,
+    "ast_hash": "2b70aa2767c8d8da4c7103c2f9ffd7e7",
+    "semantic_hash": ""
+  },
+  "docs/en/AGENT-SETUP.md": {
+    "mtime": 1798626997.1487958,
+    "ast_hash": "a0299dfec9858ea96d6df4168a35efb3",
+    "semantic_hash": ""
+  },
+  "docs/en/ARCHITECTURE.md": {
+    "mtime": 1798626998.2790353,
+    "ast_hash": "72936c8052efa37baca42f2e0f5dae2c",
+    "semantic_hash": ""
+  },
+  "docs/en/BLENDER-ASSETS-GUIDE.md": {
+    "mtime": 1798626998.239844,
+    "ast_hash": "09ec3209e67c5f9a5be0d6c5774cac3c",
+    "semantic_hash": ""
+  },
+  "docs/en/BUILD.md": {
+    "mtime": 1798626998.1378157,
+    "ast_hash": "44db2303ad6215ea1478ff5ab1606a3f",
+    "semantic_hash": ""
+  },
+  "docs/en/CONTRIBUTING.md": {
+    "mtime": 1798626997.186924,
+    "ast_hash": "e03ca5332157e20891712b36d814f00d",
+    "semantic_hash": ""
+  },
+  "docs/en/DEPENDENCIES.md": {
+    "mtime": 1798626998.1732013,
+    "ast_hash": "e95c97339807e0e5ff4067c22b13d3f6",
+    "semantic_hash": ""
+  },
+  "docs/en/GRAPH.md": {
+    "mtime": 1798626997.0748713,
+    "ast_hash": "7da25ce137bbdc4d3b6f2d475c84eca8",
+    "semantic_hash": ""
+  },
+  "docs/en/LEGACY-TYPESCRIPT.md": {
+    "mtime": 1798626997.111078,
+    "ast_hash": "0d9de6b2d28f2d76555b5894c05c1ab2",
+    "semantic_hash": ""
+  },
+  "docs/en/README.md": {
+    "mtime": 1798626997.0001724,
+    "ast_hash": "9b1673dbd5989a69327126d4ca690744",
+    "semantic_hash": ""
+  },
+  "docs/en/ROADMAP.md": {
+    "mtime": 1798626998.207908,
+    "ast_hash": "3d95f14bb94350e529612cdd21118b77",
+    "semantic_hash": ""
+  },
+  "docs/en/STATUS.md": {
+    "mtime": 1798626997.037932,
+    "ast_hash": "d97d45d2901d904d7d06e6a599f190e7",
     "semantic_hash": ""
   }
 }

@@ -17,4 +17,6 @@ description: "Quando aggiorni documentazione, STATUS, ROADMAP, ADR o track di mi
 - I documenti datati non si cancellano: banner "STATO: storico" e indice in
   `docs/README.md`. Non gonfiare `AGENTS.md`/skill: metti i dettagli in docs e
   punta con un link.
+- L'italiano fa fede. Se il documento ha una versione in `docs/en/`, aggiornala nella
+  stessa PR.
 - Dopo modifiche a skill/regole/manifest: `python scripts/validate-agent-assets.py`.

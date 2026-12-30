@@ -1,19 +1,21 @@
 # GeoNexus 2026 — Simulatore Geopolitico Globale
 
+**Italiano** · [English](README.en.md)
+
 Simulatore geopolitico, economico, energetico e parlamentare ambientato nel 2026,
 con **mappa strategica piana** e **globo 3D cartografico**
 selezionabili. Il motore attuale è un'app desktop **Rust** (Bevy 0.20.1 + egui
-0.43.2/bevy_egui) in `native/`; il vecchio frontend TypeScript è congelato come
-riferimento storico.
+0.43.2/bevy_egui) in `native/`. Il vecchio frontend TypeScript è stato rimosso il
+2026-12-27 e resta solo nella storia git.
 
 ## Stato in breve
 
 - 173 stati sovrani del mondo 2026, simulazione giornaliera con chiusura mensile
   (economia, energia, clima, politica, leggi, gabinetto, diplomazia, intelligence,
   guerra, eventi).
-- Blocchi di porting 1-4 implementati e passati in code review; **verifica visiva e
-  uditiva in attesa**.
-- Asset (mondo, province, confini, ritratti, shader) inclusi nel binario: l'EXE
+- Blocchi di porting 1-5 implementati; **verifica visiva e uditiva in attesa**.
+- Ultima release: `v1.4.0` (2026-12-29).
+- Asset (mondo, province, confini, ritratti, modelli 3D, shader) inclusi nel binario: l'EXE
   release è autonomo.
 - Dettaglio completo: [docs/STATUS.md](docs/STATUS.md) · indice documentazione:
   [docs/README.md](docs/README.md).
@@ -66,10 +68,11 @@ Altri comandi (cargo-deny, validazione skill agenti, CI, release) in
   [Build/CI/release](docs/BUILD.md) · [Come contribuire](docs/CONTRIBUTING.md)
 - [Dipendenze](docs/DEPENDENCIES.md) · [Roadmap](docs/ROADMAP.md) ·
   [Track migrazione](docs/TRACK-MIGRAZIONE-NATIVA.md)
-- [Legacy TypeScript](docs/LEGACY-TYPESCRIPT.md): congelato, nessuna manutenzione.
+- [Legacy TypeScript](docs/LEGACY-TYPESCRIPT.md): rimosso, come consultarlo.
+- Documentazione in inglese: [docs/en/](docs/en/README.md). Fa fede l'italiano.
 
 ## Vecchio stack (solo storico)
 
-I file in `src/`, `electron/`, `package.json` e simili non fanno più parte del
-percorso di sviluppo o della release. Non aggiornare npm e non modificare il
-TypeScript senza ok esplicito.
+I file in `src/`, `electron/`, `package.json` e simili non sono più nel repository
+(commit `20ecc39`). Non vanno reintrodotti senza ok esplicito. Per leggerli:
+[docs/LEGACY-TYPESCRIPT.md](docs/LEGACY-TYPESCRIPT.md).
