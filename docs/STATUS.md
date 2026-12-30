@@ -217,6 +217,14 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Fronti**: l'etichetta `FRONTE` non si disegna se tocca HUD o pannelli.
 - Prima (a sinistra) e dopo: `docs/rust-ui-small-defects-2026-12-30.png`.
 
+## Banco di misura: `#111` (2026-12-30, branch `feat/v1.8.0-bench`)
+
+- `--bench <scena>` misura quattro scene fisse e scrive un JSON
+  ([BUILD.md](BUILD.md#banco-di-misura)); feature `tracy` opzionale, spenta di default.
+- Un test compila i tre shader WGSL nel renderer vero: un errore ora ferma la CI.
+- [Registro dei problemi Bevy](research/bevy-problemi.md) e
+  [prima misura di riferimento](research/2026-12-30-bench-reference.md).
+
 ## Prestazioni v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
 
 - **Elenco salvataggi (#104)**: legge solo versione, data e metadati; la validazione

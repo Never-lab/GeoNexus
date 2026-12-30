@@ -75,6 +75,7 @@ testati restano raggiungibili da `crate::ui`.
 | `sea.rs` | Rotte marittime: griglia terra/mare 0.5°, A*, smoothing, cache, stretti |
 | `ships.rs`, `planes.rs` | Entità 3D di navi mercantili e aerei lungo le rotte |
 | `routes.rs` | Archi linea trade/energia/guerra e marker |
+| `bench.rs` | Scene di misura `--bench`: seme, camera e durata fissi, risultato in JSON |
 | `icon_mesh.rs` | Sagome prismatiche per navi/aerei |
 | `terrain.rs` | Rilievi montuosi scolpiti nelle mesh dei paesi, occlusione ambientale, scogliere costiere, altezza del terreno per appoggiare i modelli |
 | `water.rs` | Oceano PBR animato (`OceanWaterMaterial`), condiviso da mappa e globo |
@@ -268,7 +269,9 @@ un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runti
 - Test headless di rendering/grafica (`native/src/render_headless.rs`): verificano
   che componenti rendering (Nation, NationPaint, NationCentroid), colori nazioni,
   mesh bordi ribbon e picking siano costruibili, deterministici e finiti senza
-  GPU né display.
+  GPU né display. Su Windows lo stesso file compila i tre shader WGSL nel renderer vero,
+  con l'adattatore software WARP.
+- `bench.rs` (`--bench <scena>`) misura tempi di frame, entità e tick su scene fisse.
 - Nessun test automatico di rendering visivo/UI/hardware: la verifica visiva/
   uditiva è manuale (screenshot in `docs/`).
 - Per l'upgrade visuale non sono ancora verificati a schermo/runtime

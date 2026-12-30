@@ -193,6 +193,14 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - **Fronts**: the `FRONTE` label is not drawn when it touches the HUD or a panel.
 - Before (left) and after: `docs/rust-ui-small-defects-2026-12-30.png`.
 
+## Benchmark: `#111` (2026-12-30, branch `feat/v1.8.0-bench`)
+
+- `--bench <scene>` measures four fixed scenes and prints a JSON report
+  ([BUILD.md](BUILD.md#benchmark)); optional `tracy` feature, off by default.
+- One test compiles the three WGSL shaders in the real renderer: an error now stops CI.
+- [Bevy problem register](../research/bevy-problemi.md) and
+  [first reference measurement](../research/2026-12-30-bench-reference.md).
+
 ## Performance v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
 
 - **Save list (#104)**: it reads only version, date and metadata; full validation happens on

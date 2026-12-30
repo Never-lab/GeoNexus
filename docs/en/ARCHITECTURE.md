@@ -75,6 +75,7 @@ helpers stay reachable from `crate::ui`.
 | `sea.rs` | Sea routes: 0.5° land/sea grid, A*, smoothing, cache, straits |
 | `ships.rs`, `planes.rs` | 3D merchant ships and aircraft along the routes |
 | `routes.rs` | Trade, energy and war arcs, and markers |
+| `bench.rs` | `--bench` measurement scenes: fixed seed, camera and duration, JSON result |
 | `icon_mesh.rs` | Prism silhouettes for ships and aircraft |
 | `terrain.rs` | Mountain relief sculpted into the country meshes, ambient occlusion, coastal cliffs, ground height used to seat models |
 | `water.rs` | Animated PBR ocean (`OceanWaterMaterial`), shared by map and globe |
@@ -256,7 +257,9 @@ for regeneration and tests; a `.blend` file is authoring source only.
   geometry, audio synthesis); run them with `cargo test` in `native/`.
 - Headless rendering tests (`native/src/render_headless.rs`) check that rendering
   components, nation colours, border meshes and picking are constructible, deterministic
-  and finite, without GPU or display.
+  and finite, without GPU or display. On Windows the same file compiles the three WGSL
+  shaders in the real renderer, on the WARP software adapter.
+- `bench.rs` (`--bench <scene>`) measures frame times, entities and ticks on fixed scenes.
 - There is no automated test of visual rendering, UI or hardware: visual and audio checks
   are manual (screenshots in `docs/`).
 - CI gates and commands are in [BUILD.md](BUILD.md); working rules in
