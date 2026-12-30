@@ -4,6 +4,7 @@
 //! Frame times and entity counts come from Bevy's own diagnostics. Saved
 //! settings are neither read nor written.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bevy::diagnostic::{
@@ -290,6 +291,13 @@ fn summary(mut values: Vec<f64>) -> Value {
     })
 }
 
+static REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// False when the window was closed before the measurement ended.
+pub(crate) fn reported() -> bool {
+    REPORTED.load(Ordering::Relaxed)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn report(
     time: Res<Time<Real>>,
@@ -343,6 +351,7 @@ fn report(
         "tick_ms": tick_ms,
     });
     println!("{report:#}");
+    REPORTED.store(true, Ordering::Relaxed);
     exit.write(AppExit::Success);
 }
 

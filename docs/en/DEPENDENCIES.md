@@ -25,7 +25,7 @@ Notes:
 - `bevy/dynamic_linking` is available only behind the `dev` feature, for local rebuilds.
 - `bevy/trace_tracy` is available only behind the `tracy` feature, off by default (#111).
   It adds `tracing-tracy`, `tracy-client`, `tracy-client-sys`, `tracing-error` and
-  `profiling-procmacros` to `Cargo.lock` (MIT/Apache-2.0, the C++ client BSD-3-Clause);
+  `profiling-procmacros` to `Cargo.lock` (MIT or Apache-2.0, the C++ client BSD-3-Clause);
   they are not part of the normal build nor of the distributed licence list.
 - `cargo-deny` needs `[licenses.private] ignore = true` for the private crate
   `geonexus-native` (`publish = false`).

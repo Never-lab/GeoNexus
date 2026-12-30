@@ -170,4 +170,8 @@ fn main() {
         app.add_plugins(bench::BenchPlugin(scene));
     }
     app.run();
+    if bench.is_some() && !bench::reported() {
+        eprintln!("bench interrupted: the window was closed before the end");
+        std::process::exit(1);
+    }
 }
