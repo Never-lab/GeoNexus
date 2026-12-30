@@ -44,6 +44,8 @@ mod settings;
 mod ships;
 mod sim;
 mod skin;
+#[cfg(test)]
+mod steady_state_tests;
 mod terrain;
 mod theme;
 mod ui;

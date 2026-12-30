@@ -3,6 +3,7 @@
 //! 3D maritime & air traffic on the 2.5D flat map.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, PoisonError};
 
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
@@ -14,14 +15,14 @@ use crate::economy::NationEconomy;
 use crate::game::{
     sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView,
 };
-use crate::globe::{resolve_nation_plant_coords, select_representative_plants};
+use crate::globe::{PlayerPlant, PlayerPlants};
 use crate::map::flat_project;
 use crate::nexus::NexusState;
 use crate::sea::{sea_path, SeaPath};
 use crate::settings::GameSettings;
 use crate::ui::vec3_to_lat_lon;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
-use crate::world3d::military::{TrailParticle, WarFrontEntity};
+use crate::world3d::military::{TrailKind, TrailParticle, WarFrontEntity};
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
@@ -29,29 +30,31 @@ use crate::world3d::models::{
     BlenderModelOverrides, ModelSlot, PulseGlow, RadarSweep, RisingPuff, SpinningRotor,
     World3dPalette,
 };
+use crate::world3d::particles::emit_trail;
 use crate::world3d::{
-    building_ground_z, globe_surface_transform, map_building_transform, map_size, map_unit_scale,
+    building_ground_z, fingerprint, globe_surface_transform, map_building_transform, map_size,
+    map_unit_scale,
 };
 
 #[derive(Resource, Default)]
 pub(crate) struct MapInfraSync {
-    key: String,
+    key: Option<u64>,
     last_height: f32,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct CitySkylineSync {
-    key: String,
+    key: Option<u64>,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct MapTrafficSync {
-    key: String,
+    key: Option<u64>,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct GlobalOceanSync {
-    key: String,
+    key: Option<GlobePresentation>,
 }
 
 /// Distinct real-world civilian maritime vessel classes populating all global
@@ -259,7 +262,7 @@ pub(crate) fn sync_map_infrastructure(
     nexus: Res<NexusState>,
     cities: Option<Res<WorldCities>>,
     land_index: Option<Res<crate::countries::CountryLandIndex>>,
-    nations: Query<(&Nation, &NationEconomy)>,
+    player_plants: Res<PlayerPlants>,
     cameras: Query<&MapCamera>,
     // Front-line tanks share `MapInfraRoot` for zoom scaling but belong to
     // `sync_war_front_units`: despawning them here would empty the fronts.
@@ -279,35 +282,19 @@ pub(crate) fn sync_map_infrastructure(
     // Show ONLY the player's own energy plants (never foreign nations' plants).
 
     // Compact deterministic fingerprint so entities are rebuilt only on actual changes.
-    let mut key = String::with_capacity(256);
-    key.push_str(p_iso);
-    if let Some((_, eco)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) {
-        key.push(';');
-        key.push_str(p_iso);
-        key.push(':');
-        for p in eco.plant_infos() {
-            key.push_str(p.kind.key());
-            if p.build_days_left > 0 {
-                key.push('*');
-            }
-            if let (Some(la), Some(lo)) = (p.lat, p.lon) {
-                key.push_str(&format!("{:.1},{:.1}", la, lo));
-            }
-            key.push(',');
-        }
+    let plants = &player_plants.shown;
+    let mut hasher = DefaultHasher::new();
+    (p_iso, plants.len()).hash(&mut hasher);
+    for p in plants {
+        let under_construction = p.plant.build_days_left > 0;
+        (p.plant.kind.index(), under_construction).hash(&mut hasher);
+        (p.lat.to_bits(), p.lon.to_bits()).hash(&mut hasher);
     }
-    key.push_str("#AI:");
     for dc in &nexus.ai_datacenters {
-        key.push_str(&format!(
-            "{}:{}:{}:{:.1},{:.1};",
-            dc.region,
-            u8::from(dc.active),
-            u8::from(dc.build_days_left > 0),
-            dc.lat,
-            dc.lon
-        ));
+        (&dc.region, dc.active, dc.build_days_left > 0).hash(&mut hasher);
+        (dc.lat.to_bits(), dc.lon.to_bits()).hash(&mut hasher);
     }
-
+    let key = Some(hasher.finish());
     if key == sync.key {
         return;
     }
@@ -326,18 +313,7 @@ pub(crate) fn sync_map_infrastructure(
 
     // 1. Spawn subtle, compact 3D power plants ONLY for the player's own nation,
     // capped to at most 1 representative miniature per regional cell (max 10 total).
-    let plants = nations
-        .iter()
-        .find(|(n, _)| n.iso_num == p_iso)
-        .map(|(nation, eco)| {
-            select_representative_plants(resolve_nation_plant_coords(
-                &nation.iso_num,
-                eco,
-                land_index.as_deref(),
-            ))
-        })
-        .unwrap_or_default();
-    let raw_sites = plants.iter().map(|&(_, lat, lon)| (lat, lon));
+    let raw_sites = plants.iter().map(|p| (p.lat, p.lon));
     let sites = separate_sites(
         p_iso,
         raw_sites.chain(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon))),
@@ -347,7 +323,7 @@ pub(crate) fn sync_map_infrastructure(
     let (plant_sites, ai_sites) = sites.split_at(plants.len());
     let base_scale = map_size::PLANT;
     let s = map_unit_scale(map_h, base_scale);
-    for (idx, (plant, _, _)) in plants.iter().enumerate() {
+    for (idx, PlayerPlant { plant, .. }) in plants.iter().enumerate() {
         let (lat, lon) = plant_sites[idx];
         // Fronts face the camera (south) with a slight variation: a full
         // spin showed wind rotors edge-on and dams from behind.
@@ -437,19 +413,21 @@ pub(crate) fn sync_city_skylines(
     };
     let blackout = player.energy_reserve_ratio < 0.96;
     let gdp_tier = ((player.gdp_b / 400.0).floor() as i32).clamp(1, 20);
-    let mut key = format!(
-        "{p_iso}:{}:{gdp_tier}:{}:",
-        u8::from(blackout),
-        cities.cities.len()
-    );
     // Foreign capitals go dark too: their blackout must trigger a refresh.
-    let mut dark: Vec<&str> = nations
+    // A sum, so the order of the query does not matter.
+    let dark = nations
         .iter()
         .filter(|(_, eco)| eco.energy_reserve_ratio < 0.96)
-        .map(|(nation, _)| nation.iso_num.as_str())
-        .collect();
-    dark.sort_unstable();
-    key.push_str(&dark.join(","));
+        .fold(0u64, |sum, (nation, _)| {
+            sum.wrapping_add(fingerprint(&nation.iso_num))
+        });
+    let key = Some(fingerprint(&(
+        p_iso,
+        blackout,
+        gdp_tier,
+        cities.cities.len(),
+        dark,
+    )));
     if key == sync.key {
         return;
     }
@@ -608,7 +586,7 @@ pub(crate) fn sync_map_traffic(
     };
     let partners = player.partner_isos();
     let sea_z = crate::terrain::map_sea_z(*presentation);
-    let key = format!("{p_iso}:{:?}:{}", *presentation, partners.join(","));
+    let key = Some(fingerprint(&(p_iso, *presentation as u8, partners)));
     if key == sync.key {
         return;
     }
@@ -918,22 +896,19 @@ pub(crate) fn animate_map_traffic(
             if ship.wake_timer >= 0.22 {
                 ship.wake_timer = 0.0;
                 let stern = pos - dir * (ship_scale * 0.48);
-                commands.spawn((
-                    Name::new("TradeShipWake"),
-                    MapSurface,
-                    Visibility::Visible,
-                    Mesh3d(palette.contact_shadow_quad.clone()),
-                    MeshMaterial3d(palette.wake_foam_mat.clone()),
+                commands.queue(emit_trail(
+                    &palette,
                     Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
                         .with_rotation(y_up_to_z_up)
                         .with_scale(Vec3::splat(ship_scale * 0.28)),
                     TrailParticle {
+                        kind: TrailKind::Wake,
+                        view: MapView::Map,
                         elapsed: 0.0,
                         duration: 1.5,
                         start_scale: ship_scale * 0.26,
                         peak_scale: ship_scale * 0.72,
                     },
-                    Pickable::IGNORE,
                 ));
             }
         }
@@ -962,22 +937,19 @@ pub(crate) fn animate_map_traffic(
             if plane.wake_timer >= 0.16 {
                 plane.wake_timer = 0.0;
                 let tail = pos - dir * (plane_scale * 0.44);
-                commands.spawn((
-                    Name::new("AirlinerContrail"),
-                    MapSurface,
-                    Visibility::Visible,
-                    Mesh3d(palette.contact_shadow_quad.clone()),
-                    MeshMaterial3d(palette.contrail_mat.clone()),
+                commands.queue(emit_trail(
+                    &palette,
                     Transform::from_xyz(tail.x, tail.y, z - 0.02)
                         .with_rotation(y_up_to_z_up)
                         .with_scale(Vec3::splat(plane_scale * 0.16)),
                     TrailParticle {
+                        kind: TrailKind::Contrail,
+                        view: MapView::Map,
                         elapsed: 0.0,
                         duration: 1.15,
                         start_scale: plane_scale * 0.14,
                         peak_scale: plane_scale * 0.44,
                     },
-                    Pickable::IGNORE,
                 ));
             }
         }
@@ -1397,7 +1369,7 @@ pub(crate) fn sync_global_ocean_ships(
     existing: Query<Entity, With<WorldOceanShip>>,
     mut sync: ResMut<GlobalOceanSync>,
 ) {
-    let key = format!("{:?}", *presentation);
+    let key = Some(*presentation);
     if key == sync.key {
         return;
     }
@@ -1599,22 +1571,19 @@ pub(crate) fn animate_global_ocean_ships(
                 if ship.wake_timer >= 0.28 {
                     ship.wake_timer = 0.0;
                     let stern = pos - dir * (s * 0.56);
-                    commands.spawn((
-                        Name::new("OceanShipWake"),
-                        MapSurface,
-                        Visibility::Visible,
-                        Mesh3d(palette.contact_shadow_quad.clone()),
-                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                    commands.queue(emit_trail(
+                        &palette,
                         Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
                             .with_rotation(y_up_to_z_up)
                             .with_scale(Vec3::splat(s * 0.28)),
                         TrailParticle {
+                            kind: TrailKind::Wake,
+                            view: MapView::Map,
                             elapsed: 0.0,
                             duration: 1.5,
                             start_scale: s * 0.26,
                             peak_scale: s * 0.72,
                         },
-                        Pickable::IGNORE,
                     ));
                 }
             }

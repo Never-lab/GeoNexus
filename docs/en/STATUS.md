@@ -199,6 +199,15 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - **Fronts**: the `FRONTE` label is not drawn when it touches the HUD or a panel.
 - Before (left) and after: `docs/rust-ui-small-defects-2026-12-30.png`.
 
+## Idle map and globe: `#151`, `#152`, `#153` (2026-12-30, branch `feat/v1.8.0-render-allocations`)
+
+- **Trails and puffs** are reused (`world3d/particles.rs`): in `map-war` the entity count
+  moves by 16 instead of 260.
+- **The player's plants** are computed once (`PlayerPlants`) for markers, badges and models.
+- **Change keys** are numbers: with nothing changing, 12 systems do not allocate (test
+  `steady_state_tests`).
+- Frame time does not change beyond the measurement noise.
+
 ## Benchmark: `#111` (2026-12-30, branch `feat/v1.8.0-bench`)
 
 - `--bench <scene>` measures four fixed scenes and prints a JSON report

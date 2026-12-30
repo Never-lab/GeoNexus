@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 #[cfg(test)]
 use bevy::mesh::VertexAttributeValues;
 use bevy::{
@@ -165,7 +167,9 @@ impl Plugin for GlobePlugin {
         .add_systems(
             Update,
             (
-                sync_plant_markers.in_set(GameSet::SyncWorld),
+                sync_plant_markers
+                    .in_set(GameSet::SyncWorld)
+                    .after(sync_player_plants),
                 sync_globe_presentation,
                 sync_atmosphere_alphas,
                 emphasize_hovered_plant_marker,
@@ -1093,7 +1097,7 @@ pub(crate) fn plant_marker_transform(lat: f32, lon: f32) -> Transform {
         .with_rotation(rotation)
 }
 
-fn setup_plant_marker_assets(
+pub(crate) fn setup_plant_marker_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -1192,18 +1196,88 @@ pub(crate) fn select_representative_plants(
     kept
 }
 
+/// One of the player's plants shown on the map and on the globe.
+pub(crate) struct PlayerPlant {
+    pub(crate) plant: PlantInfo,
+    pub(crate) lat: f32,
+    pub(crate) lon: f32,
+    /// Badge anchor on the flat map, clear of cities and other plants.
+    pub(crate) on_map: Vec3,
+    /// Badge anchor on the globe.
+    pub(crate) on_globe: Vec3,
+}
+
+/// The player's representative plants, shared by globe markers, badges and 3D
+/// models. Rebuilt only when the plants of the player change (#151).
+#[derive(Resource, Default)]
+pub(crate) struct PlayerPlants {
+    key: Option<u64>,
+    pub(crate) shown: Vec<PlayerPlant>,
+}
+
+pub(crate) fn sync_player_plants(
+    player: Res<crate::economy::PlayerNation>,
+    cities: Option<Res<crate::cities::WorldCities>>,
+    land_index: Option<Res<crate::countries::CountryLandIndex>>,
+    economies: Query<(&crate::countries::Nation, &NationEconomy)>,
+    mut plants: ResMut<PlayerPlants>,
+) {
+    let player = economies
+        .iter()
+        .find(|(nation, _)| nation.iso_num == player.iso());
+    let key = player.map(|(nation, economy)| {
+        let mut hasher = DefaultHasher::new();
+        (&nation.iso_num, cities.is_some(), land_index.is_some()).hash(&mut hasher);
+        (economy.lat.to_bits(), economy.lon.to_bits()).hash(&mut hasher);
+        economy.hash_plants(&mut hasher);
+        hasher.finish()
+    });
+    if key == plants.key {
+        return;
+    }
+    plants.key = key;
+    plants.shown.clear();
+    let Some((nation, economy)) = player else {
+        return;
+    };
+    let shown = select_representative_plants(resolve_nation_plant_coords(
+        &nation.iso_num,
+        economy,
+        land_index.as_deref(),
+    ));
+    let map_sites = crate::world3d::infra::separate_sites(
+        &nation.iso_num,
+        shown.iter().map(|&(_, lat, lon)| (lat, lon)),
+        cities.as_deref(),
+        land_index.as_deref(),
+    );
+    plants.shown.extend(shown.into_iter().zip(map_sites).map(
+        |((plant, lat, lon), (map_lat, map_lon))| {
+            let p = crate::map::flat_project(f64::from(map_lon), f64::from(map_lat));
+            let ground = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, 0.28);
+            PlayerPlant {
+                plant,
+                lat,
+                lon,
+                on_map: Vec3::new(p.x, p.y, ground + 0.04),
+                on_globe: lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028),
+            }
+        },
+    ));
+}
+
 #[allow(clippy::too_many_arguments)]
-fn sync_plant_markers(
+pub(crate) fn sync_plant_markers(
     mut commands: Commands,
     phase: Res<State<PlayPhase>>,
     view: Res<State<MapView>>,
     layer: Res<PlantMarkerLayer>,
     assets: Option<Res<PlantMarkerAssets>>,
-    land_index: Option<Res<crate::countries::CountryLandIndex>>,
+    player_plants: Res<PlayerPlants>,
     economies: Query<(&crate::countries::Nation, &NationEconomy)>,
     markers: Query<Entity, With<PlantMarker>>,
     mut hovered: ResMut<HoveredPlantMarker>,
-    mut last_signature: Local<Option<String>>,
+    mut last_signature: Local<Option<u64>>,
     player: Res<crate::economy::PlayerNation>,
 ) {
     let player_iso = player.iso();
@@ -1223,47 +1297,15 @@ fn sync_plant_markers(
         return;
     };
 
-    // Only display the player's own energy infrastructure (never foreign nations').
-    let wanted_isos: [&str; 1] = [player_iso];
-
-    let mut desired: Vec<(PlantMarkerInfo, f32, f32)> = Vec::new();
-    for iso in wanted_isos {
-        let Some((nation, economy)) = economies.iter().find(|(nation, _)| nation.iso_num == iso)
-        else {
-            continue;
-        };
-        let rep = select_representative_plants(resolve_nation_plant_coords(
-            &nation.iso_num,
-            economy,
-            land_index.as_deref(),
-        ));
-        for (plant, lat, lon) in rep {
-            desired.push((
-                PlantMarkerInfo::from_plant(
-                    &nation.iso_num,
-                    &nation.name,
-                    economy.population_m,
-                    plant,
-                ),
-                lat,
-                lon,
-            ));
-        }
+    let mut hasher = DefaultHasher::new();
+    player_iso.hash(&mut hasher);
+    for p in &player_plants.shown {
+        (p.plant.kind.index(), p.plant.build_days_left).hash(&mut hasher);
+        ((p.plant.capacity_gw * 100.0).round() as i64).hash(&mut hasher);
+        (p.lat.to_bits(), p.lon.to_bits()).hash(&mut hasher);
     }
-
-    let signature = desired
-        .iter()
-        .map(|(info, lat, lon)| {
-            format!(
-                "{}|{}|{:.2}|{}|{lat:.3}|{lon:.3};",
-                info.iso_num,
-                info.kind.key(),
-                info.capacity_gw,
-                info.build_days_left
-            )
-        })
-        .collect::<String>();
-    if last_signature.as_deref() == Some(signature.as_str()) {
+    let signature = hasher.finish();
+    if *last_signature == Some(signature) {
         return;
     }
     for entity in &markers {
@@ -1272,15 +1314,28 @@ fn sync_plant_markers(
     if hovered.entity.is_some() {
         hovered.clear();
     }
-    for (info, lat, lon) in &desired {
+    // Only the player's own energy infrastructure (never foreign nations').
+    let player = economies
+        .iter()
+        .find(|(nation, _)| nation.iso_num == player_iso);
+    for p in &player_plants.shown {
+        let Some((nation, economy)) = player else {
+            break;
+        };
+        let info = PlantMarkerInfo::from_plant(
+            &nation.iso_num,
+            &nation.name,
+            economy.population_m,
+            p.plant,
+        );
         let index = info.kind.index();
         commands.spawn((
-            Name::new(format!("PlantMarker {}", info.kind.key())),
+            Name::new(format!("PlantMarker {}", p.plant.kind.key())),
             GlobeSurface,
-            PlantMarker { info: info.clone() },
+            PlantMarker { info },
             Mesh3d(assets.meshes[index].clone()),
             MeshMaterial3d(assets.materials[index].clone()),
-            plant_marker_transform(*lat, *lon),
+            plant_marker_transform(p.lat, p.lon),
         ));
     }
     *last_signature = Some(signature);

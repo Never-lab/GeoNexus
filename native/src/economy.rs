@@ -4157,6 +4157,22 @@ impl NationEconomy {
             .collect()
     }
 
+    /// Everything `plant_infos` returns, hashed without the snapshot.
+    pub(crate) fn hash_plants(&self, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.plants.len().hash(hasher);
+        for plant in &self.plants {
+            (
+                plant.kind.index(),
+                plant.capacity_gw.to_bits(),
+                plant.build_days_left,
+                plant.lat.map(f32::to_bits),
+                plant.lon.map(f32::to_bits),
+            )
+                .hash(hasher);
+        }
+    }
+
     pub(crate) fn income_tax(&self) -> f64 {
         self.income_tax
     }

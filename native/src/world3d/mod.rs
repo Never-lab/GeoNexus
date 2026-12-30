@@ -5,17 +5,19 @@
 pub mod infra;
 pub mod military;
 pub mod models;
+pub mod particles;
 pub mod sculpt;
 pub mod textures;
 pub mod weather;
 
 use std::f32::consts::FRAC_PI_2;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bevy::prelude::*;
 
 use crate::countries::lat_lon_to_vec3;
 use crate::game::{despawn_all, reset_resource, GameSet, PlayPhase};
-use crate::globe::GLOBE_RADIUS;
+use crate::globe::{sync_player_plants, PlayerPlants, GLOBE_RADIUS};
 use crate::map::flat_project;
 
 /// Every 3D entity that belongs to the running game and goes away with it.
@@ -54,6 +56,8 @@ impl Plugin for World3dPlugin {
             .init_resource::<infra::CitySkylineSync>()
             .init_resource::<military::Military3dSync>()
             .init_resource::<military::WarFrontlineCache>()
+            .init_resource::<particles::ParticlePools>()
+            .init_resource::<PlayerPlants>()
             .init_resource::<weather::WeatherCloudSync>()
             .add_systems(
                 Startup,
@@ -66,7 +70,8 @@ impl Plugin for World3dPlugin {
                 Update,
                 (
                     (
-                        infra::sync_map_infrastructure,
+                        sync_player_plants,
+                        infra::sync_map_infrastructure.after(sync_player_plants),
                         infra::sync_city_skylines,
                         infra::sync_map_traffic,
                         infra::sync_global_ocean_ships,
@@ -101,10 +106,19 @@ impl Plugin for World3dPlugin {
                     reset_resource::<infra::CitySkylineSync>,
                     reset_resource::<military::Military3dSync>,
                     reset_resource::<military::WarFrontlineCache>,
+                    reset_resource::<particles::ParticlePools>,
                     reset_resource::<weather::WeatherCloudSync>,
                 ),
             );
     }
+}
+
+/// Compact change key of the data behind some entities, checked every frame
+/// without allocating.
+pub(crate) fn fingerprint(data: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Transform that seats a Y-up 3D land miniature flush on the 2.5D raised

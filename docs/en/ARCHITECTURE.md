@@ -85,6 +85,7 @@ helpers stay reachable from `crate::ui`.
 | `world3d/models.rs` | `ModelSlot` (22 slots), embedded models, overrides from `models/`, game states (lights, rotors, smoke) |
 | `world3d/infra.rs` | Plants, data centres, cities, port, sea and air traffic |
 | `world3d/military.rs` | Task forces in the straits, fronts, tanks, fighters, missiles, occupied areas |
+| `world3d/particles.rs` | Reused trails and puffs: capped pools, no entity spawned and despawned at steady state |
 | `world3d/weather.rs` | Seasonal mist and clouds |
 | `world3d/sculpt.rs`, `world3d/textures.rs` | Sculpted meshes and procedural PBR textures |
 

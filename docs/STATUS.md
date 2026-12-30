@@ -223,6 +223,15 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Fronti**: l'etichetta `FRONTE` non si disegna se tocca HUD o pannelli.
 - Prima (a sinistra) e dopo: `docs/rust-ui-small-defects-2026-12-30.png`.
 
+## Mappa e globo a riposo: `#151`, `#152`, `#153` (2026-12-30, branch `feat/v1.8.0-render-allocations`)
+
+- **Scie e sbuffi** si riusano (`world3d/particles.rs`): in `map-war` le entità oscillano
+  di 16 invece che di 260.
+- **Centrali** del giocatore calcolate una volta (`PlayerPlants`) per marker, badge e modelli.
+- **Chiavi di confronto** numeriche: a stato fermo 12 sistemi non allocano (test
+  `steady_state_tests`).
+- Il tempo di frame non cambia oltre il rumore di misura.
+
 ## Banco di misura: `#111` (2026-12-30, branch `feat/v1.8.0-bench`)
 
 - `--bench <scena>` misura quattro scene fisse e scrive un JSON

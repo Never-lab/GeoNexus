@@ -85,6 +85,7 @@ testati restano raggiungibili da `crate::ui`.
 | `world3d/models.rs` | `ModelSlot` (22 slot), modelli embedded, override da `models/`, stati di gioco (luci, rotori, fumo) |
 | `world3d/infra.rs` | Centrali, data center, città, porto, traffico navale e aereo |
 | `world3d/military.rs` | Task force sugli stretti, fronti, carri, caccia, missili, zone occupate |
+| `world3d/particles.rs` | Scie e sbuffi riusati: riserve con un tetto, nessuna entità creata e distrutta a regime |
 | `world3d/weather.rs` | Nebbia e nuvole stagionali |
 | `world3d/sculpt.rs`, `world3d/textures.rs` | Mesh scolpite e texture PBR procedurali |
 

@@ -9,6 +9,7 @@ use crate::{
         despawn_all, reset_resource, sim_days, ClockSpeed, GameClock, GameSet, IconTempo, PlayPhase,
     },
     globe::GLOBE_RADIUS,
+    world3d::fingerprint,
 };
 
 /// Minimum great-circle angle for a trade route to get an aeroplane
@@ -53,7 +54,7 @@ impl Plugin for PlanesPlugin {
 
 #[derive(Resource, Default)]
 pub(crate) struct PlaneRoutes {
-    key: String,
+    key: Option<u64>,
 }
 
 #[derive(Component)]
@@ -86,7 +87,7 @@ pub(crate) fn sync_trade_planes(
         return;
     };
     // Keyed by player too: loading another nation's save must reroute.
-    let key = format!("{}:{}", player_iso, player.partner_isos().join(","));
+    let key = Some(fingerprint(&(player_iso, player.partner_isos())));
     if key == routes.key {
         return;
     }
