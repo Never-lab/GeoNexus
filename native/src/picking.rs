@@ -323,8 +323,8 @@ type ProvinceProbeKey = (Vec2, Vec3, f32, Option<String>);
 
 #[allow(clippy::too_many_arguments)]
 fn update_hovered_province(
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    phase: Res<State<PlayPhase>>,
+    view: Res<State<MapView>>,
     egui: Res<EguiWantsInput>,
     block: Res<ShellPointerBlock>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -335,7 +335,7 @@ fn update_hovered_province(
 ) {
     let window = windows.iter().next();
     let cam_info = cameras.iter().next();
-    let height = cam_info.map_or(f32::MAX, |(_, transform, map)| match *view {
+    let height = cam_info.map_or(f32::MAX, |(_, transform, map)| match **view {
         MapView::Map => map.height,
         MapView::Globe => crate::camera::globe_visible_height(transform.translation().length()),
     });
@@ -368,7 +368,7 @@ fn update_hovered_province(
     *last_probe = Some((cursor, cam_pos, height, focus.hovered.clone()));
     let hit = index.as_deref().and_then(|index| {
         let pointer = bevy_egui::egui::pos2(cursor.x, cursor.y);
-        crate::ui::pointer_to_lat_lon(*view, camera, cam_transform, pointer)
+        crate::ui::pointer_to_lat_lon(**view, camera, cam_transform, pointer)
             .and_then(|(lat, lon)| {
                 crate::map::find_province_with_index(index, f64::from(lon), f64::from(lat))
             })

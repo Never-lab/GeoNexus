@@ -1008,8 +1008,12 @@ fn draw_progress_row(
     });
 }
 
-pub(crate) fn switch_map_view(view: &mut MapView, next: MapView, focus: &mut NationFocus) {
-    *view = next;
+pub(crate) fn switch_map_view(
+    view: &mut NextState<MapView>,
+    next: MapView,
+    focus: &mut NationFocus,
+) {
+    view.set_if_different(next);
     crate::picking::clear_map_hover(focus);
 }
 

@@ -11,7 +11,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use crate::countries::{lat_lon_to_vec3, GlobeSurface, MapSurface};
-use crate::game::{GameClock, MapView, PlayPhase};
+use crate::game::{GameClock, MapView};
 use crate::globe::{AtmosphereSurface, GLOBE_RADIUS};
 use crate::map::flat_project;
 use crate::settings::GameSettings;
@@ -346,23 +346,12 @@ pub(crate) fn active_winter_hemisphere(month_index: u8) -> u8 {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_cold_weather_clouds(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     clock: Res<GameClock>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
     existing: Query<Entity, With<ColdWeatherCloud>>,
     mut sync: ResMut<WeatherCloudSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if sync.season_key.is_some() {
-            for e in &existing {
-                commands.entity(e).despawn();
-            }
-            sync.season_key = None;
-        }
-        return;
-    }
-
     let Some(vfx) = volumetric else {
         return;
     };
@@ -461,14 +450,10 @@ pub(crate) fn sync_cold_weather_clouds(
 /// preserving billboard orientation and freezing the hidden view's phase.
 pub(crate) fn animate_cold_weather_clouds(
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     settings: Option<Res<GameSettings>>,
     mut clouds: Query<(&mut ColdWeatherCloud, &mut Transform)>,
 ) {
-    if *phase != PlayPhase::Running {
-        return;
-    }
     let reduced = settings
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);

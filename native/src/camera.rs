@@ -300,8 +300,8 @@ fn carry_map_to_orbit(map: &MapCamera, orbit: &mut OrbitCamera, viewport: Vec2) 
 
 #[allow(clippy::too_many_arguments)]
 fn sync_camera_mode(
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    phase: Res<State<PlayPhase>>,
+    view: Res<State<MapView>>,
     focus: Option<Res<NationFocus>>,
     economies: Query<&NationEconomy>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -316,19 +316,19 @@ fn sync_camera_mode(
 ) {
     // Compare values: pressing the button of the active view also marks the
     // resource as changed and must not move the camera.
-    let current = (*phase, *view);
+    let current = (**phase, **view);
     let previous = last.replace(current);
     if previous == Some(current) {
         return;
     }
     let switched_view =
-        *phase == PlayPhase::Running && previous.is_some_and(|(before, _)| before == *phase);
+        *phase == PlayPhase::Running && previous.is_some_and(|(before, _)| before == **phase);
     let selected = focus.as_deref().and_then(|focus| focus.selected.as_deref());
     let viewport = windows.iter().next().map_or(Vec2::new(1600.0, 900.0), |w| {
         Vec2::new(w.width(), w.height())
     });
     let (transform, camera_global, projection, orbit, map) = &mut *camera;
-    if showing_map(*phase, *view) {
+    if showing_map(**phase, **view) {
         if switched_view {
             carry_orbit_to_map(orbit, map, viewport);
         } else if let Some(economy) =
@@ -379,8 +379,8 @@ struct CameraInput<'w> {
 #[allow(clippy::too_many_arguments)]
 fn orbit_camera(
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    phase: Res<State<PlayPhase>>,
+    view: Res<State<MapView>>,
     egui: Res<EguiWantsInput>,
     block: Res<ShellPointerBlock>,
     focus: Res<CameraFocus>,
@@ -424,7 +424,7 @@ fn orbit_camera(
         }
     }
     let (transform, projection, orbit, map, map_camera, camera_global) = &mut *camera;
-    if showing_map(*phase, *view) {
+    if showing_map(**phase, **view) {
         let viewport = windows
             .iter()
             .next()

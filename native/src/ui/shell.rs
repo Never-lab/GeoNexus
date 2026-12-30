@@ -2,8 +2,10 @@ use super::*;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ShellState<'w> {
-    pub(crate) phase: ResMut<'w, PlayPhase>,
-    pub(crate) view: ResMut<'w, MapView>,
+    pub(crate) phase: Res<'w, State<PlayPhase>>,
+    pub(crate) next_phase: ResMut<'w, NextState<PlayPhase>>,
+    pub(crate) view: Res<'w, State<MapView>>,
+    pub(crate) next_view: ResMut<'w, NextState<MapView>>,
     pub(crate) presentation: ResMut<'w, crate::game::GlobePresentation>,
     pub(crate) marker_layer: ResMut<'w, crate::globe::PlantMarkerLayer>,
     pub(crate) hovered_plant: Res<'w, HoveredPlantMarker>,
@@ -220,8 +222,10 @@ pub(crate) fn draw_nation_panel(
     let ctx = contexts.ctx_mut()?;
     crate::theme::apply_theme(ctx);
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
-    let phase = &mut shell.phase;
-    let view = &mut shell.view;
+    let phase = **shell.phase;
+    let next_phase = &mut shell.next_phase;
+    let view = **shell.view;
+    let next_view = &mut shell.next_view;
     let presentation = &mut shell.presentation;
     let marker_layer = &mut shell.marker_layer;
     let hovered_plant = &shell.hovered_plant;
@@ -277,7 +281,7 @@ pub(crate) fn draw_nation_panel(
     let hovered_iso = focus.hovered.clone();
     let hovered_province = focus.hovered_province.clone();
     let hovered_province_index = focus.hovered_province_index;
-    if **phase == PlayPhase::Running && world.mandate.objectives.is_empty() {
+    if phase == PlayPhase::Running && world.mandate.objectives.is_empty() {
         if let Some(nation) = player_nation(&economies) {
             let had_outcome = world.mandate.outcome.is_some();
             mandate::evaluate(
@@ -295,14 +299,14 @@ pub(crate) fn draw_nation_panel(
     }
 
     let ctx = contexts.ctx_mut()?;
-    if **phase == PlayPhase::Menu {
+    if phase == PlayPhase::Menu {
         shell.placement.pending_kind = None;
         let menu_rect = draw_menu(
             ctx,
             focus,
             camera_focus,
-            phase,
-            view,
+            next_phase,
+            next_view,
             &mut clock,
             &mut time_speed,
             &mut world,
@@ -355,7 +359,7 @@ pub(crate) fn draw_nation_panel(
                 &mut economies,
                 &mut news,
                 focus,
-                phase,
+                next_phase,
                 &mut tab,
                 &mut inspector_tab,
                 &mut notice,
@@ -764,7 +768,7 @@ pub(crate) fn draw_nation_panel(
                 if !satellite_active {
                     draw_view_legend(
                         ui,
-                        **view,
+                        view,
                         *map_mode,
                         hovered.map(|nation| {
                             crate::economy::nation_name(&nation.iso_num)
@@ -788,25 +792,25 @@ pub(crate) fn draw_nation_panel(
                                         ui,
                                         "Mappa",
                                         Icon::Map,
-                                        **view == MapView::Map,
+                                        view == MapView::Map,
                                         "Mappa tattica piana con confini, fronti e province",
                                     )
                                     .clicked()
                                     {
                                         sfx.play(SfxKind::UiClick);
-                                        switch_map_view(view, MapView::Map, focus);
+                                        switch_map_view(next_view, MapView::Map, focus);
                                     }
                                     if map_view_button(
                                         ui,
                                         "Globo 3D",
                                         Icon::Globe,
-                                        **view == MapView::Globe,
+                                        view == MapView::Globe,
                                         "Globo 3D cartografico",
                                     )
                                     .clicked()
                                     {
                                         sfx.play(SfxKind::UiClick);
-                                        switch_map_view(view, MapView::Globe, focus);
+                                        switch_map_view(next_view, MapView::Globe, focus);
                                     }
                                     if map_view_button(
                                         ui,
@@ -976,7 +980,7 @@ ui.set_height(28.0);
                                 ui.set_width((width - 2.0 * DRAWER_PAD_X).max(60.0));
                                 draw_drawer_footer(
                                     ui,
-                                    **phase,
+                                    phase,
                                     &mut clock,
                                     &mut world,
                                     &mut economies,
@@ -1278,10 +1282,10 @@ ui.set_height(28.0);
     }
     // 2D power plant vector badges & interactive 3D hitboxes on Map and Globe (#69).
     let (hovered_badge_plant, clicked_plant_region) =
-        if **phase == PlayPhase::Running && !block.modal_open {
+        if phase == PlayPhase::Running && !block.modal_open {
             draw_plant_badges_overlay(
                 ctx,
-                **view,
+                view,
                 marker_layer.visible,
                 &cameras,
                 &economies,
@@ -1303,11 +1307,10 @@ ui.set_height(28.0);
     }
     // GeoNexus Living Map overlays: Power Grids, Provincial War Frontlines,
     // Sanction Rings, Global Chokepoints, AI Data Centers & Regional Protests.
-    if **phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none()
-    {
+    if phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none() {
         if let Some(clicked_living) = draw_nexus_map_overlay(
             ctx,
-            **view,
+            view,
             *map_mode,
             &cameras,
             &world.nexus,
@@ -1358,7 +1361,7 @@ ui.set_height(28.0);
     }
     draw_plant_placement_overlay(
         ctx,
-        **view,
+        view,
         &cameras,
         shell.land_index.as_deref(),
         shell.province_index.as_deref(),
@@ -1402,7 +1405,7 @@ ui.set_height(28.0);
             &mut economies,
             &mut news,
             focus,
-            phase,
+            next_phase,
             &mut tab,
             &mut inspector_tab,
             &mut shell.start_menu,
@@ -1413,8 +1416,8 @@ ui.set_height(28.0);
     draw_finale_modal(ctx, &mut world);
     draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
     // Nation labels and major cities (<= 5 per nation): never over modals.
-    if **phase == PlayPhase::Running && !modal_open && !block.modal_open {
-        match **view {
+    if phase == PlayPhase::Running && !modal_open && !block.modal_open {
+        match view {
             MapView::Globe => draw_globe_labels(
                 ctx,
                 &centroids,
@@ -1441,8 +1444,8 @@ ui.set_height(28.0);
         }
     }
     // Admin-1 hover outline (edge-by-edge safe drawing, no hairpin miter spikes).
-    if **view == MapView::Map
-        && **phase == PlayPhase::Running
+    if view == MapView::Map
+        && phase == PlayPhase::Running
         && !block.modal_open
         && shell.placement.pending_kind.is_none()
     {
@@ -1489,7 +1492,7 @@ ui.set_height(28.0);
                 &mut economies,
                 &mut news,
                 focus,
-                phase,
+                next_phase,
                 &mut tab,
                 &mut inspector_tab,
                 &mut shell.start_menu,
@@ -1515,7 +1518,7 @@ ui.set_height(28.0);
             &mut economies,
             &mut news,
             focus,
-            phase,
+            next_phase,
             &mut tab,
             &mut inspector_tab,
             &mut notice,

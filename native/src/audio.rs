@@ -397,8 +397,9 @@ impl Plugin for WarRoomAudioPlugin {
                 (
                     apply_audio_volumes,
                     tick_pending_sfx,
-                    detect_crisis_alert,
-                    detect_politics_stingers,
+                    (detect_crisis_alert, detect_politics_stingers)
+                        .chain()
+                        .run_if(in_state(PlayPhase::Running)),
                     cleanup_sfx_lifetime,
                 )
                     .chain(),
@@ -411,7 +412,7 @@ fn setup_audio_assets(
     mut commands: Commands,
     mut clips: ResMut<Assets<SynthClip>>,
     settings: Option<Res<GameSettings>>,
-    phase: Option<Res<PlayPhase>>,
+    phase: Option<Res<State<PlayPhase>>>,
     wars: Option<Res<ActiveWars>>,
     events: Option<Res<EventState>>,
     mut mix: ResMut<MusicMixState>,
@@ -432,7 +433,7 @@ fn setup_audio_assets(
         .as_deref()
         .map(|settings| settings.audio.clone())
         .unwrap_or_default();
-    let phase = phase.as_deref().copied().unwrap_or_default();
+    let phase = phase.map(|phase| **phase).unwrap_or_default();
     let at_war = wars.as_deref().is_some_and(active_war);
     let crisis = events
         .as_deref()
@@ -473,7 +474,7 @@ fn setup_audio_assets(
 fn apply_audio_volumes(
     time: Res<Time>,
     settings: Option<Res<GameSettings>>,
-    phase: Option<Res<PlayPhase>>,
+    phase: Option<Res<State<PlayPhase>>>,
     wars: Option<Res<ActiveWars>>,
     events: Option<Res<EventState>>,
     mut mix: ResMut<MusicMixState>,
@@ -486,7 +487,7 @@ fn apply_audio_volumes(
     let audio = settings
         .map(|settings| settings.audio.clone())
         .unwrap_or_default();
-    let phase = phase.as_deref().copied().unwrap_or_default();
+    let phase = phase.map(|phase| **phase).unwrap_or_default();
     let at_war = wars.as_deref().is_some_and(active_war);
     let crisis = events
         .as_deref()
@@ -583,14 +584,10 @@ fn drain_sfx_requests(
 }
 
 fn detect_crisis_alert(
-    phase: Res<PlayPhase>,
     events: Res<EventState>,
     mut requests: ResMut<SfxRequests>,
     mut last: Local<Option<(String, String)>>,
 ) {
-    if *phase != PlayPhase::Running {
-        return;
-    }
     let key = events
         .pending
         .as_ref()
@@ -668,16 +665,16 @@ fn scandal_ids(nation: &NationEconomy) -> impl Iterator<Item = &str> {
 }
 
 fn detect_politics_stingers(
-    phase: Res<PlayPhase>,
+    phase: Res<State<PlayPhase>>,
     clock: Res<GameClock>,
     campaign: Res<crate::campaign::CampaignState>,
     nations: Query<&NationEconomy, Changed<NationEconomy>>,
     mut requests: ResMut<SfxRequests>,
     mut watch: Local<Option<PoliticsWatch>>,
 ) {
-    if *phase != PlayPhase::Running {
+    // A new game starts from its own state, not from the previous one.
+    if phase.is_changed() {
         *watch = None;
-        return;
     }
     let player = player_iso();
     let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
@@ -2643,12 +2640,17 @@ mod tests {
     /// lists every stinger asked for.
     fn stinger_app(nation: NationEconomy) -> App {
         let mut app = App::new();
-        app.insert_resource(PlayPhase::Running)
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayPhase::Running)
             .init_resource::<GameClock>()
             .init_resource::<crate::campaign::CampaignState>()
             .init_resource::<EventState>()
             .init_resource::<SfxRequests>()
-            .add_systems(Update, (detect_crisis_alert, detect_politics_stingers));
+            .add_systems(
+                Update,
+                (detect_crisis_alert, detect_politics_stingers)
+                    .run_if(in_state(PlayPhase::Running)),
+            );
         // The test player lives on this thread only.
         app.edit_schedule(Update, |schedule| {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
@@ -2748,9 +2750,13 @@ mod tests {
         set_nation(&mut app, 50, &hit);
         set_nation(&mut app, 60, &calm);
         set_nation(&mut app, 600, &hit);
-        *app.world_mut().resource_mut::<PlayPhase>() = PlayPhase::Menu;
+        app.world_mut()
+            .resource_mut::<NextState<PlayPhase>>()
+            .set(PlayPhase::Menu);
         set_nation(&mut app, 600, &calm);
-        *app.world_mut().resource_mut::<PlayPhase>() = PlayPhase::Running;
+        app.world_mut()
+            .resource_mut::<NextState<PlayPhase>>()
+            .set(PlayPhase::Running);
         set_nation(&mut app, 600, &hit);
         assert_eq!(asked(&app).len(), 2);
     }

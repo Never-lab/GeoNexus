@@ -67,13 +67,12 @@ pub(crate) fn advance_one_day(
     push_outcome_if_new(news, world, had_outcome, clock.day);
 }
 
-/// Tempo continuo: solo in `Running`, solo se velocita' != pausa e nessun
+/// Tempo continuo (system attivo solo in `Running`): avanza solo se velocita' != pausa e nessun
 /// gate attivo. Il residuo resta in `ClockSpeed`; se un gate scatta a meta'
 /// batch i giorni dovuti restanti si perdono (niente raffica alla ripresa).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn advance_continuous_time(
     time: Res<Time>,
-    phase: Res<PlayPhase>,
     overlay: Res<UiOverlayState>,
     settings: Res<GameSettings>,
     mut clock: ResMut<GameClock>,
@@ -85,7 +84,7 @@ pub(crate) fn advance_continuous_time(
     // Web heartbeat pauses while Pause/Settings/SaveLoad are open (and
     // Pause has already forced GameSpeed::Paused, keeping Settings/SaveLoad
     // from overwriting the chosen speed underneath).
-    if *phase != PlayPhase::Running || time_blocked(&overlay, &world) {
+    if time_blocked(&overlay, &world) {
         return;
     }
     let delta = time.delta_secs().min(MAX_FRAME_SECS);

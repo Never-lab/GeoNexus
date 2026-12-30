@@ -373,7 +373,7 @@ pub(crate) fn build_coast_mask_image(
 /// `reduced_animations` and a still camera nothing is re-uploaded (#106).
 fn animate_ocean_water(
     time: Res<Time>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     settings: Option<Res<GameSettings>>,
     map_cam: Query<&MapCamera>,
     mut materials: ResMut<Assets<OceanWaterMaterial>>,
@@ -462,7 +462,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<OceanWaterMaterial>()
             .init_resource::<Writes>()
-            .insert_resource(MapView::Map)
+            .insert_resource(State::new(MapView::Map))
             .insert_resource(settings)
             .add_systems(Update, animate_ocean_water)
             .add_systems(

@@ -14,8 +14,34 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::prelude::*;
 
 use crate::countries::lat_lon_to_vec3;
+use crate::game::{despawn_all, reset_resource, GameSet, PlayPhase};
 use crate::globe::GLOBE_RADIUS;
 use crate::map::flat_project;
+
+/// Every 3D entity that belongs to the running game and goes away with it.
+type GameEntity = Or<(
+    Or<(
+        With<infra::MapInfraRoot>,
+        With<infra::GlobeInfraRoot>,
+        With<infra::CitySkylineRoot>,
+        With<infra::FlatTradeShip>,
+        With<infra::FlatTradePlane>,
+        With<infra::MapTradeRibbon>,
+        With<infra::WorldOceanShip>,
+        With<weather::ColdWeatherCloud>,
+    )>,
+    Or<(
+        With<military::WarOccupationEntity>,
+        With<military::ChokepointFleet>,
+        With<military::WarFrontEntity>,
+        With<military::TacticalArcProjectile>,
+        With<military::ExpandingShockwave>,
+        With<military::BattleShellTracer>,
+        With<military::BattleMissile>,
+        With<military::VolumetricBattleParticle>,
+        With<military::TrailParticle>,
+    )>,
+)>;
 
 pub struct World3dPlugin;
 
@@ -39,22 +65,43 @@ impl Plugin for World3dPlugin {
             .add_systems(
                 Update,
                 (
-                    infra::sync_map_infrastructure,
-                    infra::sync_city_skylines,
-                    infra::sync_map_traffic,
-                    infra::animate_map_traffic,
-                    infra::sync_global_ocean_ships,
-                    infra::animate_global_ocean_ships,
-                    infra::animate_world3d_parts,
-                    weather::sync_cold_weather_clouds,
-                    weather::animate_cold_weather_clouds,
-                    military::sync_chokepoint_fleets,
-                    military::sync_war_occupation_overlays.before(military::sync_war_front_units),
-                    military::sync_war_front_units,
-                    military::drain_tactical_vfx,
-                    military::animate_military_and_vfx,
-                    military::animate_battle_combat,
-                    military::animate_trail_particles,
+                    (
+                        infra::sync_map_infrastructure,
+                        infra::sync_city_skylines,
+                        infra::sync_map_traffic,
+                        infra::sync_global_ocean_ships,
+                        weather::sync_cold_weather_clouds,
+                        military::sync_chokepoint_fleets,
+                        military::sync_war_occupation_overlays
+                            .before(military::sync_war_front_units),
+                        military::sync_war_front_units,
+                        military::drain_tactical_vfx,
+                    )
+                        .in_set(GameSet::SyncWorld),
+                    (
+                        infra::animate_map_traffic,
+                        infra::animate_global_ocean_ships,
+                        infra::animate_world3d_parts,
+                        weather::animate_cold_weather_clouds,
+                        military::animate_military_and_vfx,
+                        military::animate_battle_combat,
+                        military::animate_trail_particles,
+                    )
+                        .in_set(GameSet::Animate),
+                )
+                    .run_if(in_state(PlayPhase::Running)),
+            )
+            .add_systems(
+                OnExit(PlayPhase::Running),
+                (
+                    despawn_all::<GameEntity>,
+                    reset_resource::<infra::MapInfraSync>,
+                    reset_resource::<infra::MapTrafficSync>,
+                    reset_resource::<infra::GlobalOceanSync>,
+                    reset_resource::<infra::CitySkylineSync>,
+                    reset_resource::<military::Military3dSync>,
+                    reset_resource::<military::WarFrontlineCache>,
+                    reset_resource::<weather::WeatherCloudSync>,
                 ),
             );
     }

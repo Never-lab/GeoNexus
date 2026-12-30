@@ -5,18 +5,61 @@ pub const FEATURED_NATIONS: [&str; 12] = [
     "380", "840", "156", "276", "250", "826", "643", "804", "392", "356", "076", "792",
 ];
 
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(States, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum PlayPhase {
     #[default]
     Menu,
     Running,
 }
 
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(States, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum MapView {
     #[default]
     Globe,
     Map,
+}
+
+/// Order of the per-frame game systems, inside `Update`.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GameSet {
+    /// Input and game time: the simulated world may change here.
+    Sim,
+    /// Entities on the map and globe follow the simulated world.
+    SyncWorld,
+    /// Movement and effects of those entities.
+    Animate,
+}
+
+/// Game states and system order, shared by every plugin of the game.
+pub struct GameStatePlugin;
+
+impl Plugin for GameStatePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_state::<PlayPhase>()
+            .init_state::<MapView>()
+            .configure_sets(
+                Update,
+                (GameSet::Sim, GameSet::SyncWorld, GameSet::Animate).chain(),
+            );
+    }
+}
+
+/// `OnExit(PlayPhase::Running)` cleanup: no entity of the finished game stays
+/// on the menu globe or leaks into the next game.
+pub(crate) fn despawn_all<F: bevy::ecs::query::QueryFilter>(
+    mut commands: Commands,
+    entities: Query<Entity, F>,
+) {
+    for entity in &entities {
+        commands.entity(entity).despawn();
+    }
+}
+
+/// `OnExit(PlayPhase::Running)` cleanup: the next game rebuilds from scratch.
+pub(crate) fn reset_resource<R: Resource<Mutability = bevy::ecs::component::Mutable> + Default>(
+    mut resource: ResMut<R>,
+) {
+    *resource = R::default();
 }
 
 impl MapView {

@@ -1016,8 +1016,8 @@ pub(crate) fn build_conforming_alpine_veil_mesh(inland: &InlandMask) -> Mesh {
 /// `MapView` (Map vs Globe) and `GlobePresentation` (Political vs pure Satellite).
 #[allow(clippy::type_complexity)]
 pub(crate) fn sync_political_relief_visibility(
-    phase: Res<crate::game::PlayPhase>,
-    view: Res<crate::game::MapView>,
+    phase: Res<State<crate::game::PlayPhase>>,
+    view: Res<State<crate::game::MapView>>,
     presentation: Res<GlobePresentation>,
     mut map_relief: Query<
         &mut Visibility,

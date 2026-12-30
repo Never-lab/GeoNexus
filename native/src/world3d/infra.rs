@@ -12,7 +12,7 @@ use crate::cities::WorldCities;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
 use crate::economy::{player_iso, NationEconomy};
 use crate::game::{
-    sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView, PlayPhase,
+    sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView,
 };
 use crate::globe::{resolve_nation_plant_coords, select_representative_plants};
 use crate::map::flat_project;
@@ -114,16 +114,16 @@ pub(crate) struct FlatTradePlane {
     wake_timer: f32,
 }
 
-fn flat_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
-    if phase == PlayPhase::Running && view == MapView::Map {
+fn flat_view_visible(view: MapView) -> Visibility {
+    if view == MapView::Map {
         Visibility::Visible
     } else {
         Visibility::Hidden
     }
 }
 
-fn globe_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
-    if phase == PlayPhase::Running && view == MapView::Globe {
+fn globe_view_visible(view: MapView) -> Visibility {
+    if view == MapView::Globe {
         Visibility::Visible
     } else {
         Visibility::Hidden
@@ -252,8 +252,7 @@ pub(crate) fn separate_plant_from_cities(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sync_map_infrastructure(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
     overrides: Res<BlenderModelOverrides>,
@@ -275,19 +274,6 @@ pub(crate) fn sync_map_infrastructure(
     existing_globe: Query<Entity, With<GlobeInfraRoot>>,
     mut sync: ResMut<MapInfraSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.key.is_empty() {
-            for e in &existing_map {
-                commands.entity(e).despawn();
-            }
-            for e in &existing_globe {
-                commands.entity(e).despawn();
-            }
-            sync.key.clear();
-        }
-        return;
-    }
-
     // Show ONLY the player's own energy plants (never foreign nations' plants).
     let p_iso = player_iso();
 
@@ -334,8 +320,8 @@ pub(crate) fn sync_map_infrastructure(
     }
 
     let map_h = cameras.iter().next().map_or(48.0, |c| c.height);
-    let map_vis = flat_view_visible(*phase, *view);
-    let globe_vis = globe_view_visible(*phase, *view);
+    let map_vis = flat_view_visible(**view);
+    let globe_vis = globe_view_visible(**view);
 
     // 1. Spawn subtle, compact 3D power plants ONLY for the player's own nation,
     // capped to at most 1 representative miniature per regional cell (max 10 total).
@@ -431,8 +417,7 @@ pub(crate) fn sync_map_infrastructure(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_city_skylines(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     palette: Res<World3dPalette>,
     overrides: Res<BlenderModelOverrides>,
     cities: Option<Res<WorldCities>>,
@@ -441,15 +426,6 @@ pub(crate) fn sync_city_skylines(
     existing: Query<Entity, With<CitySkylineRoot>>,
     mut sync: ResMut<CitySkylineSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.key.is_empty() {
-            for e in &existing {
-                commands.entity(e).despawn();
-            }
-            sync.key.clear();
-        }
-        return;
-    }
     let Some(cities) = cities else {
         return;
     };
@@ -482,7 +458,7 @@ pub(crate) fn sync_city_skylines(
     }
 
     let map_h = cameras.iter().next().map_or(48.0, |c| c.height);
-    let vis = flat_view_visible(*phase, *view);
+    let vis = flat_view_visible(**view);
 
     for city in &cities.cities {
         let is_player = city.iso_num == p_iso;
@@ -609,8 +585,7 @@ fn flat_ribbon_mesh(points: &[Vec2], z: f32) -> Option<Mesh> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_map_traffic(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     land_index: Option<Res<CountryLandIndex>>,
@@ -624,20 +599,6 @@ pub(crate) fn sync_map_traffic(
     existing_ribbons: Query<Entity, With<MapTradeRibbon>>,
     mut sync: ResMut<MapTrafficSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.key.is_empty() {
-            for e in existing_ships
-                .iter()
-                .chain(existing_planes.iter())
-                .chain(existing_ribbons.iter())
-            {
-                commands.entity(e).despawn();
-            }
-            sync.key.clear();
-        }
-        return;
-    }
-
     let p_iso = player_iso();
     let Some((_, player)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) else {
         return;
@@ -658,7 +619,7 @@ pub(crate) fn sync_map_traffic(
         commands.entity(e).despawn();
     }
 
-    let vis = flat_view_visible(*phase, *view);
+    let vis = flat_view_visible(**view);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
     let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
@@ -883,8 +844,7 @@ fn sample_polyline(pts: &[Vec2], cum: &[f32], total: f32, u: f32) -> (Vec2, Vec2
 pub(crate) fn animate_map_traffic(
     mut commands: Commands,
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     clock: Res<GameClock>,
@@ -896,7 +856,7 @@ pub(crate) fn animate_map_traffic(
     mut ships: Query<(&mut FlatTradeShip, &mut Transform), Without<FlatTradePlane>>,
     mut planes: Query<(&mut FlatTradePlane, &mut Transform), Without<FlatTradeShip>>,
 ) {
-    if *phase != PlayPhase::Running || *view != MapView::Map {
+    if *view != MapView::Map {
         return;
     }
     let reduced = settings
@@ -1026,8 +986,7 @@ pub(crate) fn animate_map_traffic(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn animate_world3d_parts(
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
     mut sync: ResMut<MapInfraSync>,
@@ -1077,10 +1036,6 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
 ) {
-    if *phase != PlayPhase::Running {
-        return;
-    }
-
     // Re-scale 2.5D map buildings/tanks when MapCamera zoom changes AND keep
     // their altitude level with the ground under the scaled footprint!
     if *view == MapView::Map {
@@ -1431,8 +1386,7 @@ fn sample_latlon_polyline(pts: &[(f32, f32)], u: f32) -> (f32, f32) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_global_ocean_ships(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     overrides: Res<BlenderModelOverrides>,
@@ -1440,16 +1394,6 @@ pub(crate) fn sync_global_ocean_ships(
     existing: Query<Entity, With<WorldOceanShip>>,
     mut sync: ResMut<GlobalOceanSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.key.is_empty() {
-            for e in &existing {
-                commands.entity(e).despawn();
-            }
-            sync.key.clear();
-        }
-        return;
-    }
-
     let key = format!("{:?}", *presentation);
     if key == sync.key {
         return;
@@ -1460,8 +1404,8 @@ pub(crate) fn sync_global_ocean_ships(
         commands.entity(e).despawn();
     }
 
-    let m_vis = flat_view_visible(*phase, *view);
-    let g_vis = globe_view_visible(*phase, *view);
+    let m_vis = flat_view_visible(**view);
+    let g_vis = globe_view_visible(**view);
     let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
@@ -1588,17 +1532,13 @@ pub(crate) fn sync_global_ocean_ships(
 pub(crate) fn animate_global_ocean_ships(
     mut commands: Commands,
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
     mut ships: Query<(&mut WorldOceanShip, &mut Transform)>,
 ) {
-    if *phase != PlayPhase::Running {
-        return;
-    }
     let reduced = settings
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);

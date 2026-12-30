@@ -48,7 +48,7 @@ pub(crate) fn return_to_main_menu(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
     focus: &mut NationFocus,
-    phase: &mut PlayPhase,
+    phase: &mut NextState<PlayPhase>,
     tab: &mut UiTab,
     inspector_tab: &mut InspectorTab,
     menu: &mut StartMenuState,
@@ -60,7 +60,7 @@ pub(crate) fn return_to_main_menu(
     focus.hovered = None;
     focus.hovered_province = None;
     focus.selected = Some(player_iso().to_string());
-    *phase = PlayPhase::Menu;
+    phase.set_if_different(PlayPhase::Menu);
     *tab = UiTab::State;
     *inspector_tab = InspectorTab::Overview;
     menu.role_government = world.campaign.player_government;
@@ -91,7 +91,7 @@ pub(crate) fn process_save_outcome(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
     focus: &mut NationFocus,
-    phase: &mut PlayPhase,
+    phase: &mut NextState<PlayPhase>,
     tab: &mut UiTab,
     inspector_tab: &mut InspectorTab,
     notice: &mut SaveNotice,
@@ -156,7 +156,7 @@ pub(crate) fn process_save_outcome(
                     Ok(()) => {
                         economy_ui.draft.clear();
                         enter_loaded_world(overlay, time_speed);
-                        *phase = PlayPhase::Running;
+                        phase.set_if_different(PlayPhase::Running);
                         focus.hovered = None;
                         focus.hovered_province = None;
                         focus.selected = Some(player_iso().to_string());
@@ -367,8 +367,8 @@ pub(crate) fn begin_run(
     scenario: crate::nexus::ScenarioId,
     custom_leader: &CustomLeaderDraft,
     focus: &mut NationFocus,
-    phase: &mut PlayPhase,
-    view: &mut MapView,
+    phase: &mut NextState<PlayPhase>,
+    view: &mut NextState<MapView>,
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
@@ -475,10 +475,10 @@ pub(crate) fn begin_run(
         UiTab::Politics
     };
     *inspector_tab = InspectorTab::Overview;
-    *phase = PlayPhase::Running;
+    phase.set_if_different(PlayPhase::Running);
     // Start directly on the 2.5D strategic map centered on the chosen nation
     // (the 3D Globe remains one click away in the bottom dock).
-    *view = MapView::Map;
+    view.set_if_different(MapView::Map);
     let nation_name = crate::economy::nation_name(iso).unwrap_or(iso).to_string();
     if role_government {
         news.push_draft(&crate::news::NewsDraft {

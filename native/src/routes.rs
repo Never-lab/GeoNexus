@@ -5,7 +5,7 @@ use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use crate::{
     countries::{lat_lon_to_vec3, GlobeSurface, Nation},
     economy::{player_iso, NationEconomy},
-    game::PlayPhase,
+    game::{despawn_all, GameSet, PlayPhase},
     globe::GLOBE_RADIUS,
     sea::{sea_path, SeaPath},
     war::ActiveWars,
@@ -20,7 +20,16 @@ impl Plugin for RoutesPlugin {
         // The old travelling sphere markers (blue/gold/red dots) duplicated
         // them and read as unexplained blobs on the map.
         app.init_resource::<RouteSync>()
-            .add_systems(Update, sync_routes);
+            .add_systems(
+                Update,
+                sync_routes
+                    .in_set(GameSet::SyncWorld)
+                    .run_if(in_state(PlayPhase::Running)),
+            )
+            .add_systems(
+                OnExit(PlayPhase::Running),
+                (despawn_all::<With<RouteVisual>>, clear_route_key),
+            );
     }
 }
 
@@ -251,11 +260,15 @@ fn arc_line_mesh(
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
+/// The line materials are kept: they do not depend on the game.
+fn clear_route_key(mut sync: ResMut<RouteSync>) {
+    sync.key.clear();
+}
+
 // Bevy system: the 8 parameters are ECS-injected, not a callable API.
 #[allow(clippy::too_many_arguments)]
 fn sync_routes(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
     wars: Res<ActiveWars>,
     mut sync: ResMut<RouteSync>,
     nations: Query<(&Nation, &NationEconomy)>,
@@ -263,16 +276,6 @@ fn sync_routes(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.key.is_empty() {
-            for entity in &visuals {
-                commands.entity(entity).despawn();
-            }
-            sync.key.clear();
-        }
-        return;
-    }
-
     let player_iso = player_iso();
     let Some(player) = nations
         .iter()

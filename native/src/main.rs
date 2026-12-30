@@ -133,6 +133,7 @@ fn main() {
             hdri::HdriPlugin,
             vfx_smoke::VolumetricVfxPlugin,
         ))
+        .add_plugins(game::GameStatePlugin)
         .add_plugins((
             GlobePlugin,
             CountriesPlugin,

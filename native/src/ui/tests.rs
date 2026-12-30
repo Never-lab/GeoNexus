@@ -518,7 +518,7 @@ fn map_cursor_shows_what_can_be_clicked() {
 
 #[test]
 fn switch_map_view_clears_hover_but_keeps_selection() {
-    let mut view = MapView::Globe;
+    let mut view = NextState::<MapView>::default();
     let mut focus = NationFocus {
         hovered: Some("276".into()),
         hovered_province: Some("Bayern".into()),
@@ -526,7 +526,7 @@ fn switch_map_view_clears_hover_but_keeps_selection() {
         selected: Some("380".into()),
     };
     switch_map_view(&mut view, MapView::Map, &mut focus);
-    assert_eq!(view, MapView::Map);
+    assert!(matches!(view, NextState::PendingIfDifferent(MapView::Map)));
     assert_eq!(focus.hovered, None);
     assert_eq!(focus.hovered_province, None);
     assert_eq!(focus.selected.as_deref(), Some("380"));
