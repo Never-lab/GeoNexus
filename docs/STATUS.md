@@ -175,6 +175,13 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Texture del globo: `#110` (2026-12-30, branch `feat/v1.7.0-globe-mipmaps`)
+
+- **Blue Marble** in KTX2: 13 livelli mipmap BC7, 19,5 MB di memoria video invece di 58,3.
+  Mappa e globo satellitari usano la stessa texture e lo stesso filtro.
+- Le immagini che la CPU non rilegge restano solo in memoria video. Mesh e picking invariati.
+- Le texture generate all'avvio e quelle nei GLB non hanno ancora mipmap o compressione.
+
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
 Corrette le 13 issue `#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

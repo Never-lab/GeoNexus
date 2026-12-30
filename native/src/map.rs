@@ -338,20 +338,7 @@ fn spawn_map(
 
     // Optional satellite Earth base: 5400x2700 NASA Blue Marble projected on
     // the Miller grid mesh with animated ocean waves + reflections over water.
-    let satellite_tex: Handle<Image> = asset_server
-        .load_builder()
-        .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
-            settings.sampler =
-                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
-                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
-                    mag_filter: bevy::image::ImageFilterMode::Linear,
-                    min_filter: bevy::image::ImageFilterMode::Linear,
-                    mipmap_filter: bevy::image::ImageFilterMode::Linear,
-                    anisotropy_clamp: 8,
-                    ..default()
-                });
-        })
-        .load(crate::globe::BLUE_MARBLE_URI);
+    let satellite_tex = crate::globe::load_blue_marble(&asset_server);
     let satellite_mesh = meshes.add(sea_mesh());
     let satellite_material = water_materials.add(crate::water::make_ocean_material(
         satellite_tex,
@@ -2471,7 +2458,7 @@ fn generate_terrain_image(countries: &[CountryShape]) -> Image {
         bevy::render::render_resource::TextureDimension::D2,
         data,
         bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     )
 }
 

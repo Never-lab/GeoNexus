@@ -796,7 +796,7 @@ pub(crate) fn generate_flat_land_pbr_textures(
             TextureDimension::D2,
             bytes,
             format,
-            RenderAssetUsages::default(),
+            RenderAssetUsages::RENDER_WORLD,
         );
         img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
             address_mode_u: ImageAddressMode::Repeat,

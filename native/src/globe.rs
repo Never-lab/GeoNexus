@@ -53,7 +53,7 @@ pub const STAR_COUNT: usize = 600;
 pub const STAR_RADIUS: f32 = 40.0;
 pub const STAR_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 pub(crate) const BLUE_MARBLE_URI: &str =
-    "embedded://geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png";
+    "embedded://geonexus_native/assets/earth/blue_marble_5400x2700_bc7.ktx2";
 pub(crate) const GLOBE_OCEAN_URI: &str =
     "embedded://geonexus_native/assets/earth/globe_ocean_artcraft.png";
 
@@ -153,7 +153,7 @@ impl Plugin for GlobePlugin {
     fn build(&self, app: &mut App) {
         // Embed the WGSL source in the binary: no assets folder needed at runtime.
         bevy::asset::embedded_asset!(app, "shaders/atmosphere.wgsl");
-        bevy::asset::embedded_asset!(app, "assets/earth/world.topo.bathy.200401.3x5400x2700.png");
+        bevy::asset::embedded_asset!(app, "assets/earth/blue_marble_5400x2700_bc7.ktx2");
         bevy::asset::embedded_asset!(app, "assets/earth/globe_ocean_artcraft.png");
         app.add_plugins(MaterialPlugin::<AtmosphereMaterial>::default());
         app.init_resource::<GlobePresentation>();
@@ -216,6 +216,26 @@ impl Material for AtmosphereMaterial {
     }
 }
 
+/// NASA Blue Marble shared by the satellite globe and map: BC7 with a full mip
+/// chain (#110), trilinear and anisotropic, kept only in video memory.
+pub(crate) fn load_blue_marble(asset_server: &AssetServer) -> Handle<Image> {
+    asset_server
+        .load_builder()
+        .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
+            settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
+            settings.sampler =
+                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    mag_filter: bevy::image::ImageFilterMode::Linear,
+                    min_filter: bevy::image::ImageFilterMode::Linear,
+                    mipmap_filter: bevy::image::ImageFilterMode::Linear,
+                    anisotropy_clamp: 8,
+                    ..default()
+                });
+        })
+        .load(BLUE_MARBLE_URI)
+}
+
 /// Loads the ArtCraft ocean and bakes the equirectangular relief before the
 /// globe/country startup systems consume the handles.
 pub(crate) fn setup_globe_textures(world: &mut World) {
@@ -274,16 +294,7 @@ fn spawn_globe(
         false,
     ));
     let geographic_mesh = globe_mesh;
-    let blue_marble_tex = asset_server
-        .load_builder()
-        .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
-            settings.sampler =
-                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
-                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
-                    ..default()
-                });
-        })
-        .load(BLUE_MARBLE_URI);
+    let blue_marble_tex = load_blue_marble(&asset_server);
     let geographic_material = water_materials.add(crate::water::make_ocean_material(
         blue_marble_tex,
         water_shared.globe_coast_mask.clone(),
@@ -695,7 +706,7 @@ fn image_from_rgba(data: Vec<u8>, width: u32, height: u32, format: TextureFormat
         TextureDimension::D2,
         data,
         format,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     );
     // Longitudes are wrapped in the texture: repeat in U keeps antimeridian
     // country triangles (unwrapped lon > 180 or < -180) seamless.
@@ -1398,11 +1409,38 @@ mod tests {
     #[test]
     fn blue_marble_is_embedded_under_the_expected_asset_path() {
         assert_eq!(
-            bevy::asset::embedded_path!("assets/earth/world.topo.bathy.200401.3x5400x2700.png"),
-            std::path::Path::new(
-                "geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png"
-            )
+            bevy::asset::embedded_path!("assets/earth/blue_marble_5400x2700_bc7.ktx2"),
+            std::path::Path::new("geonexus_native/assets/earth/blue_marble_5400x2700_bc7.ktx2")
         );
+    }
+
+    #[test]
+    fn blue_marble_has_a_full_compressed_mip_chain() {
+        use bevy::image::{CompressedImageFormats, ImageFormat, ImageSampler, ImageType};
+        let image = Image::from_buffer(
+            include_bytes!("assets/earth/blue_marble_5400x2700_bc7.ktx2"),
+            ImageType::Format(ImageFormat::Ktx2),
+            CompressedImageFormats::BC,
+            true,
+            ImageSampler::Default,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .expect("Blue Marble KTX2");
+        let descriptor = &image.texture_descriptor;
+        assert_eq!(
+            (descriptor.size.width, descriptor.size.height),
+            (5400, 2700)
+        );
+        assert_eq!(descriptor.format, TextureFormat::Bc7RgbaUnormSrgb);
+        // 5400 -> 1 pixel: floor(log2(5400)) + 1 levels.
+        assert_eq!(descriptor.mip_level_count, 13);
+        let expected: usize = (0..13)
+            .map(|level| {
+                let blocks = |size: usize| (size >> level).max(1).div_ceil(4);
+                blocks(5400) * blocks(2700) * 16
+            })
+            .sum();
+        assert_eq!(image.data.expect("texture bytes").len(), expected);
     }
 
     #[test]

@@ -231,7 +231,7 @@ pub(crate) fn generate_ocean_normal_map(size: u32) -> Image {
         data,
         // Non-Color linear normal map!
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     );
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
@@ -356,7 +356,7 @@ pub(crate) fn build_coast_mask_image(
         data,
         // Non-Color linear mask data!
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     );
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
