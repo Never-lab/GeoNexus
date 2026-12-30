@@ -229,8 +229,8 @@ pub(crate) fn generate_alpine_hdri_cubemap(size: u32) -> Image {
 /// (2.5D Strategic Map vs 3D Orbital Globe).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_hdri_lighting_and_ssao(
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    phase: Res<State<PlayPhase>>,
+    view: Res<State<MapView>>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), With<SceneSun>>,
     mut cameras: Query<(

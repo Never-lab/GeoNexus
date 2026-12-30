@@ -165,7 +165,7 @@ pub(crate) fn draw_crisis_modal(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
 ) {
-    let Some(pending) = world.6.pending.clone() else {
+    let Some(pending) = world.events.pending.clone() else {
         return;
     };
     let player_econ = player_nation(economies);
@@ -282,7 +282,7 @@ pub(crate) fn draw_red_phone_modal(
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) {
-    let Some(call) = world.8.pending_call.clone() else {
+    let Some(call) = world.nexus.pending_call.clone() else {
         return;
     };
     let _ = crate::modals::backdrop(ctx, "red-phone-backdrop", 204);
@@ -379,7 +379,7 @@ pub(crate) fn draw_red_phone_modal(
                                     );
                                 }
                                 if is_foreign {
-                                    let mem = world.8.memory_for(&call.speaker_iso);
+                                    let mem = world.nexus.memory_for(&call.speaker_iso);
                                     let mem_color = if mem.trust >= 10.0 {
                                         crate::theme::ACCENT_EMERALD
                                     } else if mem.trust <= -10.0 {
@@ -423,9 +423,13 @@ pub(crate) fn draw_red_phone_modal(
                         ui.add_space(14.0);
                         ui.spacing_mut().item_spacing.y = 9.0;
                         for choice in &call.choices {
-                            let refusal = if world.5.player_government {
+                            let refusal = if world.campaign.player_government {
                                 player_econ.as_ref().and_then(|economy| {
-                                    crate::nexus::red_phone_refusal(&world.8, economy, &choice.id)
+                                    crate::nexus::red_phone_refusal(
+                                        &world.nexus,
+                                        economy,
+                                        &choice.id,
+                                    )
                                 })
                             } else {
                                 Some("Decide il Governo in carica.".to_string())
@@ -471,23 +475,23 @@ pub(crate) fn draw_red_phone_modal(
     if let Some(choice_id) = chosen {
         sfx.play(SfxKind::UiClick);
         let mut nations = nation_slice(economies);
-        let government = world.5.player_government;
+        let government = world.campaign.player_government;
         let result = if call.id == crate::initiative::ULTIMATUM_CALL {
             crate::nexus::resolve_ultimatum_choice(
-                &mut world.8,
-                &mut world.2,
-                &mut world.4,
+                &mut world.nexus,
+                &mut world.wars,
+                &mut world.diplomacy,
                 &mut nations,
-                &mut world.3,
+                &mut world.intel,
                 government,
                 clock.day,
                 &choice_id,
             )
         } else {
             crate::nexus::resolve_red_phone_choice(
-                &mut world.8,
+                &mut world.nexus,
                 &mut nations,
-                &mut world.3,
+                &mut world.intel,
                 government,
                 clock.day,
                 &choice_id,
@@ -503,7 +507,7 @@ pub(crate) fn draw_red_phone_modal(
         }
     } else if dismiss {
         sfx.play(SfxKind::UiClick);
-        world.8.pending_call = None;
+        world.nexus.pending_call = None;
     }
 }
 
@@ -517,7 +521,7 @@ pub(crate) fn draw_outcome_modal(
     news: &mut NewsLog,
     tab: &mut UiTab,
 ) -> bool {
-    let Some(outcome) = world.7.outcome.clone() else {
+    let Some(outcome) = world.mandate.outcome.clone() else {
         return false;
     };
     let is_occupied = outcome == mandate::OUTCOME_OCCUPIED;
@@ -751,14 +755,14 @@ pub(crate) fn draw_quarterly_report_modal(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
-    let Some(report) = world.7.pending_quarterly_report.clone() else {
+    let Some(report) = world.mandate.pending_quarterly_report.clone() else {
         overlay.quarterly_opened = false;
         return;
     };
     let _ = crate::modals::backdrop(ctx, "quarterly-backdrop", 172);
     if !overlay.quarterly_opened {
         if draw_quarterly_intro(ctx, &report, &mut overlay.quarterly_opened, sfx) {
-            mandate::dismiss_quarterly_report(&mut world.7);
+            mandate::dismiss_quarterly_report(&mut world.mandate);
         }
         return;
     }
@@ -877,7 +881,7 @@ ui.set_height(32.0);
             });
         }));
     if dismissed {
-        mandate::dismiss_quarterly_report(&mut world.7);
+        mandate::dismiss_quarterly_report(&mut world.mandate);
     }
 }
 
@@ -892,7 +896,7 @@ pub(crate) fn push_outcome_if_new(
     if had_outcome {
         return;
     }
-    if let Some(outcome) = &world.7.outcome {
+    if let Some(outcome) = &world.mandate.outcome {
         let outcome = outcome.clone();
         news.push(day, outcome);
     }
@@ -908,27 +912,27 @@ pub(crate) fn run_pending_choice(
     news: &mut NewsLog,
 ) {
     // Titolo/label clonati prima della risoluzione, che svuota `pending`.
-    let pending_title = world.6.pending.as_ref().map(|p| p.title.clone());
-    let choice_label = world.6.pending.as_ref().and_then(|pending| {
+    let pending_title = world.events.pending.as_ref().map(|p| p.title.clone());
+    let choice_label = world.events.pending.as_ref().and_then(|pending| {
         pending
             .choices
             .iter()
             .find(|choice| choice.id == choice_id)
             .map(|choice| choice.label.clone())
     });
-    let had_outcome = world.7.outcome.is_some();
+    let had_outcome = world.mandate.outcome.is_some();
     let mut nations: Vec<NationEconomy> = economies
         .iter()
         .map(|(_, economy)| economy.clone())
         .collect();
     if let Err(err) = resolve_choice(
-        &mut world.6,
+        &mut world.events,
         &mut nations,
-        &mut world.5,
-        &mut world.3,
-        &world.0,
-        &world.2,
-        &world.4,
+        &mut world.campaign,
+        &mut world.intel,
+        &world.market,
+        &world.wars,
+        &world.diplomacy,
         clock.day,
         choice_id,
     ) {
@@ -948,10 +952,10 @@ pub(crate) fn run_pending_choice(
     }
     if let Some(nation) = player_nation(economies) {
         mandate::evaluate(
-            &mut world.7,
+            &mut world.mandate,
             &nation,
-            &world.5,
-            &crate::choices::strategic(&world.8, &world.4),
+            &world.campaign,
+            &crate::choices::strategic(&world.nexus, &world.diplomacy),
             clock.day,
             // Month-end defeat checks belong to the daily tick: repeating them
             // here would count the same month twice in the crisis streak.

@@ -635,7 +635,7 @@ pub(crate) fn draw_tab_politics(
         ui.label("Dati della nazione non disponibili.");
         return;
     };
-    let government = world.5.player_government;
+    let government = world.campaign.player_government;
     let forecast = if politics_ui.tab == PoliticsSubTab::Laws {
         let active_bill = nation.active_bill.as_ref();
         let selected_law = active_bill
@@ -762,9 +762,9 @@ pub(crate) fn draw_tab_politics(
                         );
                         let obs_action = crate::politics::OppositionAction::Obstruction;
                         let obs_cd =
-                            crate::politics::opposition_cooldown_left(&world.5, obs_action, clock.day);
+                            crate::politics::opposition_cooldown_left(&world.campaign, obs_action, clock.day);
                         let obs_eff =
-                            (crate::politics::opposition_effectiveness(&world.5, obs_action, clock.day)
+                            (crate::politics::opposition_effectiveness(&world.campaign, obs_action, clock.day)
                                 * 100.0)
                                 .round() as u32;
                         let obs_label = if obs_cd > 0 {
@@ -794,9 +794,9 @@ pub(crate) fn draw_tab_politics(
                         }
                         let sb_action = crate::politics::OppositionAction::ShadowBudget;
                         let sb_cd =
-                            crate::politics::opposition_cooldown_left(&world.5, sb_action, clock.day);
+                            crate::politics::opposition_cooldown_left(&world.campaign, sb_action, clock.day);
                         let sb_eff =
-                            (crate::politics::opposition_effectiveness(&world.5, sb_action, clock.day)
+                            (crate::politics::opposition_effectiveness(&world.campaign, sb_action, clock.day)
                                 * 100.0)
                                 .round() as u32;
                         let sb_label = if sb_cd > 0 {
@@ -826,7 +826,7 @@ pub(crate) fn draw_tab_politics(
                         }
                         let nc_action = crate::politics::OppositionAction::NoConfidence;
                         let nc_cd =
-                            crate::politics::opposition_cooldown_left(&world.5, nc_action, clock.day);
+                            crate::politics::opposition_cooldown_left(&world.campaign, nc_action, clock.day);
                         let nc_vote = crate::politics::forecast_no_confidence(&nation, clock.day);
                         let nc_label = if nc_cd > 0 {
                             format!("{nc_cd}g")
@@ -1514,7 +1514,7 @@ pub(crate) fn draw_tab_politics(
             }
         }
         PoliticsSubTab::Elections => {
-            let campaign = world.5.clone();
+            let campaign = world.campaign.clone();
             let day = clock.day;
             let capital = nation.political_capital;
             // Campaign KPI row (web CampaignPanel: resources).
@@ -1758,13 +1758,13 @@ pub(crate) fn draw_tab_politics(
                     });
             }
             if let Some(action) = pending_campaign {
-                notice.message = run_campaign_action(&mut world.5, clock, economies, action);
+                notice.message = run_campaign_action(&mut world.campaign, clock, economies, action);
             }
             if pending_snap {
-                notice.message = run_snap_election(&mut world.5, clock, economies);
+                notice.message = run_snap_election(&mut world.campaign, clock, economies);
             }
             // Issue #137: explain the main vote-shift causes after the latest election.
-            if let Some(report) = &world.5.last_election_report {
+            if let Some(report) = &world.campaign.last_election_report {
                 ui.add_space(6.0);
                 crate::theme::section().show(ui, |ui| {
                     let outcome_text = if report.player_won {

@@ -297,7 +297,7 @@ pub(crate) fn generate_volumetric_smoke_texture(size: u32) -> Image {
     img
 }
 
-fn init_volumetric_vfx_assets(
+pub(crate) fn init_volumetric_vfx_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,

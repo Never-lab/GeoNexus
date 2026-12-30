@@ -20,7 +20,7 @@ React/Electron è stato rimosso e resta nella storia git
 3. avvia Bevy con finestra 1600×900 centrata e `MeshPickingPlugin`, poi incorpora i 20
    modelli `.glb` di `native/src/assets/models/`;
 4. registra i plugin: `WaterPlugin`, `HdriPlugin`, `VolumetricVfxPlugin`,
-   `GlobePlugin`, `CountriesPlugin`, `MapPlugin`, `EconomyPlugin`,
+   `GameStatePlugin`, `GlobePlugin`, `CountriesPlugin`, `MapPlugin`, `EconomyPlugin`,
    `OrbitCameraPlugin`, `PickingPlugin`, `SavePlugin`, `ShipsPlugin`, `PlanesPlugin`,
    `RoutesPlugin`, `World3dPlugin`, `ViewPlugin`, `SettingsPlugin`,
    `WarRoomAudioPlugin`, `NationUiPlugin`;
@@ -177,6 +177,11 @@ selezionata (`nation_focus_target`).
 
 ## UI, azioni e lettura dello stato
 
+`WorldResources` (`ui/shell.rs`) raccoglie per nome le risorse del mondo simulato.
+`game_blocked_by_window` (`ui/clock.rs`) è l'unica definizione di «una finestra blocca il
+gioco»; `time_blocked` è lo stesso controllo senza i dialoghi del Governo, dietro ai quali il
+tempo scorre.
+
 `NationUiPlugin` non mantiene una copia parallela della simulazione: a ogni frame
 legge i componenti e le risorse Bevy (`NationEconomy`, `GameClock`, `GameSettings`,
 `ClimateState`, `ActiveWars`, `IntelState`, `DiplomacyState`, `CampaignState`,
@@ -220,8 +225,14 @@ un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runti
 
 ## Stato Bevy (risorse e componenti)
 
-- **Risorse**: `GameClock`, `ClockSpeed`, `PlayPhase` (Menu/Running), `MapView`
-  (Globe/Map), `MapMode` (6 modi), `GameSettings`, `GlobalMarket`, `ClimateState`,
+- **Stati** (`GameStatePlugin` in `game.rs`): `PlayPhase` (Menu/Running) e `MapView`
+  (Globe/Map). Si leggono con `State<..>` e si cambiano con `NextState<..>`: il passaggio
+  avviene all'inizio del frame successivo. I sistemi che servono solo in partita usano
+  `run_if(in_state(PlayPhase::Running))`; `OnExit(PlayPhase::Running)` toglie le entità
+  della partita e azzera le chiavi di sincronizzazione.
+- **Ordine in `Update`** (`GameSet`): `Sim` (input e giorno di gioco) → `SyncWorld`
+  (navi, rotte, fronti, impianti seguono il mondo simulato) → `Animate` (movimento ed effetti).
+- **Risorse**: `GameClock`, `ClockSpeed`, `MapMode` (6 modi), `GameSettings`, `GlobalMarket`, `ClimateState`,
   `ActiveWars`, `IntelState`, `DiplomacyState`, `CampaignState`, `EventState`,
   `MandateState`, `NewsLog`, `SaveNotice`, `UiOverlayState`, `NationFocus`.
 - **Componenti**: `Nation` (ISO, nome, forma, mesh), `NationEconomy` (libro contabile

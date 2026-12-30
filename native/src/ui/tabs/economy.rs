@@ -405,14 +405,14 @@ pub(crate) fn draw_tab_economy(
                 ui.label("Dati economici non disponibili.");
             }
         }
-        opposition_notice(ui, world.5.player_government);
+        opposition_notice(ui, world.campaign.player_government);
         return;
     }
     let Some(economy) = selected_economy else {
         ui.label("Dati economici non disponibili.");
         return;
     };
-    let read_only = !world.5.player_government;
+    let read_only = !world.campaign.player_government;
     if economy_ui.sub_tab != EconomySubTab::Chains {
         // Ministry of Finance strategic overview: Sovereign Credit Rating,
         // Macro Regime, visual Entrate vs Spese+Interessi budget bar.
@@ -1049,7 +1049,7 @@ pub(crate) fn draw_tab_economy(
                         match crate::economy::set_player_active_research(
                             &mut nations,
                             next_idx,
-                            world.5.player_government,
+                            world.campaign.player_government,
                         ) {
                             Ok(msg) => {
                                 write_back(economies, &nations);
@@ -1081,7 +1081,7 @@ pub(crate) fn draw_tab_economy(
                 for res in crate::economy::RESOURCE_ORDER {
                     let meta = &crate::economy::RESOURCE_META[res];
                     let bal = economy.resource(res);
-                    let global = world.0.prices[res];
+                    let global = world.market.prices[res];
                     let ratio = if bal.demand > 0.0 {
                         bal.production / bal.demand
                     } else {
@@ -1222,7 +1222,7 @@ pub(crate) fn draw_economy_maneuver_dock(
     if changes.is_empty() {
         return;
     }
-    let read_only = !world.5.player_government;
+    let read_only = !world.campaign.player_government;
     let cp_cost = maneuver_cp_cost(changes.len());
     let forecast = crate::economy::forecast_maneuver(economy, &changes);
     let committed_cp = crate::laws::committed_bill_cp(economy);
@@ -1310,9 +1310,9 @@ pub(crate) fn draw_economy_maneuver_dock(
             let mut nations = nation_slice(economies);
             match confirm_tax_maneuver(
                 &mut nations,
-                &world.0,
-                &world.2,
-                &world.4,
+                &world.market,
+                &world.wars,
+                &world.diplomacy,
                 clock.day,
                 &economy_ui.draft,
                 !read_only,

@@ -282,7 +282,7 @@ pub(crate) fn draw_tab_energy(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
-    let government = world.5.player_government;
+    let government = world.campaign.player_government;
     let Some(economy) = selected_economy else {
         ui.label("Dati energetici non disponibili.");
         opposition_notice(ui, government);
@@ -438,7 +438,7 @@ pub(crate) fn draw_tab_energy(
                         crate::economy::compute_partner_energy_reliability(
                             economy,
                             &partner_nations,
-                            &world.2,
+                            &world.wars,
                         );
                     let rel_pct = (partner_rel * 100.0).round() as i32;
                     let rel_color = if partner_rel >= 0.90 {
@@ -602,7 +602,7 @@ pub(crate) fn draw_tab_energy(
         });
     if let Some((reg_name, base_s)) = expand_request {
         sfx.play(SfxKind::UiClick);
-        notice.message = run_expand_region_slot(&world.5, economies, &reg_name, base_s);
+        notice.message = run_expand_region_slot(&world.campaign, economies, &reg_name, base_s);
     }
     ui.add_space(6.0);
 
@@ -768,16 +768,22 @@ pub(crate) fn draw_tab_energy(
     });
     if let Some(index) = decommission_index {
         notice.message = run_decommission(
-            &world.0, &world.2, &world.4, &world.5, clock, economies, index,
+            &world.market,
+            &world.wars,
+            &world.diplomacy,
+            &world.campaign,
+            clock,
+            economies,
+            index,
         );
     }
 
     // GeoNexus Pillar: Sovereign AI Super-Data Centers (Energia <-> AI <-> Economia)
     ui.add_space(7.0);
     if let Some(economy) = player_nation(economies) {
-        let ai_cost = crate::nexus::ai_datacenter_cost_b(&world.8);
-        let ai_gw = world.8.active_ai_power_gw();
-        let ai_idx = world.8.ai_compute_index;
+        let ai_cost = crate::nexus::ai_datacenter_cost_b(&world.nexus);
+        let ai_gw = world.nexus.active_ai_power_gw();
+        let ai_idx = world.nexus.ai_compute_index;
         let regions = player_energy_regions(&economy, province_index);
         let target_region = placement
             .selected_region
@@ -838,9 +844,9 @@ pub(crate) fn draw_tab_energy(
                         }
                     });
                 });
-                if !world.8.ai_datacenters.is_empty() {
+                if !world.nexus.ai_datacenters.is_empty() {
                     ui.add_space(6.0);
-                    for (idx, dc) in world.8.ai_datacenters.iter().enumerate() {
+                    for (idx, dc) in world.nexus.ai_datacenters.iter().enumerate() {
                         crate::theme::row()
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
@@ -899,7 +905,7 @@ pub(crate) fn draw_tab_energy(
             for (nation, mut econ) in economies.iter_mut() {
                 if nation.iso_num == player_iso() {
                     match crate::nexus::build_ai_datacenter(
-                        &mut world.8,
+                        &mut world.nexus,
                         &mut econ,
                         government,
                         clock.day,
@@ -920,7 +926,7 @@ pub(crate) fn draw_tab_energy(
             }
         } else if let Some(idx) = toggle_dc_idx {
             sfx.play(SfxKind::UiClick);
-            notice.message = match crate::nexus::toggle_ai_datacenter(&mut world.8, idx) {
+            notice.message = match crate::nexus::toggle_ai_datacenter(&mut world.nexus, idx) {
                 Ok(msg) | Err(msg) => msg,
             };
         }

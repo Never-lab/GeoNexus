@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use crate::camera::MapCamera;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
 use crate::economy::{player_iso, NationEconomy};
-use crate::game::{GlobePresentation, MapView, PlayPhase};
+use crate::game::{GlobePresentation, MapView};
 use crate::globe::GLOBE_RADIUS;
 use crate::map::{flat_project, MapLandBorders, MapTerrainPbrAssets};
 use crate::nexus::{ChokepointId, ChokepointStatus, NexusState, TacticalVfxEvent};
@@ -617,16 +617,16 @@ pub(crate) struct ExpandingShockwave {
     end_scale: f32,
 }
 
-fn flat_vis(phase: PlayPhase, view: MapView) -> Visibility {
-    if phase == PlayPhase::Running && view == MapView::Map {
+fn flat_vis(view: MapView) -> Visibility {
+    if view == MapView::Map {
         Visibility::Visible
     } else {
         Visibility::Hidden
     }
 }
 
-fn globe_vis(phase: PlayPhase, view: MapView) -> Visibility {
-    if phase == PlayPhase::Running && view == MapView::Globe {
+fn globe_vis(view: MapView) -> Visibility {
+    if view == MapView::Globe {
         Visibility::Visible
     } else {
         Visibility::Hidden
@@ -641,8 +641,7 @@ fn globe_vis(phase: PlayPhase, view: MapView) -> Visibility {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_war_occupation_overlays(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     wars: Res<ActiveWars>,
     terrain_assets: Option<Res<MapTerrainPbrAssets>>,
@@ -654,17 +653,6 @@ pub(crate) fn sync_war_occupation_overlays(
     mut cache: ResMut<WarFrontlineCache>,
     mut sync: ResMut<Military3dSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.occupation_key.is_empty() {
-            for e in &existing {
-                commands.entity(e).despawn();
-            }
-            sync.occupation_key.clear();
-            cache.frontline_points.clear();
-        }
-        return;
-    }
-
     let Some(terrain_assets) = terrain_assets else {
         return;
     };
@@ -686,10 +674,7 @@ pub(crate) fn sync_war_occupation_overlays(
         commands.entity(e).despawn();
     }
 
-    let vis = if *phase == PlayPhase::Running
-        && *view == MapView::Map
-        && *presentation == GlobePresentation::Political
-    {
+    let vis = if *view == MapView::Map && *presentation == GlobePresentation::Political {
         Visibility::Visible
     } else {
         Visibility::Hidden
@@ -800,8 +785,7 @@ pub(crate) fn sync_war_occupation_overlays(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_chokepoint_fleets(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     overrides: Res<BlenderModelOverrides>,
@@ -810,16 +794,6 @@ pub(crate) fn sync_chokepoint_fleets(
     existing: Query<Entity, With<ChokepointFleet>>,
     mut sync: ResMut<Military3dSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.chokepoint_key.is_empty() {
-            for e in &existing {
-                commands.entity(e).despawn();
-            }
-            sync.chokepoint_key.clear();
-        }
-        return;
-    }
-
     let mut key = String::with_capacity(96);
     for cp in &nexus.chokepoints {
         key.push_str(cp.id.short_label());
@@ -837,8 +811,8 @@ pub(crate) fn sync_chokepoint_fleets(
     }
 
     let map_h = cameras.iter().next().map_or(48.0, |c| c.height);
-    let m_vis = flat_vis(*phase, *view);
-    let g_vis = globe_vis(*phase, *view);
+    let m_vis = flat_vis(**view);
+    let g_vis = globe_vis(**view);
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
     for (idx, cp) in nexus.chokepoints.iter().enumerate() {
@@ -926,8 +900,7 @@ pub(crate) fn sync_chokepoint_fleets(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_war_front_units(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
     overrides: Res<BlenderModelOverrides>,
@@ -940,16 +913,6 @@ pub(crate) fn sync_war_front_units(
     existing: Query<Entity, With<WarFrontEntity>>,
     mut sync: ResMut<Military3dSync>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !sync.war_key.is_empty() {
-            for e in &existing {
-                commands.entity(e).despawn();
-            }
-            sync.war_key.clear();
-        }
-        return;
-    }
-
     let p_iso = player_iso();
     let player_eco = nations
         .iter()
@@ -988,8 +951,8 @@ pub(crate) fn sync_war_front_units(
     }
 
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let m_vis = flat_vis(*phase, *view);
-    let g_vis = globe_vis(*phase, *view);
+    let m_vis = flat_vis(**view);
+    let g_vis = globe_vis(**view);
     let tank_base_scale = map_size::TANK;
     let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
     let tank_footprint = (tank_map_scale * 0.55).clamp(0.18, 0.42);
@@ -1423,18 +1386,17 @@ pub(crate) fn sync_war_front_units(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_tactical_vfx(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     palette: Res<World3dPalette>,
     cameras: Query<&MapCamera>,
     overrides: Res<BlenderModelOverrides>,
     mut nexus: ResMut<NexusState>,
 ) {
-    if *phase != PlayPhase::Running || nexus.pending_vfx.is_empty() {
+    if nexus.pending_vfx.is_empty() {
         return;
     }
-    let m_vis = flat_vis(*phase, *view);
-    let g_vis = globe_vis(*phase, *view);
+    let m_vis = flat_vis(**view);
+    let g_vis = globe_vis(**view);
 
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     for event in nexus.pending_vfx.drain(..) {
@@ -1680,8 +1642,7 @@ fn spawn_battle_missile(
 pub(crate) fn animate_military_and_vfx(
     mut commands: Commands,
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
@@ -1721,26 +1682,14 @@ pub(crate) fn animate_military_and_vfx(
         ),
     >,
 ) {
-    if *phase != PlayPhase::Running {
-        // One-shot effects must not freeze over the menu globe or leak into
-        // the next game.
-        for entity in projectiles
-            .iter()
-            .map(|(entity, ..)| entity)
-            .chain(shockwaves.iter().map(|(entity, ..)| entity))
-        {
-            commands.entity(entity).despawn();
-        }
-        return;
-    }
     let reduced = settings
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let dt = if reduced { 0.0 } else { time.delta_secs() };
     let map_h = cameras.iter().next().map_or(48.0, |c| c.height);
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
-    let m_vis = flat_vis(*phase, *view);
-    let g_vis = globe_vis(*phase, *view);
+    let m_vis = flat_vis(**view);
+    let g_vis = globe_vis(**view);
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
     // 1. Over-water sea-channel naval task forces at the 6 strategic chokepoints
@@ -2312,8 +2261,7 @@ fn spawn_volumetric_explosion(
 pub(crate) fn animate_battle_combat(
     mut commands: Commands,
     time: Res<Time>,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    view: Res<State<MapView>>,
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
     settings: Option<Res<GameSettings>>,
@@ -2344,14 +2292,10 @@ pub(crate) fn animate_battle_combat(
     let reduced = settings
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
-    let dt = if reduced || *phase != PlayPhase::Running {
-        0.0
-    } else {
-        time.delta_secs()
-    };
+    let dt = if reduced { 0.0 } else { time.delta_secs() };
     let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
-    let m_vis = flat_vis(*phase, *view);
-    let g_vis = globe_vis(*phase, *view);
+    let m_vis = flat_vis(**view);
+    let g_vis = globe_vis(**view);
 
     // 1. Tanks exchange straight, high-velocity direct-fire APFSDS cannon shells
     //    from their 120mm barrel muzzle tips right into the opposing tank!
@@ -2625,10 +2569,6 @@ pub(crate) fn animate_battle_combat(
 
     // 2. Advance straight direct-fire APFSDS tank shells to impact!
     for (entity, mut tr, mut tf) in &mut tracers {
-        if *phase != PlayPhase::Running {
-            commands.entity(entity).despawn();
-            continue;
-        }
         tr.elapsed += time.delta_secs();
         let u = (tr.elapsed / tr.duration).clamp(0.0, 1.0);
         let u_next = (u + 0.05).min(1.0);
@@ -2743,10 +2683,6 @@ pub(crate) fn animate_battle_combat(
 
     // 3. Advance sculpted 3D Air-to-Ground Tactical Missiles + live volumetric exhaust!
     for (entity, mut msl, mut tf) in &mut missiles {
-        if *phase != PlayPhase::Running {
-            commands.entity(entity).despawn();
-            continue;
-        }
         let step_dt = time.delta_secs();
         msl.elapsed += step_dt;
         let u = (msl.elapsed / msl.duration).clamp(0.0, 1.0);
@@ -2842,10 +2778,6 @@ pub(crate) fn animate_battle_combat(
     // 4. Advance GPU-shader volumetric smoke, fireballs & missile exhaust plumes!
     let vfx_ref = volumetric.as_deref();
     for (entity, mut p, mut tf, mut mat_h) in &mut vol_particles {
-        if *phase != PlayPhase::Running {
-            commands.entity(entity).despawn();
-            continue;
-        }
         let step_dt = time.delta_secs();
         p.elapsed += step_dt;
         let u = (p.elapsed / p.duration).clamp(0.0, 1.0);
@@ -2894,15 +2826,10 @@ pub(crate) fn animate_battle_combat(
 pub(crate) fn animate_trail_particles(
     mut commands: Commands,
     time: Res<Time>,
-    phase: Res<PlayPhase>,
     mut trails: Query<(Entity, &mut TrailParticle, &mut Transform)>,
 ) {
     let dt = time.delta_secs();
     for (entity, mut p, mut tf) in &mut trails {
-        if *phase != PlayPhase::Running {
-            commands.entity(entity).despawn();
-            continue;
-        }
         p.elapsed += dt;
         let u = (p.elapsed / p.duration).clamp(0.0, 1.0);
         if u >= 1.0 {

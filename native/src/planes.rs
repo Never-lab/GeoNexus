@@ -5,7 +5,9 @@ use bevy::prelude::*;
 use crate::{
     countries::{GlobeSurface, Nation},
     economy::{player_iso, NationEconomy},
-    game::{sim_days, ClockSpeed, GameClock, IconTempo, PlayPhase},
+    game::{
+        despawn_all, reset_resource, sim_days, ClockSpeed, GameClock, GameSet, IconTempo, PlayPhase,
+    },
     globe::GLOBE_RADIUS,
 };
 
@@ -30,7 +32,22 @@ pub struct PlanesPlugin;
 impl Plugin for PlanesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlaneRoutes>()
-            .add_systems(Update, (sync_trade_planes, move_planes).chain());
+            .add_systems(
+                Update,
+                (
+                    sync_trade_planes
+                        .in_set(GameSet::SyncWorld)
+                        .run_if(in_state(PlayPhase::Running)),
+                    move_planes.in_set(GameSet::Animate),
+                ),
+            )
+            .add_systems(
+                OnExit(PlayPhase::Running),
+                (
+                    despawn_all::<With<TradePlane>>,
+                    reset_resource::<PlaneRoutes>,
+                ),
+            );
     }
 }
 
@@ -53,7 +70,6 @@ pub(crate) struct TradePlane {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_trade_planes(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
     mut routes: ResMut<PlaneRoutes>,
     nations: Query<(&Nation, &NationEconomy)>,
     planes: Query<Entity, With<TradePlane>>,
@@ -61,16 +77,6 @@ pub(crate) fn sync_trade_planes(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !routes.key.is_empty() {
-            for entity in &planes {
-                commands.entity(entity).despawn();
-            }
-            routes.key.clear();
-        }
-        return;
-    }
-
     let Some((_, player)) = nations
         .iter()
         .find(|(nation, _)| nation.iso_num == player_iso())

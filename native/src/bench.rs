@@ -168,8 +168,8 @@ type UiStates<'w> = (
 fn start_scene(
     scene: Res<BenchScene>,
     mut focus: ResMut<NationFocus>,
-    mut phase: ResMut<PlayPhase>,
-    mut view: ResMut<MapView>,
+    mut phase: ResMut<NextState<PlayPhase>>,
+    mut view: ResMut<NextState<MapView>>,
     mut presentation: ResMut<GlobePresentation>,
     mut world: ui::WorldResources,
     mut economies: Query<(&Nation, &mut NationEconomy)>,
@@ -197,8 +197,8 @@ fn start_scene(
         &mut clock,
         &mut time_speed,
     );
-    *world.9 = crate::rng::SimRng::from_state(SEED);
-    *view = scene.view();
+    *world.rng = crate::rng::SimRng::from_state(SEED);
+    view.set_if_different(scene.view());
     if *scene == BenchScene::GlobeSatellite {
         *presentation = GlobePresentation::Geographic;
     }
@@ -206,14 +206,14 @@ fn start_scene(
 }
 
 /// Nobody is there to answer: drop everything that would stop the clock.
-fn keep_clock_running(mut world: ui::WorldResources) {
-    if ui::time_blocked(&world) {
-        world.6.pending = None;
-        world.7.outcome = None;
-        world.7.pending_quarterly_report = None;
-        world.7.council.open = false;
-        world.7.council.finales.clear();
-        world.8.pending_call = None;
+fn keep_clock_running(overlay: Res<crate::overlay::UiOverlayState>, mut world: ui::WorldResources) {
+    if ui::time_blocked(&overlay, &world) {
+        world.events.pending = None;
+        world.mandate.outcome = None;
+        world.mandate.pending_quarterly_report = None;
+        world.mandate.council.open = false;
+        world.mandate.council.finales.clear();
+        world.nexus.pending_call = None;
     }
 }
 

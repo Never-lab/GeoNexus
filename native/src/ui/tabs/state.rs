@@ -1008,8 +1008,12 @@ fn draw_progress_row(
     });
 }
 
-pub(crate) fn switch_map_view(view: &mut MapView, next: MapView, focus: &mut NationFocus) {
-    *view = next;
+pub(crate) fn switch_map_view(
+    view: &mut NextState<MapView>,
+    next: MapView,
+    focus: &mut NationFocus,
+) {
+    view.set_if_different(next);
     crate::picking::clear_map_hover(focus);
 }
 
@@ -1024,8 +1028,8 @@ fn draw_nexus_overview_strip(
     state_ui: &mut StateUiState,
     sfx: &mut SfxRequests,
 ) {
-    let progress = crate::nexus::evaluate_scenario_progress(&world.8, economy, clock.day);
-    let active_alerts = world.8.active_chokepoint_alerts();
+    let progress = crate::nexus::evaluate_scenario_progress(&world.nexus, economy, clock.day);
+    let active_alerts = world.nexus.active_chokepoint_alerts();
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -1051,17 +1055,18 @@ fn draw_nexus_overview_strip(
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let government = world.5.player_government;
-                let refusal = crate::nexus::council_call_refusal(&world.8, government, clock.day);
-                let wait = crate::nexus::council_call_days_left(&world.8, clock.day);
+                let government = world.campaign.player_government;
+                let refusal =
+                    crate::nexus::council_call_refusal(&world.nexus, government, clock.day);
+                let wait = crate::nexus::council_call_days_left(&world.nexus, clock.day);
                 let label = if government && wait > 0 {
                     format!("Telefono rosso · {wait}g")
                 } else {
                     "Telefono rosso".to_string()
                 };
                 // An ultimatum left unanswered can always be reopened.
-                let ultimatum = crate::initiative::open_ultimatum(&world.2, &economy.iso_num)
-                    .filter(|_| government && world.8.pending_call.is_none())
+                let ultimatum = crate::initiative::open_ultimatum(&world.wars, &economy.iso_num)
+                    .filter(|_| government && world.nexus.pending_call.is_none())
                     .cloned();
                 if let Some(crisis) = ultimatum {
                     if theme::button(
@@ -1073,9 +1078,9 @@ fn draw_nexus_overview_strip(
                     .clicked()
                     {
                         sfx.play(SfxKind::Alert);
-                        world.8.pending_call = Some(crate::initiative::build_ultimatum_call(
+                        world.nexus.pending_call = Some(crate::initiative::build_ultimatum_call(
                             &crisis,
-                            &world.4.initiative,
+                            &world.diplomacy.initiative,
                             economy,
                             clock.day,
                         ));
@@ -1096,7 +1101,7 @@ fn draw_nexus_overview_strip(
                 };
                 if response.clicked()
                     && crate::nexus::open_council_red_phone(
-                        &mut world.8,
+                        &mut world.nexus,
                         economy,
                         None,
                         None,
@@ -1124,11 +1129,11 @@ fn draw_nexus_overview_strip(
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
-            let doc_label = match world.8.active_doctrine {
+            let doc_label = match world.nexus.active_doctrine {
                 Some(path) => format!(
                     "Dottrina: {} ({}/3)",
                     path.title(),
-                    world.8.unlocked_doctrines.len()
+                    world.nexus.unlocked_doctrines.len()
                 ),
                 None => "Scegli una dottrina".into(),
             };
@@ -1160,8 +1165,8 @@ fn draw_nexus_overview_strip(
             ui.label(
                 egui::RichText::new(format!(
                     "Indice AI: {:.0}/100 ({:.1} GW)",
-                    world.8.ai_compute_index,
-                    world.8.active_ai_power_gw().abs()
+                    world.nexus.ai_compute_index,
+                    world.nexus.active_ai_power_gw().abs()
                 ))
                 .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
                 .color(crate::theme::TEXT_MUTED),
@@ -1184,14 +1189,14 @@ fn draw_doctrine_tree(
     let Some(player) = player_nation(economies) else {
         return;
     };
-    let government = world.5.player_government;
+    let government = world.campaign.player_government;
     crate::theme::section()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             crate::theme::section_title(ui, "Dottrina nazionale 2026–2040");
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(match world.8.active_doctrine {
+                    egui::RichText::new(match world.nexus.active_doctrine {
                         Some(path) => format!(
                             "Percorso attivo: {} — completa i 3 livelli per plasmare la tua nazione.",
                             path.title()
@@ -1208,8 +1213,8 @@ fn draw_doctrine_tree(
 
     let mut chosen_node: Option<&'static str> = None;
     for path in crate::nexus::DoctrinePath::ALL {
-        let is_chosen = world.8.active_doctrine == Some(path);
-        let is_locked_out = world.8.active_doctrine.is_some_and(|p| p != path);
+        let is_chosen = world.nexus.active_doctrine == Some(path);
+        let is_locked_out = world.nexus.active_doctrine.is_some_and(|p| p != path);
         crate::theme::section().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1249,9 +1254,9 @@ fn draw_doctrine_tree(
                 .iter()
                 .filter(|n| n.path == path)
             {
-                let unlocked = world.8.has_doctrine(node.id);
+                let unlocked = world.nexus.has_doctrine(node.id);
                 let check =
-                    crate::nexus::can_unlock_doctrine(&world.8, &player, government, node.id);
+                    crate::nexus::can_unlock_doctrine(&world.nexus, &player, government, node.id);
                 let can_buy = check.is_ok();
                 crate::theme::row().show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -1321,7 +1326,7 @@ fn draw_doctrine_tree(
         for (nation, mut econ) in economies.iter_mut() {
             if nation.iso_num == player_iso() {
                 match crate::nexus::unlock_doctrine(
-                    &mut world.8,
+                    &mut world.nexus,
                     &mut econ,
                     government,
                     clock.day,
@@ -1354,15 +1359,15 @@ fn draw_chokepoints_and_memory(
     let Some(player) = player_nation(economies) else {
         return;
     };
-    let government = world.5.player_government;
-    let progress = crate::nexus::evaluate_scenario_progress(&world.8, &player, clock.day);
+    let government = world.campaign.player_government;
+    let progress = crate::nexus::evaluate_scenario_progress(&world.nexus, &player, clock.day);
 
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         crate::theme::section_title(ui, format!("Scenario: {}", progress.title));
         ui.add(
             egui::Label::new(
-                egui::RichText::new(world.8.scenario.summary())
+                egui::RichText::new(world.nexus.scenario.summary())
                     .size(13.0)
                     .color(crate::theme::TEXT_SECONDARY),
             )
@@ -1393,7 +1398,7 @@ fn draw_chokepoints_and_memory(
     ui.add_space(7.0);
 
     let mut escort_target: Option<crate::nexus::ChokepointId> = None;
-    let chokepoints_snap = world.8.chokepoints.clone();
+    let chokepoints_snap = world.nexus.chokepoints.clone();
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         crate::theme::section_title(ui, "Stretti marittimi e corridoi energetici");
@@ -1453,7 +1458,7 @@ fn draw_chokepoints_and_memory(
         for (nation, mut econ) in economies.iter_mut() {
             if nation.iso_num == player_iso() {
                 match crate::nexus::escort_chokepoint(
-                    &mut world.8,
+                    &mut world.nexus,
                     &mut econ,
                     government,
                     clock.day,
@@ -1492,7 +1497,7 @@ fn draw_chokepoints_and_memory(
                     continue;
                 }
                 let name = crate::economy::nation_name(iso).unwrap_or(iso);
-                let mem = world.8.memory_for(iso);
+                let mem = world.nexus.memory_for(iso);
                 let mem_color = if mem.trust >= 10.0 {
                     crate::theme::ACCENT_EMERALD
                 } else if mem.trust <= -10.0 {
@@ -1530,7 +1535,7 @@ fn draw_chokepoints_and_memory(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     let refusal = crate::nexus::council_call_refusal(
-                                        &world.8, government, clock.day,
+                                        &world.nexus, government, clock.day,
                                     );
                                     let response = theme::button_enabled(
                                         ui,
@@ -1556,7 +1561,7 @@ fn draw_chokepoints_and_memory(
     if let Some((iso, name)) = dial_leader {
         sfx.play(SfxKind::UiClick);
         let _ = crate::nexus::open_council_red_phone(
-            &mut world.8,
+            &mut world.nexus,
             &player,
             Some(&iso),
             Some(&name),
@@ -1636,7 +1641,12 @@ pub(crate) fn draw_tab_state(
                 draw_nexus_overview_strip(ui, economy, clock, world, state_ui, sfx);
                 draw_council_strip(ui, world, clock.day);
                 ui.add_space(6.0);
-                draw_state_header_kpi(ui, economy, &world.4, world.5.player_government);
+                draw_state_header_kpi(
+                    ui,
+                    economy,
+                    &world.diplomacy,
+                    world.campaign.player_government,
+                );
                 ui.add_space(6.0);
             } else {
                 ui.label(format!("{} ({})", nation.name, nation.iso_num));
@@ -1731,12 +1741,19 @@ pub(crate) fn draw_tab_state(
         .iter()
         .find(|(nation, _)| nation.iso_num == player_iso())
     {
-        draw_promises(ui, &world.7, &world.5, economy, clock.day, briefing);
+        draw_promises(
+            ui,
+            &world.mandate,
+            &world.campaign,
+            economy,
+            clock.day,
+            briefing,
+        );
     }
-    if !world.7.objectives.is_empty() {
-        draw_mandate_objectives(ui, &world.7.objectives);
+    if !world.mandate.objectives.is_empty() {
+        draw_mandate_objectives(ui, &world.mandate.objectives);
     }
-    if let Some(closed) = &world.7.last_closed_mandate {
+    if let Some(closed) = &world.mandate.last_closed_mandate {
         crate::theme::section().show(ui, |ui| {
             crate::theme::section_title(ui, "Ultimo mandato concluso");
             ui.add(

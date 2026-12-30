@@ -5,7 +5,9 @@ use bevy::prelude::*;
 use crate::{
     countries::{GlobeSurface, Nation},
     economy::{player_iso, NationEconomy},
-    game::{sim_days, ClockSpeed, GameClock, IconTempo, PlayPhase},
+    game::{
+        despawn_all, reset_resource, sim_days, ClockSpeed, GameClock, GameSet, IconTempo, PlayPhase,
+    },
     globe::GLOBE_RADIUS,
     icon_mesh::prism_mesh,
     sea::{sea_path, SeaPath},
@@ -34,7 +36,19 @@ pub struct ShipsPlugin;
 impl Plugin for ShipsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ShipRoutes>()
-            .add_systems(Update, (sync_trade_ships, move_ships).chain());
+            .add_systems(
+                Update,
+                (
+                    sync_trade_ships
+                        .in_set(GameSet::SyncWorld)
+                        .run_if(in_state(PlayPhase::Running)),
+                    move_ships.in_set(GameSet::Animate),
+                ),
+            )
+            .add_systems(
+                OnExit(PlayPhase::Running),
+                (despawn_all::<With<TradeShip>>, reset_resource::<ShipRoutes>),
+            );
     }
 }
 
@@ -74,7 +88,6 @@ fn pose_on_path(path: &SeaPath, reversed: bool, dist: f32) -> (Vec3, Vec3, Vec3)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_trade_ships(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
     mut routes: ResMut<ShipRoutes>,
     nations: Query<(&Nation, &NationEconomy)>,
     ships: Query<Entity, With<TradeShip>>,
@@ -82,17 +95,6 @@ pub(crate) fn sync_trade_ships(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    if *phase != PlayPhase::Running {
-        if !routes.key.is_empty() {
-            for entity in &ships {
-                // EntityCommands::despawn recurses into Children (Bevy 0.20).
-                commands.entity(entity).despawn();
-            }
-            routes.key.clear();
-        }
-        return;
-    }
-
     let Some((_, player)) = nations
         .iter()
         .find(|(nation, _)| nation.iso_num == player_iso())

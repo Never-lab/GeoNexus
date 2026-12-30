@@ -21,7 +21,7 @@ pub(crate) fn draw_treaty_negotiator(
         .find(|(nation, _)| nation.iso_num == target_iso)
         .map(|(_, economy)| economy.name.clone())
         .unwrap_or_else(|| target_iso.clone());
-    let role_government = world.5.player_government;
+    let role_government = world.campaign.player_government;
     let screen = ctx.viewport_rect();
     let width = (screen.width() - 32.0).clamp(320.0, 620.0);
     let backdrop_response = backdrop(ctx, "treaty-negotiator-backdrop", 168);
@@ -109,9 +109,9 @@ pub(crate) fn draw_treaty_negotiator(
                                             &target_iso,
                                             kind,
                                             &nations_snapshot,
-                                            &world.3,
-                                            &world.2,
-                                            &world.4,
+                                            &world.intel,
+                                            &world.wars,
+                                            &world.diplomacy,
                                             role_government,
                                         );
                                         draw_treaty_card(
@@ -135,7 +135,7 @@ pub(crate) fn draw_treaty_negotiator(
                                     for track in SummitTrack::ORDER {
                                         let meta = track.meta();
                                         let cd_left = summit_cooldown_remaining(
-                                            &world.4,
+                                            &world.diplomacy,
                                             &target_iso,
                                             track,
                                             clock.day,
@@ -175,7 +175,12 @@ pub(crate) fn draw_treaty_negotiator(
                                     }
                                 }
                                 TreatyNegotiatorTab::History => {
-                                    draw_exchange_history(ui, &world.4, &target_iso, &target_name);
+                                    draw_exchange_history(
+                                        ui,
+                                        &world.diplomacy,
+                                        &target_iso,
+                                        &target_name,
+                                    );
                                 }
                             });
                     });
@@ -208,9 +213,9 @@ pub(crate) fn draw_treaty_negotiator(
     }
     if let Some(track) = clicked_summit {
         notice.message = perform_hold_summit(
-            &mut world.4,
-            &mut world.3,
-            &world.2,
+            &mut world.diplomacy,
+            &mut world.intel,
+            &world.wars,
             economies,
             clock.day,
             &target_iso,

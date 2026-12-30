@@ -1,22 +1,5 @@
 use super::*;
 
-/// Footer drawer buttons are disabled while the phase is not Running, an
-/// overlay modal is open or a pending event/outcome blocks the clock.
-pub(crate) fn drawer_footer_blocked(
-    phase: PlayPhase,
-    overlay: &UiOverlayState,
-    pending_event: bool,
-    outcome: bool,
-) -> bool {
-    phase != PlayPhase::Running
-        || overlay.pause_open
-        || overlay.settings_open
-        || overlay.save_load_open
-        || overlay.treaty_negotiator_iso.is_some()
-        || pending_event
-        || outcome
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_drawer_footer(
     ui: &mut egui::Ui,
@@ -30,12 +13,8 @@ pub(crate) fn draw_drawer_footer(
     sfx: &mut SfxRequests,
     show_quarterly_briefing: bool,
 ) {
-    let blocked = drawer_footer_blocked(
-        phase,
-        overlay,
-        world.6.pending.is_some(),
-        world.7.awaits_player(),
-    );
+    // Disabled outside a game or while a window waits for the player.
+    let blocked = phase != PlayPhase::Running || time_blocked(overlay, world);
     let blocked_hint = if phase != PlayPhase::Running {
         "Simulazione non avviata"
     } else if overlay.any_modal_open() {
@@ -92,8 +71,7 @@ pub(crate) fn draw_drawer_footer(
             loop {
                 advance_one_day(clock, world, economies, news, show_quarterly_briefing);
                 if clock.is_month_end()
-                    || time_blocked(world)
-                    || overlay.any_modal_open()
+                    || time_blocked(overlay, world)
                     || phase != PlayPhase::Running
                 {
                     break;

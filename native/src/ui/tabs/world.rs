@@ -183,7 +183,7 @@ pub(crate) fn draw_tab_world(
         return;
     };
     let incoming: Vec<_> = world
-        .4
+        .diplomacy
         .proposals
         .iter()
         .filter(|proposal| proposal.to_iso == player_iso)
@@ -233,10 +233,10 @@ pub(crate) fn draw_tab_world(
             }
             if let Some((id, accept)) = accepted {
                 answer_proposal(
-                    &mut world.4,
-                    &mut world.3,
-                    &world.2,
-                    &world.5,
+                    &mut world.diplomacy,
+                    &mut world.intel,
+                    &world.wars,
+                    &world.campaign,
                     clock,
                     economies,
                     &id,
@@ -247,14 +247,17 @@ pub(crate) fn draw_tab_world(
             }
         });
     }
-    draw_eu_federation_card(ui, &world.4, &player);
+    draw_eu_federation_card(ui, &world.diplomacy, &player);
     // 3 KPI cards (web DiplomacyPanel:745-786).
     crate::theme::section().show(ui, |ui| {
         let figures = [
             ("Accordi commerciali", player.partner_isos().len()),
             ("Partner energetici", player.energy_partner_isos().len()),
-            ("Sanzioni attive", world.3.sanctions_by(player_iso).len()),
-            ("Conflitti nel mondo", world.2.fronts.len()),
+            (
+                "Sanzioni attive",
+                world.intel.sanctions_by(player_iso).len(),
+            ),
+            ("Conflitti nel mondo", world.wars.fronts.len()),
         ];
         ui.columns(figures.len(), |columns| {
             for (column, (label, value)) in columns.iter_mut().zip(figures) {
@@ -316,15 +319,15 @@ pub(crate) fn draw_tab_world(
             {
                 return None;
             }
-            let rel = world.3.relation(player_iso, &nation.iso_num);
-            let at_war = world.2.at_war(player_iso, &nation.iso_num);
+            let rel = world.intel.relation(player_iso, &nation.iso_num);
+            let at_war = world.wars.at_war(player_iso, &nation.iso_num);
             let has_trade = player.trades_with(&nation.iso_num);
             let has_energy = player
                 .energy_partner_isos()
                 .iter()
                 .any(|iso| iso == &nation.iso_num);
             let treaties = world
-                .4
+                .diplomacy
                 .treaties
                 .iter()
                 .filter(|treaty| {
@@ -333,7 +336,7 @@ pub(crate) fn draw_tab_world(
                             || (treaty.a == nation.iso_num && treaty.b == player_iso))
                 })
                 .count();
-            let sanctioned = world.3.sanctions_against(player_iso, &nation.iso_num);
+            let sanctioned = world.intel.sanctions_against(player_iso, &nation.iso_num);
             let keep = match world_ui.filter {
                 WorldFilter::Major => nation.is_major,
                 WorldFilter::Allies => {
@@ -403,7 +406,7 @@ pub(crate) fn draw_tab_world(
         }
     });
     rows.truncate(visible_rows);
-    let can_gov_act = world.5.player_government;
+    let can_gov_act = world.campaign.player_government;
     let mut pending_action: Option<(String, crate::foreign::ForeignAction)> = None;
     let mut pending_select: Option<(String, bool)> = None;
     for row in rows {
@@ -528,10 +531,10 @@ pub(crate) fn draw_tab_world(
     }
     if let Some((target, action)) = pending_action {
         let message = run_foreign_action(
-            &mut world.3,
-            &mut world.2,
-            &mut world.4,
-            &world.5,
+            &mut world.intel,
+            &mut world.wars,
+            &mut world.diplomacy,
+            &world.campaign,
             economies,
             &target,
             action,

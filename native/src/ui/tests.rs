@@ -417,72 +417,70 @@ fn tooltip_anchor_flips_with_available_space_and_clamps_in_viewport() {
 }
 
 #[test]
-fn drawer_footer_blocked_covers_phase_modals_events_and_outcome() {
-    let overlay = UiOverlayState::default();
-    assert!(!drawer_footer_blocked(
-        PlayPhase::Running,
-        &overlay,
-        false,
-        false
-    ));
-    assert!(drawer_footer_blocked(
-        PlayPhase::Menu,
-        &overlay,
-        false,
-        false
-    ));
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &overlay,
-        true,
-        false
-    ));
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &overlay,
-        false,
-        true
-    ));
-    let modal = UiOverlayState {
-        pause_open: true,
-        ..Default::default()
+fn every_window_blocks_the_game_through_one_condition() {
+    #[derive(Default)]
+    struct Open {
+        overlay: UiOverlayState,
+        gov_ui: GovernmentUiState,
+        events: EventState,
+        mandate: MandateState,
+        nexus: crate::nexus::NexusState,
+    }
+    let blocked = |open: fn(&mut Open)| {
+        let mut state = Open::default();
+        open(&mut state);
+        let decision = decision_pending(&state.events, &state.mandate, &state.nexus);
+        let game = game_blocked_by_window(
+            &state.overlay,
+            &state.gov_ui,
+            &state.events,
+            &state.mandate,
+            &state.nexus,
+        );
+        (decision, game)
     };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
-    let modal = UiOverlayState {
-        settings_open: true,
-        ..Default::default()
-    };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
-    let modal = UiOverlayState {
-        save_load_open: true,
-        ..Default::default()
-    };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
-    let modal = UiOverlayState {
-        treaty_negotiator_iso: Some("076".into()),
-        ..Default::default()
-    };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
+    assert_eq!(blocked(|_| {}), (false, false));
+    // Menus and dialogs opened by the player.
+    let dialogs: [fn(&mut Open); 6] = [
+        |s| s.overlay.pause_open = true,
+        |s| s.overlay.settings_open = true,
+        |s| s.overlay.save_load_open = true,
+        |s| s.overlay.treaty_negotiator_iso = Some("076".into()),
+        |s| s.gov_ui.dossier = Some("minister".into()),
+        |s| s.gov_ui.replace_ministry = Some(Ministry::Economy),
+    ];
+    for open in dialogs {
+        assert_eq!(blocked(open), (false, true));
+    }
+    // Windows that wait for an answer.
+    let decisions: [fn(&mut Open); 3] = [
+        |s| {
+            s.events.pending = Some(crate::events::PendingEvent {
+                template_id: "test".into(),
+                title: "Crisi".into(),
+                description: String::new(),
+                opposition: false,
+                choices: Vec::new(),
+            });
+        },
+        |s| s.mandate.council.open = true,
+        |s| {
+            s.nexus.pending_call = Some(crate::nexus::RedPhoneCall {
+                id: "test".into(),
+                kicker: String::new(),
+                title: String::new(),
+                speaker_iso: "840".into(),
+                speaker_ministry: None,
+                quote: String::new(),
+                context: String::new(),
+                chokepoint: None,
+                choices: Vec::new(),
+            });
+        },
+    ];
+    for open in decisions {
+        assert_eq!(blocked(open), (true, true));
+    }
 }
 
 #[test]
@@ -520,7 +518,7 @@ fn map_cursor_shows_what_can_be_clicked() {
 
 #[test]
 fn switch_map_view_clears_hover_but_keeps_selection() {
-    let mut view = MapView::Globe;
+    let mut view = NextState::<MapView>::default();
     let mut focus = NationFocus {
         hovered: Some("276".into()),
         hovered_province: Some("Bayern".into()),
@@ -528,7 +526,7 @@ fn switch_map_view_clears_hover_but_keeps_selection() {
         selected: Some("380".into()),
     };
     switch_map_view(&mut view, MapView::Map, &mut focus);
-    assert_eq!(view, MapView::Map);
+    assert!(matches!(view, NextState::PendingIfDifferent(MapView::Map)));
     assert_eq!(focus.hovered, None);
     assert_eq!(focus.hovered_province, None);
     assert_eq!(focus.selected.as_deref(), Some("380"));
@@ -1963,10 +1961,10 @@ fn day_world(seed: u64) -> World {
 
 /// Close every window without choosing, so that the next day can start.
 fn drop_pending(world: &mut WorldResources) {
-    world.6.pending = None;
-    world.7.outcome = None;
-    world.7.pending_quarterly_report = None;
-    world.8.pending_call = None;
+    world.events.pending = None;
+    world.mandate.outcome = None;
+    world.mandate.pending_quarterly_report = None;
+    world.nexus.pending_call = None;
 }
 
 /// Issue #105: the clock moves the nations out of the entities and back.
@@ -1998,20 +1996,20 @@ fn a_day_on_the_clock_equals_a_day_on_a_plain_list() {
                         economies.iter().map(|(_, n)| n.clone()).collect();
                     nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
                     for _ in 0..DAYS {
-                        let had_outcome = world.7.outcome.is_some();
-                        let rng = &mut *world.9;
+                        let had_outcome = world.mandate.outcome.is_some();
+                        let rng = &mut *world.rng;
                         crate::sim::advance_day(
                             &mut crate::sim::WorldDay {
                                 clock: &mut clock,
-                                market: &mut world.0,
-                                climate: &mut world.1,
-                                wars: &mut world.2,
-                                intel: &mut world.3,
-                                diplomacy: &mut world.4,
-                                campaign: &mut world.5,
-                                events: &mut world.6,
-                                mandate: &mut world.7,
-                                nexus: &mut world.8,
+                                market: &mut world.market,
+                                climate: &mut world.climate,
+                                wars: &mut world.wars,
+                                intel: &mut world.intel,
+                                diplomacy: &mut world.diplomacy,
+                                campaign: &mut world.campaign,
+                                events: &mut world.events,
+                                mandate: &mut world.mandate,
+                                nexus: &mut world.nexus,
                                 nations: &mut nations,
                                 news: &mut news,
                             },
@@ -2039,8 +2037,20 @@ fn a_day_on_the_clock_equals_a_day_on_a_plain_list() {
                             assert_eq!(nation.iso_num, economy.iso_num);
                         }
                         NativeSave::capture(
-                            &clock, 0, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5,
-                            &world.6, &world.7, &world.8, &world.9, &news, &economies,
+                            &clock,
+                            0,
+                            &world.market,
+                            &world.climate,
+                            &world.wars,
+                            &world.intel,
+                            &world.diplomacy,
+                            &world.campaign,
+                            &world.events,
+                            &world.mandate,
+                            &world.nexus,
+                            &world.rng,
+                            &news,
+                            &economies,
                         )
                     },
                 )

@@ -169,20 +169,20 @@ pub(crate) fn draw_council_modal(
     sfx: &mut SfxRequests,
 ) {
     // Emergencies and reports come first: the council waits for its turn.
-    if !world.7.council.open
-        || world.7.outcome.is_some()
-        || world.7.pending_quarterly_report.is_some()
-        || !world.7.council.finales.is_empty()
-        || world.6.pending.is_some()
-        || world.8.pending_call.is_some()
+    if !world.mandate.council.open
+        || world.mandate.outcome.is_some()
+        || world.mandate.pending_quarterly_report.is_some()
+        || !world.mandate.council.finales.is_empty()
+        || world.events.pending.is_some()
+        || world.nexus.pending_call.is_some()
     {
         return;
     }
     let Some(nation) = player_nation(economies) else {
         return;
     };
-    let government = world.5.player_government;
-    let proposals: Vec<&'static Decision> = world.7.council.proposals().collect();
+    let government = world.campaign.player_government;
+    let proposals: Vec<&'static Decision> = world.mandate.council.proposals().collect();
     let width = 640.0_f32.min(ctx.viewport_rect().width() - 32.0).max(300.0);
     let height = (ctx.viewport_rect().height() - 210.0).max(160.0);
     let mut chosen: Option<&'static str> = None;
@@ -199,7 +199,7 @@ pub(crate) fn draw_council_modal(
             },
             &format!(
                 "Giorno {} · {:.0} CP · cassa {}",
-                world.7.council.agenda_day,
+                world.mandate.council.agenda_day,
                 nation.political_capital.floor(),
                 crate::economy::format_billions(nation.treasury_b)
             ),
@@ -213,7 +213,7 @@ pub(crate) fn draw_council_modal(
                     .max_height(height)
                     .show(ui, |ui| {
                         for (position, decision) in proposals.iter().enumerate() {
-                            let approved = world.7.council.approved(decision.id);
+                            let approved = world.mandate.council.approved(decision.id);
                             if draw_proposal(ui, &nation, decision, position, approved) {
                                 chosen = Some(decision.id);
                             }
@@ -233,9 +233,9 @@ pub(crate) fn draw_council_modal(
         for (_, mut economy) in economies.iter_mut() {
             if economy.iso_num == nation.iso_num {
                 notice.message = council::approve(
-                    &mut world.7.council,
+                    &mut world.mandate.council,
                     &mut economy,
-                    &mut world.5,
+                    &mut world.campaign,
                     clock.day,
                     id,
                 )
@@ -243,17 +243,17 @@ pub(crate) fn draw_council_modal(
             }
         }
     }
-    if closed || world.7.council.still_open() == 0 {
-        world.7.council.open = false;
+    if closed || world.mandate.council.still_open() == 0 {
+        world.mandate.council.open = false;
     }
 }
 
 /// Closing balance of a scenario or legislature; the game goes on afterwards.
 pub(crate) fn draw_finale_modal(ctx: &egui::Context, world: &mut WorldResources) {
-    if world.7.outcome.is_some() || world.7.pending_quarterly_report.is_some() {
+    if world.mandate.outcome.is_some() || world.mandate.pending_quarterly_report.is_some() {
         return;
     }
-    let Some(finale) = world.7.council.finales.first().cloned() else {
+    let Some(finale) = world.mandate.council.finales.first().cloned() else {
         return;
     };
     let width = 600.0_f32.min(ctx.viewport_rect().width() - 32.0).max(300.0);
@@ -316,13 +316,13 @@ pub(crate) fn draw_finale_modal(ctx: &egui::Context, world: &mut WorldResources)
         );
     });
     if closed {
-        world.7.council.finales.remove(0);
+        world.mandate.council.finales.remove(0);
     }
 }
 
 /// Council and deadline summary at the top of the State overview.
 pub(crate) fn draw_council_strip(ui: &mut egui::Ui, world: &mut WorldResources, day: u32) {
-    let council = &mut world.7.council;
+    let council = &mut world.mandate.council;
     let deadline = match council.scenario_won {
         Some(true) => "Scenario vinto · modalità libera".to_string(),
         Some(false) => "Scenario perso · modalità libera".to_string(),
@@ -412,7 +412,7 @@ pub(crate) fn draw_changes(
     world: &WorldResources,
     economies: &Query<(&Nation, &mut NationEconomy)>,
 ) {
-    let Some(before) = council::reference_snapshot(&world.7.council) else {
+    let Some(before) = council::reference_snapshot(&world.mandate.council) else {
         text(
             ui,
             "Il primo confronto arriva a fine mese: servono due momenti per spiegare un cambiamento.",
@@ -451,12 +451,23 @@ pub(crate) fn draw_changes(
             };
             let choices = council::all_choices(
                 nation,
-                &world.5,
-                &crate::choices::strategic(&world.8, &world.4),
+                &world.campaign,
+                &crate::choices::strategic(&world.nexus, &world.diplomacy),
             );
-            let now = council::snapshot(nation, &nations, &world.2, &world.4, &choices, clock.day);
-            let changes =
-                std::sync::Arc::new(council::explain(&world.7.council, before, &now, &choices));
+            let now = council::snapshot(
+                nation,
+                &nations,
+                &world.wars,
+                &world.diplomacy,
+                &choices,
+                clock.day,
+            );
+            let changes = std::sync::Arc::new(council::explain(
+                &world.mandate.council,
+                before,
+                &now,
+                &choices,
+            ));
             ui.data_mut(|data| data.insert_temp::<Cached>(key, (stamp, changes.clone())));
             changes
         }

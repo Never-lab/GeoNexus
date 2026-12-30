@@ -2,8 +2,10 @@ use super::*;
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ShellState<'w> {
-    pub(crate) phase: ResMut<'w, PlayPhase>,
-    pub(crate) view: ResMut<'w, MapView>,
+    pub(crate) phase: Res<'w, State<PlayPhase>>,
+    pub(crate) next_phase: ResMut<'w, NextState<PlayPhase>>,
+    pub(crate) view: Res<'w, State<MapView>>,
+    pub(crate) next_view: ResMut<'w, NextState<MapView>>,
     pub(crate) presentation: ResMut<'w, crate::game::GlobePresentation>,
     pub(crate) marker_layer: ResMut<'w, crate::globe::PlantMarkerLayer>,
     pub(crate) hovered_plant: Res<'w, HoveredPlantMarker>,
@@ -27,18 +29,20 @@ pub(crate) struct ShellState<'w> {
     pub(crate) camera_focus: ResMut<'w, CameraFocus>,
 }
 
-pub(crate) type WorldResources<'w> = (
-    ResMut<'w, GlobalMarket>,
-    ResMut<'w, ClimateState>,
-    ResMut<'w, ActiveWars>,
-    ResMut<'w, IntelState>,
-    ResMut<'w, DiplomacyState>,
-    ResMut<'w, CampaignState>,
-    ResMut<'w, EventState>,
-    ResMut<'w, MandateState>,
-    ResMut<'w, crate::nexus::NexusState>,
-    ResMut<'w, crate::rng::SimRng>,
-);
+/// The simulated world as the UI and the daily tick see it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct WorldResources<'w> {
+    pub(crate) market: ResMut<'w, GlobalMarket>,
+    pub(crate) climate: ResMut<'w, ClimateState>,
+    pub(crate) wars: ResMut<'w, ActiveWars>,
+    pub(crate) intel: ResMut<'w, IntelState>,
+    pub(crate) diplomacy: ResMut<'w, DiplomacyState>,
+    pub(crate) campaign: ResMut<'w, CampaignState>,
+    pub(crate) events: ResMut<'w, EventState>,
+    pub(crate) mandate: ResMut<'w, MandateState>,
+    pub(crate) nexus: ResMut<'w, crate::nexus::NexusState>,
+    pub(crate) rng: ResMut<'w, crate::rng::SimRng>,
+}
 
 // --- Floating shell geometry (web layout.css:548-720, 907-998) -------------
 
@@ -218,8 +222,10 @@ pub(crate) fn draw_nation_panel(
     let ctx = contexts.ctx_mut()?;
     crate::theme::apply_theme(ctx);
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
-    let phase = &mut shell.phase;
-    let view = &mut shell.view;
+    let phase = **shell.phase;
+    let next_phase = &mut shell.next_phase;
+    let view = **shell.view;
+    let next_view = &mut shell.next_view;
     let presentation = &mut shell.presentation;
     let marker_layer = &mut shell.marker_layer;
     let hovered_plant = &shell.hovered_plant;
@@ -229,11 +235,13 @@ pub(crate) fn draw_nation_panel(
     let sfx: &mut SfxRequests = &mut shell.sfx;
     let world_ui: &mut WorldUiState = &mut shell.world_ui;
     let camera_focus: &mut CameraFocus = &mut shell.camera_focus;
-    let modal_open = overlay.any_modal_open()
-        || government_modal_open(&shell.gov_ui)
-        || world.6.pending.is_some()
-        || world.7.awaits_player()
-        || world.8.pending_call.is_some();
+    let modal_open = game_blocked_by_window(
+        overlay,
+        &shell.gov_ui,
+        &world.events,
+        &world.mandate,
+        &world.nexus,
+    );
     block.modal_open = modal_open;
     let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso()).to_string();
     let drawer_selected = nations
@@ -273,14 +281,14 @@ pub(crate) fn draw_nation_panel(
     let hovered_iso = focus.hovered.clone();
     let hovered_province = focus.hovered_province.clone();
     let hovered_province_index = focus.hovered_province_index;
-    if **phase == PlayPhase::Running && world.7.objectives.is_empty() {
+    if phase == PlayPhase::Running && world.mandate.objectives.is_empty() {
         if let Some(nation) = player_nation(&economies) {
-            let had_outcome = world.7.outcome.is_some();
+            let had_outcome = world.mandate.outcome.is_some();
             mandate::evaluate(
-                &mut world.7,
+                &mut world.mandate,
                 &nation,
-                &world.5,
-                &crate::choices::strategic(&world.8, &world.4),
+                &world.campaign,
+                &crate::choices::strategic(&world.nexus, &world.diplomacy),
                 clock.day,
                 // Month-end defeat checks belong to the daily tick: repeating them
                 // here would count the same month twice in the crisis streak.
@@ -291,14 +299,14 @@ pub(crate) fn draw_nation_panel(
     }
 
     let ctx = contexts.ctx_mut()?;
-    if **phase == PlayPhase::Menu {
+    if phase == PlayPhase::Menu {
         shell.placement.pending_kind = None;
         let menu_rect = draw_menu(
             ctx,
             focus,
             camera_focus,
-            phase,
-            view,
+            next_phase,
+            next_view,
             &mut clock,
             &mut time_speed,
             &mut world,
@@ -351,7 +359,7 @@ pub(crate) fn draw_nation_panel(
                 &mut economies,
                 &mut news,
                 focus,
-                phase,
+                next_phase,
                 &mut tab,
                 &mut inspector_tab,
                 &mut notice,
@@ -395,7 +403,7 @@ pub(crate) fn draw_nation_panel(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(economy) = &player {
-                    let nation_resp = draw_hud_nation_chip(ui, economy, &world.5);
+                    let nation_resp = draw_hud_nation_chip(ui, economy, &world.campaign);
                     left_end_x = nation_resp.rect.right() + 32.0;
                     if nation_resp.clicked() {
                         sfx.play(SfxKind::UiClick);
@@ -487,10 +495,10 @@ pub(crate) fn draw_nation_panel(
                 let deadline = next_hud_deadline(
                     clock.day,
                     economy,
-                    &world.6,
-                    &world.7,
-                    &world.2,
-                    world.5.player_government,
+                    &world.events,
+                    &world.mandate,
+                    &world.wars,
+                    world.campaign.player_government,
                 );
 
                 ui.scope_builder(
@@ -588,10 +596,13 @@ pub(crate) fn draw_nation_panel(
             );
         });
     // Interactive `?` beginner guide popup (takes priority over hover popover).
-    let modal_blocks_hud = overlay.any_modal_open()
-        || government_modal_open(&shell.gov_ui)
-        || world.6.pending.is_some()
-        || world.7.awaits_player();
+    let modal_blocks_hud = game_blocked_by_window(
+        overlay,
+        &shell.gov_ui,
+        &world.events,
+        &world.mandate,
+        &world.nexus,
+    );
     if let (Some(guide_kpi), Some(anchor)) = (world_ui.hud_guide_kpi, world_ui.hud_guide_anchor) {
         if modal_blocks_hud {
             world_ui.hud_guide_kpi = None;
@@ -636,7 +647,11 @@ pub(crate) fn draw_nation_panel(
                     } else {
                         let nations = nation_slice(&economies);
                         let computed = crate::economy::compute_nation_breakdowns(
-                            economy, &nations, &world.2, &world.4, clock.day,
+                            economy,
+                            &nations,
+                            &world.wars,
+                            &world.diplomacy,
+                            clock.day,
                         );
                         ctx.data_mut(|d| d.insert_temp(cache_id, (sig, computed.clone())));
                         computed
@@ -644,7 +659,11 @@ pub(crate) fn draw_nation_panel(
                 } else {
                     let nations = nation_slice(&economies);
                     let computed = crate::economy::compute_nation_breakdowns(
-                        economy, &nations, &world.2, &world.4, clock.day,
+                        economy,
+                        &nations,
+                        &world.wars,
+                        &world.diplomacy,
+                        clock.day,
                     );
                     ctx.data_mut(|d| d.insert_temp(cache_id, (sig, computed.clone())));
                     computed
@@ -699,13 +718,13 @@ pub(crate) fn draw_nation_panel(
                 || economy.next_election_day.saturating_sub(clock.day) <= 180
         }),
         world_proposals: world
-            .4
+            .diplomacy
             .proposals
             .iter()
             .filter(|proposal| proposal.to_iso == player_code && proposal.expires_day > clock.day)
             .count(),
         war: world
-            .2
+            .wars
             .fronts
             .iter()
             .any(|front| front.attacker == player_code || front.defender == player_code),
@@ -749,7 +768,7 @@ pub(crate) fn draw_nation_panel(
                 if !satellite_active {
                     draw_view_legend(
                         ui,
-                        **view,
+                        view,
                         *map_mode,
                         hovered.map(|nation| {
                             crate::economy::nation_name(&nation.iso_num)
@@ -773,25 +792,25 @@ pub(crate) fn draw_nation_panel(
                                         ui,
                                         "Mappa",
                                         Icon::Map,
-                                        **view == MapView::Map,
+                                        view == MapView::Map,
                                         "Mappa tattica piana con confini, fronti e province",
                                     )
                                     .clicked()
                                     {
                                         sfx.play(SfxKind::UiClick);
-                                        switch_map_view(view, MapView::Map, focus);
+                                        switch_map_view(next_view, MapView::Map, focus);
                                     }
                                     if map_view_button(
                                         ui,
                                         "Globo 3D",
                                         Icon::Globe,
-                                        **view == MapView::Globe,
+                                        view == MapView::Globe,
                                         "Globo 3D cartografico",
                                     )
                                     .clicked()
                                     {
                                         sfx.play(SfxKind::UiClick);
-                                        switch_map_view(view, MapView::Globe, focus);
+                                        switch_map_view(next_view, MapView::Globe, focus);
                                     }
                                     if map_view_button(
                                         ui,
@@ -961,7 +980,7 @@ ui.set_height(28.0);
                                 ui.set_width((width - 2.0 * DRAWER_PAD_X).max(60.0));
                                 draw_drawer_footer(
                                     ui,
-                                    **phase,
+                                    phase,
                                     &mut clock,
                                     &mut world,
                                     &mut economies,
@@ -1175,7 +1194,7 @@ ui.set_height(28.0);
         .map(|nation| {
             let width = inspector_width(viewport.width());
             let max_height = inspector_max_height(viewport.height());
-            let at_war = world.2.at_war(player_iso(), &nation.iso_num);
+            let at_war = world.wars.at_war(player_iso(), &nation.iso_num);
             let border = if at_war {
                 egui::Stroke::new(1.0, theme::INSPECTOR_AT_WAR_BORDER)
             } else {
@@ -1237,11 +1256,13 @@ ui.set_height(28.0);
     block.rail = Some(ui_rect(rail.response.rect));
     // A click in this same egui pass may have just opened a modal.
     block.modal_open = block.modal_open
-        || overlay.any_modal_open()
-        || government_modal_open(&shell.gov_ui)
-        || world.6.pending.is_some()
-        || world.7.awaits_player()
-        || world.8.pending_call.is_some();
+        || game_blocked_by_window(
+            overlay,
+            &shell.gov_ui,
+            &world.events,
+            &world.mandate,
+            &world.nexus,
+        );
     // Entering the floating shell clears map hover (web onPointerEnter={clearHover}).
     if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
         let point = Vec2::new(pointer.x, pointer.y);
@@ -1261,10 +1282,10 @@ ui.set_height(28.0);
     }
     // 2D power plant vector badges & interactive 3D hitboxes on Map and Globe (#69).
     let (hovered_badge_plant, clicked_plant_region) =
-        if **phase == PlayPhase::Running && !block.modal_open {
+        if phase == PlayPhase::Running && !block.modal_open {
             draw_plant_badges_overlay(
                 ctx,
-                **view,
+                view,
                 marker_layer.visible,
                 &cameras,
                 &economies,
@@ -1286,16 +1307,15 @@ ui.set_height(28.0);
     }
     // GeoNexus Living Map overlays: Power Grids, Provincial War Frontlines,
     // Sanction Rings, Global Chokepoints, AI Data Centers & Regional Protests.
-    if **phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none()
-    {
+    if phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none() {
         if let Some(clicked_living) = draw_nexus_map_overlay(
             ctx,
-            **view,
+            view,
             *map_mode,
             &cameras,
-            &world.8,
-            &world.2,
-            &world.3,
+            &world.nexus,
+            &world.wars,
+            &world.intel,
             &economies,
             player.as_ref(),
             shell.cities.as_deref(),
@@ -1335,13 +1355,13 @@ ui.set_height(28.0);
             hovered_economy.as_ref(),
             hovered_province.as_deref(),
             effective_hovered_plant,
-            &world.3,
+            &world.intel,
             &block,
         );
     }
     draw_plant_placement_overlay(
         ctx,
-        **view,
+        view,
         &cameras,
         shell.land_index.as_deref(),
         shell.province_index.as_deref(),
@@ -1385,7 +1405,7 @@ ui.set_height(28.0);
             &mut economies,
             &mut news,
             focus,
-            phase,
+            next_phase,
             &mut tab,
             &mut inspector_tab,
             &mut shell.start_menu,
@@ -1396,8 +1416,8 @@ ui.set_height(28.0);
     draw_finale_modal(ctx, &mut world);
     draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
     // Nation labels and major cities (<= 5 per nation): never over modals.
-    if **phase == PlayPhase::Running && !modal_open && !block.modal_open {
-        match **view {
+    if phase == PlayPhase::Running && !modal_open && !block.modal_open {
+        match view {
             MapView::Globe => draw_globe_labels(
                 ctx,
                 &centroids,
@@ -1424,8 +1444,8 @@ ui.set_height(28.0);
         }
     }
     // Admin-1 hover outline (edge-by-edge safe drawing, no hairpin miter spikes).
-    if **view == MapView::Map
-        && **phase == PlayPhase::Running
+    if view == MapView::Map
+        && phase == PlayPhase::Running
         && !block.modal_open
         && shell.placement.pending_kind.is_none()
     {
@@ -1442,7 +1462,7 @@ ui.set_height(28.0);
     }
     // Modals stack in web z-order: Pause (76) < Settings (92) < Save/Load.
     if overlay.pause_open {
-        let role_government = world.5.player_government;
+        let role_government = world.campaign.player_government;
         let nation_name = player
             .as_ref()
             .map(|economy| economy.name.clone())
@@ -1472,7 +1492,7 @@ ui.set_height(28.0);
                 &mut economies,
                 &mut news,
                 focus,
-                phase,
+                next_phase,
                 &mut tab,
                 &mut inspector_tab,
                 &mut shell.start_menu,
@@ -1498,7 +1518,7 @@ ui.set_height(28.0);
             &mut economies,
             &mut news,
             focus,
-            phase,
+            next_phase,
             &mut tab,
             &mut inspector_tab,
             &mut notice,

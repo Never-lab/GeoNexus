@@ -21,7 +21,7 @@ use crate::{
         MapSurface,
     },
     economy::{player_iso, NationEconomy, PlantInfo, PlantKind},
-    game::{GlobePresentation, MapView, PlayPhase},
+    game::{GameSet, GlobePresentation, MapView, PlayPhase},
     map::{fbm_wrap, hash2i, ridged_wrap, BIOME_PATCHES, MOUNTAIN_BELTS},
     picking::{HoveredPlantMarker, Ocean},
 };
@@ -165,7 +165,7 @@ impl Plugin for GlobePlugin {
         .add_systems(
             Update,
             (
-                sync_plant_markers,
+                sync_plant_markers.in_set(GameSet::SyncWorld),
                 sync_globe_presentation,
                 sync_atmosphere_alphas,
                 emphasize_hovered_plant_marker,
@@ -1195,8 +1195,8 @@ pub(crate) fn select_representative_plants(
 #[allow(clippy::too_many_arguments)]
 fn sync_plant_markers(
     mut commands: Commands,
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    phase: Res<State<PlayPhase>>,
+    view: Res<State<MapView>>,
     layer: Res<PlantMarkerLayer>,
     assets: Option<Res<PlantMarkerAssets>>,
     land_index: Option<Res<crate::countries::CountryLandIndex>>,

@@ -22,8 +22,9 @@ use crate::{
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
-        advance_clock_hours, view_legend_detail, ClockSpeed, GameClock, GameSpeed, MapLegendKind,
-        MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
+        advance_clock_hours, view_legend_detail, ClockSpeed, GameClock, GameSet, GameSpeed,
+        MapLegendKind, MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS,
+        MAX_FRAME_SECS,
     },
     globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,
@@ -615,8 +616,6 @@ impl Plugin for NationUiPlugin {
         app.add_plugins(EguiPlugin::default())
             .init_resource::<GameClock>()
             .init_resource::<ClockSpeed>()
-            .init_resource::<PlayPhase>()
-            .init_resource::<MapView>()
             .init_resource::<MapMode>()
             .init_resource::<UiTab>()
             .init_resource::<InspectorTab>()
@@ -633,7 +632,15 @@ impl Plugin for NationUiPlugin {
             .init_resource::<UiOverlayState>()
             .add_systems(Startup, refresh_saves_on_startup)
             .add_systems(Update, tick_ui_timers)
-            .add_systems(Update, (handle_shortcuts, advance_continuous_time).chain())
+            .add_systems(
+                Update,
+                (
+                    handle_shortcuts,
+                    advance_continuous_time.run_if(in_state(PlayPhase::Running)),
+                )
+                    .chain()
+                    .in_set(GameSet::Sim),
+            )
             .add_systems(EguiPrimaryContextPass, draw_nation_panel);
     }
 }
@@ -690,7 +697,7 @@ fn esc_modal_target(overlay: &UiOverlayState, gov_ui: &GovernmentUiState) -> Esc
 fn handle_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     egui: Res<EguiWantsInput>,
-    phase: Res<PlayPhase>,
+    phase: Res<State<PlayPhase>>,
     mut clock_speed: ResMut<ClockSpeed>,
     mut focus: ResMut<NationFocus>,
     mut overlay: ResMut<UiOverlayState>,
@@ -772,8 +779,7 @@ fn handle_shortcuts(
                 overlay.drawer_open = false;
                 return;
             }
-            if events.pending.is_none() && !mandate.awaits_player() && nexus.pending_call.is_none()
-            {
+            if !decision_pending(&events, &mandate, &nexus) {
                 overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
             }
         }
@@ -781,11 +787,7 @@ fn handle_shortcuts(
     }
 
     let blocked = *phase != PlayPhase::Running
-        || overlay.any_modal_open()
-        || government_modal_open(&gov_ui)
-        || events.pending.is_some()
-        || mandate.awaits_player()
-        || nexus.pending_call.is_some();
+        || game_blocked_by_window(&overlay, &gov_ui, &events, &mandate, &nexus);
     if blocked {
         return;
     }

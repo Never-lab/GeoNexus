@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use crate::{
     countries::{GlobeSurface, MapSurface},
-    game::{MapView, PlayPhase},
+    game::{GameSet, MapView, PlayPhase},
     globe::{AtmosphereSurface, StarsSurface},
     settings::{graphics_profile, GameSettings},
 };
@@ -16,15 +16,16 @@ impl Plugin for ViewPlugin {
             (
                 sync_view_visibility.after(crate::ships::sync_trade_ships),
                 crate::terrain::sync_political_relief_visibility,
-            ),
+            )
+                .in_set(GameSet::SyncWorld),
         );
     }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_view_visibility(
-    phase: Res<PlayPhase>,
-    view: Res<MapView>,
+    phase: Res<State<PlayPhase>>,
+    view: Res<State<MapView>>,
     settings: Option<Res<GameSettings>>,
     mut globe: Query<
         &mut Visibility,

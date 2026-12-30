@@ -159,6 +159,14 @@ Only automated tests have run (507): **there has been no on-screen check**.
   helpers, `set_commit`, the always empty GLB catalogue with its startup system, and
   `ship_cargo_a.glb`, which nothing displayed. No gameplay change.
 
+## Bevy states and named resources: `#109` (2026-12-30, branch `refactor/v1.8.0-states-resources`)
+
+- `PlayPhase` and `MapView` are Bevy states: `run_if` conditions, `OnExit` cleanup and the
+  order `Sim` → `SyncWorld` → `Animate`. A test runs menu → game → menu → game with the real plugins.
+- `WorldResources` has named fields; one condition says when a window blocks the game.
+- Only visible effect: an open red phone call now also stops the KPI popover and the "Avanza"
+  buttons, as the other windows already did.
+
 ## Calendar, saves and treasury v1.8.0: `#102`, `#103`, `#128` (2026-12-30, branch `fix/v1.8.0-calendar-save-treasury`)
 
 - **Month (`#102`)**: accounts, research, cabinet, AI and council close on the last day of

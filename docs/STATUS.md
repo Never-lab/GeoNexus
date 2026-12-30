@@ -183,6 +183,14 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
   slot singolo, `set_commit`, il catalogo GLB sempre vuoto con il suo sistema di avvio e
   `ship_cargo_a.glb`, che nessuno mostrava. Nessun cambio di gioco.
 
+## Stati Bevy e risorse con nome: `#109` (2026-12-30, branch `refactor/v1.8.0-states-resources`)
+
+- `PlayPhase` e `MapView` sono stati Bevy: condizioni `run_if`, pulizia in `OnExit` e ordine
+  `Sim` → `SyncWorld` → `Animate`. Un test fa menu → partita → menu → partita con i plugin veri.
+- `WorldResources` ha campi con nome; una sola condizione dice quando una finestra blocca il gioco.
+- Unico effetto visibile: con il telefono rosso aperto si fermano anche il popover dei KPI e i
+  bottoni «Avanza», come già per le altre finestre.
+
 ## Calendario, salvataggi e cassa v1.8.0: `#102`, `#103`, `#128` (2026-12-30, branch `fix/v1.8.0-calendar-save-treasury`)
 
 - **Mese (`#102`)**: conti, ricerca, gabinetto, IA e Consiglio si chiudono nell'ultimo
