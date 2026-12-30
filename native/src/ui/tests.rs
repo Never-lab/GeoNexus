@@ -1931,3 +1931,218 @@ fn issue60_promise_status_counts_down_until_it_is_settled() {
     promise.status = crate::mandate::PromiseStatus::Kept;
     assert_eq!(promise_status_text(&promise, deadline), "Mantenuta");
 }
+
+use bevy::ecs::system::RunSystemOnce;
+
+/// The live world of a passive game with Italy: one entity for each nation.
+fn day_world(seed: u64) -> World {
+    let run = crate::sim::harness::Run::new("380", crate::nexus::ScenarioId::Sandbox2026, seed);
+    let mut world = World::new();
+    world.insert_resource(run.clock);
+    world.insert_resource(run.market);
+    world.insert_resource(run.climate);
+    world.insert_resource(run.wars);
+    world.insert_resource(run.intel);
+    world.insert_resource(run.diplomacy);
+    world.insert_resource(run.campaign);
+    world.init_resource::<EventState>();
+    world.insert_resource(run.mandate);
+    world.insert_resource(run.nexus);
+    world.insert_resource(run.rng);
+    world.insert_resource(run.news);
+    // Not in ISO order, as nothing promises it.
+    for economy in run.nations.into_iter().rev() {
+        let nation = Nation {
+            iso_num: economy.iso_num.clone(),
+            name: economy.name.clone(),
+        };
+        world.spawn((nation, economy));
+    }
+    world
+}
+
+/// Close every window without choosing, so that the next day can start.
+fn drop_pending(world: &mut WorldResources) {
+    world.6.pending = None;
+    world.7.outcome = None;
+    world.7.pending_quarterly_report = None;
+    world.8.pending_call = None;
+}
+
+/// Issue #105: the clock moves the nations out of the entities and back.
+#[test]
+fn a_day_on_the_clock_equals_a_day_on_a_plain_list() {
+    const DAYS: u32 = 400;
+    crate::economy::with_test_player("380", || {
+        let mut live = day_world(105);
+        let mut plain = day_world(105);
+        live.run_system_once(
+            |mut clock: ResMut<GameClock>,
+             mut world: WorldResources,
+             mut economies: Query<(&Nation, &mut NationEconomy)>,
+             mut news: ResMut<NewsLog>| {
+                for _ in 0..DAYS {
+                    advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
+                    drop_pending(&mut world);
+                }
+            },
+        )
+        .expect("live");
+        plain
+            .run_system_once(
+                |mut clock: ResMut<GameClock>,
+                 mut world: WorldResources,
+                 mut economies: Query<(&Nation, &mut NationEconomy)>,
+                 mut news: ResMut<NewsLog>| {
+                    let mut nations: Vec<NationEconomy> =
+                        economies.iter().map(|(_, n)| n.clone()).collect();
+                    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+                    for _ in 0..DAYS {
+                        let had_outcome = world.7.outcome.is_some();
+                        let rng = &mut *world.9;
+                        crate::sim::advance_day(
+                            &mut crate::sim::WorldDay {
+                                clock: &mut clock,
+                                market: &mut world.0,
+                                climate: &mut world.1,
+                                wars: &mut world.2,
+                                intel: &mut world.3,
+                                diplomacy: &mut world.4,
+                                campaign: &mut world.5,
+                                events: &mut world.6,
+                                mandate: &mut world.7,
+                                nexus: &mut world.8,
+                                nations: &mut nations,
+                                news: &mut news,
+                            },
+                            true,
+                            &mut || rng.roll(),
+                        );
+                        push_outcome_if_new(&mut news, &world, had_outcome, clock.day);
+                        drop_pending(&mut world);
+                    }
+                    for (nation, mut economy) in economies.iter_mut() {
+                        let next = nations.iter().find(|n| n.iso_num == nation.iso_num);
+                        *economy = next.expect("nation").clone();
+                    }
+                },
+            )
+            .expect("plain");
+        let capture = |world: &mut World| {
+            world
+                .run_system_once(
+                    |clock: Res<GameClock>,
+                     world: WorldResources,
+                     economies: Query<(&Nation, &mut NationEconomy)>,
+                     news: Res<NewsLog>| {
+                        for (nation, economy) in &economies {
+                            assert_eq!(nation.iso_num, economy.iso_num);
+                        }
+                        NativeSave::capture(
+                            &clock, 0, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5,
+                            &world.6, &world.7, &world.8, &world.9, &news, &economies,
+                        )
+                    },
+                )
+                .expect("capture")
+        };
+        let (live, plain) = (capture(&mut live), capture(&mut plain));
+        assert_eq!(live.day, DAYS);
+        assert_eq!(live.nations.len(), world_isos().count());
+        assert!(live == plain, "the two worlds differ after {DAYS} days");
+    });
+}
+
+/// Cost of a day as the clock runs it, and a fingerprint of the final state to
+/// compare two versions. In PowerShell: `$env:CARGO_PROFILE_TEST_OPT_LEVEL=3;
+/// cargo test -- --ignored --nocapture day_cost_timing`.
+#[test]
+#[ignore = "manual timing"]
+fn day_cost_timing() {
+    crate::economy::with_test_player("380", || {
+        let mut live = day_world(105);
+        let (mut normal, mut closing): (Vec<f64>, Vec<f64>) = Default::default();
+        for _ in 0..1095 {
+            let (time, month_end) = live
+                .run_system_once(
+                    |mut clock: ResMut<GameClock>,
+                     mut world: WorldResources,
+                     mut economies: Query<(&Nation, &mut NationEconomy)>,
+                     mut news: ResMut<NewsLog>| {
+                        let start = std::time::Instant::now();
+                        advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
+                        let time = start.elapsed().as_secs_f64() * 1000.0;
+                        drop_pending(&mut world);
+                        (time, clock.is_month_end())
+                    },
+                )
+                .expect("day");
+            if month_end {
+                closing.push(time);
+            } else {
+                normal.push(time);
+            }
+        }
+        for (label, times) in [("normal", &mut normal), ("month end", &mut closing)] {
+            times.sort_by(f64::total_cmp);
+            let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
+            println!(
+                "{label}: {} days, p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} ms",
+                times.len(),
+                at(0.50),
+                at(0.95),
+                at(0.99),
+                at(1.0)
+            );
+        }
+        let mut nations: Vec<serde_json::Value> = live
+            .query::<&NationEconomy>()
+            .iter(&live)
+            .map(|nation| serde_json::to_value(nation).unwrap())
+            .collect();
+        nations.sort_by_key(|nation| nation["iso_num"].to_string());
+        // FNV-1a.
+        let hash = serde_json::to_string(&nations)
+            .unwrap()
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            });
+        println!("final state {hash:016x}");
+    });
+}
+
+/// `recolor_nations_by_mode` and `sync_annexed_map_borders` wake on this.
+#[test]
+fn a_day_marks_every_nation_as_changed() {
+    #[derive(Resource, Default)]
+    struct Seen(Vec<usize>);
+    #[derive(Resource)]
+    struct Advance(bool);
+    let count = world_isos().count();
+    let mut world = day_world(1);
+    world.init_resource::<Seen>();
+    let mut schedule = Schedule::default();
+    schedule.add_systems(
+        (
+            |advance: Res<Advance>,
+             mut clock: ResMut<GameClock>,
+             mut world: WorldResources,
+             mut economies: Query<(&Nation, &mut NationEconomy)>,
+             mut news: ResMut<NewsLog>| {
+                if advance.0 {
+                    advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
+                }
+            },
+            |changed: Query<(), Changed<NationEconomy>>, mut seen: ResMut<Seen>| {
+                seen.0.push(changed.iter().count());
+            },
+        )
+            .chain(),
+    );
+    for advance in [false, false, true, false] {
+        world.insert_resource(Advance(advance));
+        schedule.run(&mut world);
+    }
+    assert_eq!(world.resource::<Seen>().0, [count, 0, count, 0]);
+}
