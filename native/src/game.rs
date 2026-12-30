@@ -537,8 +537,51 @@ impl GameClock {
         self.date_parts().1 - 1
     }
 
+    /// Last day of the displayed month: the monthly accounts close here.
     pub fn is_month_end(self) -> bool {
-        self.day > 0 && self.day.is_multiple_of(30)
+        #[cfg(test)]
+        if WEB_CALENDAR.get() {
+            return self.day > 0 && self.day.is_multiple_of(30);
+        }
+        let (year, month, day) = self.date_parts();
+        u32::from(day) == month_length(year, month)
+    }
+
+    /// Last day of March, June, September or December.
+    pub fn is_quarter_end(self) -> bool {
+        self.is_month_end() && self.date_parts().1.is_multiple_of(3)
+    }
+
+    /// Days until the next month end, never zero: on a month end it counts to
+    /// the following one.
+    pub fn days_to_month_end(self) -> u32 {
+        let (year, month, day) = GameClock { day: self.day + 1 }.date_parts();
+        1 + month_length(year, month) - u32::from(day)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static WEB_CALENDAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it lives, months close every 30 days on this thread, as in the web
+/// engine: the fixtures recorded there keep checking the formulas (#102).
+#[cfg(test)]
+pub(crate) struct WebCalendar;
+
+#[cfg(test)]
+impl WebCalendar {
+    pub(crate) fn start() -> Self {
+        WEB_CALENDAR.set(true);
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for WebCalendar {
+    fn drop(&mut self) {
+        WEB_CALENDAR.set(false);
     }
 }
 
@@ -553,27 +596,23 @@ fn civil_date(day: u32) -> (u32, u8, u8) {
         remaining -= year_days;
         year += 1;
     }
-    let month_lengths = [
-        31,
-        if is_leap(year) { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    for (month, length) in (1..).zip(month_lengths) {
+    for month in 1..=12 {
+        let length = month_length(year, month);
         if remaining < length {
             return (year, month, (remaining + 1) as u8);
         }
         remaining -= length;
     }
     (year, 12, 31)
+}
+
+fn month_length(year: u32, month: u8) -> u32 {
+    match month {
+        2 if is_leap(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 fn is_leap(year: u32) -> bool {
@@ -601,6 +640,39 @@ mod tests {
         assert!(clock.is_month_end());
         assert_eq!(GameClock { day: 31 }.date_parts(), (2026, 2, 1));
         assert!(!GameClock { day: 31 }.is_month_end());
+    }
+
+    /// Issue #102: 2026-2036 holds three leap years.
+    #[test]
+    fn every_month_closes_once_on_its_last_day() {
+        let mut closings = Vec::new();
+        for day in 0..366 * 11 {
+            let clock = GameClock { day };
+            let (year, month, _) = clock.date_parts();
+            let tomorrow = GameClock { day: day + 1 }.date_parts();
+            assert_eq!(clock.is_month_end(), tomorrow.1 != month, "day {day}");
+            assert_eq!(
+                clock.is_quarter_end(),
+                clock.is_month_end() && matches!(month, 3 | 6 | 9 | 12)
+            );
+            let next = day + clock.days_to_month_end();
+            assert!(next > day && GameClock { day: next }.is_month_end());
+            assert!((day + 1..next).all(|day| !GameClock { day }.is_month_end()));
+            if clock.is_month_end() {
+                closings.push((year, month));
+            }
+        }
+        for year in 2026..=2036 {
+            let months: Vec<u8> = closings
+                .iter()
+                .filter(|(closed, _)| *closed == year)
+                .map(|(_, month)| *month)
+                .collect();
+            assert_eq!(months, (1..=12).collect::<Vec<u8>>(), "{year}");
+        }
+        // 29 February 2028.
+        assert_eq!(GameClock { day: 789 }.date_parts(), (2028, 2, 29));
+        assert!(GameClock { day: 789 }.is_month_end());
     }
 
     #[test]

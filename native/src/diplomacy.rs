@@ -432,7 +432,7 @@ pub fn respond_with_news(
         ProposalKind::AidExchange => {
             let aid = proposal.aid_b.unwrap_or(2.5);
             if let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) {
-                nation.treasury_b = round2(nation.treasury_b + aid);
+                nation.move_treasury(aid);
                 nation.stability_pct = round2(clamp(nation.stability_pct + 1.5, 0.0, 100.0));
             }
             intel.shift_relation(player, &proposal.from_iso, 10.0);
@@ -723,7 +723,7 @@ fn hold_summit_inner(
             ));
             let gdp_bump = round2(0.18 * outcome);
             nations[player_index].add_research_points(1, round1(2.5 * outcome));
-            nations[player_index].treasury_b = round2(nations[player_index].treasury_b + dividend);
+            nations[player_index].move_treasury(dividend);
             nations[player_index].gdp_growth_pct = round2(clamp(
                 nations[player_index].gdp_growth_pct + gdp_bump,
                 -9.5,
@@ -2483,6 +2483,7 @@ mod tests {
 
     #[test]
     fn italy_proposals_match_typescript_through_day_90() {
+        let _web = crate::game::WebCalendar::start();
         let opening = DiplomacyState::default();
         assert_eq!(ids(&opening), vec!["prop_init_578_380_0".to_string()]);
         assert_eq!(

@@ -1121,7 +1121,7 @@ fn propose_core(
             320.0,
         ));
     }
-    nation.treasury_b = next_treasury;
+    nation.move_treasury(treasury_delta);
     nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     nation.stability_pct = round2(clamp(nation.stability_pct + law.stability, 0.0, 100.0));
     nation.healthcare_quality = round2(clamp(
@@ -1632,7 +1632,7 @@ fn resolve_bill(
                 320.0,
             ));
         }
-        nations[index].treasury_b = next_treasury;
+        nations[index].move_treasury(treasury_delta);
         nations[index].political_capital = round2(clamp(
             nations[index].political_capital - remaining_cp,
             0.0,

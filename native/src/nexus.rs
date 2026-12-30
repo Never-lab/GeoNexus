@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cabinet::Ministry;
 use crate::countries::CountryLandIndex;
-use crate::economy::{player_iso, GlobalMarket, NationEconomy, OIL_SHOCK_MAX, TREASURY_MAX_B};
+use crate::economy::{player_iso, GlobalMarket, NationEconomy, OIL_SHOCK_MAX};
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
@@ -881,7 +881,7 @@ pub fn initialize_for_scenario(
         }
         ScenarioId::AiSovereigntyRace => {
             nexus.ai_compute_index = 26.0;
-            player.treasury_b += 9.0;
+            player.move_treasury(9.0);
             nexus.set_chokepoint(
                 ChokepointId::TaiwanStrait,
                 ChokepointStatus::Tension,
@@ -1746,8 +1746,7 @@ pub fn tick_nexus_daily(
             // Doctrine monthly dividends.
             player.gdp_growth_pct =
                 (player.gdp_growth_pct + mods.gdp_growth_bonus * 0.08).clamp(-9.5, 11.0);
-            player.treasury_b =
-                (player.treasury_b + mods.monthly_treasury_bonus_b).min(TREASURY_MAX_B);
+            player.move_treasury(mods.monthly_treasury_bonus_b);
             player.political_capital =
                 (player.political_capital + mods.monthly_cp_bonus).clamp(0.0, 100.0);
             if mods.inflation_delta.abs() > 0.01 {
@@ -2229,7 +2228,7 @@ pub fn resolve_red_phone_choice(
         "fiscal_shield" => {
             player.spread_bps = (player.spread_bps - 45.0).max(25.0);
             nexus.shift_red_phone_spread(-45.0);
-            player.treasury_b = (player.treasury_b + 1.2).min(TREASURY_MAX_B);
+            player.move_treasury(1.2);
             player.shift_approval(-3.5);
             (
                 "Decreto Rigore varato: Spread -45 bps, cassa +$1.2B, consenso -3.5%.".into(),

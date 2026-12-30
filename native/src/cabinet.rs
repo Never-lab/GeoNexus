@@ -1319,7 +1319,7 @@ fn apply_directive_effects(nation: &mut NationEconomy, effects: &DirectiveEffect
     nation.unrest_pct = round2(nation.unrest_pct + effects.unrest);
     nation.coalition_cohesion = round2(nation.coalition_cohesion + effects.cohesion);
     nation.infrastructure_quality = round2(nation.infrastructure_quality + effects.infrastructure);
-    nation.treasury_b = round2(nation.treasury_b + effects.recovery_b);
+    nation.move_treasury(effects.recovery_b);
     if !effects.groups.is_empty() {
         nation.shift_groups(effects.groups);
     }
@@ -1664,6 +1664,8 @@ pub fn settle_month(
     if nation.politicians.is_empty() {
         return news_items;
     }
+    // Called on the last day of the month; a game starts on day 0, 1 January.
+    let month_days = u32::from(crate::game::GameClock { day }.date_parts().2).min(day);
     let (center_econ, center_social, center_green, coalition_ids) =
         coalition_center(&nation.parties);
     let approval_drift = clamp((nation.approval_pct - 48.0) * 0.055, -2.5, 2.0);
@@ -1706,7 +1708,7 @@ pub fn settle_month(
             }
         }
         let next_loyalty = js_round(clamp(person.loyalty + loyalty_delta, 5.0, 100.0));
-        let next_tenure = person.tenure_days + 30;
+        let next_tenure = person.tenure_days + month_days;
         if ministry != Ministry::HeadOfGovernment && next_loyalty < 18.0 && person.ambition > 78.0 {
             if is_player || is_major {
                 let full_name = person.full_name();

@@ -39,11 +39,7 @@ pub(crate) fn advance_one_day(
     show_quarterly_briefing: bool,
 ) {
     let had_outcome = world.mandate.outcome.is_some();
-    let mut nations: Vec<NationEconomy> = economies
-        .iter()
-        .map(|(_, economy)| economy.clone())
-        .collect();
-    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+    let mut nations = take_nations(economies);
     let rng = &mut *world.rng;
     crate::sim::advance_day(
         &mut crate::sim::WorldDay {
@@ -63,7 +59,7 @@ pub(crate) fn advance_one_day(
         show_quarterly_briefing,
         &mut || rng.roll(),
     );
-    write_back(economies, &nations);
+    put_nations(economies, nations);
     push_outcome_if_new(news, world, had_outcome, clock.day);
 }
 
