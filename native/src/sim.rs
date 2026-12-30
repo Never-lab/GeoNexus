@@ -4,7 +4,7 @@
 use crate::campaign::CampaignState;
 use crate::council;
 use crate::diplomacy::DiplomacyState;
-use crate::economy::{advance_world, ClimateState, GlobalMarket, NationEconomy};
+use crate::economy::{advance_world_with_leaders, ClimateState, GlobalMarket, NationEconomy};
 use crate::events::EventState;
 use crate::game::GameClock;
 use crate::intel::IntelState;
@@ -35,7 +35,7 @@ pub struct WorldDay<'a> {
 /// `show_briefings` lets the quarterly report and the council open by themselves.
 pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl FnMut() -> f64) {
     let player = world.player;
-    let war_news = advance_world(
+    let war_news = advance_world_with_leaders(
         player,
         world.clock,
         world.market,
@@ -47,6 +47,7 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
         world.campaign,
         world.events,
         rng,
+        &world.nexus.leader_memory,
     );
     world.news.push_drafts(&war_news);
     let day = world.clock.day;
@@ -62,6 +63,9 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
         world.campaign.player_government,
     );
     world.news.push_drafts(&nexus_news);
+    if month_end {
+        crate::nexus::align_relations_with_trust(player, world.nexus, world.intel);
+    }
     let strategic = crate::choices::strategic(player, world.nexus, world.diplomacy);
     if !world.campaign.player_government {
         if let Some(item) = crate::initiative::incumbent_answers(
@@ -932,6 +936,7 @@ mod tests {
                     "250",
                     crate::diplomacy::SummitTrack::Energy,
                     false,
+                    0.0,
                 )
                 .unwrap();
             }),

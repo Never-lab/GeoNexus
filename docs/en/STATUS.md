@@ -215,6 +215,16 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - **Saves**: old ones load. A bloc obtained through the old defect stays, because it cannot be
   told apart from a legitimate membership.
 
+## Leader trust: `#145` (2026-12-31, branch `fix/v1.9.0-leader-trust`)
+
+- **Treaties**: trust moves the acceptance probability by up to ±25 points, listed among the
+  reasons. **Summits**: up to ±15 points between a breakthrough and a stalemate.
+- **Disputes**: the risk that the leader opens one against us goes from half (+100) to one and a
+  half times (-100).
+- **Relations**: at month end they move back, by at most 10 points, inside the limits set by trust.
+  At -100 they do not stay above -20, at +100 they do not stay below +20.
+- The weight is shown in the nation panel, the negotiator, the summits and the Red Phone.
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.

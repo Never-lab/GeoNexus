@@ -239,6 +239,16 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Salvataggi**: i vecchi si caricano. Un blocco ottenuto con il vecchio difetto resta, perché
   non si distingue da un'appartenenza legittima.
 
+## Fiducia dei leader: `#145` (2026-12-31, branch `fix/v1.9.0-leader-trust`)
+
+- **Trattati**: la fiducia sposta la probabilità di accettazione fino a ±25 punti, con una voce
+  propria fra i motivi. **Vertici**: fino a ±15 punti fra svolta e stallo.
+- **Crisi**: il rischio che quel leader apra una disputa contro di noi va da metà (+100) a una
+  volta e mezza (-100).
+- **Relazioni**: a fine mese tornano, di 10 punti al massimo, dentro i limiti dati dalla fiducia.
+  A -100 non restano sopra -20, a +100 non restano sotto +20.
+- Il peso si legge nella scheda del Paese, nel negoziatore, nei vertici e nel Telefono Rosso.
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.

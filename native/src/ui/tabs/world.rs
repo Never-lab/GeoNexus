@@ -332,6 +332,10 @@ pub(crate) fn draw_tab_world(
                 ui.add_space(2.0);
             }
             if let Some((id, accept)) = accepted {
+                let trust = incoming
+                    .iter()
+                    .find(|proposal| proposal.id == id)
+                    .map_or(0.0, |p| world.nexus.memory_for(&p.from_iso).trust);
                 answer_proposal(
                     player_iso,
                     &mut world.diplomacy,
@@ -342,6 +346,7 @@ pub(crate) fn draw_tab_world(
                     economies,
                     &id,
                     accept,
+                    trust,
                     news,
                     sfx,
                 );

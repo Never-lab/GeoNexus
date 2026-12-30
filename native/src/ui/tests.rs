@@ -1888,6 +1888,7 @@ fn accepting_a_foreign_treaty_plays_the_signature_once() {
                             &mut economies,
                             "p1",
                             accept,
+                            0.0,
                             &mut news,
                             &mut sfx,
                         );
