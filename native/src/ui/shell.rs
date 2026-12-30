@@ -1075,7 +1075,6 @@ ui.set_height(28.0);
                                                         &mut notice,
                                                         &mut news,
                                                         &mut shell.gov_ui,
-                                                        sfx,
                                                     ),
                                                     UiTab::Economy => draw_tab_economy(
                                                         ui,
@@ -1126,6 +1125,7 @@ ui.set_height(28.0);
                                                         &mut notice,
                                                         &mut news,
                                                         world_ui,
+                                                        sfx,
                                                     ),
                                                     UiTab::War => draw_tab_war(
                                                         ui,

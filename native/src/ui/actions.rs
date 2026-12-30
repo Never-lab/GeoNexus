@@ -12,7 +12,12 @@ pub(crate) fn answer_proposal(
     proposal_id: &str,
     accept: bool,
     news: &mut NewsLog,
+    sfx: &mut SfxRequests,
 ) {
+    let treaty = accept
+        && diplomacy.proposals.iter().any(|proposal| {
+            proposal.id == proposal_id && proposal.kind == crate::diplomacy::ProposalKind::Treaty
+        });
     let mut nations: Vec<NationEconomy> = economies
         .iter()
         .map(|(_, economy)| economy.clone())
@@ -28,6 +33,9 @@ pub(crate) fn answer_proposal(
         accept,
     ) {
         news.push_drafts(&drafts);
+        if treaty {
+            sfx.play(SfxKind::TreatySigned);
+        }
     }
     for (_, mut economy) in economies.iter_mut() {
         if let Some(next) = nations
@@ -197,6 +205,7 @@ pub(crate) fn run_foreign_action(
     day: u32,
     news: &mut NewsLog,
     instruments: Option<&[crate::intel::SanctionInstrument]>,
+    sfx: &mut SfxRequests,
 ) -> String {
     let mut nations: Vec<NationEconomy> = economies
         .iter()
@@ -221,6 +230,7 @@ pub(crate) fn run_foreign_action(
                     Some(crate::foreign::declare_war_news(day, player_iso(), target))
                 }
                 crate::foreign::ForeignAction::ProposePeace => {
+                    sfx.play(SfxKind::TreatySigned);
                     Some(crate::foreign::peace_news(day, player_iso(), target))
                 }
                 _ => None,

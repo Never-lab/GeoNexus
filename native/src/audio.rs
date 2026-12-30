@@ -50,8 +50,9 @@ use bevy::audio::{
 };
 use bevy::prelude::*;
 
+use crate::economy::{player_iso, NationEconomy};
 use crate::events::EventState;
-use crate::game::PlayPhase;
+use crate::game::{GameClock, PlayPhase};
 use crate::settings::{AudioSettings, GameSettings};
 use crate::war::ActiveWars;
 
@@ -397,6 +398,7 @@ impl Plugin for WarRoomAudioPlugin {
                     apply_audio_volumes,
                     tick_pending_sfx,
                     detect_crisis_alert,
+                    detect_politics_stingers,
                     cleanup_sfx_lifetime,
                 )
                     .chain(),
@@ -601,6 +603,93 @@ fn detect_crisis_alert(
             *last = Some(key);
         }
         None => *last = None,
+    }
+}
+
+/// Longest jump of one "advance" command; a bigger one is a loaded game.
+const MAX_WATCH_GAP_DAYS: u32 = 31;
+
+/// Last known bill and scandals of the player nation. Laws are voted and most
+/// scandals break inside the daily tick, where no panel can play a sound.
+#[derive(Debug, Default)]
+struct PoliticsWatch {
+    day: u32,
+    bill: Option<String>,
+    scandals: Vec<String>,
+}
+
+impl PoliticsWatch {
+    fn new(nation: &NationEconomy, day: u32) -> Self {
+        Self {
+            day,
+            bill: nation.active_bill.as_ref().map(|bill| bill.law_id.clone()),
+            scandals: scandal_ids(nation).map(str::to_string).collect(),
+        }
+    }
+
+    /// Stingers for what happened since the previous look: at most one per vote
+    /// and one per batch of new scandals.
+    fn update(
+        &mut self,
+        nation: &NationEconomy,
+        government: bool,
+        day: u32,
+    ) -> (Option<SfxKind>, Option<SfxKind>) {
+        let next = Self::new(nation, day);
+        let previous = std::mem::replace(self, next);
+        if day < previous.day || day - previous.day > MAX_WATCH_GAP_DAYS {
+            return (None, None);
+        }
+        // Votes only happen when a day passes. A bill dropped by losing office
+        // or by an occupation was never voted.
+        let voted = previous
+            .bill
+            .filter(|bill| day > previous.day && self.bill.as_ref() != Some(bill));
+        let vote = match voted {
+            Some(bill) if nation.has_law(&bill) => Some(SfxKind::LawPassed),
+            Some(_) if government && !nation.under_foreign_control() => Some(SfxKind::LawRejected),
+            _ => None,
+        };
+        let scandal = self
+            .scandals
+            .iter()
+            .any(|id| !previous.scandals.contains(id))
+            .then_some(SfxKind::Scandal);
+        (vote, scandal)
+    }
+}
+
+fn scandal_ids(nation: &NationEconomy) -> impl Iterator<Item = &str> {
+    nation
+        .politicians
+        .iter()
+        .filter(|person| person.ministry.is_some() && person.in_scandal)
+        .map(|person| person.id.as_str())
+}
+
+fn detect_politics_stingers(
+    phase: Res<PlayPhase>,
+    clock: Res<GameClock>,
+    campaign: Res<crate::campaign::CampaignState>,
+    nations: Query<&NationEconomy, Changed<NationEconomy>>,
+    mut requests: ResMut<SfxRequests>,
+    mut watch: Local<Option<PoliticsWatch>>,
+) {
+    if *phase != PlayPhase::Running {
+        *watch = None;
+        return;
+    }
+    let player = player_iso();
+    let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
+        return;
+    };
+    let Some(watch) = watch.as_mut() else {
+        *watch = Some(PoliticsWatch::new(nation, clock.day));
+        return;
+    };
+    let (vote, scandal) = watch.update(nation, campaign.player_government, clock.day);
+    for kind in [vote, scandal].into_iter().flatten() {
+        requests.play(kind);
     }
 }
 
@@ -2131,6 +2220,7 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::economy::with_test_player;
     use crate::war::{CampaignDirective, ForceCommit, ReinforcementPriority, WarFront, WarPhase};
 
     fn peak(samples: &[f32]) -> f32 {
@@ -2547,5 +2637,157 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// App with the two detectors only; `SfxRequests` is never drained, so it
+    /// lists every stinger asked for.
+    fn stinger_app(nation: NationEconomy) -> App {
+        let mut app = App::new();
+        app.insert_resource(PlayPhase::Running)
+            .init_resource::<GameClock>()
+            .init_resource::<crate::campaign::CampaignState>()
+            .init_resource::<EventState>()
+            .init_resource::<SfxRequests>()
+            .add_systems(Update, (detect_crisis_alert, detect_politics_stingers));
+        // The test player lives on this thread only.
+        app.edit_schedule(Update, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+        app.world_mut().spawn(nation);
+        with_test_player("380", || app.update());
+        app
+    }
+
+    fn asked(app: &App) -> Vec<SfxKind> {
+        app.world()
+            .resource::<SfxRequests>()
+            .0
+            .iter()
+            .map(|request| match request {
+                SfxRequest::Play(kind) | SfxRequest::Delayed { kind, .. } => *kind,
+            })
+            .collect()
+    }
+
+    fn set_nation(app: &mut App, day: u32, nation: &NationEconomy) {
+        app.world_mut().resource_mut::<GameClock>().day = day;
+        let mut query = app.world_mut().query::<&mut NationEconomy>();
+        *query.single_mut(app.world_mut()).expect("player") = nation.clone();
+        with_test_player("380", || {
+            for _ in 0..3 {
+                app.update();
+            }
+        });
+    }
+
+    #[test]
+    fn a_vote_plays_its_own_stinger_exactly_once() {
+        use crate::{nexus::ScenarioId, sim::harness::Run};
+        for (funded, expected) in [(true, SfxKind::LawPassed), (false, SfxKind::LawRejected)] {
+            let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
+            let italy = run
+                .nations
+                .iter_mut()
+                .find(|nation| nation.iso_num == "380")
+                .expect("Italy");
+            italy.political_capital = 100.0;
+            crate::laws::introduce_bill(italy, true, "anti_corruption_digital", true, 0)
+                .expect("bill");
+            if !funded {
+                // The unpaid balance sinks the bill at the final vote.
+                italy.political_capital = 0.0;
+            }
+            for party in &mut italy.parties {
+                party.in_coalition = true;
+            }
+            let mut app = stinger_app(run.player().clone());
+            let mut votes = Vec::new();
+            for _ in 0..90 {
+                run.advance(1);
+                if !funded && run.player().active_bill.is_some() {
+                    run.nations
+                        .iter_mut()
+                        .find(|nation| nation.iso_num == "380")
+                        .expect("Italy")
+                        .political_capital = 0.0;
+                }
+                set_nation(&mut app, run.clock.day, run.player());
+                votes = asked(&app)
+                    .into_iter()
+                    .filter(|kind| matches!(kind, SfxKind::LawPassed | SfxKind::LawRejected))
+                    .collect();
+            }
+            assert_eq!(run.player().has_law("anti_corruption_digital"), funded);
+            assert_eq!(votes, vec![expected]);
+        }
+    }
+
+    #[test]
+    fn a_new_scandal_plays_once_and_loading_a_game_stays_silent() {
+        let calm = crate::economy::economy_for("380").expect("Italy");
+        let mut hit = calm.clone();
+        let ministers: Vec<usize> = (0..hit.politicians.len())
+            .filter(|index| hit.politicians[*index].ministry.is_some())
+            .take(2)
+            .collect();
+        hit.politicians[ministers[0]].in_scandal = true;
+        let mut both = hit.clone();
+        both.politicians[ministers[1]].in_scandal = true;
+
+        let mut app = stinger_app(calm.clone());
+        set_nation(&mut app, 100, &calm);
+        set_nation(&mut app, 101, &hit);
+        assert_eq!(asked(&app), vec![SfxKind::Scandal]);
+        set_nation(&mut app, 102, &both);
+        assert_eq!(asked(&app).len(), 2);
+        // One of the two is solved: no news, no sound.
+        set_nation(&mut app, 103, &hit);
+        set_nation(&mut app, 104, &calm);
+        assert_eq!(asked(&app).len(), 2);
+        // An older save, a much later one and a new game start from their state.
+        set_nation(&mut app, 50, &hit);
+        set_nation(&mut app, 60, &calm);
+        set_nation(&mut app, 600, &hit);
+        *app.world_mut().resource_mut::<PlayPhase>() = PlayPhase::Menu;
+        set_nation(&mut app, 600, &calm);
+        *app.world_mut().resource_mut::<PlayPhase>() = PlayPhase::Running;
+        set_nation(&mut app, 600, &hit);
+        assert_eq!(asked(&app).len(), 2);
+    }
+
+    #[test]
+    fn a_bill_dropped_without_a_vote_is_silent() {
+        let mut nation = crate::economy::economy_for("380").expect("Italy");
+        nation.political_capital = 100.0;
+        let before = nation.clone();
+        crate::laws::introduce_bill(&mut nation, true, "anti_corruption_digital", false, 10)
+            .expect("bill");
+        // Lost office.
+        let mut watch = PoliticsWatch::new(&nation, 10);
+        assert_eq!(watch.update(&before, false, 11), (None, None));
+        // Same-day save loaded from before the proposal.
+        let mut watch = PoliticsWatch::new(&nation, 10);
+        assert_eq!(watch.update(&before, true, 10), (None, None));
+    }
+
+    #[test]
+    fn a_crisis_plays_the_critical_alert_exactly_once() {
+        let mut app = stinger_app(crate::economy::economy_for("380").expect("Italy"));
+        assert!(asked(&app).is_empty());
+        let pending = crate::events::PendingEvent {
+            template_id: "test".into(),
+            title: "Crisi".into(),
+            description: String::new(),
+            opposition: false,
+            choices: Vec::new(),
+        };
+        app.world_mut().resource_mut::<EventState>().pending = Some(pending);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(asked(&app), vec![SfxKind::CriticalAlert]);
+        app.world_mut().resource_mut::<EventState>().pending = None;
+        app.update();
+        assert_eq!(asked(&app).len(), 1);
     }
 }

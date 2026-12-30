@@ -175,6 +175,7 @@ pub(crate) fn draw_tab_world(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     world_ui: &mut WorldUiState,
+    sfx: &mut SfxRequests,
 ) {
     let player_iso = player_iso();
     let Some(player) = player_nation(economies) else {
@@ -241,6 +242,7 @@ pub(crate) fn draw_tab_world(
                     &id,
                     accept,
                     news,
+                    sfx,
                 );
             }
         });
@@ -536,6 +538,7 @@ pub(crate) fn draw_tab_world(
             clock.day,
             news,
             None,
+            sfx,
         );
         notice.message = message;
     }

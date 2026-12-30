@@ -153,9 +153,6 @@ pub struct GovernmentUiState {
     pub candidate_search: String,
     pub dossier_ministry: Ministry,
     pub reserve_ministry: Ministry,
-    /// Last active scandal ids seen by the Government panel (drives the
-    /// one-shot Scandal stinger when a new scandal breaks).
-    pub last_scandal_ids: Vec<String>,
     pub intel_report_target: String,
     pub last_intel_report: Option<String>,
 }
@@ -593,7 +590,6 @@ impl Default for GovernmentUiState {
             candidate_search: String::new(),
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
-            last_scandal_ids: Vec::new(),
             intel_report_target: "643".to_string(),
             last_intel_report: None,
         }

@@ -114,8 +114,12 @@ impl DefensePosture {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Deterrence => "Postura di deterrenza: +8 deterrenza strategica",
-            Self::Readiness => "Postura di prontezza: +10 prontezza operativa",
+            Self::Deterrence => {
+                "Scoraggia gli attacchi: per aprire un fronte contro di te serve un nemico più forte."
+            }
+            Self::Readiness => {
+                "+8% potenza su ogni fronte, ma scoraggi meno: bastano nemici più deboli per attaccarti."
+            }
         }
     }
 
@@ -125,6 +129,22 @@ impl DefensePosture {
             Self::Readiness => (2.0, 10.0),
         }
     }
+
+    /// Combat power multiplier. Deterrence, the posture of every AI nation, is
+    /// the neutral one.
+    pub fn power_mult(self) -> f64 {
+        match self {
+            Self::Deterrence => 1.0,
+            Self::Readiness => 1.08,
+        }
+    }
+}
+
+/// Military strength an attacker weighs before opening a front against
+/// `nation`: giving up deterrence makes it look weaker.
+pub fn deterrent_strength(nation: &NationEconomy) -> f64 {
+    nation.military_strength + nation.defense_posture.bonuses().0
+        - DefensePosture::default().bonuses().0
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +165,27 @@ impl DefensePriority {
             Self::Air => "Aria",
             Self::Sea => "Mare",
         }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Land => "Assetto di base: la spesa militare va prima all’Esercito.",
+            Self::Air => {
+                "A regime +8 Aeronautica e -5 Esercito: le forze si adeguano mese per mese."
+            }
+            Self::Sea => "A regime +8 Marina e -5 Esercito: le forze si adeguano mese per mese.",
+        }
+    }
+
+    /// Long-run shift of the nation's own forces, applied to the monthly
+    /// recovery target. Land, the default of every nation, is the base mix.
+    fn force_shift(self) -> Forces {
+        let (land, air, sea) = match self {
+            Self::Land => (0.0, 0.0, 0.0),
+            Self::Air => (-5.0, 8.0, 0.0),
+            Self::Sea => (-5.0, 0.0, 8.0),
+        };
+        Forces { land, air, sea }
     }
 
     /// Force package delivered by one military aid shipment built around the
@@ -460,7 +501,7 @@ pub fn side_combat_power(
     commit: ForceCommit,
     attacker: bool,
 ) -> SideCombatPower {
-    let ready = 1.0 - nation.war_exhaustion * 0.004;
+    let ready = (1.0 - nation.war_exhaustion * 0.004) * nation.defense_posture.power_mult();
     let mobility = land_mobility(nation.infrastructure_quality);
     let theater = if attacker {
         land_mobility(opponent.infrastructure_quality)
@@ -1101,7 +1142,13 @@ fn capitulation(
 }
 
 pub fn recover_forces(nation: &mut NationEconomy) {
-    let target = default_forces(nation.military_strength, nation.endowment[5]);
+    let base = default_forces(nation.military_strength, nation.endowment[5]);
+    let shift = nation.defense_priority.force_shift();
+    let target = Forces {
+        land: clamp(base.land + shift.land, 4.0, 100.0),
+        air: clamp(base.air + shift.air, 3.0, 100.0),
+        sea: clamp(base.sea + shift.sea, 3.0, 100.0),
+    };
     let rate = if nation.war_count > 0.0 { 0.04 } else { 0.1 };
     nation.forces.land = round2(nation.forces.land * (1.0 - rate) + target.land * rate);
     nation.forces.air = round2(nation.forces.air * (1.0 - rate) + target.air * rate);
@@ -1171,8 +1218,9 @@ pub fn set_defense_priority(
     nation.defense_priority = priority;
     let gain = priority.aid_forces();
     Ok(format!(
-        "Priorità di modernizzazione: {}. Pacchetto di aiuti: terra +{:.1}, aria +{:.1}, mare +{:.1}.",
+        "Priorità di modernizzazione: {}. {} Pacchetto di aiuti: terra +{:.1}, aria +{:.1}, mare +{:.1}.",
         priority.label(),
+        priority.hint(),
         gain.land,
         gain.air,
         gain.sea
@@ -2630,6 +2678,95 @@ mod tests {
             0
         )
         .is_err());
+    }
+
+    /// Two copies of the same world, the second one changed by `act`, played for
+    /// `days` with both daily and monthly recalculations.
+    fn twins(
+        days: u32,
+        act: impl FnOnce(&mut crate::sim::harness::Run),
+    ) -> (crate::sim::harness::Run, crate::sim::harness::Run) {
+        use crate::{nexus::ScenarioId, sim::harness::Run};
+        let mut plain = Run::new("380", ScenarioId::Sandbox2026, 7);
+        let mut changed = Run::new("380", ScenarioId::Sandbox2026, 7);
+        act(&mut changed);
+        plain.advance(days);
+        changed.advance(days);
+        (plain, changed)
+    }
+
+    #[test]
+    fn posture_trades_deterrence_for_combat_power_and_lasts() {
+        let (plain, ready) = twins(65, |run| {
+            set_defense_posture(&mut run.nations, "380", true, DefensePosture::Readiness).unwrap();
+        });
+        let (base, alert) = (plain.player(), ready.player());
+        assert_eq!(alert.defense_posture, DefensePosture::Readiness);
+        assert!(defense_profile(alert).readiness > defense_profile(base).readiness);
+        let enemy = plain.nation("643");
+        let commit = default_commit();
+        let ratio = side_combat_power(alert, enemy, commit, false).total
+            / side_combat_power(base, enemy, commit, false).total;
+        assert!((ratio - 1.08).abs() < 0.01, "{ratio}");
+        assert_eq!(deterrent_strength(base), base.military_strength);
+        assert_eq!(deterrent_strength(alert), alert.military_strength - 6.0);
+    }
+
+    #[test]
+    fn modernization_reshapes_the_forces_month_after_month() {
+        for (priority, pick) in [
+            (
+                DefensePriority::Air,
+                (|forces| forces.air) as fn(Forces) -> f64,
+            ),
+            (DefensePriority::Sea, |forces| forces.sea),
+        ] {
+            let gap_after = |days| {
+                let (plain, changed) = twins(days, |run| {
+                    set_defense_priority(&mut run.nations, "380", true, priority).unwrap();
+                });
+                assert_eq!(changed.player().defense_priority, priority);
+                let (base, new) = (plain.player().forces, changed.player().forces);
+                (pick(new) - pick(base), new.land - base.land)
+            };
+            let (quarter, _) = gap_after(95);
+            let (year, land) = gap_after(365);
+            assert!(quarter > 1.5, "{priority:?} after a quarter: {quarter}");
+            assert!(year > quarter + 2.0, "{priority:?} after a year: {year}");
+            assert!(land < -2.0, "{priority:?} land after a year: {land}");
+        }
+    }
+
+    #[test]
+    fn aid_survives_the_daily_and_monthly_recalculations() {
+        let send = |run: &mut crate::sim::harness::Run, kind| {
+            send_aid(
+                &mut run.nations,
+                &run.wars,
+                &mut run.intel,
+                "380",
+                "804",
+                kind,
+                true,
+                0,
+            )
+            .expect("aid");
+        };
+        let (plain, aided) = twins(95, |run| send(run, AidKind::Military));
+        let gain = aided.nation("804").forces.land - plain.nation("804").forces.land;
+        assert!(gain > 2.4, "forces after three months: {gain}");
+        let relation = aided.intel.relation("380", "804") - plain.intel.relation("380", "804");
+        assert_eq!(relation, 7.0);
+        let paid = plain.player().treasury_b - aided.player().treasury_b;
+        assert!((paid - MILITARY_AID_COST_B).abs() < 0.3, "cost: {paid}");
+
+        let (plain, aided) = twins(95, |run| send(run, AidKind::Financial));
+        let gain = aided.nation("804").treasury_b - plain.nation("804").treasury_b;
+        assert!(gain > 3.5, "treasury after three months: {gain}");
+        let relation = aided.intel.relation("380", "804") - plain.intel.relation("380", "804");
+        assert_eq!(relation, 5.0);
+        let paid = plain.player().treasury_b - aided.player().treasury_b;
+        assert!((paid - FINANCIAL_AID_COST_B).abs() < 0.3, "cost: {paid}");
     }
 
     fn find_mut<'a>(nations: &'a mut [NationEconomy], iso: &str) -> &'a mut NationEconomy {
