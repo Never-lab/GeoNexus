@@ -211,15 +211,14 @@ pub(crate) fn map_view_button(
 }
 
 /// `.map-mode-select`: themed `ComboBox` for the 6 `MapMode` entries.
-/// Returns true when the selection changed.
-pub(crate) fn map_mode_combo(ui: &mut egui::Ui, map_mode: &mut MapMode) -> bool {
-    let mut picked = *map_mode;
+/// Returns true when the selection changed; `MapMode` is written only then, so
+/// systems relying on its change detection stay idle (#106).
+pub(crate) fn map_mode_combo(ui: &mut egui::Ui, map_mode: &mut ResMut<MapMode>) -> bool {
+    let mut picked = **map_mode;
     theme::combo(ui, "map_mode_select", map_mode.label(), 150.0, |ui| {
         for candidate in MapMode::ALL {
             ui.selectable_value(&mut picked, candidate, candidate.label());
         }
     });
-    let changed = picked != *map_mode;
-    *map_mode = picked;
-    changed
+    map_mode.set_if_neq(picked)
 }

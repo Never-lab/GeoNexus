@@ -124,6 +124,14 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Performance v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
+
+- **Save list (#104)**: it reads only version, date and metadata; full validation happens on
+  load. Truncated files and incompatible versions are still reported in the list,
+  out-of-range values on load. Saving, deleting and importing update only the touched entry.
+- **Map colors (#106)**: `MapMode` changes only when the player picks another view.
+- **Ocean (#106)**: with reduced animations the materials are not rewritten every frame.
+
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 
 Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

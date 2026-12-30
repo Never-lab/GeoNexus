@@ -608,14 +608,46 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
                     "Mappa tattica piana con confini, fronti e province",
                 );
                 assert!(map.rect.width() > 13.0);
-                let mut mode = MapMode::Politica;
-                assert!(!map_mode_combo(ui, &mut mode));
                 let rail = rail_button(ui, UiTab::World, true, true, "Mondo");
                 assert_eq!(rail.rect.size(), egui::vec2(76.0, 52.0));
             });
         assert!(area.response.rect.is_positive());
     });
     output.textures_delta.clear();
+}
+
+#[test]
+fn map_mode_changes_only_when_another_view_is_picked() {
+    #[derive(Resource, Default)]
+    struct Changes(usize);
+    let ctx = egui::Context::default();
+    theme::apply_theme(&ctx);
+    let mut app = App::new();
+    app.init_resource::<MapMode>()
+        .init_resource::<Changes>()
+        .add_systems(Update, move |mut mode: ResMut<MapMode>| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(!map_mode_combo(ui, &mut mode));
+            });
+            output.textures_delta.clear();
+        })
+        .add_systems(
+            PostUpdate,
+            |mode: Res<MapMode>, mut changes: ResMut<Changes>| {
+                changes.0 += usize::from(mode.is_changed());
+            },
+        );
+    app.update();
+    app.world_mut().resource_mut::<Changes>().0 = 0;
+    for _ in 0..20 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<Changes>().0, 0);
+
+    *app.world_mut().resource_mut::<MapMode>() = MapMode::Blocco;
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<Changes>().0, 1);
 }
 
 #[test]
