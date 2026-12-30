@@ -828,6 +828,18 @@ pub fn repeal_cost(law: &Law) -> f64 {
     (law.political_cost * 0.55).ceil().clamp(6.0, 12.0)
 }
 
+/// Remaining Political Capital owed at the final vote for an active bill (#130).
+pub fn committed_bill_cp(nation: &NationEconomy) -> f64 {
+    let Some(bill) = &nation.active_bill else {
+        return 0.0;
+    };
+    let Some(law) = LAWS.iter().find(|l| l.id == bill.law_id) else {
+        return 0.0;
+    };
+    let full_cost = law.political_cost + if bill.concessions { 10.0 } else { 0.0 };
+    (full_cost - bill.deposit_cp).max(0.0)
+}
+
 #[cfg(test)]
 pub fn forecast_votes(nation: &NationEconomy, law: &Law, concessions: f64) -> VoteForecast {
     forecast_votes_with_negotiations(nation, law, concessions, &[])
@@ -1462,6 +1474,54 @@ fn resolve_bill(
     );
     let full_cost = law.political_cost + if bill.concessions { 10.0 } else { 0.0 };
     let remaining_cp = (full_cost - bill.deposit_cp).max(0.0);
+    // Issue #130: enforce the remaining CP balance at the final vote instead of
+    // clamping silently to zero and passing the law for free.
+    let available_cp = nations[index].political_capital.max(0.0);
+    let unpaid_cp = (remaining_cp - available_cp).max(0.0);
+    let cp_defaulted = remaining_cp > 0.0 && available_cp < 1.0;
+    let cp_shortfall_note = if cp_defaulted {
+        forecast.will_pass = false;
+        format!(" (saldo CP scoperto: mancavano {:.0} CP)", unpaid_cp.ceil())
+    } else if unpaid_cp > 0.0 {
+        let penalty = round2((unpaid_cp * 0.08).clamp(0.08, 1.2));
+        let mut yes = 0u32;
+        let mut no = 0u32;
+        let mut abstain = 0u32;
+        for vote in &mut forecast.party_votes {
+            let is_player = nations[index]
+                .parties
+                .iter()
+                .any(|p| p.id == vote.party_id && p.is_player_party);
+            if !is_player {
+                vote.score = round2(vote.score - penalty);
+                vote.factors.push(VoteFactor {
+                    label: "CP scoperti",
+                    delta: -penalty,
+                });
+            }
+            if vote.score >= 0.12 {
+                vote.stance = VoteStance::Yes;
+                yes += vote.seats;
+            } else if vote.score <= -0.1 {
+                vote.stance = VoteStance::No;
+                no += vote.seats;
+            } else {
+                vote.stance = VoteStance::Abstain;
+                abstain += vote.seats;
+            }
+        }
+        let quorum = ((f64::from(nations[index].total_seats) * 0.45).ceil()) as u32;
+        forecast.yes_seats = yes;
+        forecast.no_seats = no;
+        forecast.abstain_seats = abstain;
+        forecast.will_pass = yes > no && yes >= quorum;
+        format!(
+            " (CP parziali: -{:.0} CP mancanti, penalità voto -{penalty:.2})",
+            unpaid_cp.ceil()
+        )
+    } else {
+        String::new()
+    };
 
     // Coalition cohesion impact (Issue #37): hostile laws against coalition allies erode cohesion.
     let coalition_partner_seats: u32 = nations[index]
@@ -1491,8 +1551,13 @@ fn resolve_bill(
     } else {
         -6.0
     };
+    let unpaid_cohesion_hit = if unpaid_cp > 0.0 {
+        round1((unpaid_cp * 1.5).clamp(2.0, 18.0))
+    } else {
+        0.0
+    };
     nations[index].coalition_cohesion = round1(clamp(
-        nations[index].coalition_cohesion + cohesion_delta,
+        nations[index].coalition_cohesion + cohesion_delta - unpaid_cohesion_hit,
         0.0,
         100.0,
     ));
@@ -1505,6 +1570,12 @@ fn resolve_bill(
     };
 
     let message = if !forecast.will_pass {
+        let paid_cp = available_cp.min(remaining_cp);
+        nations[index].political_capital = round2(clamp(
+            nations[index].political_capital - paid_cp,
+            0.0,
+            100.0,
+        ));
         nations[index].stability_pct =
             round2(clamp(nations[index].stability_pct - 3.5, 0.0, 100.0));
         nations[index].unrest_pct = round2(clamp(nations[index].unrest_pct + 2.5, 0.0, 100.0));
@@ -1515,7 +1586,7 @@ fn resolve_bill(
             severity: "warning",
             title: format!("Sconfitta in Parlamento: bocciata \"{}\"", law.title),
             body: format!(
-                "Al termine dell’iter l’Aula respinge il provvedimento ({} Sì, {} No, {} Ast.){swing_note}. Coesione coalizione: {:.0}%.",
+                "Al termine dell’iter l’Aula respinge il provvedimento ({} Sì, {} No, {} Ast.){swing_note}{cp_shortfall_note}. Coesione coalizione: {:.0}%.",
                 forecast.yes_seats,
                 forecast.no_seats,
                 forecast.abstain_seats,
@@ -1524,7 +1595,7 @@ fn resolve_bill(
             nation_iso: player.clone(),
         });
         format!(
-            "Legge \"{}\" bocciata ({} Sì / {} No){swing_note}.",
+            "Legge \"{}\" bocciata ({} Sì / {} No){swing_note}{cp_shortfall_note}.",
             law.title, forecast.yes_seats, forecast.no_seats
         )
     } else {
@@ -1551,6 +1622,12 @@ fn resolve_bill(
             0.0,
             100.0,
         ));
+        if unpaid_cp > 0.0 {
+            let hit = round2((unpaid_cp * 0.7).clamp(1.0, 8.0));
+            nations[index].stability_pct =
+                round2(clamp(nations[index].stability_pct - hit, 0.0, 100.0));
+            nations[index].unrest_pct = round2(clamp(nations[index].unrest_pct + hit, 0.0, 100.0));
+        }
         nations[index].stability_pct = round2(clamp(
             nations[index].stability_pct + law.stability,
             0.0,
@@ -1580,10 +1657,10 @@ fn resolve_bill(
         news.push(NewsDraft {
             day,
             category: "politics",
-            severity: "info",
+            severity: if unpaid_cp > 0.0 { "warning" } else { "info" },
             title: format!("Approvata in Parlamento: {}", law.title),
             body: format!(
-                "Al termine dell’iter la legge passa con {} Sì contro {} No{swing_note}. Coesione coalizione: {:.0}%.",
+                "Al termine dell’iter la legge passa con {} Sì contro {} No{swing_note}{cp_shortfall_note}. Coesione coalizione: {:.0}%.",
                 forecast.yes_seats,
                 forecast.no_seats,
                 nations[index].coalition_cohesion
@@ -1605,7 +1682,7 @@ fn resolve_bill(
             }
         }
         format!(
-            "Legge \"{}\" approvata ({} Sì, {} No){swing_note}!",
+            "Legge \"{}\" approvata ({} Sì, {} No){swing_note}{cp_shortfall_note}!",
             law.title, forecast.yes_seats, forecast.no_seats
         )
     };
@@ -2142,14 +2219,16 @@ mod b3_laws_tests {
             0.0,
         );
         assert!(!forecast.will_pass);
-        let outcome = propose_with_state(
-            &mut nations,
-            true,
-            "nationalize_grid",
-            false,
-            &mut diplomacy,
-            3,
-        )
+        let outcome = crate::economy::with_test_player("380", || {
+            propose_with_state(
+                &mut nations,
+                true,
+                "nationalize_grid",
+                false,
+                &mut diplomacy,
+                3,
+            )
+        })
         .expect("vote");
         assert!(!outcome.passed);
         assert_eq!(
@@ -2329,5 +2408,70 @@ mod b3_laws_tests {
                 .any(|item| item.title.contains("Strappo nella coalizione")),
             "minister resignation news must be emitted"
         );
+    }
+
+    #[test]
+    fn issue130_bill_second_half_cp_enforced_covered_partial_and_zero() {
+        crate::economy::with_test_player("380", || {
+            let mut nations = world_nations();
+            let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+            let mut diplomacy = DiplomacyState::default();
+
+            // 1. Fully covered balance: passes and pays full remaining CP.
+            nations[idx].political_capital = 60.0;
+            introduce_bill(&mut nations[idx], true, "tax_wedge_cut", false, 10).unwrap();
+            let remaining = committed_bill_cp(&nations[idx]);
+            assert!(remaining > 0.0);
+            let cp_before_vote = nations[idx].political_capital;
+            let days = nations[idx].active_bill.as_ref().unwrap().days_left;
+            let mut out_full = None;
+            for step in 0..days {
+                out_full = tick_active_bill(&mut nations, true, &mut diplomacy, 11 + step);
+            }
+            let out_full = out_full.expect("resolved");
+            assert!(out_full.passed);
+            assert_eq!(committed_bill_cp(&nations[idx]), 0.0);
+            assert!((nations[idx].political_capital - (cp_before_vote - remaining)).abs() < 0.05);
+
+            // 2. Zero CP at final vote: rejected, law NOT enacted.
+            let mut nations_zero = world_nations();
+            let iz = nations_zero
+                .iter()
+                .position(|n| n.iso_num == "380")
+                .unwrap();
+            nations_zero[iz].political_capital = 60.0;
+            introduce_bill(&mut nations_zero[iz], true, "tax_wedge_cut", false, 10).unwrap();
+            nations_zero[iz].political_capital = 0.0;
+            let days_z = nations_zero[iz].active_bill.as_ref().unwrap().days_left;
+            let mut out_zero = None;
+            for step in 0..days_z {
+                out_zero = tick_active_bill(&mut nations_zero, true, &mut diplomacy, 11 + step);
+            }
+            let out_zero = out_zero.expect("resolved");
+            assert!(!out_zero.passed, "bill with 0 CP balance must fail");
+            assert!(!nations_zero[iz].has_law("tax_wedge_cut"));
+            assert!(out_zero.message.contains("saldo CP scoperto"));
+
+            // 3. Partial CP at final vote: drains CP to 0 and applies shortfall penalty.
+            let mut nations_part = world_nations();
+            let ip = nations_part
+                .iter()
+                .position(|n| n.iso_num == "380")
+                .unwrap();
+            nations_part[ip].political_capital = 60.0;
+            introduce_bill(&mut nations_part[ip], true, "tax_wedge_cut", false, 10).unwrap();
+            let rem_p = committed_bill_cp(&nations_part[ip]);
+            nations_part[ip].political_capital = (rem_p * 0.4).max(1.0);
+            let coh_before = nations_part[ip].coalition_cohesion;
+            let days_p = nations_part[ip].active_bill.as_ref().unwrap().days_left;
+            let mut out_part = None;
+            for step in 0..days_p {
+                out_part = tick_active_bill(&mut nations_part, true, &mut diplomacy, 11 + step);
+            }
+            let out_part = out_part.expect("resolved");
+            assert_eq!(nations_part[ip].political_capital, 0.0);
+            assert!(out_part.message.contains("CP parziali"));
+            assert!(nations_part[ip].coalition_cohesion < coh_before);
+        });
     }
 }

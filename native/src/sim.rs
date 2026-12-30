@@ -108,10 +108,23 @@ pub(crate) mod harness {
     impl Run {
         /// Same opening as `ui::session::begin_run` for a government start.
         pub(crate) fn new(iso: &str, scenario: ScenarioId, seed: u64) -> Self {
-            let snapshot = opening_snapshot(iso, true);
+            Self::new_with_role(iso, true, scenario, seed)
+        }
+
+        pub(crate) fn new_with_role(
+            iso: &str,
+            government: bool,
+            scenario: ScenarioId,
+            seed: u64,
+        ) -> Self {
+            let snapshot = opening_snapshot(iso, government);
             let mut market = snapshot.market;
             let mut nations = snapshot.nations;
             let (nexus, _) = initialize_for_scenario(scenario, &mut nations, &mut market, iso);
+            let mut campaign = CampaignState::default();
+            if let Some(player) = nations.iter_mut().find(|n| n.iso_num == iso) {
+                campaign.initialize_role(player, government, 0);
+            }
             let mut run = Self {
                 iso: iso.to_string(),
                 clock: GameClock::default(),
@@ -120,7 +133,7 @@ pub(crate) mod harness {
                 wars: ActiveWars::default(),
                 intel: IntelState::default(),
                 diplomacy: DiplomacyState::default(),
-                campaign: CampaignState::default(),
+                campaign,
                 mandate: MandateState::default(),
                 nexus,
                 nations,
@@ -544,5 +557,154 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn issue127_three_years_live_events_no_repeat_under_cooldown() {
+        use crate::economy::with_test_player;
+        use crate::events::{resolve_choice, EventState, CRISIS_REPEAT_COOLDOWN_DAYS};
+        for iso in ["380", "250", "724", "276", "084"] {
+            for seed in 1u64..=3 {
+                let mut run = Run::new(iso, ScenarioId::Sandbox2026, seed);
+                let mut events = EventState::default();
+                let mut seen: std::collections::HashMap<String, u32> =
+                    std::collections::HashMap::new();
+                let mut roll_seed = seed.wrapping_mul(0x517C_C1B7_2722_0A95) | 1;
+                with_test_player(iso, || {
+                    for _ in 0..1080 {
+                        super::advance_day(
+                            &mut super::WorldDay {
+                                clock: &mut run.clock,
+                                market: &mut run.market,
+                                climate: &mut run.climate,
+                                wars: &mut run.wars,
+                                intel: &mut run.intel,
+                                diplomacy: &mut run.diplomacy,
+                                campaign: &mut run.campaign,
+                                events: &mut events,
+                                mandate: &mut run.mandate,
+                                nexus: &mut run.nexus,
+                                nations: &mut run.nations,
+                                news: &mut run.news,
+                            },
+                            false,
+                            &mut || {
+                                roll_seed ^= roll_seed << 13;
+                                roll_seed ^= roll_seed >> 7;
+                                roll_seed ^= roll_seed << 17;
+                                (roll_seed >> 11) as f64 / (1u64 << 53) as f64
+                            },
+                        );
+                        run.nexus.pending_call = None;
+                        run.mandate.outcome = None;
+                        if let Some(pending) = events.pending.clone() {
+                            if let Some(&prev) = seen.get(&pending.template_id) {
+                                assert!(
+                                    run.clock.day >= prev + CRISIS_REPEAT_COOLDOWN_DAYS,
+                                    "{iso}/seed {seed}: {} repeated day {prev} -> {}",
+                                    pending.template_id,
+                                    run.clock.day
+                                );
+                            }
+                            seen.insert(pending.template_id.clone(), run.clock.day);
+                            let cp = run.player().political_capital;
+                            let pick = pending
+                                .choices
+                                .iter()
+                                .find(|c| c.required_cp <= cp)
+                                .expect("every crisis must have an affordable choice");
+                            resolve_choice(
+                                &mut events,
+                                &mut run.nations,
+                                &mut run.campaign,
+                                &mut run.intel,
+                                &run.market,
+                                &run.wars,
+                                &run.diplomacy,
+                                run.clock.day,
+                                &pick.id,
+                            )
+                            .expect("affordable choice resolves");
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn issue137_passive_opposition_rarely_wins_and_active_campaign_helps() {
+        use crate::campaign::{execute, CampaignAction};
+        use crate::politics::{perform_opposition, OppositionAction};
+        let countries = [
+            "840", "276", "392", "250", "826", "380", "643", "724", "156", "356", "076", "410",
+        ];
+        let mut passive_wins = 0usize;
+        let mut active_wins = 0usize;
+        let mut active_better_support = 0usize;
+        for iso in countries {
+            for seed in 1u64..=5 {
+                let mut passive = Run::new_with_role(iso, false, ScenarioId::Sandbox2026, seed);
+                passive.advance(181);
+                if passive.campaign.player_government {
+                    passive_wins += 1;
+                }
+                let report_p = passive
+                    .campaign
+                    .last_election_report
+                    .clone()
+                    .expect("election report must exist");
+                assert!(!report_p.drivers.is_empty());
+
+                let mut active = Run::new_with_role(iso, false, ScenarioId::Sandbox2026, seed);
+                for _ in 0..181 {
+                    let day = active.clock.day;
+                    if let Some(player) = active.nations.iter_mut().find(|n| n.iso_num == iso) {
+                        for action in [
+                            CampaignAction::FundraiserConvention,
+                            CampaignAction::PiazzaRally,
+                            CampaignAction::SocialBlitz,
+                            CampaignAction::RegionalTour,
+                        ] {
+                            let _ = execute(&mut active.campaign, player, day, action);
+                        }
+                        for opp in [
+                            OppositionAction::ShadowBudget,
+                            OppositionAction::MediaCampaign,
+                            OppositionAction::Obstruction,
+                        ] {
+                            let _ = perform_opposition(player, &mut active.campaign, day, opp);
+                        }
+                    }
+                    active.advance(1);
+                }
+                if active.campaign.player_government {
+                    active_wins += 1;
+                }
+                let report_a = active
+                    .campaign
+                    .last_election_report
+                    .clone()
+                    .expect("active election report");
+                if report_a.player_support_after > report_p.player_support_after {
+                    active_better_support += 1;
+                }
+            }
+        }
+        eprintln!(
+            "issue137: passive_wins={passive_wins}/60, active_wins={active_wins}/60, active_better_support={active_better_support}/60"
+        );
+        assert!(
+            passive_wins <= 12,
+            "passive opposition should rarely win first election (<=20%): got {passive_wins}/60"
+        );
+        assert!(
+            active_wins > passive_wins,
+            "active campaign must increase wins: active={active_wins}, passive={passive_wins}"
+        );
+        assert!(
+            active_better_support >= 50,
+            "active campaign must improve vote share broadly: {active_better_support}/60"
+        );
     }
 }

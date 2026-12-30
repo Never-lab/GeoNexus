@@ -924,7 +924,7 @@ pub(crate) fn draw_inspector(
                         draw_history_sparklines(ui, economy);
                     }
                     None => {
-                        ui.label("Economia non ancora portata");
+                        ui.label("Dati economici non disponibili.");
                     }
                 },
                 InspectorTab::Diplomacy => {

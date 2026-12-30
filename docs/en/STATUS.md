@@ -26,7 +26,7 @@ audio.
 | War | Active fronts, peacetime defence, co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
 | 3D world | 20 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
-| Interface | HUD with 5 KPIs and their breakdown, rail, drawer, foreign inspector, news ticker, 103 invented portraits, 173 vector flags |
+| Interface | HUD with 6 KPIs (including Political Capital with committed bill CP), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
 | Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects; no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
 
@@ -60,6 +60,80 @@ Only automated tests have run: **there has been no on-screen check**.
 
 Known limit: with no action the United States defaults on day 120, because of the deficit
 in the opening data.
+
+## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
+
+Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
+`#133`, `#134`, `#135`, `#137`, `#138`) in `native/`. Gates run in this session:
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+(**481 passed, 0 failed**). **On-screen visual verification has not been performed.**
+
+- **`#119` (mandate on role/election change)**: `sync_for_role_or_election` closes the
+  previous mandate without penalizing impossible promises (recording a readable summary
+  in `last_closed_mandate`) and opens a fresh mandate matching the new role across
+  scheduled elections, no-confidence votes and re-elections; `reconcile_loaded_mandate`
+  fixes mismatched saves on load (`mandate.rs`, `save.rs`, `ui/actions.rs`,
+  `ui/tabs/state.rs`).
+- **`#120` (strategic choices regression)**: `acknowledge_with_transition` now receives
+  live strategic choices (`choices::strategic`) on both branches so pre-existing treaties
+  or doctrines do not satisfy new promises (`mandate.rs`, `ui/actions.rs`).
+- **`#124` (crisis CP gate)**: `events::resolve_choice` returns `Result` and rejects
+  unaffordable choices without changing state or clearing `pending`; the modal disables
+  unaffordable options and warns when insufficient cash adds public debt (`events.rs`,
+  `ui/crisis.rs`). Catalog test confirms every template has a 0-CP option.
+- **`#125` (GDP/demand scaling for crises)**: cash deltas scale with GDP (Italy
+  `$2,370B` reference) and GW with electricity demand (`48 GW` reference), updating
+  previews (`$M` below `$1B`); thresholds in `gov_excessive_deficit`,
+  `gov_rating_agency_warning` and `opp_shadow_budget` are relative (`events.rs`).
+- **`#127` (crisis repeats)**: resolving a crisis clears matching alerts and starts a
+  90-day per-template cooldown (`last_resolved_day`); `dynamic_crisis` skips active
+  alerts and cooling templates. 3-year headless test across 5 nations × 3 seeds shows
+  zero repeats within 90 days (`events.rs`, `sim.rs`).
+- **`#130` (second half of bill CP)**: `resolve_bill` enforces the remaining CP balance
+  at the final vote (0 CP rejects the bill; partial CP drains to 0 with vote and
+  cohesion/stability/unrest penalties); `committed_bill_cp` displays committed CP in
+  Politics, Economy and Government (`laws.rs`, `ui/tabs/`).
+- **`#131` (fundraiser CP exploit)**: `FundraiserConvention` yields 0 net CP and, while
+  in government, is available only within 180 days of an election or during an active
+  campaign (`campaign.rs`, `ui/tabs/politics.rs`).
+- **`#134` (opposition cooldowns & no-confidence vote)**: saved cooldowns per opposition
+  action (`opposition_cooldowns`), 90-day diminishing returns (`100% -> 72% -> 50% ->
+  35%`), and `forecast_no_confidence` seat/cohesion/defector projection shown before
+  confirming; a rejected motion costs 20 CP, 4 Credibility and 3 Momentum without
+  triggering elections (`politics.rs`, `campaign.rs`, `ui/tabs/politics.rs`).
+- **`#137` (opposition & election balance)**: government swing clamped to `[-5, +5]`,
+  opposition gains scaled by `sqrt(opp_count)`, no free positive poll drift or campaign
+  boost with 0 actions, monthly AI incumbent response when the player is in opposition,
+  and post-election `last_election_report`. 12-nation × 5-seed day-181 test: passive
+  wins **11/60**, active wins **60/60**, active support higher **60/60**
+  (`politics.rs`, `campaign.rs`, `economy.rs`, `ui/tabs/politics.rs`, `sim.rs`).
+- **`#132` (blank panels on ocean/foreign selection)**: ocean clicks restore the
+  player's nation (`ocean_click_selection`), drawer tabs fall back to the player
+  (`effective_drawer_iso`), Politics always shows the player's Parliament, foreign
+  State/Economy/Energy views show flag and explicit header, and legacy `"Economia non
+  ancora portata"` placeholders are removed (`picking.rs`, `ui/shell.rs`, `ui/tabs/`,
+  `ui/inspector/mod.rs`).
+- **`#133` (Economy sliders, Laffer bar, pinned maneuver & leader age)**: advanced
+  fiscal levers open by default, full-width sliders with `−`/`+` buttons (`0.5%` step)
+  and direct `DragValue` input (`0.1%` precision), Laffer peak bar aligned to the real
+  slider track, `0.1%` quick-package precision (`apply_quick_package_delta`), pinned
+  Economy maneuver dock above the drawer footer, and wider leader age slider with
+  `DragValue` (`ui/mod.rs`, `ui/tabs/economy.rs`, `ui/shell.rs`, `ui/start.rs`).
+- **`#135` (HUD CP, trends, `pb` units, unified energy severity & next deadline)**:
+  added 6th HUD KPI (`PoliticalCapital` with committed bill CP and dedicated breakdown),
+  monthly balance under Treasury, consistent `pb` spread unit across HUD and tabs, GW
+  margin under Energy, unified `energy_chip_state` (`< 96%` danger, `96–101%` warn,
+  `>= 102%` ok) across HUD/State/Energy, and clickable `next_hud_deadline` chip
+  (`economy.rs`, `ui/mod.rs`, `ui/hud.rs`, `ui/shell.rs`, `ui/tabs/energy.rs`,
+  `ui/tabs/government.rs`).
+- **`#138` (diplomatic/war actions, war confirmation & clean foreign inspector)**:
+  separated `DeclareWar` in `Danger` style with two-step consequences confirmation
+  (`war_declare_confirm`), inline costs/effects on diplomatic buttons and war aid,
+  explicit `% fronte` unit on conflict progress, EU Federation card gated to EU pairs
+  only, deduplicated sanctions, `Dai` / `Ricevi` / `Scadenza` lines on incoming
+  proposals (`proposal_details`), and refreshed `causal_log` for non-major nations
+  fixing Belarus's `107%` vs `117%` contradiction (`economy.rs`,
+  `ui/inspector/diplomacy.rs`, `ui/tabs/world.rs`, `ui/tabs/war.rs`).
 
 ## Awaiting checks
 

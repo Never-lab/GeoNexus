@@ -453,22 +453,31 @@ pub(crate) fn run_decommission(
 }
 
 pub(crate) fn run_opposition_action(
-    campaign: &mut CampaignState,
+    world: &mut WorldResources,
     clock: &GameClock,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
     action: crate::politics::OppositionAction,
 ) -> String {
+    let strategic = crate::choices::strategic(&world.8, &world.4);
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
             return match crate::politics::perform_opposition_detailed(
                 &mut economy,
-                campaign,
+                &mut world.5,
                 clock.day,
                 action,
             ) {
                 Ok(outcome) => {
                     news.push_drafts(&outcome.news);
+                    let mandate_news = crate::mandate::sync_for_role_or_election(
+                        &mut world.7,
+                        &mut economy,
+                        &mut world.5,
+                        &strategic,
+                        clock.day,
+                    );
+                    news.push_drafts(&mandate_news);
                     outcome.message
                 }
                 Err(message) => message,
@@ -502,10 +511,16 @@ pub(crate) fn acknowledge_player_transition(
     tab: &mut UiTab,
 ) {
     let was_gov = world.5.player_government;
+    let strategic = crate::choices::strategic(&world.8, &world.4);
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
-            let drafts =
-                mandate::acknowledge_with_transition(&mut world.7, &mut economy, &mut world.5, day);
+            let drafts = mandate::acknowledge_with_transition(
+                &mut world.7,
+                &mut economy,
+                &mut world.5,
+                &strategic,
+                day,
+            );
             news.push_drafts(&drafts);
             break;
         }

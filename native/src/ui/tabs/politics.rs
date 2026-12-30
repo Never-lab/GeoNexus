@@ -538,8 +538,8 @@ pub(crate) fn campaign_action_ui(action: crate::campaign::CampaignAction) -> Cam
         Action::FundraiserConvention => CampaignActionUi {
             title: "Convention e raccolta fondi",
             description:
-                "Organizza la convention programmatica del tuo partito: ricarica Fondi Campagna, Capitale politico e consolida la credibilità del leader.",
-            summary: "+$2.8M–$4.2M Fondi · +12 CP · +3 Credibilità · +40 XP",
+                "Organizza la convention programmatica del tuo partito: ricarica i Fondi Campagna e consolida la credibilità del leader. Al governo è disponibile solo nei 180 giorni precedenti al voto.",
+            summary: "+$2.8M–$4.2M Fondi · +3 Credibilità · +2 Slancio · +40 XP (0 CP)",
             political_cost: 0.0,
             funds_cost_m: 0.0,
             cooldown_days: 35,
@@ -614,7 +614,7 @@ pub(crate) fn opposition_action_row(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_politics(
     ui: &mut egui::Ui,
-    selected: Option<&Nation>,
+    _selected: Option<&Nation>,
     clock: &mut GameClock,
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
@@ -623,12 +623,6 @@ pub(crate) fn draw_tab_politics(
     politics_ui: &mut PoliticsUiState,
     sfx: &mut SfxRequests,
 ) {
-    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
-    if !is_player {
-        ui.label("Seleziona la tua nazione per aprire la scheda Politica.");
-        opposition_notice(ui, world.5.player_government);
-        return;
-    }
     let active = PoliticsSubTab::ALL
         .iter()
         .position(|tab| *tab == politics_ui.tab)
@@ -638,7 +632,7 @@ pub(crate) fn draw_tab_politics(
         politics_ui.tab = PoliticsSubTab::ALL[index];
     }
     let Some(nation) = player_nation(economies) else {
-        ui.label("Nazione non trovata");
+        ui.label("Dati della nazione non disponibili.");
         return;
     };
     let government = world.5.player_government;
@@ -696,14 +690,17 @@ pub(crate) fn draw_tab_politics(
     match politics_ui.tab {
         PoliticsSubTab::Situation => {
             let days = nation.next_election_day.saturating_sub(clock.day);
+            let committed_cp = crate::laws::committed_bill_cp(&nation);
             crate::theme::section().show(ui, |ui| {
                 ui.columns(3, |columns| {
+                    let cp_sub = (committed_cp > 0.0)
+                        .then(|| format!("{committed_cp:.0} CP impegnati (iter)"));
                     crate::theme::stat(
                         &mut columns[0],
                         "Capitale politico",
                         &format!("{:.0}/100", nation.political_capital.round()),
                         crate::theme::TEXT_PRIMARY,
-                        None,
+                        cp_sub.as_deref(),
                     );
                     crate::theme::stat(
                         &mut columns[1],
@@ -763,50 +760,112 @@ pub(crate) fn draw_tab_politics(
                             )
                             .wrap(),
                         );
+                        let obs_action = crate::politics::OppositionAction::Obstruction;
+                        let obs_cd =
+                            crate::politics::opposition_cooldown_left(&world.5, obs_action, clock.day);
+                        let obs_eff =
+                            (crate::politics::opposition_effectiveness(&world.5, obs_action, clock.day)
+                                * 100.0)
+                                .round() as u32;
+                        let obs_label = if obs_cd > 0 {
+                            format!("{obs_cd}g")
+                        } else {
+                            "10 CP".into()
+                        };
+                        let obs_desc = format!(
+                            "Logora la maggioranza e blocca l'agenda: Stabilità -4.5%, Coesione -4%, Tensioni +2.5% (attesa {}g, resa {obs_eff}%).",
+                            obs_action.cooldown_days()
+                        );
                         if opposition_action_row(
                             ui,
                             "Ostruzionismo Parlamentare",
-                            "Migliora la coesione d'opposizione e blocca l'agenda: Stabilità Gov -4.5%, Consenso Gov -2.5%, Tensioni +2.5% (10 CP).",
+                            &obs_desc,
                             false,
-                            "10 CP",
+                            &obs_label,
                             ButtonVariant::Secondary,
-                            capital >= 10.0,
-                            "Servono 10 CP",
+                            obs_cd == 0 && capital >= obs_action.cp_cost(),
+                            if obs_cd > 0 {
+                                "Azione in attesa"
+                            } else {
+                                "Servono 10 CP"
+                            },
                         ) {
-                            action = Some(crate::politics::OppositionAction::Obstruction);
+                            action = Some(obs_action);
                         }
+                        let sb_action = crate::politics::OppositionAction::ShadowBudget;
+                        let sb_cd =
+                            crate::politics::opposition_cooldown_left(&world.5, sb_action, clock.day);
+                        let sb_eff =
+                            (crate::politics::opposition_effectiveness(&world.5, sb_action, clock.day)
+                                * 100.0)
+                                .round() as u32;
+                        let sb_label = if sb_cd > 0 {
+                            format!("{sb_cd}g")
+                        } else {
+                            "14 CP".into()
+                        };
+                        let sb_desc = format!(
+                            "Bilancio alternativo in Aula: balzo nei sondaggi (+4.4%) e pressione su ceto medio/imprese (attesa {}g, resa {sb_eff}%).",
+                            sb_action.cooldown_days()
+                        );
                         if opposition_action_row(
                             ui,
                             "Contro-manovra ombra",
-                            "Presenta un bilancio alternativo in Parlamento: forte balzo nei sondaggi (+4.4%) e pressione su ceto medio/imprese (14 CP).",
+                            &sb_desc,
                             false,
-                            "14 CP",
+                            &sb_label,
                             ButtonVariant::Secondary,
-                            capital >= 14.0,
-                            "Servono 14 CP",
+                            sb_cd == 0 && capital >= sb_action.cp_cost(),
+                            if sb_cd > 0 {
+                                "Azione in attesa"
+                            } else {
+                                "Servono 14 CP"
+                            },
                         ) {
-                            action = Some(crate::politics::OppositionAction::ShadowBudget);
+                            action = Some(sb_action);
                         }
+                        let nc_action = crate::politics::OppositionAction::NoConfidence;
+                        let nc_cd =
+                            crate::politics::opposition_cooldown_left(&world.5, nc_action, clock.day);
+                        let nc_vote = crate::politics::forecast_no_confidence(&nation, clock.day);
+                        let nc_label = if nc_cd > 0 {
+                            format!("{nc_cd}g")
+                        } else {
+                            "Sfiducia".into()
+                        };
                         let confidence_desc = format!(
-                            "Fa cadere l'esecutivo e porta subito alle urne. Richiede Consenso Gov < 42% (ora {:.0}%) o Stabilità < 45% (ora {:.0}%). Costo: 20 CP.",
-                            nation.approval_pct, nation.stability_pct
+                            "Voto in Aula (soglia {}): stima {} sì / {} no (franchi tiratori: {}). Richiede Consenso < 42% (ora {:.0}%) o Stabilità < 45% (ora {:.0}%). Costo: 20 CP, attesa {}g.",
+                            nc_vote.majority_needed,
+                            nc_vote.for_seats,
+                            nc_vote.against_seats,
+                            nc_vote.defector_seats,
+                            nation.approval_pct,
+                            nation.stability_pct,
+                            nc_action.cooldown_days()
                         );
                         if opposition_action_row(
                             ui,
                             "Mozione di sfiducia in Aula",
                             &confidence_desc,
-                            true,
-                            "Sfiducia",
-                            ButtonVariant::Danger,
-                            can_topple && capital >= 20.0,
-                            "Richiede Consenso Gov < 42% o Stabilità < 45% e 20 CP",
+                            nc_vote.will_pass,
+                            &nc_label,
+                            if nc_vote.will_pass {
+                                ButtonVariant::Danger
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            nc_cd == 0 && can_topple && capital >= nc_action.cp_cost(),
+                            if nc_cd > 0 {
+                                "Mozione in attesa"
+                            } else {
+                                "Richiede Consenso Gov < 42% o Stabilità < 45% e 20 CP"
+                            },
                         ) {
-                            action = Some(crate::politics::OppositionAction::NoConfidence);
+                            action = Some(nc_action);
                         }
                     });
                 if let Some(action) = action {
-                    notice.message =
-                        run_opposition_action(&mut world.5, clock, economies, news, action);
+                    notice.message = run_opposition_action(world, clock, economies, news, action);
                 }
                 ui.add_space(6.0);
             }
@@ -954,6 +1013,30 @@ pub(crate) fn draw_tab_politics(
                     let margin =
                         (forecast_ref.yes_seats as i32 - forecast_ref.no_seats as i32).abs();
                     let tight = margin <= (f64::from(nation.total_seats) * 0.14).ceil() as i32;
+                    let remaining_cp = crate::laws::committed_bill_cp(&nation);
+                    if remaining_cp > 0.0 {
+                        let cp_ok = nation.political_capital >= remaining_cp;
+                        let cp_msg = if cp_ok {
+                            format!(
+                                "Saldo CP al voto: {remaining_cp:.0} CP (disponibili: {:.0} CP)",
+                                nation.political_capital.floor()
+                            )
+                        } else {
+                            format!(
+                                "Attenzione CP al voto: servono {remaining_cp:.0} CP (disponibili: {:.0} CP) — rischio bocciatura o penalità!",
+                                nation.political_capital.floor()
+                            )
+                        };
+                        ui.label(
+                            egui::RichText::new(cp_msg)
+                                .size(12.0)
+                                .color(if cp_ok {
+                                    crate::theme::TEXT_SECONDARY
+                                } else {
+                                    crate::theme::TEXT_DANGER
+                                }),
+                        );
+                    }
                     ui.label(
                         egui::RichText::new(format!(
                             "Proiezione attuale: {} Sì · {} No · {} Ast.{}",
@@ -1487,15 +1570,19 @@ pub(crate) fn draw_tab_politics(
                 };
                 let ready_day = campaign.cooldowns.get(action.id()).copied().unwrap_or(0);
                 let cd_left = ready_day.saturating_sub(day);
-                let lack_cp = capital < meta.political_cost;
-                let lack_funds = campaign.funds_m < meta.funds_cost_m;
-                let enabled = cd_left == 0 && !lack_cp && !lack_funds;
                 let is_fundraiser = matches!(
                     action,
                     crate::campaign::CampaignAction::FundraiserConvention
                 );
+                let fundraiser_locked = is_fundraiser
+                    && !crate::campaign::fundraiser_available(&campaign, &nation, day);
+                let lack_cp = capital < meta.political_cost;
+                let lack_funds = campaign.funds_m < meta.funds_cost_m;
+                let enabled = cd_left == 0 && !fundraiser_locked && !lack_cp && !lack_funds;
                 let button_label = if cd_left > 0 {
                     format!("{cd_left}g")
+                } else if fundraiser_locked {
+                    "Fuori campagna".to_string()
                 } else if is_fundraiser {
                     "Avvia".to_string()
                 } else {
@@ -1503,6 +1590,8 @@ pub(crate) fn draw_tab_politics(
                 };
                 let disabled_hint = if cd_left > 0 {
                     format!("Disponibile tra {cd_left} giorni")
+                } else if fundraiser_locked {
+                    "Al governo disponibile solo entro 180 giorni dal voto".to_string()
                 } else if lack_cp {
                     format!("Servono {:.0} CP", meta.political_cost)
                 } else if lack_funds {
@@ -1673,6 +1762,58 @@ pub(crate) fn draw_tab_politics(
             }
             if pending_snap {
                 notice.message = run_snap_election(&mut world.5, clock, economies);
+            }
+            // Issue #137: explain the main vote-shift causes after the latest election.
+            if let Some(report) = &world.5.last_election_report {
+                ui.add_space(6.0);
+                crate::theme::section().show(ui, |ui| {
+                    let outcome_text = if report.player_won {
+                        "Vittoria — maggioranza conquistata"
+                    } else {
+                        "Sconfitta — resti all'opposizione"
+                    };
+                    crate::theme::section_title_with(
+                        ui,
+                        "Esito ultime elezioni",
+                        format_sim_date(report.day),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · {}: {:.1}% → {:.1}% ({} seggi; coalizione {}/{} per soglia {})",
+                            outcome_text,
+                            report.player_party_name,
+                            report.player_support_before,
+                            report.player_support_after,
+                            report.player_seats,
+                            report.coalition_seats,
+                            nation.total_seats,
+                            report.majority_needed
+                        ))
+                        .size(12.0)
+                        .color(if report.player_won {
+                            crate::theme::ACCENT_EMERALD
+                        } else {
+                            crate::theme::TEXT_SECONDARY
+                        }),
+                    );
+                    for driver in report.drivers.iter().take(4) {
+                        let color = if driver.delta > 0.05 {
+                            crate::theme::VOTE_YES_TEXT
+                        } else if driver.delta < -0.05 {
+                            crate::theme::VOTE_NO_TEXT
+                        } else {
+                            crate::theme::TEXT_MUTED
+                        };
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "• {} ({:+.2} pt): {}",
+                                driver.label, driver.delta, driver.detail
+                            ))
+                            .size(12.0)
+                            .color(color),
+                        );
+                    }
+                });
             }
         }
     }

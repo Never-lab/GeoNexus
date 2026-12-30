@@ -124,6 +124,12 @@ pub(crate) fn macro_regime_diagnosis(economy: &NationEconomy) -> (&'static str, 
     }
 }
 
+/// Apply a quick-package percentage delta with 0.1-point precision so deltas
+/// like `+0.5%` on `2.6%` yield `3.1%` instead of rounding to `3.0%` (#133).
+pub(crate) fn apply_quick_package_delta(current: f64, delta: f64, min: f64, max: f64) -> f64 {
+    (((current + delta) * 10.0).round() / 10.0).clamp(min, max)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn economy_slider_row(
     ui: &mut egui::Ui,
@@ -192,23 +198,94 @@ pub(crate) fn economy_slider_row(
                 );
             });
         });
-        let response = ui.add_enabled(
-            enabled,
-            egui::Slider::new(&mut next, min..=max)
-                .step_by(0.5)
-                .show_value(false),
-        );
-        changed_now = enabled && response.changed();
+        let mut slider_rect = egui::Rect::NOTHING;
+        let mut slider_drag_stopped = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let avail = ui.available_width();
+            let can_dec = enabled && next > min + 1e-9;
+            if theme::button_sized_surface(
+                ui,
+                "−",
+                ButtonVariant::Secondary,
+                ButtonSize::Small,
+                egui::vec2(26.0, 24.0),
+                can_dec,
+            )
+            .on_hover_text("Diminuisci di 0.5%")
+            .clicked()
+                && can_dec
+            {
+                next = apply_quick_package_delta(next, -0.5, min, max);
+                changed_now = true;
+            }
+            let slider_w = (avail - 134.0).max(150.0);
+            let slider_resp = ui
+                .scope(|ui| {
+                    ui.spacing_mut().slider_width = slider_w;
+                    ui.add_enabled(
+                        enabled,
+                        egui::Slider::new(&mut next, min..=max)
+                            .step_by(0.1)
+                            .show_value(false),
+                    )
+                })
+                .inner;
+            slider_rect = slider_resp.rect;
+            if enabled && slider_resp.changed() {
+                next = ((next * 10.0).round() / 10.0).clamp(min, max);
+                changed_now = true;
+            }
+            if slider_resp.drag_stopped() {
+                slider_drag_stopped = true;
+            }
+            let can_inc = enabled && next < max - 1e-9;
+            if theme::button_sized_surface(
+                ui,
+                "+",
+                ButtonVariant::Secondary,
+                ButtonSize::Small,
+                egui::vec2(26.0, 24.0),
+                can_inc,
+            )
+            .on_hover_text("Aumenta di 0.5%")
+            .clicked()
+                && can_inc
+            {
+                next = apply_quick_package_delta(next, 0.5, min, max);
+                changed_now = true;
+            }
+            let drag_resp = ui.add_enabled(
+                enabled,
+                egui::DragValue::new(&mut next)
+                    .range(min..=max)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix("%"),
+            );
+            if enabled && drag_resp.changed() {
+                next = ((next * 10.0).round() / 10.0).clamp(min, max);
+                changed_now = true;
+            }
+            if drag_resp.lost_focus() {
+                slider_drag_stopped = true;
+            }
+        });
         if let Some(preview) = preview {
             preview(ui, next);
         }
         if let Some(peak_pct) = metrics.peak_pct {
-            let width = ui.available_width().max(1.0);
-            let (track_rect, bar_response) =
-                ui.allocate_exact_size(egui::vec2(width, 8.0), egui::Sense::hover());
+            let full_w = ui.available_width().max(1.0);
+            let (alloc_rect, bar_response) =
+                ui.allocate_exact_size(egui::vec2(full_w, 8.0), egui::Sense::hover());
+            let (bar_left, bar_right) = if slider_rect.width() > 24.0 {
+                (slider_rect.left(), slider_rect.right())
+            } else {
+                (alloc_rect.left(), alloc_rect.right())
+            };
             let bar_rect = egui::Rect::from_min_max(
-                egui::pos2(track_rect.left(), track_rect.center().y - 2.0),
-                egui::pos2(track_rect.right(), track_rect.center().y + 2.0),
+                egui::pos2(bar_left, alloc_rect.center().y - 2.0),
+                egui::pos2(bar_right, alloc_rect.center().y + 2.0),
             );
             ui.painter().rect_filled(
                 bar_rect,
@@ -224,7 +301,7 @@ pub(crate) fn economy_slider_row(
                     .rect_filled(red_rect, 2, crate::theme::LAFFER_BAR_OVER_END);
             }
             let tick = egui::Rect::from_center_size(
-                egui::pos2(peak_x, track_rect.center().y),
+                egui::pos2(peak_x, alloc_rect.center().y),
                 egui::vec2(2.0, 8.0),
             );
             ui.painter().rect_filled(
@@ -273,7 +350,7 @@ pub(crate) fn economy_slider_row(
                 }
             },
         );
-        commit = enabled && (changed_now || response.drag_stopped());
+        commit = enabled && (changed_now || slider_drag_stopped);
     });
     if (commit || changed_now) && (next - value).abs() > 1e-9 {
         Some(next)
@@ -298,30 +375,41 @@ pub(crate) fn draw_tab_economy(
     if !is_player {
         match selected_economy {
             Some(economy) => {
-                ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
-                ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
-                ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
-                ui.label(format!("Disoccupazione {:.2}%", economy.unemployment_pct));
-                ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
-                ui.label(format!("Spread {:.2} pb", economy.spread_bps));
-                ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
-                ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
-                ui.label(format!(
-                    "Entrate {:.2} mld $ · Spese {:.2} mld $ · Interessi {:.2} mld $",
-                    economy.monthly_revenue_b,
-                    economy.monthly_expense_b,
-                    economy.monthly_interest_b
-                ));
+                crate::theme::section().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        crate::flags::draw_flag(ui, &economy.iso_num, 16.0);
+                        crate::theme::section_title(
+                            ui,
+                            format!("Conti pubblici · {} (estera)", economy.name),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(format!("PIL {:.2} mld $", economy.gdp_b));
+                    ui.label(format!("Crescita {:.2}%", economy.gdp_growth_pct));
+                    ui.label(format!("Inflazione {:.2}%", economy.inflation_pct));
+                    ui.label(format!("Disoccupazione {:.2}%", economy.unemployment_pct));
+                    ui.label(format!("Debito/PIL {:.2}%", economy.debt_to_gdp_pct));
+                    ui.label(format!("Spread {:.0} pb", economy.spread_bps));
+                    ui.label(format!("Cassa {:.2} mld $", economy.treasury_b));
+                    ui.label(format!("Saldo mese {:.2} mld $", economy.monthly_balance_b));
+                    ui.label(format!(
+                        "Entrate {:.2} mld $ · Spese {:.2} mld $ · Interessi {:.2} mld $",
+                        economy.monthly_revenue_b,
+                        economy.monthly_expense_b,
+                        economy.monthly_interest_b
+                    ));
+                });
             }
             None => {
-                ui.label("Economia non ancora portata");
+                ui.label("Dati economici non disponibili.");
             }
         }
         opposition_notice(ui, world.5.player_government);
         return;
     }
     let Some(economy) = selected_economy else {
-        ui.label("Economia non ancora portata");
+        ui.label("Dati economici non disponibili.");
         return;
     };
     let read_only = !world.5.player_government;
@@ -508,8 +596,9 @@ pub(crate) fn draw_tab_economy(
                     if !read_only && resp.clicked() {
                         economy_ui.draft.clear();
                         for &(field, delta, min, max) in pkg.deltas {
-                            let target = ((current_val(field) + delta) * 2.0).round() * 0.5;
-                            economy_ui.draft.set(field, target.clamp(min, max));
+                            let target =
+                                apply_quick_package_delta(current_val(field), delta, min, max);
+                            economy_ui.draft.set(field, target);
                         }
                         notice.message = format!(
                             "Pacchetto '{}' caricato in bozza: controlla l'impatto e conferma.",
@@ -577,7 +666,7 @@ pub(crate) fn draw_tab_economy(
                         .color(crate::theme::TEXT_SECONDARY),
                 );
                 columns[1].label(
-                    egui::RichText::new(format!("{:.0} bps", economy.spread_bps))
+                    egui::RichText::new(format!("{:.0} pb", economy.spread_bps))
                         .size(16.0)
                         .color(if economy.spread_bps > 200.0 {
                             crate::theme::ACCENT_CRIMSON
@@ -1112,110 +1201,144 @@ pub(crate) fn draw_tab_economy(
             }
         }
     }
-    // Unified Budget Maneuver confirmation card (always visible when a macro
-    // package or advanced slider draft is active).
-    if !economy_ui.draft.is_empty() {
-        let changes = if economy_ui.draft.is_empty() {
-            Vec::new()
-        } else {
-            economy_ui.draft.changes(economy)
-        };
-        if !changes.is_empty() {
-            let cp_cost = maneuver_cp_cost(changes.len());
-            let total_balance: f64 = changes
-                .iter()
-                .map(|change| change.preview.balance_delta_b)
-                .sum();
-            let total_approval: f64 = changes
-                .iter()
-                .map(|change| change.preview.approval_delta_pt)
-                .sum();
-            let total_inflation: f64 = changes
-                .iter()
-                .map(|change| change.preview.inflation_delta_pt)
-                .sum();
-            ui.add_space(6.0);
-            crate::theme::section()
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("Bozza della manovra")
-                            .size(12.0)
-                            .color(crate::theme::ACCENT_BRASS),
-                    );
-                    for change in &changes {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{}: {:.1}% → {:.1}% · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt{}",
-                                change.label,
-                                change.from,
-                                change.to,
-                                change.preview.balance_delta_b,
-                                change.preview.approval_delta_pt,
-                                if change.preview.inflation_delta_pt.abs() > 0.005 {
-                                    format!(" · Inflazione {:+.2} pt", change.preview.inflation_delta_pt)
-                                } else {
-                                    String::new()
-                                }
-                            ))
-                            .size(12.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                        );
-                    }
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
-                            total_balance, total_approval, total_inflation, cp_cost
-                        ))
-                        .size(12.0)
-                        .color(crate::theme::TEXT_PRIMARY),
-                    );
-                    let can_confirm = !read_only && economy.political_capital >= cp_cost;
-                    ui.horizontal(|ui| {
-                        if theme::button_enabled(
-                            ui,
-                            "Conferma manovra",
-                            ButtonVariant::Primary,
-                            ButtonSize::Small,
-                            can_confirm,
-                        )
-                        .clicked()
-                            && can_confirm
-                        {
-                            let mut nations = nation_slice(economies);
-                            match confirm_tax_maneuver(
-                                &mut nations,
-                                &world.0,
-                                &world.2,
-                                &world.4,
-                                clock.day,
-                                &economy_ui.draft,
-                                !read_only,
-                            ) {
-                                Ok(outcome) => {
-                                    news.push_draft(&outcome.news);
-                                    write_back(economies, &nations);
-                                    economy_ui.draft.clear();
-                                    notice.message = outcome.message;
-                                    evaluate_mandate_after_fiscal(world, economies, clock, news);
-                                }
-                                Err(message) => notice.message = message,
-                            }
-                        }
-                        if theme::button(
-                            ui,
-                            "Annulla bozza",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Small,
-                        )
-                        .clicked()
-                        {
-                            economy_ui.draft.clear();
-                            notice.message = "Bozza della Manovra annullata.".into();
-                        }
-                    });
-                });
-        }
+    let _ = (clock, notice, news);
+}
+
+/// Pinned Economy maneuver confirmation dock rendered above the drawer footer
+/// whenever the player has staged fiscal draft changes, so the summary, CP cost,
+/// and confirm button stay reachable while scrolling through all 13 levers (#133).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_economy_maneuver_dock(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    clock: &GameClock,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    notice: &mut SaveNotice,
+    news: &mut NewsLog,
+    economy_ui: &mut EconomyUiState,
+) {
+    let changes = economy_ui.draft.changes(economy);
+    if changes.is_empty() {
+        return;
     }
+    let read_only = !world.5.player_government;
+    let cp_cost = maneuver_cp_cost(changes.len());
+    let total_balance: f64 = changes
+        .iter()
+        .map(|change| change.preview.balance_delta_b)
+        .sum();
+    let total_approval: f64 = changes
+        .iter()
+        .map(|change| change.preview.approval_delta_pt)
+        .sum();
+    let total_inflation: f64 = changes
+        .iter()
+        .map(|change| change.preview.inflation_delta_pt)
+        .sum();
+    let committed_cp = crate::laws::committed_bill_cp(economy);
+    let free_cp = (economy.political_capital - committed_cp).max(0.0);
+    let cp_note = if committed_cp > 0.0 {
+        format!(" · {committed_cp:.0} CP iter ({free_cp:.0} liberi)")
+    } else {
+        format!(" · hai {:.0} CP", economy.political_capital)
+    };
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("Bozza della manovra ({})", changes.len()))
+                .size(12.0)
+                .color(crate::theme::ACCENT_BRASS),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(format!("Costo {:.0} CP{cp_note}", cp_cost))
+                    .size(12.0)
+                    .color(if economy.political_capital < cp_cost {
+                        crate::theme::TEXT_DANGER
+                    } else if committed_cp > 0.0 && free_cp < cp_cost {
+                        crate::theme::TEXT_WARN
+                    } else {
+                        crate::theme::TEXT_PRIMARY
+                    }),
+            );
+        });
+    });
+    egui::ScrollArea::vertical()
+        .id_salt("economy_maneuver_dock_changes")
+        .max_height(46.0)
+        .show(ui, |ui| {
+            for change in &changes {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{}: {:.1}% → {:.1}% · Saldo {:+.2}B/m · Consenso {:+.1}{}",
+                        change.label,
+                        change.from,
+                        change.to,
+                        change.preview.balance_delta_b,
+                        change.preview.approval_delta_pt,
+                        if change.preview.inflation_delta_pt.abs() > 0.005 {
+                            format!(" · Infl. {:+.2}", change.preview.inflation_delta_pt)
+                        } else {
+                            String::new()
+                        }
+                    ))
+                    .size(11.5)
+                    .color(crate::theme::TEXT_SECONDARY),
+                );
+            }
+        });
+    ui.label(
+        egui::RichText::new(format!(
+            "Totale: Saldo {:+.2}B/m · Consenso {:+.1} pt · Inflazione {:+.2} pt",
+            total_balance, total_approval, total_inflation
+        ))
+        .size(12.0)
+        .color(crate::theme::TEXT_PRIMARY),
+    );
+    let can_confirm = !read_only && economy.political_capital >= cp_cost;
+    ui.horizontal(|ui| {
+        if theme::button_enabled(
+            ui,
+            "Conferma manovra",
+            ButtonVariant::Primary,
+            ButtonSize::Small,
+            can_confirm,
+        )
+        .clicked()
+            && can_confirm
+        {
+            let mut nations = nation_slice(economies);
+            match confirm_tax_maneuver(
+                &mut nations,
+                &world.0,
+                &world.2,
+                &world.4,
+                clock.day,
+                &economy_ui.draft,
+                !read_only,
+            ) {
+                Ok(outcome) => {
+                    news.push_draft(&outcome.news);
+                    write_back(economies, &nations);
+                    economy_ui.draft.clear();
+                    notice.message = outcome.message;
+                    evaluate_mandate_after_fiscal(world, economies, clock, news);
+                }
+                Err(message) => notice.message = message,
+            }
+        }
+        if theme::button(
+            ui,
+            "Annulla bozza",
+            ButtonVariant::Secondary,
+            ButtonSize::Small,
+        )
+        .clicked()
+        {
+            economy_ui.draft.clear();
+            notice.message = "Bozza della Manovra annullata.".into();
+        }
+    });
 }
 
 /// Revenue against spending on one scale; interest is the darker tail.

@@ -68,6 +68,100 @@ pub(crate) fn world_next_limit(limit: usize, total: usize) -> usize {
     limit.saturating_add(WORLD_PAGE).min(total.max(limit))
 }
 
+/// Structured summary shown on every incoming diplomatic proposal so the player
+/// can see what they give, what they receive, and when it expires (#138).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProposalDetails {
+    pub(crate) gives: String,
+    pub(crate) receives: String,
+    pub(crate) expiry: String,
+}
+
+pub(crate) fn proposal_details(proposal: &crate::diplomacy::Proposal, day: u32) -> ProposalDetails {
+    let (gives, receives) = match proposal.kind {
+        crate::diplomacy::ProposalKind::Treaty => {
+            if let Some(kind) = proposal.treaty {
+                let meta = treaty_meta(kind);
+                (
+                    format!(
+                        "Fino a 4 CP alla firma · durata {} giorni (rifiuto: -3 rel.)",
+                        meta.duration_days
+                    ),
+                    format!(
+                        "{}: {} · +8 relazioni",
+                        meta.label, meta.monthly_bonus_summary
+                    ),
+                )
+            } else {
+                (
+                    "Fino a 4 CP alla firma (rifiuto: -3 rel.)".to_string(),
+                    "Trattato bilaterale · +8 relazioni".to_string(),
+                )
+            }
+        }
+        crate::diplomacy::ProposalKind::AidExchange => {
+            let aid = proposal.aid_b.unwrap_or(2.5);
+            (
+                "Nessun costo diretto · cooperazione bilaterale (rifiuto: -3 rel.)".to_string(),
+                format!(
+                    "+{} in cassa · +1.5 stabilità · +10 relazioni",
+                    crate::economy::format_billions(aid)
+                ),
+            )
+        }
+        crate::diplomacy::ProposalKind::Summit => {
+            let track = proposal.track.unwrap_or(SummitTrack::Foreign);
+            let meta = track.meta();
+            (
+                format!(
+                    "Nessun costo di convocazione · {} (rifiuto: -3 rel.)",
+                    meta.tradeoff_preview
+                ),
+                format!("{} — {}", meta.label, meta.effects_preview),
+            )
+        }
+    };
+    let left = proposal.expires_day.saturating_sub(day);
+    let expiry = format!(
+        "Scade il {} (tra {} {})",
+        format_sim_date(proposal.expires_day),
+        left,
+        if left == 1 { "giorno" } else { "giorni" }
+    );
+    ProposalDetails {
+        gives,
+        receives,
+        expiry,
+    }
+}
+
+pub(crate) fn draw_proposal_details_lines(ui: &mut egui::Ui, details: &ProposalDetails) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!("Dai: {}", details.gives))
+                .size(12.0)
+                .color(crate::theme::TEXT_SECONDARY),
+        )
+        .wrap(),
+    );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!("Ricevi: {}", details.receives))
+                .size(12.0)
+                .color(crate::theme::TEXT_OK),
+        )
+        .wrap(),
+    );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(&details.expiry)
+                .size(12.0)
+                .color(crate::theme::TEXT_MUTED),
+        )
+        .wrap(),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_world(
     ui: &mut egui::Ui,
@@ -84,7 +178,7 @@ pub(crate) fn draw_tab_world(
 ) {
     let player_iso = player_iso();
     let Some(player) = player_nation(economies) else {
-        ui.label("Nazione giocatore assente");
+        ui.label("Dati della nazione non disponibili.");
         return;
     };
     let incoming: Vec<_> = world
@@ -111,6 +205,7 @@ pub(crate) fn draw_tab_world(
             );
             let mut accepted: Option<(String, bool)> = None;
             for proposal in &incoming {
+                let details = proposal_details(proposal, clock.day);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&proposal.title)
@@ -119,6 +214,7 @@ pub(crate) fn draw_tab_world(
                     )
                     .wrap(),
                 );
+                draw_proposal_details_lines(ui, &details);
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)

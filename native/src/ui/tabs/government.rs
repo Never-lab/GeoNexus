@@ -722,7 +722,7 @@ pub(crate) fn draw_tab_government(
                 );
                 ui.label(
                     egui::RichText::new(format!(
-                        "La squadra di governo contribuisce con {}{:.2}% crescita PIL e {}{} bps sullo spread.",
+                        "La squadra di governo contribuisce con {}{:.2}% crescita PIL e {}{} pb sullo spread.",
                         if mods.gdp_growth_delta >= 0.0 { "+" } else { "" },
                         mods.gdp_growth_delta,
                         if mods.spread_delta_bps <= 0.0 { "" } else { "+" },
@@ -834,7 +834,7 @@ pub(crate) fn draw_tab_government(
                     (
                         "Spread",
                         format!(
-                            "{}{} bps",
+                            "{}{} pb",
                             if mods.spread_delta_bps > 0.0 { "+" } else { "" },
                             mods.spread_delta_bps.round() as i32
                         ),
@@ -1235,13 +1235,18 @@ pub(crate) fn draw_tab_government(
             }
         }
         GovTab::Directives => {
+            let committed_cp = crate::laws::committed_bill_cp(&player);
+            let cp_label = if committed_cp > 0.0 {
+                format!(
+                    "{:.0} / 100 CP ({committed_cp:.0} impegnati)",
+                    player.political_capital.round()
+                )
+            } else {
+                format!("{:.0} / 100 CP", player.political_capital.round())
+            };
             ui.columns(2, |cols| {
                 for (index, (label, value, color)) in [
-                    (
-                        "Capitale politico",
-                        format!("{:.0} / 100 CP", player.political_capital.round()),
-                        crate::theme::ACCENT_BRASS,
-                    ),
+                    ("Capitale politico", cp_label, crate::theme::ACCENT_BRASS),
                     (
                         "Tesoreria",
                         format!("${:.1}B", player.treasury_b),

@@ -105,6 +105,16 @@ pub fn domestic(nation: &NationEconomy, campaign: &CampaignState) -> Vec<Choice>
             });
         }
     }
+    let mut opp_entries: Vec<(&String, &u32)> = campaign.opposition_cooldowns.iter().collect();
+    opp_entries.sort();
+    for (id, day) in opp_entries {
+        choices.push(Choice {
+            key: format!("opposition:{id}:{day}"),
+            label: "un’iniziativa parlamentare d’opposizione".into(),
+            energy: false,
+            campaign: true,
+        });
+    }
     choices
 }
 

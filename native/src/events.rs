@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +9,81 @@ use crate::economy::{refresh_nation, NationEconomy, SocialGroupId};
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
+
+/// Reference economy (Italy 2026) used to scale event cash and GW amounts (#125).
+const EVENT_GDP_REF_B: f64 = 2370.0;
+const EVENT_DEMAND_REF_GW: f64 = 48.0;
+/// Minimum days before the same crisis/dilemma template may fire again after resolution (#127).
+pub const CRISIS_REPEAT_COOLDOWN_DAYS: u32 = 90;
+
+/// Scale a reference-economy dollar delta (in $B) proportionally to a nation's GDP (#125).
+pub fn scale_treasury_b(base_b: f64, gdp_b: f64) -> f64 {
+    if base_b == 0.0 {
+        return 0.0;
+    }
+    let scale = (gdp_b.max(0.5) / EVENT_GDP_REF_B).clamp(0.0004, 15.0);
+    let raw = base_b * scale;
+    if raw.abs() < 1.0 {
+        (raw * 1000.0).round() / 1000.0
+    } else {
+        (raw * 100.0).round() / 100.0
+    }
+}
+
+/// Scale a reference-economy emergency GW delta proportionally to national electricity demand (#125).
+pub fn scale_energy_gw(base_gw: f64, demand_gw: f64) -> f64 {
+    if base_gw <= 0.0 {
+        return 0.0;
+    }
+    let scale = (demand_gw.max(0.2) / EVENT_DEMAND_REF_GW).clamp(0.005, 15.0);
+    ((base_gw * scale) * 100.0).round() / 100.0
+}
+
+fn format_scaled_cash(value_b: f64) -> String {
+    if value_b.abs() < 1e-6 {
+        return "$0".into();
+    }
+    let sign = if value_b > 0.0 { "+" } else { "-" };
+    let abs = value_b.abs();
+    if abs < 1.0 {
+        format!("{sign}${:.0}M", (abs * 1000.0).max(1.0).round())
+    } else if abs >= 1000.0 {
+        format!("{sign}${:.2}T", abs / 1000.0)
+    } else {
+        format!("{sign}${abs:.1}B")
+    }
+}
+
+fn format_choice_preview(choice: &Choice, player: &NationEconomy) -> String {
+    let scaled_t = scale_treasury_b(choice.treasury, player.gdp_b);
+    let scaled_gw = scale_energy_gw(choice.energy_gw, player.energy_demand_gw());
+    choice
+        .preview
+        .split(" | ")
+        .map(|part| {
+            let trimmed = part.trim();
+            if trimmed.starts_with("Cassa ") && choice.treasury != 0.0 {
+                format!("Cassa {}", format_scaled_cash(scaled_t))
+            } else if trimmed.contains("GW") && choice.energy_gw > 0.0 {
+                if trimmed.contains("temporanei") {
+                    format!("+{scaled_gw:.2} GW temporanei")
+                } else {
+                    format!("+{scaled_gw:.2} GW")
+                }
+            } else {
+                trimmed.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn is_on_cooldown(events: &EventState, template_id: &str, day: u32) -> bool {
+    events
+        .last_resolved_day
+        .get(template_id)
+        .is_some_and(|&last| day < last.saturating_add(CRISIS_REPEAT_COOLDOWN_DAYS))
+}
 
 /// Monthly crises and the solar storm. The player must answer before the clock moves.
 /// shortcut: mandate evaluation stays out until the mandate panel exists
@@ -22,6 +99,9 @@ pub struct EventState {
     /// keeps old saves loading with no alerts.
     #[serde(default)]
     pub alerts: Vec<CrisisAlert>,
+    /// Last day each crisis/dilemma template was resolved, preventing back-to-back repeats (#127).
+    #[serde(default)]
+    pub last_resolved_day: HashMap<String, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +119,15 @@ pub struct PendingChoice {
     pub label: String,
     pub description: String,
     pub preview: String,
+    /// Political capital required to pick this choice (`0.0` if free or granting CP, #124).
+    #[serde(default)]
+    pub required_cp: f64,
+    /// Scaled treasury delta in $B (`< 0.0` when spending cash, #125).
+    #[serde(default)]
+    pub treasury_delta_b: f64,
+    /// Whether picking this choice exceeds available treasury and adds debt (#124).
+    #[serde(default)]
+    pub creates_debt: bool,
 }
 
 /// A high-severity news alert foreshadowing a crisis: while the underlying
@@ -112,7 +201,7 @@ pub fn maybe_trigger(
     else {
         return;
     };
-    let event = solar_storm(events, campaign, day, rng)
+    let event = solar_storm(events, player, campaign, day, rng)
         .or_else(|| dynamic_crisis(events, player, campaign, day, rng));
     if let Some(event) = event {
         events.pending = Some(event);
@@ -131,18 +220,26 @@ pub fn resolve_choice(
     diplomacy: &DiplomacyState,
     day: u32,
     choice_id: &str,
-) {
+) -> Result<(), String> {
     let Some(pending) = events.pending.clone() else {
-        return;
+        return Err("Nessuna crisi in attesa di scelta.".into());
     };
     let Some(choice) = catalog_choice(&pending.template_id, choice_id) else {
-        return;
+        return Err("Scelta non valida per questa crisi.".into());
     };
     let player = crate::economy::player_iso().to_string();
     let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
         events.pending = None;
-        return;
+        return Err("Nazione del giocatore non trovata.".into());
     };
+    // Issue #124: reject choices requiring more Political Capital than available.
+    if choice.political < 0.0 && nations[index].political_capital + 1e-9 < -choice.political {
+        return Err(format!(
+            "Capitale Politico insufficiente: servono {:.0} CP (disponibili: {:.0}).",
+            -choice.political,
+            nations[index].political_capital.floor()
+        ));
+    }
     apply_choice(
         &mut nations[index],
         campaign,
@@ -156,15 +253,18 @@ pub fn resolve_choice(
     }
     refresh_nation(nations, &player, market, wars, diplomacy, day);
     if !pending.template_id.is_empty() {
-        events.recent_ids.retain(|id| id != &pending.template_id);
-        events.recent_ids.push(pending.template_id);
-        if events.recent_ids.len() > 12 {
-            let drop = events.recent_ids.len() - 12;
-            events.recent_ids.drain(0..drop);
-        }
+        // Issue #127: clear matching active alert and start per-template cooldown.
+        events
+            .alerts
+            .retain(|alert| alert.template_id != pending.template_id);
+        events
+            .last_resolved_day
+            .insert(pending.template_id.clone(), day);
+        push_recent_id(events, &pending.template_id);
     }
     events.pending = None;
     events.last_event_day = day;
+    Ok(())
 }
 
 /// Days an alert gives the player to address the underlying condition before
@@ -216,6 +316,10 @@ pub fn update_crisis_alerts(
                     });
                     return drafts;
                 } else if day >= alert.deadline {
+                    if is_on_cooldown(events, template.id, day) {
+                        events.alerts.remove(0);
+                        return drafts;
+                    }
                     // Deadline passed unaddressed: the crisis fires now.
                     events.pending = Some(build_event(template, player));
                     push_recent_id(events, template.id);
@@ -245,6 +349,7 @@ pub fn update_crisis_alerts(
                     .condition
                     .is_some_and(|condition| condition(player))
                 && !events.recent_ids.iter().any(|id| id == template.id)
+                && !is_on_cooldown(events, template.id, day)
         }) {
             events.alerts.push(CrisisAlert {
                 template_id: template.id.into(),
@@ -290,6 +395,7 @@ fn alert_category(template_id: &str) -> &'static str {
 
 fn solar_storm(
     events: &EventState,
+    player: &NationEconomy,
     campaign: &CampaignState,
     day: u32,
     rng: &mut impl FnMut() -> f64,
@@ -297,7 +403,10 @@ fn solar_storm(
     if events.solar_storm_days > 0 || day < 50 || !campaign.player_government {
         return None;
     }
-    if day.saturating_sub(events.last_event_day) < 36 || rng() >= 0.08 {
+    if day.saturating_sub(events.last_event_day) < 36
+        || is_on_cooldown(events, "gov_solar_storm", day)
+        || rng() >= 0.08
+    {
         return None;
     }
     Some(PendingEvent {
@@ -305,7 +414,10 @@ fn solar_storm(
         title: "Tempesta Solare sulla Rete Elettrica".into(),
         description: "Una tempesta solare disturba satelliti e inverter. Solare ed eolico perdono resa finché la magnetosfera non si calma.".into(),
         opposition: false,
-        choices: SOLAR_CHOICES.iter().map(pending_choice).collect(),
+        choices: SOLAR_CHOICES
+            .iter()
+            .map(|choice| pending_choice_for(choice, player))
+            .collect(),
     })
 }
 
@@ -325,9 +437,12 @@ fn dynamic_crisis(
     } else {
         Role::Opposition
     };
+    let blocked = |id: &str| {
+        is_on_cooldown(events, id, day) || events.alerts.iter().any(|alert| alert.template_id == id)
+    };
     let role_templates: Vec<&Template> = TEMPLATES
         .iter()
-        .filter(|template| same_role(template.role, role))
+        .filter(|template| same_role(template.role, role) && !blocked(template.id))
         .collect();
     if role_templates.is_empty() {
         return None;
@@ -387,16 +502,26 @@ fn build_event(template: &Template, player: &NationEconomy) -> PendingEvent {
         title: (template.title)(player),
         description: (template.description)(player),
         opposition: matches!(template.role, Role::Opposition),
-        choices: template.choices.iter().map(pending_choice).collect(),
+        choices: template
+            .choices
+            .iter()
+            .map(|choice| pending_choice_for(choice, player))
+            .collect(),
     }
 }
 
-fn pending_choice(choice: &Choice) -> PendingChoice {
+fn pending_choice_for(choice: &Choice, player: &NationEconomy) -> PendingChoice {
+    let required_cp = (-choice.political).max(0.0);
+    let treasury_delta_b = scale_treasury_b(choice.treasury, player.gdp_b);
+    let creates_debt = treasury_delta_b < 0.0 && player.treasury_b + treasury_delta_b < 0.0;
     PendingChoice {
         id: choice.id.into(),
         label: choice.label.into(),
         description: choice.description.into(),
-        preview: choice.preview.into(),
+        preview: format_choice_preview(choice, player),
+        required_cp,
+        treasury_delta_b,
+        creates_debt,
     }
 }
 
@@ -422,9 +547,10 @@ fn apply_choice(
     choice: &Choice,
     player_government: bool,
 ) {
-    let next_treasury = round2(nation.treasury_b + choice.treasury);
-    if choice.treasury < 0.0 && next_treasury < 0.0 {
-        let borrowed = (-choice.treasury).min(-next_treasury);
+    let scaled_treasury = scale_treasury_b(choice.treasury, nation.gdp_b);
+    let next_treasury = round2(nation.treasury_b + scaled_treasury);
+    if scaled_treasury < 0.0 && next_treasury < 0.0 {
+        let borrowed = (-scaled_treasury).min(-next_treasury);
         nation.debt_to_gdp_pct = round2(clamp(
             nation.debt_to_gdp_pct + (borrowed / nation.gdp_b.max(1.0)) * 100.0,
             0.0,
@@ -447,7 +573,8 @@ fn apply_choice(
     nation.inflation_pct = round2(clamp(nation.inflation_pct + choice.inflation, -1.5, 35.0));
     nation.unrest_pct = round2(clamp(nation.unrest_pct + choice.unrest, 0.0, 100.0));
     if choice.energy_gw > 0.0 {
-        nation.add_emergency_gas(choice.energy_gw);
+        let scaled_gw = scale_energy_gw(choice.energy_gw, nation.energy_demand_gw());
+        nation.add_emergency_gas(scaled_gw);
     }
     let broad = choice.approval * 0.7;
     if choice.approval != 0.0 || !choice.groups.is_empty() {
@@ -928,7 +1055,8 @@ const TEMPLATES: &[Template] = &[
         role: Role::Government,
         priority: Priority::Crisis,
         condition: Some(|player| {
-            player.monthly_balance_b < -player.gdp_b * 0.0018 || player.treasury_b < 10.0
+            player.monthly_balance_b < -player.gdp_b * 0.0018
+                || player.treasury_b < (player.gdp_b * 0.005).max(0.05)
         }),
         title: |player| {
             if player.in_eu() {
@@ -998,7 +1126,7 @@ const TEMPLATES: &[Template] = &[
         priority: Priority::Crisis,
         condition: Some(|player| {
             player.debt_to_gdp_pct > 110.0
-                && (player.monthly_balance_b < -1.0 || player.gdp_growth_pct < 1.2)
+                && (player.monthly_balance_b < -player.gdp_b * 0.0005 || player.gdp_growth_pct < 1.2)
         }),
         title: |_| "Agenzie di Rating: Outlook Negativo sul Debito Sovrano".into(),
         description: |player| {
@@ -2287,7 +2415,9 @@ const TEMPLATES: &[Template] = &[
         id: "opp_shadow_budget",
         role: Role::Opposition,
         priority: Priority::Crisis,
-        condition: Some(|player| player.monthly_balance_b < -1.0 || player.spread_bps > 140.0),
+        condition: Some(|player| {
+            player.monthly_balance_b < -player.gdp_b * 0.0005 || player.spread_bps > 140.0
+        }),
         title: |_| "La Stampa Economica sfida la Tua Manovra Ombra".into(),
         description: |player| {
             format!(
@@ -2491,7 +2621,8 @@ mod tests {
             &diplomacy,
             clock.day,
             "storm_shield",
-        );
+        )
+        .expect("storm_shield should succeed");
         assert!(events.pending.is_none());
         assert_eq!(events.solar_storm_days, 4);
         assert!((nations[italy].treasury_b - (-3.74)).abs() <= 0.05);
@@ -2611,5 +2742,222 @@ mod crisis_alert_tests {
         let drafts = update_crisis_alerts(&mut events, &nation, 100, true);
         assert!(drafts.is_empty());
         assert!(events.alerts.is_empty());
+    }
+
+    #[test]
+    fn issue124_every_template_has_free_cp_choice_and_engine_rejects_unaffordable() {
+        use crate::economy::{world_isos, GlobalMarket};
+        // Every template (including solar storm) must expose at least one choice requiring 0 CP.
+        assert!(
+            SOLAR_CHOICES.iter().any(|c| c.political >= 0.0),
+            "solar storm must have a 0-CP choice"
+        );
+        for tpl in TEMPLATES {
+            assert!(
+                tpl.choices.iter().any(|c| c.political >= 0.0),
+                "template {} has no 0-CP choice",
+                tpl.id
+            );
+        }
+
+        // Engine refuses unaffordable CP choices without mutating state or clearing pending.
+        crate::economy::with_test_player("380", || {
+            let mut nations: Vec<NationEconomy> = world_isos()
+                .map(|iso| economy_for(iso).expect(iso))
+                .collect();
+            let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+            nations[idx].political_capital = 0.0;
+            let snapshot_before = nations[idx].clone();
+            let tpl = TEMPLATES
+                .iter()
+                .find(|t| t.id == "gov_general_strike")
+                .unwrap();
+            let mut events = EventState {
+                pending: Some(build_event(tpl, &nations[idx])),
+                ..Default::default()
+            };
+            let pending_choice = events
+                .pending
+                .as_ref()
+                .unwrap()
+                .choices
+                .iter()
+                .find(|c| c.id == "parliament_dialogue")
+                .unwrap();
+            assert_eq!(pending_choice.required_cp, 16.0);
+            let mut campaign = CampaignState::default();
+            let mut intel = IntelState::default();
+            let market = GlobalMarket::default();
+            let wars = ActiveWars::default();
+            let diplomacy = DiplomacyState::default();
+            let err = resolve_choice(
+                &mut events,
+                &mut nations,
+                &mut campaign,
+                &mut intel,
+                &market,
+                &wars,
+                &diplomacy,
+                50,
+                "parliament_dialogue",
+            )
+            .expect_err("0 CP must reject 16 CP choice");
+            assert!(err.contains("16 CP"), "unexpected err: {err}");
+            assert!(events.pending.is_some(), "pending event must remain open");
+            assert_eq!(nations[idx], snapshot_before);
+
+            // Debt warning metadata flags cash-shortfall choices.
+            nations[idx].treasury_b = 1.0;
+            let built = build_event(tpl, &nations[idx]);
+            let costly = built
+                .choices
+                .iter()
+                .find(|c| c.id == "negotiate_table")
+                .unwrap();
+            assert!(costly.creates_debt);
+            assert!(costly.treasury_delta_b < -1.0);
+        });
+    }
+
+    #[test]
+    fn issue125_event_amounts_and_thresholds_scale_with_gdp_and_demand() {
+        use crate::economy::{with_test_player, world_isos, GlobalMarket};
+        let deficit_tpl = TEMPLATES
+            .iter()
+            .find(|t| t.id == "gov_excessive_deficit")
+            .unwrap();
+        let blackout_tpl = TEMPLATES
+            .iter()
+            .find(|t| t.id == "gov_blackout_risk")
+            .unwrap();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+
+        // Healthy micro-states (< $10B treasury) must NOT trigger gov_excessive_deficit trivially.
+        for iso in ["084", "548"] {
+            let mut n = economy_for(iso).expect(iso);
+            n.monthly_balance_b = 0.0;
+            assert!(
+                !(deficit_tpl.condition.unwrap())(&n),
+                "{iso} with balanced budget must not trigger excessive deficit"
+            );
+        }
+
+        // Belize ($3.4B), Vanuatu ($1.2B), Italy ($2370B), USA ($29800B):
+        // no single blackout choice spikes debt/GDP by > 5 percentage points.
+        for iso in ["084", "548", "380", "840"] {
+            with_test_player(iso, || {
+                let mut nations: Vec<NationEconomy> =
+                    world_isos().map(|i| economy_for(i).expect(i)).collect();
+                let idx = nations.iter().position(|n| n.iso_num == iso).unwrap();
+                let debt_before = nations[idx].debt_to_gdp_pct;
+                let built = build_event(blackout_tpl, &nations[idx]);
+                let imp = built
+                    .choices
+                    .iter()
+                    .find(|c| c.id == "import_emergency")
+                    .unwrap();
+                if nations[idx].gdp_b < 20.0 {
+                    assert!(
+                        imp.preview.contains('M'),
+                        "{iso} preview should display $M, got {}",
+                        imp.preview
+                    );
+                }
+                let mut events = EventState {
+                    pending: Some(built),
+                    ..Default::default()
+                };
+                let mut campaign = CampaignState::default();
+                let mut intel = IntelState::default();
+                resolve_choice(
+                    &mut events,
+                    &mut nations,
+                    &mut campaign,
+                    &mut intel,
+                    &market,
+                    &wars,
+                    &diplomacy,
+                    10,
+                    "import_emergency",
+                )
+                .expect("resolve blackout");
+                let debt_jump = nations[idx].debt_to_gdp_pct - debt_before;
+                assert!(
+                    debt_jump < 5.0,
+                    "{iso} debt jumped by {debt_jump:.2} pt from one blackout choice!"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn issue127_resolving_crisis_clears_alert_and_prevents_back_to_back_repeat() {
+        use crate::economy::{with_test_player, world_isos, GlobalMarket};
+        with_test_player("380", || {
+            let mut nations: Vec<NationEconomy> =
+                world_isos().map(|i| economy_for(i).expect(i)).collect();
+            let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+            nations[idx].spread_bps = 210.0;
+            let spread_tpl = TEMPLATES
+                .iter()
+                .find(|t| t.id == "gov_spread_storm")
+                .unwrap();
+            let mut events = EventState {
+                pending: Some(build_event(spread_tpl, &nations[idx])),
+                alerts: vec![CrisisAlert {
+                    template_id: "gov_spread_storm".into(),
+                    since_day: 30,
+                    deadline: 60,
+                }],
+                last_event_day: 59,
+                ..Default::default()
+            };
+            let mut campaign = CampaignState::default();
+            let mut intel = IntelState::default();
+            let market = GlobalMarket::default();
+            let wars = ActiveWars::default();
+            let diplomacy = DiplomacyState::default();
+            resolve_choice(
+                &mut events,
+                &mut nations,
+                &mut campaign,
+                &mut intel,
+                &market,
+                &wars,
+                &diplomacy,
+                60,
+                "hold_firm",
+            )
+            .expect("resolve");
+            assert!(
+                events.alerts.is_empty(),
+                "matching alert must be removed on resolution"
+            );
+            assert_eq!(events.last_resolved_day.get("gov_spread_storm"), Some(&60));
+            // Even with spread still >= 165, the same crisis cannot re-alert or re-fire next day.
+            nations[idx].spread_bps = 220.0;
+            let drafts = update_crisis_alerts(&mut events, &nations[idx], 61, true);
+            assert!(drafts.iter().all(|d| !d.title.contains("Spread")));
+            assert!(events.pending.is_none());
+
+            // Dynamic crisis must also skip templates currently in alerts.
+            let mut ev2 = EventState {
+                alerts: vec![CrisisAlert {
+                    template_id: "gov_spread_storm".into(),
+                    since_day: 100,
+                    deadline: 130,
+                }],
+                last_event_day: 0,
+                ..Default::default()
+            };
+            for d in 101..120 {
+                if let Some(p) = dynamic_crisis(&ev2, &nations[idx], &campaign, d, &mut || 0.0) {
+                    assert_ne!(p.template_id, "gov_spread_storm");
+                    ev2.last_event_day = d;
+                }
+            }
+        });
     }
 }

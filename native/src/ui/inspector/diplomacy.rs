@@ -15,15 +15,16 @@ pub(crate) fn draw_inspector_diplomacy(
     sfx: &mut SfxRequests,
 ) {
     let player_econ = player_nation(economies);
+    let both_eu = player_econ
+        .as_ref()
+        .is_some_and(|economy| economy.has_alliance("UE"))
+        && selected_economy
+            .as_ref()
+            .is_some_and(|economy| economy.has_alliance("UE"));
+    if world_ui.war_declare_confirm.as_deref() != Some(nation.iso_num.as_str()) {
+        world_ui.war_declare_confirm = None;
+    }
     if let Some(economy) = selected_economy {
-        let labels = economy.sanction_labels();
-        if !labels.is_empty() {
-            ui.label(
-                egui::RichText::new(format!("Sanzionata: {}", labels.join(", ")))
-                    .size(12.0)
-                    .color(theme::ACCENT_CRIMSON),
-            );
-        }
         if let Some(head) = cabinet::head_of_government(&economy.politicians) {
             crate::theme::section().show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -80,9 +81,11 @@ pub(crate) fn draw_inspector_diplomacy(
             );
         }
     }
-    if let Some(player_econ) = player_econ.as_ref() {
-        ui.add_space(4.0);
-        draw_eu_federation_card(ui, &world.4, player_econ);
+    if both_eu {
+        if let Some(player_econ) = player_econ.as_ref() {
+            ui.add_space(4.0);
+            draw_eu_federation_card(ui, &world.4, player_econ);
+        }
     }
     let incoming: Vec<_> = world
         .4
@@ -96,6 +99,7 @@ pub(crate) fn draw_inspector_diplomacy(
         theme::section_title(ui, "Proposte in arrivo");
         ui.add_space(3.0);
         for proposal in incoming {
+            let details = proposal_details(&proposal, clock.day);
             let mut answer: Option<bool> = None;
             crate::theme::row().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -107,6 +111,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     )
                     .wrap(),
                 );
+                draw_proposal_details_lines(ui, &details);
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)
@@ -285,6 +290,10 @@ pub(crate) fn draw_inspector_diplomacy(
     ui.add_space(3.0);
     let is_sanctioned = world.3.sanctions_against(player_iso_value, &target);
     let active_instruments = world.3.instruments_from(player_iso_value, &target);
+    let intl_sanctions = selected_economy
+        .as_ref()
+        .map(|economy| economy.sanction_labels())
+        .unwrap_or_default();
     if is_sanctioned {
         let labels = active_instruments
             .iter()
@@ -292,9 +301,18 @@ pub(crate) fn draw_inspector_diplomacy(
             .collect::<Vec<_>>()
             .join(", ");
         ui.label(
-            egui::RichText::new(format!("Sanzioni attive: {labels}"))
+            egui::RichText::new(format!("Sanzioni attive (tue): {labels}"))
                 .size(12.0)
                 .color(theme::ACCENT_CRIMSON),
+        );
+    } else if !intl_sanctions.is_empty() {
+        ui.label(
+            egui::RichText::new(format!(
+                "Sanzioni internazionali: {}",
+                intl_sanctions.join(", ")
+            ))
+            .size(12.0)
+            .color(theme::ACCENT_CRIMSON),
         );
     }
     let open_instruments: Vec<crate::intel::SanctionInstrument> =
@@ -306,7 +324,11 @@ pub(crate) fn draw_inspector_diplomacy(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
         for instrument in open_instruments {
-            let label = format!("Sanzioni {}", instrument.plural_label());
+            let label = format!(
+                "Sanzioni {} · {} CP",
+                instrument.plural_label(),
+                sanction_cost
+            );
             let tooltip = format!(
                 "Impone sanzioni {} contro {} ({} CP)",
                 instrument.plural_label(),
@@ -341,7 +363,7 @@ pub(crate) fn draw_inspector_diplomacy(
         if is_sanctioned {
             let response = theme::button_enabled(
                 ui,
-                "Revoca sanzioni",
+                "Revoca sanzioni · 5 CP",
                 ButtonVariant::Secondary,
                 ButtonSize::Small,
                 government,
@@ -364,17 +386,11 @@ pub(crate) fn draw_inspector_diplomacy(
             }
         }
     });
-    let both_eu = player_econ
-        .as_ref()
-        .is_some_and(|economy| economy.has_alliance("UE"))
-        && selected_economy
-            .as_ref()
-            .is_some_and(|economy| economy.has_alliance("UE"));
     if both_eu && !world.4.eu_federated {
         ui.add_space(4.0);
         let response = theme::button_sized_surface(
             ui,
-            "Vertice per la federazione europea",
+            "Vertice federazione UE · 14 CP (rel. ≥ +55)",
             ButtonVariant::Secondary,
             ButtonSize::Small,
             egui::vec2(ui.available_width(), 30.0),
@@ -414,60 +430,50 @@ pub(crate) fn draw_inspector_diplomacy(
                         | crate::foreign::ForeignAction::PushEuFederation
                         | crate::foreign::ForeignAction::TradeDeal
                         | crate::foreign::ForeignAction::EnergyDeal
-                ) && !(matches!(action, crate::foreign::ForeignAction::DeclareWar) && at_war)
-                    && !(matches!(action, crate::foreign::ForeignAction::ProposePeace) && !at_war)
+                        | crate::foreign::ForeignAction::DeclareWar
+                ) && !(matches!(action, crate::foreign::ForeignAction::ProposePeace) && !at_war)
             })
         {
             let (label, enabled, tooltip) = match action {
-                crate::foreign::ForeignAction::DeclareWar => {
-                    let mut label = format!("Dichiara guerra · {:.0} CP", war::WAR_DECLARE_COST);
-                    if player_cp < war::WAR_DECLARE_COST {
-                        label.push_str(&format!(" (ne hai {:.0})", player_cp));
-                    }
-                    (
-                        label,
-                        government && player_cp >= war::WAR_DECLARE_COST,
-                        format!(
-                            "Dichiara guerra a {} ({} CP)",
-                            nation.name,
-                            war::WAR_DECLARE_COST
-                        ),
-                    )
-                }
                 crate::foreign::ForeignAction::ProposePeace => {
                     let label = if war_capitulated {
                         "Trattato dal pannello Guerra".to_string()
                     } else {
-                        format!("Chiedi cessate il fuoco · {:.0} CP", war::PEACE_COST)
+                        format!("Cessate il fuoco · {:.0} CP", war::PEACE_COST)
                     };
                     (
                         label,
                         government && !war_capitulated,
                         format!(
-                            "Chiedi cessate il fuoco con {} ({} CP)",
+                            "Chiedi cessate il fuoco con {} ({:.0} CP · logoramento -20, stabilità +6)",
                             nation.name,
                             war::PEACE_COST
                         ),
                     )
                 }
-                other => {
-                    let tooltip = match other {
-                        crate::foreign::ForeignAction::Improve => {
-                            "Migliora le relazioni bilaterali (5 CP)".to_string()
-                        }
-                        crate::foreign::ForeignAction::Denounce => {
-                            "Condanna pubblica: relazioni -22, stabilità +1 (4 CP)".to_string()
-                        }
-                        crate::foreign::ForeignAction::Aid => {
-                            "Invia aiuti economici: $4B, relazioni +24 (4 CP)".to_string()
-                        }
-                        crate::foreign::ForeignAction::Alliance => {
-                            "Proponi alleanza: relazioni min +60 (18 CP)".to_string()
-                        }
-                        _ => other.title().to_string(),
-                    };
-                    (other.title().to_string(), government, tooltip)
-                }
+                crate::foreign::ForeignAction::Improve => (
+                    "Dialogo · 5 CP (+14 rel.)".to_string(),
+                    government && !at_war,
+                    "Migliora le relazioni bilaterali (+14 rel. base, 5 CP)".to_string(),
+                ),
+                crate::foreign::ForeignAction::Denounce => (
+                    "Condanna · 4 CP (-22 rel., +1 stab.)".to_string(),
+                    government,
+                    "Condanna pubblica: relazioni -22, stabilità +1 (4 CP)".to_string(),
+                ),
+                crate::foreign::ForeignAction::Aid => (
+                    "Aiuti · 4 CP, $4B (+24 rel., +1 stab.)".to_string(),
+                    government,
+                    "Invia aiuti economici: -$4B cassa, relazioni +24, stabilità +1 (4 CP)"
+                        .to_string(),
+                ),
+                crate::foreign::ForeignAction::Alliance => (
+                    "Alleanza · 18 CP (rel. ≥ +60)".to_string(),
+                    government && !at_war,
+                    "Proponi alleanza: relazioni min +60, +15 rel., partner commerciale, stabilità +2 (18 CP)"
+                        .to_string(),
+                ),
+                other => (other.title().to_string(), government, other.title().to_string()),
             };
             let response = theme::button_enabled(
                 ui,
@@ -494,4 +500,113 @@ pub(crate) fn draw_inspector_diplomacy(
             }
         }
     });
+    if !at_war && !target_annexed {
+        ui.add_space(8.0);
+        let confirming_war = world_ui.war_declare_confirm.as_deref() == Some(target.as_str());
+        if confirming_war {
+            let alliances_note = selected_economy
+                .as_ref()
+                .filter(|economy| !economy.alliances.is_empty())
+                .map(|economy| {
+                    format!(
+                        "• Alleanze del bersaglio ({}): possibili co-belligeranti in difesa",
+                        economy.alliances.join(", ")
+                    )
+                })
+                .unwrap_or_else(|| {
+                    "• Nessun blocco difensivo rilevato: probabile scontro diretto".to_string()
+                });
+            let can_declare = government && player_cp >= war::WAR_DECLARE_COST;
+            crate::theme::notice(theme::ACCENT_CRIMSON).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Confermare dichiarazione di guerra a {}?",
+                        nation.name
+                    ))
+                    .size(13.0)
+                    .color(theme::TEXT_DANGER),
+                );
+                for line in [
+                    format!(
+                        "• Costo immediato: {:.0} CP (ne hai {:.0})",
+                        war::WAR_DECLARE_COST,
+                        player_cp
+                    ),
+                    "• Rottura di trattati, commercio e rotte energetiche bilaterali".to_string(),
+                    alliances_note,
+                    "• Aumento del logoramento bellico e pressione su stabilità e spread"
+                        .to_string(),
+                ] {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(line)
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
+                        )
+                        .wrap(),
+                    );
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let confirm = theme::button_enabled(
+                        ui,
+                        "Conferma guerra",
+                        ButtonVariant::Danger,
+                        ButtonSize::Small,
+                        can_declare,
+                    );
+                    if confirm.clicked() && can_declare {
+                        sfx.play(SfxKind::UiClick);
+                        world_ui.war_declare_confirm = None;
+                        notice.message = run_foreign_action(
+                            &mut world.3,
+                            &mut world.2,
+                            &mut world.4,
+                            &world.5,
+                            economies,
+                            &target,
+                            crate::foreign::ForeignAction::DeclareWar,
+                            clock.day,
+                            news,
+                            None,
+                        );
+                    }
+                    if theme::button(ui, "Annulla", ButtonVariant::Secondary, ButtonSize::Small)
+                        .clicked()
+                    {
+                        sfx.play(SfxKind::UiClick);
+                        world_ui.war_declare_confirm = None;
+                    }
+                });
+            });
+        } else {
+            let mut label = format!("Dichiara guerra · {:.0} CP", war::WAR_DECLARE_COST);
+            if player_cp < war::WAR_DECLARE_COST {
+                label.push_str(&format!(" (ne hai {:.0})", player_cp));
+            }
+            let can_declare = government && player_cp >= war::WAR_DECLARE_COST;
+            let resp = theme::button_sized_surface(
+                ui,
+                &label,
+                ButtonVariant::Danger,
+                ButtonSize::Small,
+                egui::vec2(ui.available_width().max(120.0), 30.0),
+                can_declare,
+            );
+            let resp = themed_tooltip(
+                resp,
+                can_declare,
+                &format!(
+                    "Richiede conferma: apre un conflitto armato con {} ({:.0} CP)",
+                    nation.name,
+                    war::WAR_DECLARE_COST
+                ),
+            );
+            if resp.clicked() && can_declare {
+                sfx.play(SfxKind::UiClick);
+                world_ui.war_declare_confirm = Some(target.clone());
+            }
+        }
+    }
 }

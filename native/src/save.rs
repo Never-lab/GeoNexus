@@ -179,6 +179,19 @@ impl NativeSave {
                 }
             }
         }
+        // Issue #119: reconcile saves where the open mandate does not match the
+        // player's current Government / Opposition role.
+        if let Some((_, player_econ)) = nations.iter().find(|(nation, _)| nation.iso_num == player)
+        {
+            let strategic = crate::choices::strategic(nexus, diplomacy);
+            crate::mandate::reconcile_loaded_mandate(
+                mandate,
+                player_econ,
+                campaign,
+                &strategic,
+                clock.day,
+            );
+        }
         Ok(())
     }
 

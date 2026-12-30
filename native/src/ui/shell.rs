@@ -186,6 +186,13 @@ impl RailAlerts {
     }
 }
 
+/// Effective nation ISO shown by drawer tabs: falls back to the player's own
+/// nation whenever map selection is absent (`None`) so government panels never
+/// render blank (#132).
+pub(crate) fn effective_drawer_iso<'a>(selected: Option<&'a str>, player: &'a str) -> &'a str {
+    selected.unwrap_or(player)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_nation_panel(
     mut contexts: EguiContexts,
@@ -227,6 +234,15 @@ pub(crate) fn draw_nation_panel(
         || world.7.pending_quarterly_report.is_some()
         || world.8.pending_call.is_some();
     block.modal_open = modal_open;
+    let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso()).to_string();
+    let drawer_selected = nations
+        .iter()
+        .find(|(_, nation)| nation.iso_num == drawer_iso.as_str())
+        .map(|(_, nation)| nation);
+    let drawer_economy = economies
+        .iter()
+        .find(|(nation, _)| nation.iso_num == drawer_iso.as_str())
+        .map(|(_, economy)| economy.clone());
     let selected = focus.selected.as_deref().and_then(|iso| {
         nations
             .iter()
@@ -466,13 +482,15 @@ pub(crate) fn draw_nation_panel(
                 let mut hovered_anchor: Option<egui::Rect> = None;
                 let mut clicked_chip: Option<HudKpi> = None;
                 let mut toggled_guide: Option<(HudKpi, egui::Rect)> = None;
+                let mut clicked_deadline: Option<HudDeadline> = None;
+                let deadline = next_hud_deadline(clock.day, economy, &world.6, &world.7);
 
                 ui.scope_builder(
                     egui::UiBuilder::new()
                         .max_rect(kpi_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::TOP)),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 32.0;
+                        ui.spacing_mut().item_spacing.x = 20.0;
                         for kpi in HudKpi::ALL {
                             let inspected = world_ui.hovered_hud_kpi == Some(kpi);
                             let guide_open = world_ui.hud_guide_kpi == Some(kpi);
@@ -488,6 +506,11 @@ pub(crate) fn draw_nation_panel(
                                 if response.clicked() {
                                     clicked_chip = Some(kpi);
                                 }
+                            }
+                        }
+                        if let Some(ref next_dl) = deadline {
+                            if draw_hud_deadline_chip(ui, next_dl).clicked() {
+                                clicked_deadline = Some(next_dl.clone());
                             }
                         }
                     },
@@ -508,6 +531,20 @@ pub(crate) fn draw_nation_panel(
                     }
                     world_ui.hovered_hud_kpi = None;
                     world_ui.hud_popover_rect = None;
+                } else if let Some(dl) = clicked_deadline {
+                    sfx.play(SfxKind::UiClick);
+                    focus.selected = Some(player_iso().to_string());
+                    focus.hovered = None;
+                    focus.hovered_province = None;
+                    *tab = dl.tab;
+                    if let Some(sub) = dl.politics_sub_tab {
+                        shell.politics_ui.tab = sub;
+                    }
+                    overlay.drawer_open = true;
+                    world_ui.hovered_hud_kpi = None;
+                    world_ui.hud_popover_rect = None;
+                    world_ui.hud_chip_anchor = None;
+                    world_ui.hud_guide_kpi = None;
                 } else if let Some(kpi) = clicked_chip {
                     sfx.play(SfxKind::UiClick);
                     focus.selected = Some(player_iso().to_string());
@@ -577,10 +614,12 @@ pub(crate) fn draw_nation_panel(
                     economy.monthly_balance_b.to_bits(),
                     economy.energy_reserve_ratio.to_bits(),
                     economy.approval_pct.to_bits(),
+                    economy.political_capital.to_bits(),
+                    crate::laws::committed_bill_cp(economy).to_bits(),
                 );
                 let breakdowns = if let Some((prev_sig, cached)) = ctx.data(|d| {
                     d.get_temp::<(
-                        (u32, String, u64, u64, u64, u64),
+                        (u32, String, u64, u64, u64, u64, u64, u64),
                         crate::economy::NationKpiBreakdowns,
                     )>(cache_id)
                 }) {
@@ -923,10 +962,67 @@ ui.set_height(28.0);
                                 );
                             },
                         );
-                        // Scrollable body between header and footer.
+                        // Pinned Economy maneuver dock right above the footer so
+                        // staged changes + CP + confirm stay visible while scrolling (#133).
+                        let show_maneuver_dock = active == UiTab::Economy
+                            && drawer_iso == player_iso()
+                            && !shell.economy_ui.draft.is_empty()
+                            && drawer_economy.as_ref().is_some_and(|econ| {
+                                !shell.economy_ui.draft.changes(econ).is_empty()
+                            });
+                        let maneuver_dock_height = if show_maneuver_dock { 136.0 } else { 0.0 };
+                        let body_bottom = (footer_rect.top() - maneuver_dock_height)
+                            .max(header_rect.bottom() + 40.0);
+                        if show_maneuver_dock {
+                            if let Some(ref econ) = drawer_economy {
+                                let dock_rect = egui::Rect::from_min_max(
+                                    egui::pos2(card_rect.left(), body_bottom),
+                                    egui::pos2(card_rect.right(), footer_rect.top()),
+                                );
+                                ui.painter().rect_filled(
+                                    dock_rect,
+                                    egui::CornerRadius::ZERO,
+                                    theme::BG_PANEL_SOLID,
+                                );
+                                ui.painter().hline(
+                                    dock_rect.x_range(),
+                                    dock_rect.top() + 0.5,
+                                    egui::Stroke::new(1.0, theme::ACCENT_BRASS),
+                                );
+                                let dock_inner = egui::Rect::from_min_max(
+                                    egui::pos2(
+                                        dock_rect.left() + DRAWER_PAD_X,
+                                        dock_rect.top() + 8.0,
+                                    ),
+                                    egui::pos2(
+                                        dock_rect.right() - DRAWER_PAD_X,
+                                        dock_rect.bottom() - 6.0,
+                                    ),
+                                );
+                                ui.scope_builder(
+                                    egui::UiBuilder::new()
+                                        .max_rect(dock_inner)
+                                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                                    |ui| {
+                                        ui.set_width((width - 2.0 * DRAWER_PAD_X).max(60.0));
+                                        draw_economy_maneuver_dock(
+                                            ui,
+                                            econ,
+                                            &clock,
+                                            &mut world,
+                                            &mut economies,
+                                            &mut notice,
+                                            &mut news,
+                                            &mut shell.economy_ui,
+                                        );
+                                    },
+                                );
+                            }
+                        }
+                        // Scrollable body between header and maneuver dock/footer.
                         let body_rect = egui::Rect::from_min_max(
                             egui::pos2(card_rect.left(), header_rect.bottom()),
-                            egui::pos2(card_rect.right(), footer_rect.top()),
+                            egui::pos2(card_rect.right(), body_bottom),
                         );
                         ui.scope_builder(
                             egui::UiBuilder::new()
@@ -951,8 +1047,8 @@ ui.set_height(28.0);
                                                     UiTab::State => draw_tab_state(
                                                         ui,
                                                         focus,
-                                                        selected,
-                                                        &selected_economy,
+                                                        drawer_selected,
+                                                        &drawer_economy,
                                                         &clock,
                                                         &mut world,
                                                         &mut economies,
@@ -965,7 +1061,7 @@ ui.set_height(28.0);
                                                     ),
                                                     UiTab::Government => draw_tab_government(
                                                         ui,
-                                                        selected,
+                                                        drawer_selected,
                                                         &clock,
                                                         &mut world,
                                                         &mut economies,
@@ -976,8 +1072,8 @@ ui.set_height(28.0);
                                                     ),
                                                     UiTab::Economy => draw_tab_economy(
                                                         ui,
-                                                        selected,
-                                                        &selected_economy,
+                                                        drawer_selected,
+                                                        &drawer_economy,
                                                         &clock,
                                                         &mut world,
                                                         &mut economies,
@@ -987,8 +1083,8 @@ ui.set_height(28.0);
                                                     ),
                                                     UiTab::Energy => draw_tab_energy(
                                                         ui,
-                                                        selected,
-                                                        &selected_economy,
+                                                        drawer_selected,
+                                                        &drawer_economy,
                                                         &clock,
                                                         &mut world,
                                                         &mut economies,
@@ -1002,7 +1098,7 @@ ui.set_height(28.0);
                                                     ),
                                                     UiTab::Politics => draw_tab_politics(
                                                         ui,
-                                                        selected,
+                                                        drawer_selected,
                                                         &mut clock,
                                                         &mut world,
                                                         &mut economies,
@@ -1114,6 +1210,10 @@ ui.set_height(28.0);
         focus.selected = Some(player_iso().to_string());
         focus.hovered_province = None;
         focus.hovered_province_index = None;
+        shell.world_ui.war_declare_confirm = None;
+    }
+    if inspector.is_none() {
+        shell.world_ui.war_declare_confirm = None;
     }
     let foreign_inspector_open = inspector.is_some();
     block.inspector = inspector.as_ref().map(|resp| ui_rect(resp.response.rect));

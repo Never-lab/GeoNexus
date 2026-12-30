@@ -64,7 +64,127 @@ pub(crate) fn draw_hud_nation_chip(
         .on_hover_text("Centra la mappa sulla tua nazione")
 }
 
-/// HUD KPI chip content (main value + optional coloured sub-value).
+/// Nearest upcoming institutional deadline surfaced in the top HUD (#135).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HudDeadline {
+    pub(crate) label: &'static str,
+    pub(crate) detail: String,
+    pub(crate) days_left: u32,
+    pub(crate) tab: UiTab,
+    pub(crate) politics_sub_tab: Option<PoliticsSubTab>,
+    pub(crate) urgent: bool,
+}
+
+/// Computes the nearest upcoming deadline across active bill vote, crisis alert,
+/// next election, and active legislature promises (#135).
+pub(crate) fn next_hud_deadline(
+    day: u32,
+    economy: &NationEconomy,
+    events: &EventState,
+    mandate: &MandateState,
+) -> Option<HudDeadline> {
+    let mut best: Option<HudDeadline> = None;
+    let mut consider = |candidate: HudDeadline| {
+        if best
+            .as_ref()
+            .is_none_or(|curr| candidate.days_left < curr.days_left)
+        {
+            best = Some(candidate);
+        }
+    };
+    if let Some(bill) = &economy.active_bill {
+        consider(HudDeadline {
+            label: "Prossima scadenza",
+            detail: format!("Voto legge · {}g", bill.days_left),
+            days_left: bill.days_left,
+            tab: UiTab::Politics,
+            politics_sub_tab: Some(PoliticsSubTab::Laws),
+            urgent: bill.days_left <= 7,
+        });
+    }
+    if let Some(alert) = events.alerts.first() {
+        let left = alert.deadline.saturating_sub(day);
+        consider(HudDeadline {
+            label: "Allerta crisi",
+            detail: format!("Scatta tra {left}g"),
+            days_left: left,
+            tab: UiTab::News,
+            politics_sub_tab: None,
+            urgent: left <= 10,
+        });
+    }
+    if economy.next_election_day >= day {
+        let left = economy.next_election_day.saturating_sub(day);
+        consider(HudDeadline {
+            label: "Prossima scadenza",
+            detail: format!("Elezioni · {left}g"),
+            days_left: left,
+            tab: UiTab::Politics,
+            politics_sub_tab: Some(PoliticsSubTab::Elections),
+            urgent: left <= 30,
+        });
+    }
+    if let Some(left) = mandate
+        .promises
+        .iter()
+        .filter(|p| p.status == crate::mandate::PromiseStatus::Active && p.deadline_day >= day)
+        .map(|p| p.deadline_day.saturating_sub(day))
+        .min()
+    {
+        consider(HudDeadline {
+            label: "Prossima scadenza",
+            detail: format!("Promessa · {left}g"),
+            days_left: left,
+            tab: UiTab::State,
+            politics_sub_tab: None,
+            urgent: left <= 30,
+        });
+    }
+    best
+}
+
+/// Clickable next-deadline indicator in the top HUD bar (#135).
+pub(crate) fn draw_hud_deadline_chip(ui: &mut egui::Ui, deadline: &HudDeadline) -> egui::Response {
+    let value_color = if deadline.urgent {
+        crate::theme::TEXT_WARN
+    } else {
+        crate::theme::TEXT_PRIMARY
+    };
+    let label = ui.painter().layout_no_wrap(
+        deadline.label.to_string(),
+        crate::theme::font_ui_regular(ui.ctx(), 12.0),
+        crate::theme::TEXT_MUTED,
+    );
+    let value = ui.painter().layout_no_wrap(
+        deadline.detail.clone(),
+        crate::theme::font_ui_regular(ui.ctx(), 15.0),
+        value_color,
+    );
+    let width = label.size().x.max(value.size().x);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, HUD_ITEM_HEIGHT), egui::Sense::click());
+    let painter = ui.painter();
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(
+            rect.expand2(egui::vec2(8.0, 0.0)),
+            egui::CornerRadius::same(crate::theme::RADIUS_SM),
+            crate::theme::BG_CARD_HOVER,
+        );
+    }
+    let top = rect.center().y - (label.size().y + value.size().y) * 0.5;
+    let value_y = top + label.size().y;
+    painter.galley(
+        egui::pos2(rect.left(), top),
+        label,
+        crate::theme::TEXT_MUTED,
+    );
+    painter.galley(egui::pos2(rect.left(), value_y), value, value_color);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{} — clic per aprire la scheda", deadline.detail))
+}
+
+/// HUD KPI chip content (main value + optional coloured sub-value with units and trends, #135).
 pub(crate) fn hud_kpi_content(
     kpi: HudKpi,
     economy: &NationEconomy,
@@ -83,22 +203,58 @@ pub(crate) fn hud_kpi_content(
                 Some((growth_text, growth_color)),
             )
         }
-        HudKpi::Treasury => (format_billions(economy.treasury_b), None),
-        HudKpi::DebtSpread => {
-            let spread_color = if economy.spread_bps > 200.0 {
+        HudKpi::Treasury => {
+            let bal = economy.monthly_balance_b;
+            let bal_color = if bal >= 0.0 {
+                crate::theme::TEXT_OK
+            } else {
                 crate::theme::TEXT_DANGER
+            };
+            (
+                format_billions(economy.treasury_b),
+                Some((format!("{}/m", format_signed_billions(bal)), bal_color)),
+            )
+        }
+        HudKpi::DebtSpread => {
+            let spread_color = if economy.spread_bps > 220.0 {
+                crate::theme::TEXT_DANGER
+            } else if economy.spread_bps > 150.0 {
+                crate::theme::TEXT_WARN
             } else {
                 crate::theme::TEXT_SECONDARY
             };
             (
                 format!("{:.0}%", economy.debt_to_gdp_pct),
-                Some((format!("{:.0}", economy.spread_bps.round()), spread_color)),
+                Some((
+                    format!("{:.0} pb", economy.spread_bps.round()),
+                    spread_color,
+                )),
             )
         }
-        HudKpi::Energy => (
-            format!("{:.0}%", (economy.energy_reserve_ratio * 100.0).round()),
-            None,
-        ),
+        HudKpi::PoliticalCapital => {
+            let committed = crate::laws::committed_bill_cp(economy);
+            let extra = if committed > 0.0 {
+                Some((format!("-{committed:.0} imp."), crate::theme::TEXT_WARN))
+            } else {
+                Some(("/100".to_string(), crate::theme::TEXT_MUTED))
+            };
+            (
+                format!("{:.0} CP", economy.political_capital.round()),
+                extra,
+            )
+        }
+        HudKpi::Energy => {
+            let margin = economy.energy_supply_gw() - economy.energy_demand_gw();
+            let margin_color = if margin >= 0.0 {
+                crate::theme::TEXT_SECONDARY
+            } else {
+                crate::theme::TEXT_DANGER
+            };
+            (
+                format!("{:.0}%", (economy.energy_reserve_ratio * 100.0).round()),
+                Some((format!("{margin:+.1} GW"), margin_color)),
+            )
+        }
         HudKpi::Approval => (format!("{:.0}%", economy.approval_pct.round()), None),
     }
 }

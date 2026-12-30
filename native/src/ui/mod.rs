@@ -298,21 +298,23 @@ impl WorldFilter {
     }
 }
 
-/// HUD KPI chip ids in display order (web `App.tsx:1663-1769`).
+/// HUD KPI chip ids in display order (#135: includes CP alongside core macro KPIs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudKpi {
     Gdp,
     Treasury,
     DebtSpread,
+    PoliticalCapital,
     Energy,
     Approval,
 }
 
 impl HudKpi {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Gdp,
         Self::Treasury,
         Self::DebtSpread,
+        Self::PoliticalCapital,
         Self::Energy,
         Self::Approval,
     ];
@@ -322,6 +324,7 @@ impl HudKpi {
             Self::Gdp => "PIL",
             Self::Treasury => "Cassa",
             Self::DebtSpread => "Debito e spread",
+            Self::PoliticalCapital => "Capitale politico",
             Self::Energy => "Energia",
             Self::Approval => "Consenso",
         }
@@ -330,8 +333,8 @@ impl HudKpi {
     pub fn tab(self) -> UiTab {
         match self {
             Self::Gdp | Self::Treasury | Self::DebtSpread => UiTab::Economy,
+            Self::PoliticalCapital | Self::Approval => UiTab::Politics,
             Self::Energy => UiTab::Energy,
-            Self::Approval => UiTab::Politics,
         }
     }
 
@@ -340,6 +343,7 @@ impl HudKpi {
             Self::Gdp => &breakdowns.gdp,
             Self::Treasury => &breakdowns.treasury,
             Self::DebtSpread => &breakdowns.debt_spread,
+            Self::PoliticalCapital => &breakdowns.political_capital,
             Self::Energy => &breakdowns.energy,
             Self::Approval => &breakdowns.approval,
         }
@@ -365,6 +369,11 @@ impl HudKpi {
                 "Il Debito/PIL confronta tutto il debito pubblico con la grandezza dell'economia (es. 135% = debito superiore a un anno di PIL). Lo Spread (in punti base) misura quanto i mercati si fidano del tuo Paese: più è alto (oltre 200), più interessi paghi ogni mese.",
                 "Consiglio: riduci il deficit, fai crescere il PIL ed evita instabilità politica per far scendere lo Spread e risparmiare miliardi di interessi.",
             ),
+            Self::PoliticalCapital => (
+                "Cos'è il Capitale Politico (CP)?",
+                "È la tua forza di manovra istituzionale (da 0 a 100 CP): serve per approvare manovre fiscali, leggi in Parlamento, decreti, trattati, sanzioni e azioni diplomatiche o d'opposizione.",
+                "Consiglio: si rigenera ogni mese in base a stabilità e squadra di Governo. Controlla eventuali CP già impegnati per una legge in aula prima di spendere.",
+            ),
             Self::Energy => (
                 "Cos'è la Copertura Energetica?",
                 "Indica quanta elettricità producono le tue centrali (più eventuali importazioni) rispetto al fabbisogno di famiglie e industrie. Sotto il 100% ci sono carenze: le bollette schizzano, l'inflazione sale e le fabbriche rallentano.",
@@ -387,12 +396,26 @@ pub enum HudChipState {
     Danger,
 }
 
-/// HUD chip state thresholds (web `.hud-kpi-chip.state-*` classes).
+/// Single source of truth for energy grid status thresholds across HUD, Stato,
+/// and Energia (#135): `< 96%` Danger, `< 102%` Warn (amber), `>= 102%` Ok.
+pub fn energy_chip_state(energy_reserve_ratio: f64) -> HudChipState {
+    if energy_reserve_ratio < 0.96 {
+        HudChipState::Danger
+    } else if energy_reserve_ratio < 1.02 {
+        HudChipState::Warn
+    } else {
+        HudChipState::Ok
+    }
+}
+
+/// HUD chip state thresholds (unified across panels, #135).
 pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy) -> HudChipState {
     match kpi {
         HudKpi::Gdp => HudChipState::Neutral,
         HudKpi::Treasury => {
-            if economy.monthly_balance_b < -4.0 {
+            if economy.treasury_b < 0.0 {
+                HudChipState::Danger
+            } else if economy.monthly_balance_b < -4.0 {
                 HudChipState::Warn
             } else {
                 HudChipState::Neutral
@@ -401,17 +424,24 @@ pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy) -> HudChipState {
         HudKpi::DebtSpread => {
             if economy.spread_bps > 220.0 {
                 HudChipState::Danger
+            } else if economy.spread_bps > 150.0 {
+                HudChipState::Warn
             } else {
                 HudChipState::Neutral
             }
         }
-        HudKpi::Energy => {
-            if economy.energy_reserve_ratio < 0.96 {
+        HudKpi::PoliticalCapital => {
+            let free =
+                (economy.political_capital - crate::laws::committed_bill_cp(economy)).max(0.0);
+            if free < 10.0 {
                 HudChipState::Danger
+            } else if free < 25.0 {
+                HudChipState::Warn
             } else {
                 HudChipState::Ok
             }
         }
+        HudKpi::Energy => energy_chip_state(economy.energy_reserve_ratio),
         HudKpi::Approval => {
             if economy.approval_pct < 38.0 {
                 HudChipState::Danger
@@ -447,6 +477,8 @@ pub struct WorldUiState {
     pub world_limit: usize,
     /// Treaty armed for two-step revoke confirmation (shared inspector/negotiator).
     pub treaty_revoke_confirm: Option<String>,
+    /// Target nation ISO armed for two-step war declaration confirmation (#138).
+    pub war_declare_confirm: Option<String>,
 }
 
 impl Default for WorldUiState {
@@ -462,11 +494,12 @@ impl Default for WorldUiState {
             news_filter: None,
             world_limit: WORLD_PAGE,
             treaty_revoke_confirm: None,
+            war_declare_confirm: None,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PoliticsSubTab {
     #[default]
     Situation,
@@ -523,13 +556,22 @@ pub enum EconomySubTab {
     Chains,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct EconomyUiState {
     pub sub_tab: EconomySubTab,
     pub draft: TaxManeuverDraft,
-    /// When false, shows the 4 one-click Macro Strategy Packages first and
-    /// keeps the 13 granular Laffer/spending sliders collapsed behind a toggle.
+    /// Issue #133: show fiscal/spending levers directly without requiring an extra click.
     pub show_advanced_sliders: bool,
+}
+
+impl Default for EconomyUiState {
+    fn default() -> Self {
+        Self {
+            sub_tab: EconomySubTab::Taxes,
+            draft: TaxManeuverDraft::default(),
+            show_advanced_sliders: true,
+        }
+    }
 }
 
 impl Default for GovernmentUiState {

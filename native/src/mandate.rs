@@ -169,6 +169,15 @@ pub struct MandateState {
     /// Keys of the decisions already in force when the mandate opened.
     #[serde(default)]
     pub opening_choices: Option<Vec<String>>,
+    /// Role (`true` = government, `false` = opposition) for which the open mandate was created (#119).
+    #[serde(default)]
+    pub mandate_role_government: Option<bool>,
+    /// Election day already handled by the mandate lifecycle (#119).
+    #[serde(default)]
+    pub last_mandate_election_day: u32,
+    /// Readable outcome of the previous mandate closed on election or role change (#119).
+    #[serde(default)]
+    pub last_closed_mandate: Option<String>,
 }
 
 /// Days in a row a condition must hold before the promise counts as kept.
@@ -189,6 +198,51 @@ fn decisive(mandate_opening: &[String], current: &[Choice], area: Area) -> Optio
     (!labels.is_empty()).then(|| labels.join(" e "))
 }
 
+/// Infer whether the currently stored mandate belongs to government (`Some(true)`),
+/// opposition (`Some(false)`), or has not been opened yet (`None`). Falls back to
+/// objective/promise metrics so older saves without `mandate_role_government` are
+/// still reconciled accurately (#119).
+pub fn inferred_mandate_government(mandate: &MandateState) -> Option<bool> {
+    if let Some(gov) = mandate.mandate_role_government {
+        return Some(gov);
+    }
+    if mandate.objectives.is_empty() && mandate.promises.is_empty() {
+        return None;
+    }
+    let has_opp = mandate
+        .objectives
+        .iter()
+        .any(|o| o.metric.starts_with("opp_"))
+        || mandate
+            .promises
+            .iter()
+            .any(|p| p.metric.starts_with("promise_opp"));
+    Some(!has_opp)
+}
+
+/// Returns `true` when the open mandate matches `player_government` (or is still empty).
+pub fn mandate_matches_role(mandate: &MandateState, player_government: bool) -> bool {
+    inferred_mandate_government(mandate).is_none_or(|is_gov| is_gov == player_government)
+}
+
+/// Clear and reopen a fresh mandate matching `campaign.player_government`, capturing
+/// both domestic and strategic choices already in force on `day` (#119, #120).
+pub fn reopen_mandate(
+    mandate: &mut MandateState,
+    nation: &NationEconomy,
+    campaign: &CampaignState,
+    strategic: &[Choice],
+    day: u32,
+) {
+    mandate.streak = 0;
+    mandate.last_default_warning_day = 0;
+    mandate.objectives.clear();
+    mandate.promises.clear();
+    mandate.opening_choices = None;
+    mandate.mandate_role_government = Some(campaign.player_government);
+    open_mandate(mandate, nation, campaign, strategic, day);
+}
+
 /// Open objectives and promises on day 0, before the player can act, so that
 /// every later decision is recognised as one.
 pub fn open_mandate(
@@ -204,6 +258,11 @@ pub fn open_mandate(
     if mandate.promises.is_empty() {
         open_promises(mandate, nation, campaign, day);
     }
+    if mandate.mandate_role_government.is_none()
+        && (!mandate.objectives.is_empty() || !mandate.promises.is_empty())
+    {
+        mandate.mandate_role_government = Some(campaign.player_government);
+    }
     if mandate.opening_choices.is_none() {
         mandate.opening_choices = Some(
             choices::domestic(nation, campaign)
@@ -213,6 +272,169 @@ pub fn open_mandate(
                 .collect(),
         );
     }
+}
+
+/// Close the previous mandate without penalizing promises made impossible by a
+/// role change or new legislature, and open a fresh mandate for the player's
+/// current role (#119). Handles:
+/// - Government -> Opposition (lost election)
+/// - Opposition -> Government (won election or successful no-confidence)
+/// - Government -> Government (re-election: closes ended term, opens fresh legislature)
+/// - Opposition -> Opposition (lost election while in opposition: opens next cycle)
+pub fn sync_for_role_or_election(
+    mandate: &mut MandateState,
+    nation: &mut NationEconomy,
+    campaign: &mut CampaignState,
+    strategic: &[Choice],
+    day: u32,
+) -> Vec<NewsDraft> {
+    let role_mismatch = !mandate_matches_role(mandate, campaign.player_government);
+    let new_election = campaign
+        .last_election_day
+        .is_some_and(|ed| ed > mandate.last_mandate_election_day && ed <= day);
+    if !role_mismatch && !new_election {
+        return Vec::new();
+    }
+    let was_gov = inferred_mandate_government(mandate).unwrap_or(!campaign.player_government);
+    let had_mandate = !mandate.objectives.is_empty() || !mandate.promises.is_empty();
+    let mut drafts = Vec::new();
+
+    if had_mandate {
+        // When an opposition player wins government, count the core victory
+        // objective/promise as fulfilled before closing out the opposition term.
+        if !was_gov && campaign.player_government {
+            for obj in &mut mandate.objectives {
+                if obj.metric == "opp_win_election" {
+                    obj.done = true;
+                    obj.failed = false;
+                    obj.progress = 100;
+                    obj.current = 1.0;
+                }
+            }
+            for prom in &mut mandate.promises {
+                if prom.metric == "promise_opp_win" && prom.status == PromiseStatus::Active {
+                    prom.status = PromiseStatus::Kept;
+                    prom.progress = 100;
+                    prom.current = 1.0;
+                    if !prom.settled {
+                        prom.settled = true;
+                        campaign.credibility =
+                            clamp(campaign.credibility + 6.0, 10.0, 100.0).round();
+                    }
+                }
+            }
+        }
+        let done_obj = mandate.objectives.iter().filter(|o| o.done).count();
+        let total_obj = mandate.objectives.len();
+        let kept_prom = mandate
+            .promises
+            .iter()
+            .filter(|p| p.status == PromiseStatus::Kept)
+            .count();
+        let closed_active_prom = mandate
+            .promises
+            .iter()
+            .filter(|p| p.status == PromiseStatus::Active)
+            .count();
+        // Remaining active promises are closed cleanly without broken-promise penalties.
+        let (title, body, summary) = match (was_gov, campaign.player_government) {
+            (true, false) => (
+                format!("{}: mandato di governo concluso alle urne", nation.name),
+                format!(
+                    "Cambio di maggioranza: chiusi {done_obj}/{total_obj} obiettivi e {kept_prom} promesse mantenute ({closed_active_prom} promesse di governo chiuse senza penalità). Aperto il nuovo mandato di opposizione."
+                ),
+                format!(
+                    "Mandato di governo concluso alle urne ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute; {closed_active_prom} chiuse senza penalità)."
+                ),
+            ),
+            (false, true) => (
+                format!(
+                    "{}: mandato d'opposizione compiuto, si apre il mandato di governo",
+                    nation.name
+                ),
+                format!(
+                    "Hai conquistato il Governo ({done_obj}/{total_obj} obiettivi d'opposizione, {kept_prom} promesse mantenute; {closed_active_prom} non più applicabili chiuse senza penalità). Attivati i nuovi obiettivi e le promesse di governo."
+                ),
+                format!(
+                    "Mandato d'opposizione concluso con la conquista del Governo ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute)."
+                ),
+            ),
+            (true, true) => (
+                format!("{}: rielezione confermata, nuova legislatura", nation.name),
+                format!(
+                    "Conclusa la legislatura precedente ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute; {closed_active_prom} archiviate senza penalità). Aperto un nuovo mandato di governo."
+                ),
+                format!(
+                    "Legislatura precedente conclusa con rielezione ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute)."
+                ),
+            ),
+            (false, false) => (
+                format!(
+                    "{}: urne chiuse, nuovo ciclo d'opposizione",
+                    nation.name
+                ),
+                format!(
+                    "Chiuso il ciclo elettorale ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute; {closed_active_prom} archiviate senza penalità). Aperto un nuovo mandato d'opposizione."
+                ),
+                format!(
+                    "Ciclo d'opposizione concluso alle urne ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute)."
+                ),
+            ),
+        };
+        mandate.last_closed_mandate = Some(summary);
+        drafts.push(NewsDraft {
+            day,
+            category: "politics",
+            severity: "info",
+            title,
+            body,
+            nation_iso: nation.iso_num.clone(),
+        });
+    }
+
+    if role_mismatch || mandate.outcome.as_deref() == Some("Mandato compiuto") {
+        mandate.outcome = None;
+    }
+    if let Some(ed) = campaign.last_election_day {
+        mandate.last_mandate_election_day = mandate.last_mandate_election_day.max(ed);
+    }
+    reopen_mandate(mandate, nation, campaign, strategic, day);
+    drafts
+}
+
+/// Reconcile a loaded save whose mandate does not match `campaign.player_government`
+/// (#119), without mutating nation/campaign stats or triggering false penalties.
+pub fn reconcile_loaded_mandate(
+    mandate: &mut MandateState,
+    nation: &NationEconomy,
+    campaign: &CampaignState,
+    strategic: &[Choice],
+    day: u32,
+) -> bool {
+    if mandate_matches_role(mandate, campaign.player_government) {
+        if mandate.mandate_role_government.is_none()
+            && (!mandate.objectives.is_empty() || !mandate.promises.is_empty())
+        {
+            mandate.mandate_role_government = Some(campaign.player_government);
+        }
+        return false;
+    }
+    let done_obj = mandate.objectives.iter().filter(|o| o.done).count();
+    let total_obj = mandate.objectives.len();
+    let kept_prom = mandate
+        .promises
+        .iter()
+        .filter(|p| p.status == PromiseStatus::Kept)
+        .count();
+    mandate.last_closed_mandate = Some(format!(
+        "Mandato precedente riallineato al caricamento ({done_obj}/{total_obj} obiettivi, {kept_prom} promesse mantenute)."
+    ));
+    mandate.outcome = None;
+    if let Some(ed) = campaign.last_election_day {
+        mandate.last_mandate_election_day = mandate.last_mandate_election_day.max(ed);
+    }
+    reopen_mandate(mandate, nation, campaign, strategic, day);
+    true
 }
 
 /// GDP-proportional sovereign default thresholds `(hard_floor, spread_floor, debt_floor)`
@@ -266,7 +488,18 @@ pub fn evaluate(
     if mandate.outcome.is_some() {
         return;
     }
-    open_mandate(mandate, nation, campaign, strategic, day);
+    let role_mismatch = !mandate_matches_role(mandate, campaign.player_government);
+    let new_election = campaign
+        .last_election_day
+        .is_some_and(|ed| ed > mandate.last_mandate_election_day && ed <= day);
+    if role_mismatch || new_election {
+        if let Some(ed) = campaign.last_election_day {
+            mandate.last_mandate_election_day = mandate.last_mandate_election_day.max(ed);
+        }
+        reopen_mandate(mandate, nation, campaign, strategic, day);
+    } else {
+        open_mandate(mandate, nation, campaign, strategic, day);
+    }
     if mandate.quarterly_baseline.is_none() {
         mandate.quarterly_baseline = Some(snapshot_baseline(nation, day));
     }
@@ -450,8 +683,8 @@ pub fn evaluate_live(
     month_end: bool,
     show_quarterly_briefing: bool,
 ) -> Vec<NewsDraft> {
+    let mut drafts = sync_for_role_or_election(mandate, nation, campaign, strategic, day);
     evaluate(mandate, nation, campaign, strategic, day, month_end);
-    let mut drafts = Vec::new();
     // Issue #84: warn the player before sovereign default triggers so they can react!
     if campaign.player_government && month_end && mandate.outcome.is_none() {
         let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
@@ -1109,11 +1342,13 @@ pub fn acknowledge(mandate: &mut MandateState, nation: &mut NationEconomy) {
 
 /// Acknowledge outcome with real regime transition on government fall (Issue #38):
 /// drops the player into playable Opposition with caretaker rival coalition and
-/// schedules elections in 180 days.
+/// schedules elections in 180 days. Passes `strategic` choices so pre-existing
+/// doctrines and treaties are not miscounted as new decisions (#120).
 pub fn acknowledge_with_transition(
     mandate: &mut MandateState,
     nation: &mut NationEconomy,
     campaign: &mut CampaignState,
+    strategic: &[Choice],
     day: u32,
 ) -> Vec<NewsDraft> {
     let Some(outcome) = mandate.outcome.take() else {
@@ -1141,11 +1376,7 @@ pub fn acknowledge_with_transition(
             }
             nation.next_election_day = day + 180;
             campaign.announced_election_day = Some(nation.next_election_day);
-            mandate.streak = 0;
-            mandate.objectives.clear();
-            mandate.promises.clear();
-            mandate.opening_choices = None;
-            open_mandate(mandate, nation, campaign, &[], day);
+            reopen_mandate(mandate, nation, campaign, strategic, day);
             news.push(NewsDraft {
                 day,
                 category: "politics",
@@ -1178,11 +1409,7 @@ pub fn acknowledge_with_transition(
                 .iter()
                 .any(|o| o.metric.starts_with("opp_"));
             if was_opposition_mandate && campaign.player_government {
-                mandate.streak = 0;
-                mandate.objectives.clear();
-                mandate.promises.clear();
-                mandate.opening_choices = None;
-                open_mandate(mandate, nation, campaign, &[], day);
+                reopen_mandate(mandate, nation, campaign, strategic, day);
             }
         }
         _ => {}
@@ -1368,7 +1595,7 @@ mod tests {
         nation.nudge_tariffs_by(1.0);
         evaluate(&mut mandate, &nation, &campaign, &[], 1, false);
         assert_eq!(mandate.outcome.as_deref(), Some("Mandato compiuto"));
-        acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, 1);
+        acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, &[], 1);
         evaluate(&mut mandate, &nation, &campaign, &[], 2, false);
         assert!(mandate.outcome.is_none(), "victory modal must not loop");
         // The game goes on, defeats included.
@@ -1426,7 +1653,7 @@ mod tests {
         evaluate(&mut mandate, &nation, &campaign, &[], 60, true);
         assert_eq!(mandate.outcome.as_deref(), Some("Caduta del governo"));
 
-        let drafts = acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, 60);
+        let drafts = acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, &[], 60);
         assert!(!drafts.is_empty());
         assert!(mandate.outcome.is_none());
         assert!(
@@ -1977,12 +2204,249 @@ mod tests {
             outcome: Some("Caduta del governo".into()),
             ..Default::default()
         };
-        acknowledge_with_transition(&mut m, &mut it, &mut camp, 90);
+        acknowledge_with_transition(&mut m, &mut it, &mut camp, &[], 90);
         assert!(
             it.political_capital >= 18.0,
             "falling into opposition must keep >=18 CP, got {}",
             it.political_capital
         );
         set_player_iso("380");
+    }
+
+    #[test]
+    fn issue119_mandate_switches_on_election_no_confidence_and_load_reconcile() {
+        use crate::economy::with_test_player;
+        use crate::politics::{perform_opposition, run_due_elections, OppositionAction};
+
+        with_test_player("380", || {
+            // 1. Government -> Opposition via lost scheduled election.
+            let mut nation = italy();
+            let mut camp = CampaignState::default();
+            let mut m = MandateState::default();
+            let news = NewsLog::default();
+            evaluate(&mut m, &nation, &camp, &[], 0, false);
+            assert!(m.objectives.iter().all(|o| !o.metric.starts_with("opp_")));
+            assert_eq!(m.mandate_role_government, Some(true));
+
+            let cred_before = camp.credibility;
+            nation.next_election_day = 100;
+            nation.approval_pct = 20.0;
+            nation.unrest_pct = 75.0;
+            nation.gdp_growth_pct = -4.0;
+            for p in &mut nation.parties {
+                if p.in_coalition {
+                    p.support_pct = (p.support_pct * 0.45).max(3.0);
+                } else {
+                    p.support_pct = (p.support_pct * 1.45).min(60.0);
+                }
+            }
+            let mut nations = vec![nation];
+            let mut fixed_rng = || 0.5;
+            run_due_elections(
+                &mut nations,
+                &["380".to_string()],
+                100,
+                false,
+                &mut camp,
+                &mut fixed_rng,
+            );
+            let mut nation = nations.remove(0);
+            assert!(
+                !camp.player_government,
+                "Italy should have lost the election into opposition"
+            );
+            let drafts = evaluate_live(
+                &mut m,
+                &mut nation,
+                &mut camp,
+                &[],
+                &news,
+                101,
+                false,
+                false,
+            );
+            assert!(drafts
+                .iter()
+                .any(|d| d.title.contains("mandato di governo concluso")));
+            assert!(
+                m.objectives.iter().all(|o| o.metric.starts_with("opp_")),
+                "expected opposition objectives after losing election, got {:?}",
+                m.objectives
+            );
+            assert!(m
+                .promises
+                .iter()
+                .all(|p| p.metric.starts_with("promise_opp")));
+            assert_eq!(m.mandate_role_government, Some(false));
+            assert!(
+                m.last_closed_mandate.is_some(),
+                "old mandate summary must be recorded"
+            );
+            assert_eq!(
+                camp.credibility, cred_before,
+                "closing impossible gov promises must not penalize credibility"
+            );
+
+            // 2. Opposition -> Government via NoConfidence vote (after player campaigns back).
+            nation.political_capital = 50.0;
+            nation.coalition_cohesion = 15.0;
+            nation.stability_pct = 15.0;
+            nation.approval_pct = 18.0;
+            camp.momentum = 10.0;
+            camp.actions_taken_since_election = 5;
+            for p in &mut nation.parties {
+                if p.is_player_party {
+                    p.support_pct = 38.0;
+                } else if p.in_coalition {
+                    p.support_pct = (p.support_pct * 0.6).max(3.0);
+                }
+            }
+            let sum: f64 = nation.parties.iter().map(|p| p.support_pct).sum();
+            for p in &mut nation.parties {
+                p.support_pct = (p.support_pct / sum) * 100.0;
+            }
+            perform_opposition(&mut nation, &mut camp, 120, OppositionAction::NoConfidence)
+                .expect("no-confidence should pass");
+            assert!(
+                camp.player_government,
+                "strong opposition winning NoConfidence should return to government"
+            );
+            let drafts2 = sync_for_role_or_election(&mut m, &mut nation, &mut camp, &[], 120);
+            assert!(drafts2
+                .iter()
+                .any(|d| d.title.contains("mandato di governo")));
+            assert!(
+                m.objectives.iter().all(|o| !o.metric.starts_with("opp_")),
+                "expected government objectives after returning via NoConfidence, got {:?}",
+                m.objectives
+            );
+            assert!(m
+                .promises
+                .iter()
+                .all(|p| !p.metric.starts_with("promise_opp")));
+            assert_eq!(m.mandate_role_government, Some(true));
+
+            // 3. Re-election (Government -> Government) opens fresh legislature mandate cleanly.
+            m.objectives[0].done = true;
+            nation.next_election_day = 500;
+            nation.approval_pct = 75.0;
+            nation.unrest_pct = 0.0;
+            let mut nations = vec![nation];
+            run_due_elections(
+                &mut nations,
+                &["380".to_string()],
+                500,
+                false,
+                &mut camp,
+                &mut fixed_rng,
+            );
+            let mut nation = nations.remove(0);
+            assert!(camp.player_government);
+            let drafts3 = sync_for_role_or_election(&mut m, &mut nation, &mut camp, &[], 500);
+            assert!(drafts3.iter().any(|d| d.title.contains("rielezione")));
+            assert!(m.objectives.iter().all(|o| !o.done));
+            assert_eq!(m.mandate_role_government, Some(true));
+
+            // 4. Loaded save reconciliation fixes mismatched role/mandate without false penalties.
+            let mut mismatch_camp = CampaignState {
+                player_government: false,
+                ..Default::default()
+            };
+            let mut mismatch_mandate = MandateState::default();
+            evaluate(
+                &mut mismatch_mandate,
+                &nation,
+                &CampaignState::default(),
+                &[],
+                0,
+                false,
+            );
+            mismatch_mandate.mandate_role_government = None; // simulate old save
+            assert!(reconcile_loaded_mandate(
+                &mut mismatch_mandate,
+                &nation,
+                &mismatch_camp,
+                &[],
+                200,
+            ));
+            assert!(mismatch_mandate
+                .objectives
+                .iter()
+                .all(|o| o.metric.starts_with("opp_")));
+            assert_eq!(mismatch_mandate.mandate_role_government, Some(false));
+            assert!(!reconcile_loaded_mandate(
+                &mut mismatch_mandate,
+                &nation,
+                &mismatch_camp,
+                &[],
+                200,
+            ));
+            mismatch_camp.active = true;
+        });
+    }
+
+    #[test]
+    fn issue120_transition_preserves_preexisting_strategic_choices() {
+        use crate::diplomacy::{DiplomacyState, Treaty, TreatyKind};
+        use crate::economy::with_test_player;
+        use crate::nexus::NexusState;
+
+        with_test_player("276", || {
+            let mut germany = economy_for("276").expect("germany");
+            let mut diplomacy = DiplomacyState::default();
+            diplomacy.treaties.push(Treaty {
+                a: "276".into(),
+                b: "578".into(),
+                kind: TreatyKind::EnergyCorridor,
+                level: 1,
+                expires_day: 900,
+                active: true,
+            });
+            let nexus = NexusState::default();
+            let strategic = crate::choices::strategic(&nexus, &diplomacy);
+            assert!(
+                strategic
+                    .iter()
+                    .any(|c| c.key.starts_with("treaty:276:578")),
+                "pre-existing EnergyCorridor treaty must be in strategic snapshot"
+            );
+
+            let mut camp = CampaignState::default();
+            let mut m = MandateState::default();
+            open_mandate(&mut m, &germany, &camp, &strategic, 0);
+            // Transition via "Mandato compiuto" at day 60, passing live strategic choices.
+            m.outcome = Some("Mandato compiuto".into());
+            m.objectives[0].metric = "opp_win_election".into();
+            acknowledge_with_transition(&mut m, &mut germany, &mut camp, &strategic, 60);
+            let opening = m.opening_choices.clone().unwrap_or_default();
+            assert!(
+                opening.iter().any(|k| k.starts_with("treaty:276:578")),
+                "transition must record pre-existing strategic choices: {opening:?}"
+            );
+
+            // Passive Germany for 240 days must NOT keep promise_energy from that pre-existing treaty.
+            germany.energy_reserve_ratio = 1.12;
+            germany.electricity_price_idx = 95.0;
+            let news = NewsLog::default();
+            for d in 61..=300 {
+                evaluate_live(
+                    &mut m,
+                    &mut germany,
+                    &mut camp,
+                    &strategic,
+                    &news,
+                    d,
+                    d % 30 == 0,
+                    false,
+                );
+            }
+            assert!(
+                !m.promises
+                    .iter()
+                    .any(|p| p.metric == "promise_energy" && p.status == PromiseStatus::Kept),
+                "pre-existing treaty must not fulfill energy promise after transition: {:?}",
+                m.promises
+            );
+        });
     }
 }

@@ -4,11 +4,68 @@ pub(crate) fn crisis_choice_button(
     ui: &mut egui::Ui,
     choice: &crate::events::PendingChoice,
 ) -> bool {
+    crisis_choice_button_state(ui, choice, None, None)
+}
+
+pub(crate) fn crisis_choice_button_state(
+    ui: &mut egui::Ui,
+    choice: &crate::events::PendingChoice,
+    available_cp: Option<f64>,
+    available_treasury: Option<f64>,
+) -> bool {
+    let lack_cp =
+        choice.required_cp > 0.0 && available_cp.is_some_and(|cp| cp + 1e-9 < choice.required_cp);
+    let creates_debt = choice.creates_debt
+        || (choice.treasury_delta_b < 0.0
+            && available_treasury.is_some_and(|t| t + choice.treasury_delta_b < 0.0));
+    let mut warnings: Vec<(String, egui::Color32)> = Vec::new();
+    if lack_cp {
+        let have = available_cp.unwrap_or(0.0).floor().max(0.0);
+        warnings.push((
+            format!(
+                "Capitale Politico insufficiente: servono {:.0} CP (disponibili: {have:.0})",
+                choice.required_cp
+            ),
+            crate::theme::TEXT_DANGER,
+        ));
+    }
+    if creates_debt {
+        let shortfall = match available_treasury {
+            Some(t) => (-choice.treasury_delta_b).min(-(t + choice.treasury_delta_b)),
+            None => (-choice.treasury_delta_b).max(0.0),
+        };
+        let debt_note = if shortfall > 0.0 {
+            format!(
+                "Cassa insufficiente: {} saranno aggiunti al debito pubblico.",
+                crate::economy::format_billions(shortfall)
+            )
+        } else {
+            "Cassa insufficiente: la spesa sarà finanziata a debito.".to_string()
+        };
+        warnings.push((debt_note, crate::theme::TEXT_WARN));
+    }
+
     let width = ui.available_width().max(220.0);
     let wrap = (width - 28.0).max(80.0);
-    let lines: Vec<_> = [
-        (&choice.label, 14.0, crate::theme::TEXT_PRIMARY),
-        (&choice.description, 13.0, crate::theme::TEXT_SECONDARY),
+    let mut lines: Vec<_> = [
+        (
+            &choice.label,
+            14.0,
+            if lack_cp {
+                crate::theme::TEXT_MUTED
+            } else {
+                crate::theme::TEXT_PRIMARY
+            },
+        ),
+        (
+            &choice.description,
+            13.0,
+            if lack_cp {
+                crate::theme::TEXT_MUTED
+            } else {
+                crate::theme::TEXT_SECONDARY
+            },
+        ),
         (&choice.preview, 12.0, crate::theme::TEXT_MUTED),
     ]
     .into_iter()
@@ -18,8 +75,14 @@ pub(crate) fn crisis_choice_button(
         ui.painter().layout(text.clone(), font, color, wrap)
     })
     .collect();
+    for (text, color) in &warnings {
+        let font = crate::theme::font_ui_regular(ui.ctx(), 12.0);
+        lines.push(ui.painter().layout(text.clone(), font, *color, wrap));
+    }
     let height = 20.0 + lines.iter().map(|line| line.size().y + 4.0).sum::<f32>();
-    let (rect, response) = theme::tile(ui, egui::vec2(width, height));
+    let (rect, response) = ui
+        .add_enabled_ui(!lack_cp, |ui| theme::tile(ui, egui::vec2(width, height)))
+        .inner;
     let mut y = rect.top() + 12.0;
     for line in lines {
         let line_height = line.size().y;
@@ -30,7 +93,16 @@ pub(crate) fn crisis_choice_button(
         );
         y += line_height + 4.0;
     }
-    response.clicked()
+    if lack_cp {
+        let have = available_cp.unwrap_or(0.0).floor().max(0.0);
+        let _ = response.on_disabled_hover_text(format!(
+            "Richiede {:.0} CP (disponibili: {have:.0})",
+            choice.required_cp
+        ));
+        false
+    } else {
+        response.clicked()
+    }
 }
 
 /// Infers the most relevant cabinet ministry to brief the player on a crisis
@@ -184,8 +256,10 @@ pub(crate) fn draw_crisis_modal(
                         });
                         ui.add_space(14.0);
                         ui.spacing_mut().item_spacing.y = 9.0;
+                        let avail_cp = player_econ.as_ref().map(|e| e.political_capital);
+                        let avail_treasury = player_econ.as_ref().map(|e| e.treasury_b);
                         for choice in &pending.choices {
-                            if crisis_choice_button(ui, choice) {
+                            if crisis_choice_button_state(ui, choice, avail_cp, avail_treasury) {
                                 chosen = Some(choice.id.clone());
                             }
                         }
@@ -353,6 +427,9 @@ pub(crate) fn draw_red_phone_modal(
                                 label: choice.label.clone(),
                                 description: choice.description.clone(),
                                 preview: choice.preview.clone(),
+                                required_cp: 0.0,
+                                treasury_delta_b: 0.0,
+                                creates_debt: false,
                             };
                             if crisis_choice_button(ui, &pending_choice) {
                                 chosen = Some(choice.id.clone());
@@ -463,6 +540,9 @@ pub(crate) fn draw_outcome_modal(
                                 label: choice.label().into(),
                                 description: choice.description().into(),
                                 preview: choice.preview().into(),
+                                required_cp: 0.0,
+                                treasury_delta_b: 0.0,
+                                creates_debt: false,
                             };
                             if crisis_choice_button(ui, &pending_choice)
                             {
@@ -669,7 +749,7 @@ pub(crate) fn run_pending_choice(
         .iter()
         .map(|(_, economy)| economy.clone())
         .collect();
-    resolve_choice(
+    if let Err(err) = resolve_choice(
         &mut world.6,
         &mut nations,
         &mut world.5,
@@ -679,7 +759,10 @@ pub(crate) fn run_pending_choice(
         &world.4,
         clock.day,
         choice_id,
-    );
+    ) {
+        news.push(clock.day, err);
+        return;
+    }
     for (_, mut economy) in economies.iter_mut() {
         if let Some(next) = nations
             .iter()

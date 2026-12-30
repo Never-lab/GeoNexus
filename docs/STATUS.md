@@ -32,7 +32,7 @@ procedurale in memoria.
 | Guerra | Fronti attivi (apertura Russia-Ucraina), difesa in pace (`#32`), dichiarazione/pace con costi in Capitale Politico, **co-belligeranti alleati** (`WarFront.allies`, `#8`), direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore; **geopolitica IA viva (`#88`)**: frizione regionale, rari cambi di blocco/alleanza e dichiarazioni di guerra IA limitate con notizie causali | `war.rs`, `foreign.rs`, `economy.rs`, `countries.rs`, `ui/` |
 | Mappa e globo | Globo 3D (avvio centrato sull'Europa, drag verticale diretto) e mappa piatta 2D full-screen con clamp rigido ai bordi, entrambi in modalità **Politica** pulita di default con toggle **`Satellite` ISS puro** (NASA Blue Marble senza fill politici né legenda colori), bagliore costiero smorzato, confini terrestri e coste separati sottili/definiti, palette cartografica satura ad alto contrasto (blu, rossi, verdi e ocra pieni) su 6 modi colore, etichette nazioni **in italiano con rilievo 3D oro-champagne** e fade trasparente in zoom-in (single-shaping + cache ancore/candidati per FPS), 52 mari/oceani in corsivo serif, **capoluoghi a tier** con losanga dorata per le capitali e pin argento-avorio con pill scuro (`cities.rs`), evidenziazione provincia segmento-per-segmento senza artefatti di giunzione, atmosfera Fresnel WGSL a doppio rim, icone centrali 2D/3D su terraferma (`CountryLandIndex`) + **pill regionali cliccabili `used/max` su mappa/globo** durante la costruzione (`ui/plants.rs`), legenda contestuale vista, graticola, stelle, camera orbitale con easing e focus nazione in Nuova Partita e al passaggio alla mappa piatta sulla nazione selezionata | `countries.rs`, `map.rs`, `globe.rs`, `cities.rs`, `camera.rs`, `picking.rs`, `view.rs`, `ui/plants.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
-| Shell e UI | HUD 68px con **173 bandiere vettoriali in stile tessile drappeggiato HOI4 War Room** (`flags.rs`, zero duplicati) e 5 KPI ingranditi **centrati al centro** con breakdown popover in cache e **pulsante `?` guida principianti**, font UI geometrico semi-quadrato più grande su tutta la UI (`theme.rs`), data con pill `IN PAUSA`, clock Pausa/0.5x/1x/2x/4x/8x con `selected-paused`, rail flottante allargato (`82×62`) con icone `22px` e badge, drawer flottante `clamp(540,40vw,660)`, inspector estero flottante (`400px`) con **ritratto HD del Capo di Governo estero**, header modale standardizzato (`#55`) e Negoziatore Trattati/Vertici/Storico, tab Politica, Intelligence (con guide in italiano chiaro) e Guerra (fix pulsanti doppi) con illustrazioni originali fittizie (`artwork.rs`), ticker full-width a 5 news cliccabili, tab Notizie con **miniature illustrate** e categoria **`Intelligenza Artificiale`**, **103 ritratti ad olio di politici inventati (52 in stile HOI4 pittorico per Italia, tutti i 23 leader mondiali dedicati, generali e pool prioritari) in PNG nativo (512px) con downsampling anti-sgranatura Lanczos-2** (`texture_for_size`) e leader mondiali unici per nazione senza duplicati né leak tra paesi confinanti, Overview ingrandito con strip KPI e catena causa-effetto, tooltip clampato, modali theme con backdrop corretto, schermata iniziale flottante con titolo **3D estruso** integrata sulla mappa | `ui/`, `artwork.rs`, `flags.rs`, `portraits.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
+| Shell e UI | HUD 68px con **173 bandiere vettoriali in stile tessile drappeggiato HOI4 War Room** (`flags.rs`, zero duplicati), **6 KPI** (incluso Capitale Politico con CP impegnati) con breakdown popover in cache, **prossima scadenza cliccabile** (`#135`) e **pulsante `?` guida principianti**, font UI geometrico semi-quadrato più grande su tutta la UI (`theme.rs`), data con pill `IN PAUSA`, clock Pausa/0.5x/1x/2x/4x/8x con `selected-paused`, rail flottante allargato (`82×62`) con icone `22px` e badge, drawer flottante `clamp(540,40vw,660)` con dock manovra Economia fissato (`#133`) e fallback sulla nazione del giocatore (`#132`), inspector estero flottante (`400px`) con **ritratto HD del Capo di Governo estero**, conferma a due passi per `Dichiara guerra`, costi/effetti inline e proposte esplicite (`#138`), header modale standardizzato (`#55`) e Negoziatore Trattati/Vertici/Storico, tab Politica, Intelligence (con guide in italiano chiaro) e Guerra (fix pulsanti doppi) con illustrazioni originali fittizie (`artwork.rs`), ticker full-width a 5 news cliccabili, tab Notizie con **miniature illustrate** e categoria **`Intelligenza Artificiale`**, **103 ritratti ad olio di politici inventati (52 in stile HOI4 pittorico per Italia, tutti i 23 leader mondiali dedicati, generali e pool prioritari) in PNG nativo (512px) con downsampling anti-sgranatura Lanczos-2** (`texture_for_size`) e leader mondiali unici per nazione senza duplicati né leak tra paesi confinanti, Overview ingrandito con strip KPI e catena causa-effetto, tooltip clampato, modali theme con backdrop corretto, schermata iniziale flottante con titolo **3D estruso** integrata sulla mappa | `ui/`, `artwork.rs`, `flags.rs`, `portraits.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
 | Audio | Musica procedurale in PCM 48 kHz in memoria: 2 stem di 96 s (80 BPM) — base a 4 sezioni su progressione Dm–Bb–F–C–Gm–Dm–Bb–A e stem di tensione attivato da guerra/crisi con crossfade — più SFX UI/allerta invariati; nessun file audio, nessuna dipendenza | `audio.rs` |
 | Salvataggi e impostazioni | Save multi-slot validati in JSON con diagnostica slot corrotti/incompatibili in UI, rimozione sicura, timestamp formattati e **Export/Import backup** (`#61`); in sviluppo in `native/saves/` e `native/_userdata/`, nella build release accanto all'EXE; migrazione del vecchio slot singolo | `save.rs`, `settings.rs`, `overlay.rs`, `modals.rs` |
 
@@ -82,6 +82,83 @@ Verificate solo con i test automatici: **la prova a schermo non è stata eseguit
 
 Limite noto: senza agire gli Stati Uniti falliscono al giorno 120, per il deficit nei dati
 iniziali.
+
+## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
+
+Corrette le 13 issue `#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
+`#133`, `#134`, `#135`, `#137` e `#138` sul motore Rust in `native/`. Gate eseguiti in
+sessione: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+(**481 passed, 0 failed**). **La verifica visiva a schermo non è stata eseguita.**
+
+- **`#119` (mandato al cambio ruolo/elezione)**: `sync_for_role_or_election` chiude il
+  mandato precedente senza penalizzare promesse diventate impossibili (registrando il
+  riepilogo in `last_closed_mandate`) e ne apre uno coerente col nuovo ruolo su voto a
+  scadenza, sfiducia o rielezione; `reconcile_loaded_mandate` riallinea salvataggi
+  incoerenti al caricamento (`mandate.rs`, `save.rs`, `ui/actions.rs`, `ui/tabs/state.rs`).
+- **`#120` (regressione scelte strategiche)**: `acknowledge_with_transition` riceve ora
+  le scelte strategiche in vigore (`choices::strategic`) in entrambi i rami, evitando che
+  trattati o dottrine preesistenti soddisfino nuove promesse (`mandate.rs`, `ui/actions.rs`).
+- **`#124` (blocco CP nelle crisi)**: `events::resolve_choice` restituisce `Result` e
+  rifiuta scelte non pagabili senza modificare stato né chiudere `pending`; la modale
+  disabilita le opzioni insufficienti e segnala l'eventuale ricorso al debito per cassa
+  insufficiente (`events.rs`, `ui/crisis.rs`). Test su tutto il catalogo: ogni crisi ha
+  almeno una scelta a 0 CP.
+- **`#125` (scaling importi e soglie crisi)**: costi/ricavi scalano su PIL (riferimento
+  Italia `$2.370B`) e GW su domanda elettrica (riferimento `48 GW`) con anteprima
+  aggiornata (`$M` sotto `$1B`); soglie di `gov_excessive_deficit`,
+  `gov_rating_agency_warning` e `opp_shadow_budget` rese relative (`events.rs`).
+- **`#127` (ripetizione ravvicinata crisi)**: alla risoluzione viene rimossa l'allerta
+  con lo stesso `template_id` e parte un cooldown di 90 giorni (`last_resolved_day`);
+  `dynamic_crisis` evita le allerte aperte e i template in cooldown. Test headless di 3
+  anni su 5 Paesi × 3 semi: nessuna ripetizione sotto i 90 giorni (`events.rs`, `sim.rs`).
+- **`#130` (seconda metà CP leggi)**: `resolve_bill` fa valere il saldo CP residuo al
+  voto finale (0 CP = bocciatura automatica; saldo parziale = drenaggio a 0, penalità al
+  voto e coesione/stabilità/tensioni); `committed_bill_cp` mostra i CP impegnati nelle
+  schede Politica, Economia e Governo (`laws.rs`, `ui/tabs/`).
+- **`#131` (convention fondi)**: `FundraiserConvention` dà 0 CP netti e al governo è
+  disponibile solo entro 180 giorni dal voto o in campagna attiva (`campaign.rs`,
+  `ui/tabs/politics.rs`).
+- **`#134` (opposizione e voto sfiducia)**: cooldown salvati per ogni azione
+  d'opposizione (`opposition_cooldowns`), resa decrescente entro 90 giorni
+  (`100% -> 72% -> 50% -> 35%`), e `forecast_no_confidence` calcola seggi, coesione e
+  franchi tiratori prima della conferma; una sfiducia respinta costa 20 CP, 4 Credibilità
+  e 3 Slancio senza indire elezioni (`politics.rs`, `campaign.rs`, `ui/tabs/politics.rs`).
+- **`#137` (bilanciamento opposizione ed elezioni)**: swing governativo limitato a
+  `[-5, +5]`, guadagno dell'opposizione ripartito per `sqrt(opp_count)`, nessun drift o
+  bonus positivo gratuito con 0 azioni di campagna, reazione mensile dell'esecutivo IA
+  quando il giocatore è all'opposizione e riepilogo post-voto `last_election_report`.
+  Test 12 Paesi × 5 semi a 181 giorni: vittorie passive **11/60**, attive **60/60**,
+  consenso migliore con campagna attiva **60/60** (`politics.rs`, `campaign.rs`,
+  `economy.rs`, `ui/tabs/politics.rs`, `sim.rs`).
+- **`#132` (stato vuoto su oceano e nazione estera)**: clic sull'oceano riporta la
+  selezione alla nazione del giocatore (`ocean_click_selection`), il drawer ricade
+  sempre sul giocatore (`effective_drawer_iso`), Politica mostra sempre il Parlamento
+  del giocatore, Stato/Economia/Energia mostrano bandiera e intestazione esplicita su
+  nazioni estere e rimuovono i vecchi segnaposto `"Economia non ancora portata"`
+  (`picking.rs`, `ui/shell.rs`, `ui/tabs/`, `ui/inspector/mod.rs`).
+- **`#133` (slider Economia, Laffer, manovra fissata ed età leader)**: leve avanzate
+  aperte di default, slider a larghezza piena con pulsanti `−`/`+` (passo `0.5%`),
+  input numerico `DragValue` (passo `0.1%`), barra di Laffer allineata alla pista
+  reale dello slider, arrotondamento `0.1%` nei pacchetti rapidi
+  (`apply_quick_package_delta`), dock `Bozza della manovra` fissato sopra il footer
+  del drawer e slider età leader allargato con `DragValue` (`ui/mod.rs`,
+  `ui/tabs/economy.rs`, `ui/shell.rs`, `ui/start.rs`).
+- **`#135` (HUD con CP, trend, unità `pb`, severità energia unificata e prossima
+  scadenza)**: aggiunto 6° KPI HUD `Capitale` (con CP impegnati da iter legislativo e
+  breakdown dedicato), saldo mensile sotto `Cassa`, unità `pb` su spread in HUD e
+  schede, margine GW sotto `Energia`, soglia energia unificata `energy_chip_state`
+  (`< 96%` critico, `96–101%` attenzione, `>= 102%` ok) su HUD/Stato/Energia e chip
+  cliccabile `Prossima scadenza` (`next_hud_deadline`) (`economy.rs`, `ui/mod.rs`,
+  `ui/hud.rs`, `ui/shell.rs`, `ui/tabs/energy.rs`, `ui/tabs/government.rs`).
+- **`#138` (azioni diplomatiche/militari, conferma guerra e pulizia inspector estero)**:
+  `Dichiara guerra` separato in variante `Danger` con conferma a due passi e riepilogo
+  conseguenze (`war_declare_confirm`), costi ed effetti inline sui pulsanti diplomatici
+  e sugli aiuti di guerra, unità `% fronte` sull'avanzamento dei conflitti, card
+  Federazione Europea mostrata solo tra partner UE, sanzioni deduplicate, dettagli
+  `Dai` / `Ricevi` / `Scadenza` sulle proposte in arrivo (`proposal_details`) e
+  `causal_log` rigenerato anche per nazioni non-major (risolta la contraddizione
+  `107%` vs `117%` della Bielorussia) (`economy.rs`, `ui/inspector/diplomacy.rs`,
+  `ui/tabs/world.rs`, `ui/tabs/war.rs`).
 
 ## UI e rifiniture
 

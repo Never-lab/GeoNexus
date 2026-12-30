@@ -769,20 +769,30 @@ pub(crate) fn draw_start_new_game(
                                                     );
                                                     theme::text_input(&mut cols[1], "leader-party_short", &mut menu.custom_leader.party_short, "Es. AC26", 0.0, 30.0, None);
                                                     cols[2].label(
-                                                        egui::RichText::new(format!(
-                                                            "Età: {} anni",
-                                                            menu.custom_leader.age
-                                                        ))
-                                                        .size(12.0)
-                                                        .color(theme::TEXT_MUTED),
+                                                        egui::RichText::new("Età leader")
+                                                            .size(12.0)
+                                                            .color(theme::TEXT_MUTED),
                                                     );
-                                                    cols[2].add(
-                                                        egui::Slider::new(
-                                                            &mut menu.custom_leader.age,
-                                                            32..=78,
-                                                        )
-                                                        .show_value(false),
-                                                    );
+                                                    cols[2].horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                                        let avail = ui.available_width();
+                                                        ui.spacing_mut().slider_width =
+                                                            (avail - 64.0).max(70.0);
+                                                        ui.add(
+                                                            egui::Slider::new(
+                                                                &mut menu.custom_leader.age,
+                                                                32..=78,
+                                                            )
+                                                            .show_value(false),
+                                                        );
+                                                        ui.add(
+                                                            egui::DragValue::new(
+                                                                &mut menu.custom_leader.age,
+                                                            )
+                                                            .range(32..=78)
+                                                            .suffix(" anni"),
+                                                        );
+                                                    });
                                                 });
                                             });
                                         });

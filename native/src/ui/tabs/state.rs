@@ -1420,10 +1420,13 @@ pub(crate) fn draw_tab_state(
     match selected {
         Some(nation) if nation.iso_num != player_iso() => {
             crate::theme::section().show(ui, |ui| {
-                ui.label(format!(
-                    "{}: i dettagli sono nella scheda a destra.",
-                    nation.name
-                ));
+                ui.horizontal(|ui| {
+                    crate::flags::draw_flag(ui, &nation.iso_num, 16.0);
+                    ui.label(format!(
+                        "{}: i dettagli esteri sono nella scheda a destra.",
+                        nation.name
+                    ));
+                });
                 if theme::button(
                     ui,
                     "Torna alla tua nazione",
@@ -1444,11 +1447,11 @@ pub(crate) fn draw_tab_state(
                 ui.add_space(6.0);
             } else {
                 ui.label(format!("{} ({})", nation.name, nation.iso_num));
-                ui.label("Economia non ancora portata");
+                ui.label("Dati economici non disponibili.");
             }
         }
         None => {
-            ui.label("Nessuna nazione selezionata");
+            ui.label("Dati della nazione non disponibili.");
         }
     }
     // Quick government overview strip for the player nation (web OverviewPanel:504-553).
@@ -1574,6 +1577,19 @@ pub(crate) fn draw_tab_state(
     }
     if !world.7.objectives.is_empty() {
         draw_mandate_objectives(ui, &world.7.objectives);
+    }
+    if let Some(closed) = &world.7.last_closed_mandate {
+        crate::theme::section().show(ui, |ui| {
+            crate::theme::section_title(ui, "Ultimo mandato concluso");
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(closed)
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                )
+                .wrap(),
+            );
+        });
     }
     if let Some(economy) = selected_economy {
         draw_services_kpi(ui, economy);

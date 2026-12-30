@@ -179,6 +179,25 @@ pub(crate) fn draw_tab_war(
             });
             ui.add_space(8.0);
             crate::theme::section_title(ui, "Aiuti a nazioni in conflitto");
+            let aid_forces = economy.defense_priority.aid_forces();
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "Militari (${:.1}B): +{:.1} Esercito, +{:.1} Aria, +{:.1} Mare al partner, +{:.0} rel. · Finanziari (${:.1}B): +${:.1}B cassa partner, +{:.0} rel.",
+                        AidKind::Military.cost_b(),
+                        aid_forces.land,
+                        aid_forces.air,
+                        aid_forces.sea,
+                        AidKind::Military.relation_gain(),
+                        AidKind::Financial.cost_b(),
+                        AidKind::Financial.cost_b(),
+                        AidKind::Financial.relation_gain(),
+                    ))
+                    .size(12.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+                )
+                .wrap(),
+            );
             let targets = crate::war::aid_targets(&wars_snapshot, &war_nations, player);
             if targets.is_empty() {
                 ui.label(
@@ -205,7 +224,35 @@ pub(crate) fn draw_tab_war(
                             for kind in AidKind::ALL {
                                 let affordable = economy.treasury_b >= kind.cost_b();
                                 let label = format!("{} (${:.1}B)", kind.label(), kind.cost_b());
-                                if war_action_button(ui, &label, government && affordable) {
+                                let hint = match kind {
+                                    AidKind::Military => format!(
+                                        "Invia forniture militari (-${:.1}B): +{:.1} T / +{:.1} A / +{:.1} M al partner, +{:.0} relazioni",
+                                        kind.cost_b(),
+                                        aid_forces.land,
+                                        aid_forces.air,
+                                        aid_forces.sea,
+                                        kind.relation_gain()
+                                    ),
+                                    AidKind::Financial => format!(
+                                        "Invia sostegno finanziario (-${:.1}B): +${:.1}B in cassa al partner, +{:.0} relazioni",
+                                        kind.cost_b(),
+                                        kind.cost_b(),
+                                        kind.relation_gain()
+                                    ),
+                                };
+                                let resp = theme::button_enabled(
+                                    ui,
+                                    &label,
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Small,
+                                    government && affordable,
+                                );
+                                let resp = if government && affordable {
+                                    resp.on_hover_text(hint)
+                                } else {
+                                    resp.on_disabled_hover_text(hint)
+                                };
+                                if resp.clicked() && government && affordable {
                                     action = Some(WarUiAction::Aid(target.iso_num.clone(), kind));
                                 }
                             }
@@ -290,13 +337,12 @@ pub(crate) fn draw_tab_war(
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "{}{:.0}",
-                                if shown > 0.0 { "+" } else { "" },
-                                shown
-                            ))
-                            .size(12.0)
-                            .color(crate::theme::TEXT_SECONDARY),
+                            egui::RichText::new(format!("{shown:+.0}% fronte"))
+                                .size(12.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        )
+                        .on_hover_text(
+                            "Avanzamento del fronte (-100% difesa totale · +100% capitolazione)",
                         );
                     });
                 })
@@ -391,13 +437,9 @@ pub(crate) fn draw_tab_war(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(format!(
-                            "{}{:.0}",
-                            if progress > 0.0 { "+" } else { "" },
-                            progress
-                        ))
-                        .size(12.0)
-                        .color(crate::theme::TEXT_PRIMARY),
+                        egui::RichText::new(format!("{progress:+.0}% fronte"))
+                            .size(12.0)
+                            .color(crate::theme::TEXT_PRIMARY),
                     );
                 });
             });

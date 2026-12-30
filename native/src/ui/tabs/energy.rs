@@ -286,25 +286,27 @@ pub(crate) fn draw_tab_energy(
 ) {
     let government = world.5.player_government;
     let Some(economy) = selected_economy else {
-        if selected.is_some() {
-            ui.label("Economia non ancora portata");
-        } else {
-            ui.label("Nessuna nazione selezionata");
-        }
+        ui.label("Dati energetici non disponibili.");
         opposition_notice(ui, government);
         return;
     };
+    let is_foreign = economy.iso_num != player_iso();
     let stats = energy_stats(economy);
-    let coverage_color = if stats.coverage_pct < 96 {
-        crate::theme::TEXT_DANGER
-    } else if stats.coverage_pct < 104 {
-        crate::theme::TEXT_WARN
-    } else {
-        crate::theme::TEXT_PRIMARY
-    };
+    let coverage_color = hud_value_color(energy_chip_state(economy.energy_reserve_ratio));
     crate::theme::section()
         .show(ui, |ui| {
-            crate::theme::section_title(ui, "Rete elettrica nazionale");
+            if is_foreign {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    crate::flags::draw_flag(ui, &economy.iso_num, 16.0);
+                    crate::theme::section_title(
+                        ui,
+                        format!("Rete elettrica · {} (estera)", economy.name),
+                    );
+                });
+            } else {
+                crate::theme::section_title(ui, "Rete elettrica nazionale");
+            }
             ui.label(
                 egui::RichText::new(if stats.margin_gw >= 0.0 {
                     format!("Margine di riserva +{:.1} GW", stats.margin_gw)
