@@ -86,6 +86,7 @@ pub(crate) mod harness {
     use super::*;
     use crate::economy::{opening_snapshot, with_test_player};
     use crate::nexus::{initialize_for_scenario, ScenarioId};
+    use crate::rng::SimRng;
 
     /// A whole world played without UI by a passive player: events are dropped
     /// and nobody answers the red phone, so only the engine moves it.
@@ -102,7 +103,7 @@ pub(crate) mod harness {
         pub nexus: NexusState,
         pub nations: Vec<NationEconomy>,
         pub news: NewsLog,
-        seed: u64,
+        pub rng: SimRng,
     }
 
     impl Run {
@@ -138,7 +139,7 @@ pub(crate) mod harness {
                 nexus,
                 nations,
                 news: NewsLog::default(),
-                seed: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+                rng: SimRng::from_state(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
             };
             let strategic = with_test_player(iso, || {
                 crate::choices::strategic(&run.nexus, &run.diplomacy)
@@ -163,7 +164,7 @@ pub(crate) mod harness {
             let iso = self.iso.clone();
             with_test_player(&iso, || {
                 for _ in 0..days {
-                    let seed = &mut self.seed;
+                    let rng = &mut self.rng;
                     advance_day(
                         &mut WorldDay {
                             clock: &mut self.clock,
@@ -180,12 +181,7 @@ pub(crate) mod harness {
                             news: &mut self.news,
                         },
                         false,
-                        &mut || {
-                            *seed ^= *seed << 13;
-                            *seed ^= *seed >> 7;
-                            *seed ^= *seed << 17;
-                            (*seed >> 11) as f64 / (1u64 << 53) as f64
-                        },
+                        &mut || rng.roll(),
                     );
                     self.nexus.pending_call = None;
                 }
@@ -232,6 +228,110 @@ mod tests {
             let defaulted = defaulted.expect("a passive deficit ends in default");
             assert!(defaulted >= warned + 28, "{iso}: {warned} -> {defaulted}");
             assert!(defaulted >= 90, "{iso} defaults too soon: {defaulted}");
+        }
+    }
+
+    /// Two copies of the same world must play out identically, day after day.
+    #[test]
+    fn same_seed_and_actions_give_the_same_world() {
+        let mut first = Run::new("380", ScenarioId::Sandbox2026, 11);
+        let mut second = Run::new("380", ScenarioId::Sandbox2026, 11);
+        let mut other = Run::new("380", ScenarioId::Sandbox2026, 12);
+        for run in [&mut first, &mut second, &mut other] {
+            run.advance(200);
+        }
+        assert_eq!(first.nations, second.nations);
+        assert_eq!(first.rng, second.rng);
+        assert_eq!(first.news.to_save_items(), second.news.to_save_items());
+        assert_ne!(first.rng, other.rng);
+        assert_ne!(first.nations, other.nations);
+    }
+
+    /// The twelve large economies of issue #114 with the IMF net lending/borrowing of
+    /// the general government for 2026, % of GDP (WEO October 2026).
+    const IMF_BALANCE_2026: [(&str, f64); 12] = [
+        ("840", -8.5),
+        ("392", -1.4),
+        ("643", -3.2),
+        ("410", -1.3),
+        ("250", -5.4),
+        ("156", -8.0),
+        ("380", -2.9),
+        ("826", -3.8),
+        ("724", -2.4),
+        ("356", -7.5),
+        ("076", -8.1),
+        ("276", -4.3),
+    ];
+    /// A passive government gets at least eight months before a default.
+    const MIN_PASSIVE_DEFAULT_DAY: u32 = 240;
+    const FOUR_YEARS: u32 = 1460;
+
+    #[test]
+    fn issue114_large_economies_open_on_the_imf_balance_and_leave_time_to_govern() {
+        for (iso, imf) in IMF_BALANCE_2026 {
+            let mut run = Run::new(iso, ScenarioId::Sandbox2026, 7);
+            let opening = run.player().clone();
+            let balance_pct = opening.monthly_balance_b * 1200.0 / opening.gdp_b;
+            assert!(
+                (balance_pct - imf).abs() <= 1.0,
+                "{iso} opens at {balance_pct:.2}% of GDP, IMF {imf}%"
+            );
+            let mut first_default = None;
+            while run.clock.day < FOUR_YEARS {
+                run.advance(1);
+                run.mandate.streak = 0;
+                if run.mandate.outcome.take().as_deref() == Some("Default sovrano") {
+                    first_default.get_or_insert(run.clock.day);
+                    assert!(
+                        run.clock.day >= MIN_PASSIVE_DEFAULT_DAY,
+                        "{iso} defaults on day {}",
+                        run.clock.day
+                    );
+                }
+            }
+            println!("{iso}: opening {balance_pct:.2}%, IMF {imf}%, default {first_default:?}");
+            // Issue #31: books left alone never heal by themselves.
+            let end = run.player();
+            assert!(end.monthly_balance_b < 0.0, "{iso}");
+            assert!(end.treasury_b < opening.treasury_b, "{iso}");
+        }
+    }
+
+    #[test]
+    fn issue117_serial_restructuring_never_pays_off() {
+        for iso in ["840", "392", "156"] {
+            let mut run = Run::new(iso, ScenarioId::Sandbox2026, 7);
+            let opening = run.player().debt_to_gdp_pct;
+            let mut defaults = 0;
+            let mut falls = 0;
+            while run.clock.day < FOUR_YEARS {
+                run.advance(1);
+                run.mandate.streak = 0;
+                if run.mandate.outcome.take().as_deref() != Some("Default sovrano") {
+                    continue;
+                }
+                defaults += 1;
+                let day = run.clock.day;
+                let iso = run.iso.clone();
+                let player = run
+                    .nations
+                    .iter_mut()
+                    .find(|nation| nation.iso_num == iso)
+                    .expect("player");
+                crate::mandate::resolve_debt_crisis(
+                    &mut run.mandate,
+                    player,
+                    crate::mandate::DebtCrisisChoice::DebtRestructuring,
+                    day,
+                );
+                // Keep governing after a fall: this run looks at the books only.
+                falls += u32::from(run.mandate.outcome.take().is_some());
+            }
+            let end = run.player().debt_to_gdp_pct;
+            println!("{iso}: {defaults} defaults, {falls} falls, debt {opening} -> {end}");
+            assert!(defaults > 0, "{iso}");
+            assert!(end >= opening, "{iso}: debt {opening} -> {end}");
         }
     }
 

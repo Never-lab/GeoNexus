@@ -36,6 +36,7 @@ pub(crate) type WorldResources<'w> = (
     ResMut<'w, EventState>,
     ResMut<'w, MandateState>,
     ResMut<'w, crate::nexus::NexusState>,
+    ResMut<'w, crate::rng::SimRng>,
 );
 
 // --- Floating shell geometry (web layout.css:548-720, 907-998) -------------

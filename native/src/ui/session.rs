@@ -105,7 +105,7 @@ pub(crate) fn process_save_outcome(
         SaveOutcome::Save(raw_slot) => {
             let snapshot = NativeSave::capture(
                 clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5, &world.6,
-                &world.7, &world.8, news, economies,
+                &world.7, &world.8, &world.9, news, economies,
             );
             match write_save_slot(&save_dir(), &raw_slot, &snapshot) {
                 Ok(meta) => {
@@ -137,6 +137,7 @@ pub(crate) fn process_save_outcome(
                     &mut world.6,
                     &mut world.7,
                     &mut world.8,
+                    &mut world.9,
                     news,
                     economies,
                 ) {
@@ -388,6 +389,8 @@ pub(crate) fn begin_run(
     let (nexus_init, scenario_news) =
         crate::nexus::initialize_for_scenario(scenario, &mut nations, &mut world.0, iso);
     *world.8 = nexus_init;
+    world.9.reseed();
+    info!("New game: simulation seed {}", world.9.state());
     write_back(economies, &nations);
     news.push_drafts(&scenario_news);
     for (_, mut economy) in economies.iter_mut() {

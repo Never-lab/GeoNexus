@@ -14,6 +14,7 @@ use crate::{
     mandate::MandateState,
     news::NewsLog,
     nexus::NexusState,
+    rng::SimRng,
     war::ActiveWars,
 };
 
@@ -52,6 +53,9 @@ pub struct NativeSave {
     pub mandate: MandateState,
     #[serde(default)]
     pub nexus: NexusState,
+    /// Zero in saves older than 1.6.0: loading them draws a fresh seed.
+    #[serde(default)]
+    pub rng_state: u64,
     #[serde(default = "default_player_iso")]
     pub player_iso: String,
     #[serde(default)]
@@ -83,6 +87,7 @@ impl NativeSave {
         events: &EventState,
         mandate: &MandateState,
         nexus: &NexusState,
+        rng: &SimRng,
         news_log: &NewsLog,
         nations: &Query<(&Nation, &mut NationEconomy)>,
     ) -> Self {
@@ -104,6 +109,7 @@ impl NativeSave {
             events: events.clone(),
             mandate: mandate.clone(),
             nexus: nexus.clone(),
+            rng_state: rng.state(),
             player_iso: crate::economy::player_iso().to_string(),
             news: news_log.to_save_items(),
             nations: saved,
@@ -123,6 +129,7 @@ impl NativeSave {
         events: &mut EventState,
         mandate: &mut MandateState,
         nexus: &mut NexusState,
+        rng: &mut SimRng,
         news_log: &mut NewsLog,
         nations: &mut Query<(&Nation, &mut NationEconomy)>,
     ) -> Result<(), String> {
@@ -152,6 +159,7 @@ impl NativeSave {
         *mandate = self.mandate.clone();
         *nexus = self.nexus.clone();
         nexus.ensure_chokepoints();
+        *rng = SimRng::from_state(self.rng_state);
         *news_log = NewsLog::from_save_items(self.news.clone());
         for (nation, mut economy) in nations.iter_mut() {
             let Some(saved) = self
@@ -999,6 +1007,7 @@ mod slot_tests {
             events: EventState::default(),
             mandate: MandateState::default(),
             nexus: NexusState::default(),
+            rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
             nations: world_isos()
@@ -1013,6 +1022,30 @@ mod slot_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    /// Issue #101: reloading continues the sequence, it does not restart or reroll it.
+    #[test]
+    fn loading_continues_the_random_sequence_and_old_saves_get_a_seed() {
+        let dir = temp_dir("rng");
+        let mut live = SimRng::from_state(2026);
+        for _ in 0..50 {
+            live.roll();
+        }
+        let mut save = sample_save();
+        save.rng_state = live.state();
+        write_save_slot(&dir, "rng", &save).expect("write");
+        let (_, loaded) = read_save_entry(&save_path_for(&dir, "rng")).expect("read");
+        let mut resumed = SimRng::from_state(loaded.rng_state);
+        for _ in 0..200 {
+            assert_eq!(live.roll(), resumed.roll());
+        }
+        let mut old = serde_json::to_value(&save).expect("json");
+        old.as_object_mut().expect("object").remove("rng_state");
+        let old: NativeSave = serde_json::from_value(old).expect("old save");
+        assert_eq!(old.rng_state, 0);
+        assert_ne!(SimRng::from_state(old.rng_state).state(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Annex Austria and live through two month-ends: the vanished state must stay
@@ -1550,6 +1583,7 @@ mod tests {
             events: EventState::default(),
             mandate: MandateState::default(),
             nexus: NexusState::default(),
+            rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
             nations: world_isos()
@@ -1902,6 +1936,7 @@ mod b3_save_tests {
             events: EventState::default(),
             mandate: MandateState::default(),
             nexus: NexusState::default(),
+            rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
             nations: world_isos()
@@ -2162,6 +2197,7 @@ mod b3_save_tests {
             events: EventState::default(),
             mandate: MandateState::default(),
             nexus: NexusState::default(),
+            rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
             nations: crate::economy::world_isos()

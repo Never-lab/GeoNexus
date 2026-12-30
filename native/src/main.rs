@@ -33,6 +33,7 @@ mod politicians;
 mod politics;
 mod portraits;
 mod render_headless;
+mod rng;
 mod routes;
 mod save;
 mod sea;
