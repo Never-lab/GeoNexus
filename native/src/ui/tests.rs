@@ -617,14 +617,46 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
                     "Mappa tattica piana con confini, fronti e province",
                 );
                 assert!(map.rect.width() > 13.0);
-                let mut mode = MapMode::Politica;
-                assert!(!map_mode_combo(ui, &mut mode));
                 let rail = rail_button(ui, UiTab::World, true, true, "Mondo");
                 assert_eq!(rail.rect.size(), egui::vec2(76.0, 52.0));
             });
         assert!(area.response.rect.is_positive());
     });
     output.textures_delta.clear();
+}
+
+#[test]
+fn map_mode_changes_only_when_another_view_is_picked() {
+    #[derive(Resource, Default)]
+    struct Changes(usize);
+    let ctx = egui::Context::default();
+    theme::apply_theme(&ctx);
+    let mut app = App::new();
+    app.init_resource::<MapMode>()
+        .init_resource::<Changes>()
+        .add_systems(Update, move |mut mode: ResMut<MapMode>| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(!map_mode_combo(ui, &mut mode));
+            });
+            output.textures_delta.clear();
+        })
+        .add_systems(
+            PostUpdate,
+            |mode: Res<MapMode>, mut changes: ResMut<Changes>| {
+                changes.0 += usize::from(mode.is_changed());
+            },
+        );
+    app.update();
+    app.world_mut().resource_mut::<Changes>().0 = 0;
+    for _ in 0..20 {
+        app.update();
+    }
+    assert_eq!(app.world().resource::<Changes>().0, 0);
+
+    *app.world_mut().resource_mut::<MapMode>() = MapMode::Blocco;
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<Changes>().0, 1);
 }
 
 #[test]
@@ -1787,4 +1819,94 @@ fn issue138_proposal_details_and_belarus_causal_log_consistency() {
         energy_entry,
         live_pct
     );
+}
+
+/// Accepting a treaty offered by another nation signs it, with its stinger.
+#[test]
+fn accepting_a_foreign_treaty_plays_the_signature_once() {
+    use crate::diplomacy::{DiplomacyState, Proposal, ProposalKind, TreatyKind};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let proposal = |id: &str, kind| Proposal {
+        id: id.into(),
+        from_iso: "250".into(),
+        to_iso: "380".into(),
+        expires_day: 45,
+        kind,
+        treaty: (kind == ProposalKind::Treaty).then_some(TreatyKind::PreferentialTrade),
+        track: None,
+        aid_b: None,
+        title: "Proposta".into(),
+    };
+    for (kind, accept, expected) in [
+        (ProposalKind::Treaty, true, 1),
+        (ProposalKind::Treaty, false, 0),
+        (ProposalKind::AidExchange, true, 0),
+    ] {
+        let mut world = World::new();
+        world.insert_resource(DiplomacyState {
+            proposals: vec![proposal("p1", kind)],
+            ..Default::default()
+        });
+        world.init_resource::<IntelState>();
+        world.insert_resource(ActiveWars::with_fronts(Vec::new()));
+        world.init_resource::<CampaignState>();
+        world.init_resource::<GameClock>();
+        world.init_resource::<NewsLog>();
+        world.init_resource::<SfxRequests>();
+        for iso in ["380", "250"] {
+            let economy = crate::economy::economy_for(iso).expect(iso);
+            world.spawn((
+                Nation {
+                    iso_num: iso.into(),
+                    name: iso.into(),
+                },
+                economy,
+            ));
+        }
+        world
+            .run_system_once(
+                move |mut diplomacy: ResMut<DiplomacyState>,
+                      mut intel: ResMut<IntelState>,
+                      wars: Res<ActiveWars>,
+                      campaign: Res<CampaignState>,
+                      clock: Res<GameClock>,
+                      mut economies: Query<(&Nation, &mut NationEconomy)>,
+                      mut news: ResMut<NewsLog>,
+                      mut sfx: ResMut<SfxRequests>| {
+                    // The second answer finds no proposal left.
+                    crate::economy::with_test_player("380", || {
+                        for _ in 0..2 {
+                            answer_proposal(
+                                &mut diplomacy,
+                                &mut intel,
+                                &wars,
+                                &campaign,
+                                &clock,
+                                &mut economies,
+                                "p1",
+                                accept,
+                                &mut news,
+                                &mut sfx,
+                            );
+                        }
+                    });
+                },
+            )
+            .expect("system");
+        let signed = world
+            .resource::<SfxRequests>()
+            .0
+            .iter()
+            .filter(|request| {
+                matches!(
+                    request,
+                    crate::audio::SfxRequest::Play(SfxKind::TreatySigned)
+                )
+            })
+            .count();
+        assert_eq!(signed, expected, "{kind:?} accept {accept}");
+        let treaties = world.resource::<DiplomacyState>().treaties.len();
+        assert!(expected == 0 || treaties > 0);
+    }
 }

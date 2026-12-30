@@ -117,6 +117,33 @@ Verificati solo con i test automatici: **la prova a schermo non è stata eseguit
   se l'occupante è in guerra, logorato o instabile. L'annessione chiude la partita.
 - L'IA non attacca più Paesi già occupati e un Paese occupato non dichiara guerra.
 
+## Elezioni dall'opposizione, Consiglio mensile e finale: `#90` (2026-12-30, branch `fix/passive-opposition-elections`)
+
+Verificato con i test automatici (516) e con schermate del gioco avviato (Italia, scenario
+Salva dal Default): [Consiglio](rust-consiglio-2026-12-30.png),
+[Perché è cambiato](rust-perche-cambiato-2026-12-30.png), [finale](rust-finale-2026-12-30.png).
+**I clic e l'approvazione estetica restano a Nicholas.**
+
+- **Elezioni**: i parlamenti iniziali non sono proporzionali (Regno Unito: 37,5% dei voti, 382
+  seggi su 650), ma il primo voto simulato lo era. La maggioranza spariva da sola e il
+  giocatore all'opposizione, anche inattivo, vinceva sempre con Regno Unito e Francia. Ora ogni
+  partito conserva il rapporto tra voti e seggi del parlamento iniziale
+  (`opening_seat_weight`), senza eccezioni per nazione e senza cambiare i salvataggi.
+- Misura su tutte le 173 nazioni, 4 semi: opposizione passiva 0 vittorie, campagna attiva
+  sempre vincente. Il test controlla ogni nazione (massimo 2 su 5) e il totale (12 su 60).
+- **Consiglio mensile** (`council.rs`): da 1 a 3 decisioni scelte dallo stato del Paese, senza
+  ripetizioni per 90 giorni, 14 per il governo e 6 per l'opposizione. Ognuna ha un volto, un
+  costo certo, un effetto previsto e un'incertezza (±10, 30 o 60%). Quando l'effetto arriva,
+  la notizia cita la decisione. Si apre da solo, oppure dalla scheda Stato.
+- **«Perché è cambiato»** (scheda Stato): PIL, cassa, spread, energia e consenso rispetto al
+  mese precedente, con le cause principali e le decisioni collegate.
+- **Finale**: ogni scenario ha una scadenza (540–1460 giorni) e l'obiettivo va tenuto per 30
+  giorni. Scenario e legislatura si chiudono con un bilancio; poi si continua in modalità libera.
+- Un test vince tutti e 5 gli scenari con Italia, Germania e USA usando le azioni del gioco; un
+  altro li perde tutti senza agire. Nel sandbox il consenso richiesto scende da 55% a 50%:
+  Italia e Germania non arrivavano a 55% nemmeno giocando attivamente.
+- I test non condividono più il giocatore: `later_elections_match_typescript_books` falliva a caso.
+
 ## Energia, Telefono Rosso e iniziativa delle nazioni: `#115`, `#116`, `#89` (2026-12-30, branch `fix/v1.6.0-red-phone-initiative`)
 
 Verificato solo con i test automatici (507): **la prova a schermo non è stata eseguita**.
@@ -147,6 +174,15 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
   nessuno per la Turchia.
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
+
+## Prestazioni v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
+
+- **Elenco salvataggi (#104)**: legge solo versione, data e metadati; la validazione
+  completa avviene al caricamento. File troncati e versioni incompatibili restano segnalati
+  nell'elenco, i valori fuori intervallo al caricamento. Salvare, eliminare e importare
+  aggiornano solo la voce toccata.
+- **Colori mappa (#106)**: `MapMode` cambia solo quando il giocatore sceglie un'altra vista.
+- **Oceano (#106)**: con le animazioni ridotte i materiali non vengono riscritti a ogni frame.
 
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
@@ -324,6 +360,20 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   SFX esistenti e relative durate invariati.
 - Test dedicati aggiunti (312 totali, 0 falliti). **Non dichiarata "fatta"**:
   verifica runtime a schermo e audio su device reale resta.
+
+Completata il 2026-12-30 sul branch `feat/v1.7.0-defence-budget-audio`: il controllo dei
+criteri sul codice aveva trovato effetti solo dichiarati.
+
+- **Postura**: prima cambiava solo due indicatori. Ora Prontezza dà +8% di potenza sui
+  fronti, ma l'IA ti valuta 6 punti di forza in meno quando decide se attaccare.
+  Deterrenza, la postura di tutte le nazioni IA, è il riferimento neutro.
+- **Modernizzazione**: prima contava solo per i pacchetti di aiuti. Ora Aria e Mare
+  spostano l'obiettivo mensile delle forze (+8 e -5 Esercito); Terra è l'assetto di base.
+- **Manovra**: bozza e conferma usano la stessa stima (`forecast_maneuver`), che include
+  protesta, tensioni e stabilità in caso di stangata. Prima la bozza le taceva.
+- **Stinger**: legge approvata e respinta suonano al voto finale (la seconda non suonava
+  mai); lo scandalo suona quando scoppia, non all'apertura del pannello Governo; la firma
+  vale anche per i trattati proposti da altri e per la pace.
 
 ## Build, release e dipendenze
 

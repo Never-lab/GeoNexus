@@ -1224,18 +1224,7 @@ pub(crate) fn draw_economy_maneuver_dock(
     }
     let read_only = !world.5.player_government;
     let cp_cost = maneuver_cp_cost(changes.len());
-    let total_balance: f64 = changes
-        .iter()
-        .map(|change| change.preview.balance_delta_b)
-        .sum();
-    let total_approval: f64 = changes
-        .iter()
-        .map(|change| change.preview.approval_delta_pt)
-        .sum();
-    let total_inflation: f64 = changes
-        .iter()
-        .map(|change| change.preview.inflation_delta_pt)
-        .sum();
+    let forecast = crate::economy::forecast_maneuver(economy, &changes);
     let committed_cp = crate::laws::committed_bill_cp(economy);
     let free_cp = (economy.political_capital - committed_cp).max(0.0);
     let cp_note = if committed_cp > 0.0 {
@@ -1287,13 +1276,24 @@ pub(crate) fn draw_economy_maneuver_dock(
                 );
             }
         });
+    let mut total = format!(
+        "Totale: Saldo {:+.2}B/m · Consenso {:+.1} pt · Inflazione {:+.2} pt",
+        forecast.balance_delta_b, forecast.approval_delta_pt, forecast.inflation_delta_pt
+    );
+    if forecast.is_shock() {
+        total.push_str(&format!(
+            " · Tensioni {:+.1} · Stabilità {:+.1}",
+            forecast.unrest_delta_pt, forecast.stability_delta_pt
+        ));
+    }
     ui.label(
-        egui::RichText::new(format!(
-            "Totale: Saldo {:+.2}B/m · Consenso {:+.1} pt · Inflazione {:+.2} pt",
-            total_balance, total_approval, total_inflation
-        ))
-        .size(12.0)
-        .color(crate::theme::TEXT_PRIMARY),
+        egui::RichText::new(total)
+            .size(12.0)
+            .color(if forecast.is_shock() {
+                crate::theme::TEXT_WARN
+            } else {
+                crate::theme::TEXT_PRIMARY
+            }),
     );
     let can_confirm = !read_only && economy.political_capital >= cp_cost;
     ui.horizontal(|ui| {
