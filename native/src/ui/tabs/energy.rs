@@ -939,9 +939,10 @@ pub(crate) fn draw_tab_energy(
             }
         } else if let Some(idx) = toggle_dc_idx {
             sfx.play(SfxKind::UiClick);
-            notice.message = match crate::nexus::toggle_ai_datacenter(&mut world.nexus, idx) {
-                Ok(msg) | Err(msg) => msg,
-            };
+            notice.message =
+                match crate::nexus::toggle_ai_datacenter(&mut world.nexus, government, idx) {
+                    Ok(msg) | Err(msg) => msg,
+                };
         }
     }
 }

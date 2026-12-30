@@ -146,6 +146,9 @@ pub struct NationEconomy {
     /// Persistent spread modifier (bps) from active GeoNexus doctrines (Issue #86).
     #[serde(default)]
     pub(crate) nexus_spread_bps_delta: f64,
+    /// Lasting effects of the adopted doctrines on the monthly targets (#142).
+    #[serde(default)]
+    pub(crate) doctrine: DoctrineEffects,
     /// Persistent electricity price change from chokepoint stress and doctrines (Issue #86).
     #[serde(default)]
     pub(crate) nexus_elec_price_surcharge: f64,
@@ -1485,7 +1488,8 @@ impl NationEconomy {
                 + geo_mod
                 + self.cab_growth
                 + treaty.gdp_growth
-                + self.law_effects().gdp_growth,
+                + self.law_effects().gdp_growth
+                + self.doctrine.growth,
             -9.5,
             11.0,
         );
@@ -1506,7 +1510,8 @@ impl NationEconomy {
                 + (fiscal_deficit - 4.0).max(0.0) * 0.12
                 + self.war_count * 1.4
                 + self.sanction_finance * 0.6
-                + self.law_effects().inflation,
+                + self.law_effects().inflation
+                + self.doctrine.inflation,
             -1.0,
             35.0,
         );
@@ -1726,7 +1731,9 @@ impl NationEconomy {
                 }
             }
             target = clamp(
-                target - self.war_count * 5.0 + self.cab_approval * 0.45,
+                target - self.war_count * 5.0
+                    + self.cab_approval * 0.45
+                    + self.doctrine.approval_of(group.id),
                 5.0,
                 96.0,
             );
@@ -1795,6 +1802,7 @@ impl NationEconomy {
                 - (self.spread_bps - 220.0).max(0.0) * 0.04
                 + self.law_effects().stability * 0.6
                 + self.cab_stability * 0.55
+                + self.doctrine.stability
                 + treaty.stability,
             5.0,
             99.0,
@@ -1811,6 +1819,7 @@ impl NationEconomy {
                 }
                 + (defense_coverage * 12.0).min(18.0)
                 + self.cab_military * 0.5
+                + self.doctrine.military
                 + treaty.military,
             10.0,
             100.0,
@@ -2822,6 +2831,14 @@ pub fn compute_nation_breakdowns(
             false,
         ));
     }
+    if nation.doctrine.growth.abs() >= 0.03 {
+        gdp_factors.push(make_factor(
+            "Dottrina Nazionale",
+            nation.doctrine.growth,
+            format!("{:+.2}%", nation.doctrine.growth),
+            false,
+        ));
+    }
     if let Some(cab) = cab {
         if cab.gdp_growth_delta.abs() >= 0.03 {
             gdp_factors.push(make_factor(
@@ -2843,6 +2860,7 @@ pub fn compute_nation_breakdowns(
             + trade_geo_boost
             + geo_shock_drag
             + law_effects.gdp_growth
+            + nation.doctrine.growth
             + cab.map_or(0.0, |cabinet| cabinet.gdp_growth_delta),
         -9.5,
         11.0,
@@ -3581,6 +3599,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         ai_datacenter_load_gw: 0.0,
         nexus_reserve_bonus: 0.0,
         nexus_spread_bps_delta: 0.0,
+        doctrine: DoctrineEffects::default(),
         default_spread_bps: 0.0,
         recent_defaults: 0,
         nexus_elec_price_surcharge: 0.0,
@@ -3888,6 +3907,33 @@ pub(crate) struct EnergyEffect {
     pub reserve: f64,
     pub price: f64,
     pub days_left: u32,
+}
+
+/// What the doctrines add to the values a month tends to. The month closes part of
+/// the gap to the target, so a bonus given at once and added here stays whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct DoctrineEffects {
+    pub growth: f64,
+    pub inflation: f64,
+    pub military: f64,
+    pub stability: f64,
+    /// Share added to the research points of the month (`0.25` = +25%).
+    pub research: f64,
+    pub workers: f64,
+    pub middle_class: f64,
+    pub greens: f64,
+}
+
+impl DoctrineEffects {
+    fn approval_of(&self, group: SocialGroupId) -> f64 {
+        match group {
+            SocialGroupId::Workers => self.workers,
+            SocialGroupId::MiddleClass => self.middle_class,
+            SocialGroupId::Greens => self.greens,
+            _ => 0.0,
+        }
+    }
 }
 
 /// Capacity rented or imported during a crisis. It adds its GW to the grid until it
@@ -4693,7 +4739,7 @@ impl NationEconomy {
         };
         self.active_research = index;
         let mult = if cyber { 0.5 } else { 1.0 };
-        let points = self.budget_research.max(0.5) * 3.4 * mult;
+        let points = self.budget_research.max(0.5) * 3.4 * mult * (1.0 + self.doctrine.research);
         let bonus = treaty_bonus.max(0.0) * mult;
         let base_next = round1(self.research[index] + points);
         let next = if bonus > 0.0 {

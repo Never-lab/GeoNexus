@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cabinet::Ministry;
 use crate::countries::CountryLandIndex;
-use crate::economy::{GlobalMarket, NationEconomy, OIL_SHOCK_MAX};
+use crate::economy::{DoctrineEffects, GlobalMarket, NationEconomy, OIL_SHOCK_MAX};
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
@@ -80,7 +80,7 @@ impl ScenarioId {
                 "Blocco parziale a Hormuz e tensioni a Suez: bollette in fiamme e rete sotto stress. Raggiungi >= 104% di riserva elettrica e stabilizza gli stretti."
             }
             Self::AiSovereigntyRace => {
-                "La corsa globale al calcolo sovrano è iniziata: costruisci almeno 3 Data Center AI e porta l'Indice AI >= 70 senza far collassare la rete elettrica."
+                "La corsa globale al calcolo sovrano è iniziata: costruisci almeno 3 Data Center AI, tienili accesi e porta l'Indice AI >= 70 senza far collassare la rete elettrica."
             }
             Self::DebtRescue => {
                 "Mercati in allarme (+110 bps di spread e cassa ridotta): riporta lo Spread <= 135 bps e il bilancio mensile in attivo senza perdere la maggioranza."
@@ -166,7 +166,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 1,
         title: "Piano Reattori SMR",
         description: "Sblocca cantieri modulari accelerati per l'energia nucleare di quarta generazione.",
-        effects_summary: "+3% Riserva elettrica · -12% Bollette · -3 Ambientalisti",
+        effects_summary: "+3% Riserva elettrica · -12 Indice bollette · -3 Ambientalisti",
         cp_cost: 8.0,
         treasury_cost_b: 2.8,
     },
@@ -175,8 +175,8 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         path: DoctrinePath::NuclearRenaissance,
         tier: 2,
         title: "Rete Sovrana ad Alta Tensione",
-        description: "Interconnette le dorsali regionali con accumuli nazionali, schermando il Paese dagli shock petroliferi.",
-        effects_summary: "+5% Riserva elettrica · Dimezza shock gas/petrolio · +3 Stabilità",
+        description: "Interconnette le dorsali regionali con accumuli nazionali, attenuando gli shock che arrivano dagli stretti.",
+        effects_summary: "+5% Riserva elettrica · -35% effetti blocchi sugli stretti · +3 Stabilità",
         cp_cost: 11.0,
         treasury_cost_b: 3.6,
     },
@@ -197,7 +197,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 1,
         title: "Strategia AI Sovrana",
         description: "Crea il fondo nazionale per chip, modelli sovrani e infrastrutture di calcolo ad alta densità.",
-        effects_summary: "-25% costo Data Center AI · +15 Indice AI · +25% Ricerca",
+        effects_summary: "-25% costo Data Center AI · +15 Indice AI · +25% punti Ricerca/mese",
         cp_cost: 8.0,
         treasury_cost_b: 3.0,
     },
@@ -207,7 +207,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 2,
         title: "Automazione Industriale & Droni",
         description: "Integra AI in fabbriche, intelligence e sistemi a pilotaggio remoto (tensione sindacale se non compensata).",
-        effects_summary: "+0.35% PIL · +7 Forza Militare · +20% Cyber · -4 Lavoratori",
+        effects_summary: "+0.35% Crescita PIL · +7 Forza Militare · +12 Indice AI · +20% potenza Cyber/Raid · -4 Lavoratori",
         cp_cost: 11.0,
         treasury_cost_b: 4.0,
     },
@@ -217,7 +217,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 3,
         title: "Superpotenza Computazionale",
         description: "Posiziona la nazione tra i poli mondiali dell'intelligenza artificiale e della manifattura avanzata.",
-        effects_summary: "+0.60% Crescita PIL · +1.4 CP/mese · +10 Forza Militare",
+        effects_summary: "+0.60% Crescita PIL · +1.4 CP/mese · +10 Forza Militare · +16 Indice AI",
         cp_cost: 15.0,
         treasury_cost_b: 5.0,
     },
@@ -228,7 +228,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 1,
         title: "Corridoi Strategici & Piano Mattei",
         description: "Accordi diretti su gasdotti, porti e cooperazione energetica lungo le rotte marittime chiave.",
-        effects_summary: "-35% costo Scorta Stretti · +4% Riserva · +0.25% PIL",
+        effects_summary: "-35% costo Scorta Stretti · +4% Riserva elettrica · +0.25% Crescita PIL",
         cp_cost: 8.0,
         treasury_cost_b: 2.5,
     },
@@ -238,7 +238,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 2,
         title: "Scudo Riserve Strategiche",
         description: "Stoccaggi nazionali di gas, carburanti e microchip che attutiscono i blocchi navali globali.",
-        effects_summary: "-50% penalità blocchi sugli stretti · -0.4% Inflazione · +3 Stabilità",
+        effects_summary: "-50% effetti blocchi sugli stretti · -0.4% Inflazione · +3 Stabilità",
         cp_cost: 11.0,
         treasury_cost_b: 3.5,
     },
@@ -269,7 +269,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 2,
         title: "Fondo Sovrano Industriale",
         description: "Capitalizza le filiere strategiche attirando investimenti esteri a basso costo del debito.",
-        effects_summary: "-42 bps Spread · +0.30% PIL · +$0.7B/mese dividendi",
+        effects_summary: "-42 bps Spread · +0.30% Crescita PIL · +$0.7B/mese dividendi",
         cp_cost: 11.0,
         treasury_cost_b: 2.0,
     },
@@ -279,7 +279,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 3,
         title: "Credibilità Tripla A",
         description: "Lo Stato rifinanzia il debito ai minimi storici liberando risorse enormi per lo sviluppo.",
-        effects_summary: "-60 bps Spread · +0.40% PIL · +4 Stabilità · +1.0 CP/mese",
+        effects_summary: "-60 bps Spread · +0.40% Crescita PIL · +4 Stabilità · +1.0 CP/mese",
         cp_cost: 15.0,
         treasury_cost_b: 2.0,
     },
@@ -300,7 +300,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 2,
         title: "Industria Aerospaziale & Droni",
         description: "Produzione nazionale di sciami di droni, difesa antiaerea e satelliti tattici.",
-        effects_summary: "+12 Forza Militare · +0.25% PIL difesa · +30% potenza Raid",
+        effects_summary: "+12 Forza Militare · +0.25% Crescita PIL · +30% potenza Cyber/Raid",
         cp_cost: 11.0,
         treasury_cost_b: 4.2,
     },
@@ -322,7 +322,9 @@ pub fn doctrine_node(id: &str) -> Option<&'static DoctrineNode> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DoctrineModifiers {
-    pub gdp_growth_bonus: f64,
+    /// Effects on the nation's monthly targets.
+    pub(crate) lasting: DoctrineEffects,
+    pub ai_index_bonus: f64,
     pub spread_bps_delta: f64,
     pub energy_reserve_bonus: f64,
     pub electricity_price_delta: f64,
@@ -333,7 +335,6 @@ pub struct DoctrineModifiers {
     pub chokepoint_damage_mult: f64,
     pub war_ops_cost_mult: f64,
     pub war_ops_power_mult: f64,
-    pub inflation_delta: f64,
 }
 
 // ---------------------------------------------------------------------------
@@ -343,6 +344,8 @@ pub struct DoctrineModifiers {
 pub const AI_DATACENTER_BASE_COST_B: f64 = 4.2;
 pub const AI_DATACENTER_POWER_GW: f64 = 1.4;
 pub const AI_DATACENTER_BUILD_DAYS: u32 = 120;
+/// Points the AI index moves in a month towards what the active capacity sustains.
+const AI_INDEX_STEP_PER_MONTH: f64 = 2.2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AiDataCenter {
@@ -563,6 +566,9 @@ pub struct NexusState {
     pub ai_datacenters: Vec<AiDataCenter>,
     #[serde(default)]
     pub ai_compute_index: f64,
+    /// AI index the nation opened with, before data centers and doctrines (#150).
+    #[serde(default)]
+    pub ai_base_index: f64,
     #[serde(default = "default_chokepoints")]
     pub chokepoints: Vec<ChokepointState>,
     #[serde(default)]
@@ -593,6 +599,7 @@ impl Default for NexusState {
             unlocked_doctrines: Vec::new(),
             ai_datacenters: Vec::new(),
             ai_compute_index: 18.0,
+            ai_base_index: 18.0,
             chokepoints: default_chokepoints(),
             leader_memory: BTreeMap::new(),
             pending_call: None,
@@ -644,64 +651,81 @@ impl NexusState {
         if self.has_doctrine("nuc_t1") {
             m.energy_reserve_bonus += 0.03;
             m.electricity_price_delta -= 12.0;
+            m.lasting.greens -= 3.0;
         }
         if self.has_doctrine("nuc_t2") {
             m.energy_reserve_bonus += 0.05;
             m.chokepoint_damage_mult *= 0.65;
+            m.lasting.stability += 3.0;
         }
         if self.has_doctrine("nuc_t3") {
-            m.gdp_growth_bonus += 0.45;
+            m.lasting.growth += 0.45;
             m.energy_reserve_bonus += 0.06;
             m.monthly_treasury_bonus_b += 0.8;
         }
         if self.has_doctrine("ai_t1") {
             m.ai_dc_cost_mult *= 0.75;
+            m.ai_index_bonus += 15.0;
+            m.lasting.research += 0.25;
         }
         if self.has_doctrine("ai_t2") {
-            m.gdp_growth_bonus += 0.35;
+            m.lasting.growth += 0.35;
+            m.lasting.military += 7.0;
+            m.lasting.workers -= 4.0;
+            m.ai_index_bonus += 12.0;
             m.war_ops_power_mult *= 1.20;
         }
         if self.has_doctrine("ai_t3") {
-            m.gdp_growth_bonus += 0.60;
+            m.lasting.growth += 0.60;
+            m.lasting.military += 10.0;
+            m.ai_index_bonus += 16.0;
             m.monthly_cp_bonus += 1.4;
         }
         if self.has_doctrine("hub_t1") {
             m.chokepoint_escort_cost_mult *= 0.65;
             m.energy_reserve_bonus += 0.04;
-            m.gdp_growth_bonus += 0.25;
+            m.lasting.growth += 0.25;
         }
         if self.has_doctrine("hub_t2") {
             m.chokepoint_damage_mult *= 0.50;
-            m.inflation_delta -= 0.40;
+            m.lasting.inflation -= 0.40;
+            m.lasting.stability += 3.0;
         }
         if self.has_doctrine("hub_t3") {
-            m.gdp_growth_bonus += 0.50;
+            m.lasting.growth += 0.50;
             m.monthly_treasury_bonus_b += 1.1;
             m.monthly_cp_bonus += 1.0;
         }
         if self.has_doctrine("fis_t1") {
             m.spread_bps_delta -= 28.0;
+            m.lasting.middle_class -= 3.0;
             m.monthly_treasury_bonus_b += 0.5;
         }
         if self.has_doctrine("fis_t2") {
             m.spread_bps_delta -= 42.0;
-            m.gdp_growth_bonus += 0.30;
+            m.lasting.growth += 0.30;
             m.monthly_treasury_bonus_b += 0.7;
         }
         if self.has_doctrine("fis_t3") {
             m.spread_bps_delta -= 60.0;
-            m.gdp_growth_bonus += 0.40;
+            m.lasting.growth += 0.40;
+            m.lasting.stability += 4.0;
             m.monthly_cp_bonus += 1.0;
         }
         if self.has_doctrine("mil_t1") {
             m.war_ops_cost_mult *= 0.70;
+            m.lasting.military += 6.0;
+            m.lasting.stability += 3.0;
         }
         if self.has_doctrine("mil_t2") {
-            m.gdp_growth_bonus += 0.25;
+            m.lasting.growth += 0.25;
+            m.lasting.military += 12.0;
             m.war_ops_power_mult *= 1.30;
         }
         if self.has_doctrine("mil_t3") {
             m.monthly_cp_bonus += 1.2;
+            m.lasting.military += 16.0;
+            m.lasting.stability += 6.0;
         }
         m
     }
@@ -714,11 +738,20 @@ impl NexusState {
             .sum()
     }
 
-    pub fn operational_ai_count(&self) -> usize {
+    /// Data centers built and switched on: standby computes nothing (#150).
+    pub fn active_ai_count(&self) -> usize {
         self.ai_datacenters
             .iter()
-            .filter(|dc| dc.build_days_left == 0)
+            .filter(|dc| dc.active && dc.build_days_left == 0)
             .count()
+    }
+
+    /// AI index the current computing capacity can sustain.
+    fn ai_index_target(&self) -> f64 {
+        (self.ai_base_index.max(24.0)
+            + self.active_ai_count() as f64 * 18.0
+            + self.doctrine_modifiers().ai_index_bonus)
+            .min(100.0)
     }
 
     #[cfg(test)]
@@ -802,6 +835,7 @@ impl NexusState {
             * mods.chokepoint_damage_mult;
         player.ai_datacenter_load_gw = self.active_ai_power_gw();
         player.nexus_reserve_bonus = mods.energy_reserve_bonus;
+        player.doctrine = mods.lasting;
         player.nexus_spread_bps_delta = mods.spread_bps_delta + self.red_phone_spread_bps;
         player.nexus_elec_price_surcharge =
             mods.electricity_price_delta + if stress > 0.1 { stress * 4.5 } else { 0.0 };
@@ -948,6 +982,7 @@ pub fn initialize_for_scenario(
         }
     }
 
+    nexus.ai_base_index = nexus.ai_compute_index;
     nexus.sync_player_factors(player);
     (nexus, drafts)
 }
@@ -996,7 +1031,7 @@ pub fn evaluate_scenario_progress(
             }
         }
         ScenarioId::AiSovereigntyRace => {
-            let dcs = nexus.operational_ai_count();
+            let dcs = nexus.active_ai_count();
             let ai = nexus.ai_compute_index;
             let grid_ok = player.energy_reserve_ratio >= 1.0;
             let p1 = (dcs as f32 / 3.0).min(1.0);
@@ -1005,7 +1040,7 @@ pub fn evaluate_scenario_progress(
             ScenarioProgress {
                 title: nexus.scenario.title(),
                 goal_text: format!(
-                    "Data Center AI {dcs}/3 · Indice AI {ai:.0}/70 · Rete {}",
+                    "Data Center AI accesi {dcs}/3 · Indice AI {ai:.0}/70 · Rete {}",
                     if grid_ok { "OK" } else { "STRESS" }
                 ),
                 progress_pct: (p1 * 0.45 + p2 * 0.45 + if grid_ok { 0.10 } else { 0.0 })
@@ -1151,7 +1186,7 @@ pub fn unlock_doctrine(
     match node.id {
         "nuc_t1" => {
             player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.03).min(1.45);
-            player.electricity_price_idx = (player.electricity_price_idx * 0.92).max(55.0);
+            player.electricity_price_idx = (player.electricity_price_idx - 12.0).max(65.0);
             nudge_social_group(player, "environmentalists", -3.0);
         }
         "nuc_t2" => {
@@ -1299,7 +1334,14 @@ pub fn build_ai_datacenter(
     Ok((msg, draft))
 }
 
-pub fn toggle_ai_datacenter(nexus: &mut NexusState, index: usize) -> Result<String, String> {
+pub fn toggle_ai_datacenter(
+    nexus: &mut NexusState,
+    government: bool,
+    index: usize,
+) -> Result<String, String> {
+    if !government {
+        return Err("Solo il Governo può accendere o spegnere un Data Center AI.".into());
+    }
     let Some(dc) = nexus.ai_datacenters.get_mut(index) else {
         return Err("Data Center non trovato.".into());
     };
@@ -1588,7 +1630,7 @@ pub fn tick_nexus_daily(
     for dc in &mut nexus.ai_datacenters {
         if dc.build_days_left > 0 {
             dc.build_days_left -= 1;
-            if dc.build_days_left == 0 {
+            if dc.build_days_left == 0 && dc.active {
                 nexus.ai_compute_index = (nexus.ai_compute_index + 16.0).min(100.0);
                 drafts.push(make_news(
                     day,
@@ -1717,22 +1759,21 @@ pub fn tick_nexus_daily(
             // AI compute growth & GDP/CP doctrine dividends.
             // Grid GW draw, reserve bonus, spread delta, and chokepoint price
             // surcharge are applied daily inside `economy.rs` (no double-count!).
-            let active_dcs = nexus
+            let active_dcs = nexus.active_ai_count() as f64;
+            let target_ai = nexus.ai_index_target();
+            // Only standby takes capacity away: without it the index never falls (#150).
+            let idle_capacity = nexus
                 .ai_datacenters
                 .iter()
-                .filter(|d| d.active && d.build_days_left == 0)
-                .count() as f64;
+                .any(|dc| !dc.active && dc.build_days_left == 0);
+            if idle_capacity && nexus.ai_compute_index > target_ai {
+                nexus.ai_compute_index =
+                    (nexus.ai_compute_index - AI_INDEX_STEP_PER_MONTH).max(target_ai);
+            }
             if active_dcs > 0.0 && player.energy_reserve_ratio >= 0.94 {
-                let target_ai = (24.0
-                    + active_dcs * 18.0
-                    + if nexus.has_doctrine("ai_t1") {
-                        15.0
-                    } else {
-                        0.0
-                    })
-                .min(100.0);
                 if nexus.ai_compute_index < target_ai {
-                    nexus.ai_compute_index = (nexus.ai_compute_index + 2.2).min(target_ai);
+                    nexus.ai_compute_index =
+                        (nexus.ai_compute_index + AI_INDEX_STEP_PER_MONTH).min(target_ai);
                 }
                 // AI boosts GDP growth & military drone readiness, but stresses workers slightly!
                 let ai_gdp = active_dcs * 0.16;
@@ -1744,16 +1785,11 @@ pub fn tick_nexus_daily(
                 }
             }
 
-            // Doctrine monthly dividends.
-            player.gdp_growth_pct =
-                (player.gdp_growth_pct + mods.gdp_growth_bonus * 0.08).clamp(-9.5, 11.0);
+            // Doctrine monthly dividends; growth, inflation and the rest are in the
+            // targets of `settle_month` (#142).
             player.move_treasury(mods.monthly_treasury_bonus_b);
             player.political_capital =
                 (player.political_capital + mods.monthly_cp_bonus).clamp(0.0, 100.0);
-            if mods.inflation_delta.abs() > 0.01 {
-                player.inflation_pct =
-                    (player.inflation_pct + mods.inflation_delta * 0.15).clamp(0.2, 25.0);
-            }
 
             // Trigger an immersive Red Phone briefing if spread or grid hits critical stress!
             if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 50
@@ -2350,6 +2386,7 @@ pub fn resolve_red_phone_choice(
 mod tests {
     use super::*;
     use crate::economy::economy_for;
+    use crate::sim::harness::Run;
 
     #[test]
     fn doctrine_tree_enforces_exclusive_path_and_tier_order() {
@@ -2373,7 +2410,7 @@ mod tests {
         unlock_doctrine(&mut nexus, &mut italy, true, 4, "nuc_t3").expect("t3");
         let mods = nexus.doctrine_modifiers();
         assert!(mods.energy_reserve_bonus >= 0.13);
-        assert!(mods.gdp_growth_bonus >= 0.44);
+        assert!(mods.lasting.growth >= 0.44);
     }
 
     #[test]
@@ -2487,11 +2524,11 @@ mod tests {
                 true,
             );
         }
-        assert_eq!(nexus.operational_ai_count(), 1);
+        assert_eq!(nexus.active_ai_count(), 1);
         assert!((nexus.active_ai_power_gw() - AI_DATACENTER_POWER_GW).abs() < 1e-6);
 
         // Toggling standby frees GW immediately.
-        toggle_ai_datacenter(&mut nexus, 0).expect("toggle");
+        toggle_ai_datacenter(&mut nexus, true, 0).expect("toggle");
         assert_eq!(nexus.active_ai_power_gw(), 0.0);
     }
 
@@ -2756,7 +2793,7 @@ mod tests {
 
         // Switching all 3 data centers to standby frees the 4.2 GW and restores reserve!
         for i in 0..3 {
-            toggle_ai_datacenter(&mut nexus, i).expect("toggle standby");
+            toggle_ai_datacenter(&mut nexus, true, i).expect("toggle standby");
         }
         assert_eq!(nexus.active_ai_power_gw(), 0.0);
         let loaded_demand = nations[0].energy_demand_gw();
@@ -2923,5 +2960,278 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Two copies of the same game, equal in cash and CP, one without `node_id`.
+    fn doctrine_twins(iso: &str, node: &DoctrineNode) -> (Run, Run) {
+        let level = |top: u8| {
+            let mut run = Run::new(iso, ScenarioId::Sandbox2026, 5);
+            for step in DOCTRINE_NODES
+                .iter()
+                .filter(|n| n.path == node.path && n.tier <= top)
+            {
+                let player = run
+                    .nations
+                    .iter_mut()
+                    .find(|n| n.iso_num == iso)
+                    .expect("nation");
+                player.political_capital = 100.0;
+                player.treasury_b = 500.0;
+                unlock_doctrine(&mut run.nexus, player, true, 0, step.id).expect("unlock");
+            }
+            run
+        };
+        let mut twins = (level(node.tier - 1), level(node.tier));
+        for run in [&mut twins.0, &mut twins.1] {
+            equalise(run);
+            // Nervous markets: a spread already at its floor would hide the discount.
+            for nation in run.nations.iter_mut().filter(|n| n.iso_num == iso) {
+                nation.default_spread_bps = 300.0;
+            }
+            run.advance(180);
+        }
+        twins
+    }
+
+    fn equalise(run: &mut Run) {
+        let iso = run.iso.clone();
+        for nation in run.nations.iter_mut().filter(|n| n.iso_num == iso) {
+            nation.political_capital = 20.0;
+            nation.treasury_b = 100.0;
+        }
+    }
+
+    /// Price surcharge of a blockaded strait, without the doctrine's own discount.
+    fn blockade_surcharge(run: &Run) -> f64 {
+        let mut nexus = run.nexus.clone();
+        let mut player = run.player().clone();
+        for id in ChokepointId::ALL {
+            nexus.set_chokepoint(id, ChokepointStatus::Blockaded, 30, "test");
+        }
+        nexus.sync_player_factors(&mut player);
+        player.nexus_elec_price_surcharge - nexus.doctrine_modifiers().electricity_price_delta
+    }
+
+    /// Cyber attack on Russia: `(CP spent, billions spent, stability lost by the target)`.
+    fn cyber_attack(run: &Run) -> (f64, f64, f64) {
+        let mut nations = run.nations.clone();
+        let mut nexus = run.nexus.clone();
+        let mut wars = run.wars.clone();
+        let day = run.clock.day;
+        crate::foreign::open_front(
+            &run.iso,
+            &run.iso,
+            "643",
+            &mut nations,
+            &mut wars,
+            &mut run.intel.clone(),
+            &mut run.diplomacy.clone(),
+            day,
+        );
+        let at = |nations: &[NationEconomy], iso: &str| {
+            let nation = nations.iter().find(|n| n.iso_num == iso).expect("nation");
+            (
+                nation.political_capital,
+                nation.treasury_b,
+                nation.stability_pct,
+            )
+        };
+        for nation in nations.iter_mut() {
+            nation.political_capital = 50.0;
+            nation.treasury_b = 500.0;
+            nation.stability_pct = 70.0;
+        }
+        // Same computing capacity in both games: only the doctrine differs.
+        nexus.ai_compute_index = 50.0;
+        execute_tactical_war_op(
+            &run.iso,
+            &mut nexus,
+            &mut nations,
+            &mut wars,
+            day,
+            "643",
+            TacticalWarOp::CyberGridAttack,
+            true,
+        )
+        .expect("cyber attack");
+        let (cp, cash, _) = at(&nations, &run.iso);
+        (50.0 - cp, 500.0 - cash, 70.0 - at(&nations, "643").2)
+    }
+
+    /// What an entry of `effects_summary` announces and what the game measures.
+    fn measure_entry(entry: &str, without: &Run, with: &Run) -> (f64, f64) {
+        use crate::economy::SocialGroupId::{Greens, MiddleClass, Workers};
+        let number_end = entry
+            .find(|c: char| !(c.is_ascii_digit() || "+-.$".contains(c)))
+            .expect("number");
+        let announced: f64 = entry[..number_end].replace('$', "").parse().expect("value");
+        let label = entry[number_end..].trim_start_matches(['%', ' ']);
+        let (a, b) = (without.player(), with.player());
+        let group = |id| {
+            let of = |n: &NationEconomy| {
+                n.social_groups
+                    .iter()
+                    .find(|g| g.id == id)
+                    .expect("group")
+                    .approval
+            };
+            of(b) - of(a)
+        };
+        let change = |x: f64, y: f64| (y / x - 1.0) * 100.0;
+        // A month later, from the same cash and CP: neither can be at its cap.
+        let next_month = || {
+            let gain = |run: &Run| {
+                let mut run2 = Run::new(&run.iso, ScenarioId::Sandbox2026, 5);
+                run2.clone_world(run);
+                equalise(&mut run2);
+                run2.advance(31);
+                (run2.player().political_capital, run2.player().treasury_b)
+            };
+            let (x, y) = (gain(without), gain(with));
+            (y.0 - x.0, y.1 - x.1)
+        };
+        let measured = match label {
+            "Riserva elettrica" => (b.energy_reserve_ratio - a.energy_reserve_ratio) * 100.0,
+            "Indice bollette" => b.electricity_price_idx - a.electricity_price_idx,
+            "Ambientalisti" => group(Greens),
+            "Lavoratori" => group(Workers),
+            "Ceto Medio" => group(MiddleClass),
+            "effetti blocchi sugli stretti" => {
+                change(blockade_surcharge(without), blockade_surcharge(with))
+            }
+            "Stabilità" => b.stability_pct - a.stability_pct,
+            "Forza Militare" => b.military_strength - a.military_strength,
+            "Crescita PIL" => b.gdp_growth_pct - a.gdp_growth_pct,
+            "Inflazione" => b.inflation_pct - a.inflation_pct,
+            "bps Spread" => b.spread_bps - a.spread_bps,
+            "costo Data Center AI" => change(
+                ai_datacenter_cost_b(&without.nexus),
+                ai_datacenter_cost_b(&with.nexus),
+            ),
+            "Indice AI" => with.nexus.ai_compute_index - without.nexus.ai_compute_index,
+            "punti Ricerca/mese" => change(
+                a.research.iter().sum::<f64>(),
+                b.research.iter().sum::<f64>(),
+            ),
+            "costo Scorta Stretti" => change(
+                escort_cost(&without.nexus, a).1,
+                escort_cost(&with.nexus, b).1,
+            ),
+            "costo Cyber/Raid" => change(cyber_attack(without).1, cyber_attack(with).1),
+            "potenza Cyber/Raid" => change(cyber_attack(without).2, cyber_attack(with).2),
+            "CP/mese" => next_month().0,
+            "B/mese export" | "B/mese commercio" | "B/mese efficienza" | "B/mese dividendi" => {
+                next_month().1
+            }
+            other => panic!("nobody measures \"{other}\": add it here"),
+        };
+        (announced, measured)
+    }
+
+    #[test]
+    fn issue142_every_announced_effect_is_still_there_after_180_days() {
+        let mut wrong = Vec::new();
+        for node in &DOCTRINE_NODES {
+            let (without, with) = doctrine_twins("642", node);
+            for entry in node.effects_summary.split(" · ") {
+                let (announced, measured) = measure_entry(entry, &without, &with);
+                let line = format!("{} {entry}: {measured:.2}", node.id);
+                println!("{line}");
+                if measured / announced < 0.7 {
+                    wrong.push(line);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    fn ai_race_with_three_centers() -> Run {
+        let mut run = Run::new("840", ScenarioId::AiSovereigntyRace, 5);
+        for region in ["A", "B", "C"] {
+            run.nexus.ai_datacenters.push(AiDataCenter {
+                region: region.into(),
+                lat: 40.0,
+                lon: -100.0,
+                power_gw: AI_DATACENTER_POWER_GW,
+                build_days_left: 1,
+                active: true,
+            });
+        }
+        run.advance(1);
+        run
+    }
+
+    #[test]
+    fn issue150_standby_undoes_the_ai_scenario_and_the_index_falls_slowly() {
+        let mut run = ai_race_with_three_centers();
+        let done = |run: &Run| {
+            evaluate_scenario_progress(&run.nexus, run.player(), run.clock.day).completed
+        };
+        assert!(
+            done(&run),
+            "three centers on: {}",
+            run.nexus.ai_compute_index
+        );
+        let mut kept_on = Run::new("840", ScenarioId::AiSovereigntyRace, 5);
+        kept_on.clone_world(&run);
+
+        for index in 0..3 {
+            toggle_ai_datacenter(&mut run.nexus, true, index).expect("standby");
+        }
+        assert!(!done(&run), "standby counts no center");
+
+        let mut last = run.nexus.ai_compute_index;
+        let start = last;
+        for _ in 0..6 {
+            run.advance(31);
+            let now = run.nexus.ai_compute_index;
+            assert!(now < last, "the index falls every month: {last} -> {now}");
+            assert!(last - now <= 2.0 * AI_INDEX_STEP_PER_MONTH + 1e-9);
+            last = now;
+        }
+        assert!(start - last < 20.0, "no sudden drop: {start} -> {last}");
+        assert!(!done(&run));
+
+        kept_on.advance(186);
+        assert!(kept_on.nexus.ai_compute_index >= start);
+        run.advance(3600);
+        assert!((run.nexus.ai_compute_index - run.nexus.ai_index_target()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn issue150_only_the_government_switches_data_centers() {
+        let mut run = ai_race_with_three_centers();
+        assert!(toggle_ai_datacenter(&mut run.nexus, false, 0).is_err());
+        assert_eq!(run.nexus.active_ai_count(), 3);
+        toggle_ai_datacenter(&mut run.nexus, true, 0).expect("standby");
+        assert_eq!(run.nexus.active_ai_count(), 2);
+        assert!(toggle_ai_datacenter(&mut run.nexus, false, 0).is_err());
+        assert_eq!(run.nexus.active_ai_count(), 2);
+    }
+
+    #[test]
+    fn old_save_without_doctrine_effects_gets_them_from_the_adopted_doctrines() {
+        let node = doctrine_node("mil_t1").expect("node");
+        let (_, mut run) = doctrine_twins("380", node);
+        let mut nexus = serde_json::to_value(&run.nexus).expect("nexus");
+        nexus
+            .as_object_mut()
+            .expect("object")
+            .remove("ai_base_index")
+            .expect("base index");
+        run.nexus = serde_json::from_value(nexus).expect("old nexus");
+        for nation in &mut run.nations {
+            let mut value = serde_json::to_value(&*nation).expect("nation");
+            value
+                .as_object_mut()
+                .expect("object")
+                .remove("doctrine")
+                .expect("doctrine");
+            *nation = serde_json::from_value(value).expect("old nation");
+        }
+        assert_eq!(run.player().doctrine, DoctrineEffects::default());
+        run.advance(1);
+        assert_eq!(run.player().doctrine.military, 6.0);
+        assert_eq!(run.nexus.ai_base_index, 0.0);
     }
 }
