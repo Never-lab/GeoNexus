@@ -1429,6 +1429,7 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
         12.50,
         Some(&cities),
         Some(&land),
+        &[],
     );
     assert!(
         ((lat - 41.90).powi(2) + (lon - 12.50).powi(2)).sqrt() >= 0.70,
@@ -1439,6 +1440,15 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
         "Separated plant must stay strictly on Italian land: ({lat}, {lon})"
     );
 
+    // A plant, a wind farm and a data center of the same region must not pile up.
+    let same = [(44.5, 11.3); 3];
+    let sites = crate::world3d::infra::separate_sites("380", same, Some(&cities), Some(&land));
+    for (i, a) in sites.iter().enumerate() {
+        for b in &sites[i + 1..] {
+            assert!((a.0 - b.0).hypot(a.1 - b.1) >= 0.80, "overlap: {sites:?}");
+        }
+    }
+
     // Western Pyrenees: the French wind farm was half buried in the mountain side.
     let started = std::time::Instant::now();
     let (lat, lon) = crate::world3d::infra::separate_plant_from_cities(
@@ -1447,6 +1457,7 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
         -0.45,
         Some(&cities),
         Some(&land),
+        &[],
     );
     println!("slope search: {:?} -> ({lat}, {lon})", started.elapsed());
     let base = crate::terrain::flat_surface_z(lat, lon);

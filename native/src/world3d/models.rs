@@ -144,7 +144,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 19] = [
+const ORIGINAL_MODELS: [ModelSlot; 20] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -164,6 +164,7 @@ const ORIGINAL_MODELS: [ModelSlot; 19] = [
     ModelSlot::Frigate,
     ModelSlot::CruiseShip,
     ModelSlot::Soldier,
+    ModelSlot::CargoShip,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
@@ -848,11 +849,24 @@ fn attach_model(
     let Some(scene) = overrides.get(slot) else {
         return false;
     };
-    let mut model = parent.spawn((
-        scene.clone(),
-        Transform::from_scale(scale),
-        Pickable::IGNORE,
-    ));
+    // User Blender GLB overrides exported with standard glTF +Z forward
+    // (fighter radome, tank cannon, soldier rifle, cruise bridge, frigate bow)
+    // must be rotated 180° around Y to match GeoNexus's -Z forward convention
+    // so units face each other head-on and fighters fly nose-first!
+    let flip_forward = !overrides.is_original(slot)
+        && matches!(
+            slot,
+            ModelSlot::Fighter
+                | ModelSlot::Tank
+                | ModelSlot::Soldier
+                | ModelSlot::CruiseShip
+                | ModelSlot::Frigate
+        );
+    let mut tf = Transform::from_scale(scale);
+    if flip_forward {
+        tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);
+    }
+    let mut model = parent.spawn((scene.clone(), tf, Pickable::IGNORE));
     if let Some(swap) = swap {
         model.insert(swap);
     }
@@ -1863,7 +1877,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 19] = [
+        let models: [(&[u8], usize); 20] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1883,6 +1897,7 @@ mod tests {
             (include_bytes!("../assets/models/frigate.glb"), 0),
             (include_bytes!("../assets/models/cruise_ship.glb"), 0),
             (include_bytes!("../assets/models/soldier.glb"), 0),
+            (include_bytes!("../assets/models/cargo_ship.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {

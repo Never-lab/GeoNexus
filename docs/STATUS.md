@@ -30,7 +30,7 @@ procedurale in memoria.
 | Guerra | Fronti attivi (apertura Russia-Ucraina), difesa in pace (`#32`), dichiarazione/pace con costi in Capitale Politico, **co-belligeranti alleati** (`WarFront.allies`, `#8`), direttive e priorità rinforzi, briefing tattico, trattati a capitolazione (status quo, riparazioni, occupazione, annessione), difesa alleati dinamica, colore controllore | `war.rs`, `foreign.rs`, `economy.rs`, `countries.rs`, `ui/` |
 | Mappa e globo | Globo 3D (avvio centrato sull'Europa, drag verticale diretto) e mappa piatta 2D full-screen con clamp rigido ai bordi, entrambi in modalità **Politica** pulita di default con toggle **`Satellite` ISS puro** (NASA Blue Marble senza fill politici né legenda colori), bagliore costiero smorzato, confini terrestri e coste separati sottili/definiti, palette cartografica satura ad alto contrasto (blu, rossi, verdi e ocra pieni) su 6 modi colore, etichette nazioni **in italiano con rilievo 3D oro-champagne** e fade trasparente in zoom-in (single-shaping + cache ancore/candidati per FPS), 52 mari/oceani in corsivo serif, **capoluoghi a tier** con losanga dorata per le capitali e pin argento-avorio con pill scuro (`cities.rs`), evidenziazione provincia segmento-per-segmento senza artefatti di giunzione, atmosfera Fresnel WGSL a doppio rim, icone centrali 2D/3D su terraferma (`CountryLandIndex`) + **pill regionali cliccabili `used/max` su mappa/globo** durante la costruzione (`ui/plants.rs`), legenda contestuale vista, graticola, stelle, camera orbitale con easing e focus nazione in Nuova Partita e al passaggio alla mappa piatta sulla nazione selezionata | `countries.rs`, `map.rs`, `globe.rs`, `cities.rs`, `camera.rs`, `picking.rs`, `view.rs`, `ui/plants.rs`, `shaders/atmosphere.wgsl` |
 | Mare e rotte | Rotte marittime A* su griglia terra/mare 0.5°, navi mercantili e aerei come sagome 3D lungo le rotte, archi rotta trade/energia/guerra | `sea.rs`, `ships.rs`, `planes.rs`, `routes.rs`, `icon_mesh.rs` |
-| Shell e UI | HUD 68px con **173 bandiere vettoriali satinate** (`flags.rs`) e 5 KPI ingranditi **centrati al centro** con breakdown popover in cache e **pulsante `?` guida principianti**, font UI geometrico semi-quadrato più grande su tutta la UI (`theme.rs`), data con pill `IN PAUSA`, clock Pausa/0.5x/1x/2x/4x/8x con `selected-paused`, rail flottante allargato (`82×62`) con icone `22px` e badge, drawer flottante `clamp(540,40vw,660)`, inspector estero flottante (`400px`) con **ritratto HD del Capo di Governo estero**, header modale standardizzato (`#55`) e Negoziatore Trattati/Vertici/Storico, tab Politica, Intelligence (con guide in italiano chiaro) e Guerra (fix pulsanti doppi) con illustrazioni originali fittizie (`artwork.rs`), ticker full-width a 5 news cliccabili, tab Notizie con **miniature illustrate** e categoria **`Intelligenza Artificiale`**, **63 ritratti di politici inventati in PNG nativo (512px) con downsampling anti-sgranatura Lanczos-2 per fascia di pixel** (`texture_for_size`) e leader mondiali unici per nazione senza duplicati né leak tra paesi confinanti, Overview ingrandito con strip KPI e catena causa-effetto, tooltip clampato, modali theme con backdrop corretto, schermata iniziale flottante con titolo **3D estruso** integrata sulla mappa | `ui/`, `artwork.rs`, `flags.rs`, `portraits.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
+| Shell e UI | HUD 68px con **173 bandiere vettoriali in stile tessile drappeggiato HOI4 War Room** (`flags.rs`, zero duplicati) e 5 KPI ingranditi **centrati al centro** con breakdown popover in cache e **pulsante `?` guida principianti**, font UI geometrico semi-quadrato più grande su tutta la UI (`theme.rs`), data con pill `IN PAUSA`, clock Pausa/0.5x/1x/2x/4x/8x con `selected-paused`, rail flottante allargato (`82×62`) con icone `22px` e badge, drawer flottante `clamp(540,40vw,660)`, inspector estero flottante (`400px`) con **ritratto HD del Capo di Governo estero**, header modale standardizzato (`#55`) e Negoziatore Trattati/Vertici/Storico, tab Politica, Intelligence (con guide in italiano chiaro) e Guerra (fix pulsanti doppi) con illustrazioni originali fittizie (`artwork.rs`), ticker full-width a 5 news cliccabili, tab Notizie con **miniature illustrate** e categoria **`Intelligenza Artificiale`**, **103 ritratti ad olio di politici inventati (52 in stile HOI4 pittorico per Italia, tutti i 23 leader mondiali dedicati, generali e pool prioritari) in PNG nativo (512px) con downsampling anti-sgranatura Lanczos-2** (`texture_for_size`) e leader mondiali unici per nazione senza duplicati né leak tra paesi confinanti, Overview ingrandito con strip KPI e catena causa-effetto, tooltip clampato, modali theme con backdrop corretto, schermata iniziale flottante con titolo **3D estruso** integrata sulla mappa | `ui/`, `artwork.rs`, `flags.rs`, `portraits.rs`, `theme.rs`, `modals.rs`, `overlay.rs`, `icons.rs` |
 | Audio | Musica procedurale in PCM 48 kHz in memoria: 2 stem di 96 s (80 BPM) — base a 4 sezioni su progressione Dm–Bb–F–C–Gm–Dm–Bb–A e stem di tensione attivato da guerra/crisi con crossfade — più SFX UI/allerta invariati; nessun file audio, nessuna dipendenza | `audio.rs` |
 | Salvataggi e impostazioni | Save multi-slot validati in JSON con diagnostica slot corrotti/incompatibili in UI, rimozione sicura, timestamp formattati e **Export/Import backup** (`#61`); in sviluppo in `native/saves/` e `native/_userdata/`, nella build release accanto all'EXE; migrazione del vecchio slot singolo | `save.rs`, `settings.rs`, `overlay.rs`, `modals.rs` |
 
@@ -336,17 +336,28 @@ I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 
 - **Prova a schermo (2026-12-29, Germania, Ucraina, Stati Uniti, Italia, Cina)**: visti in mappa piatta le centrali, il vapore, il fumo, il cantiere, il blackout, il data center attivo, la portaerei e il porto. Corretti: città, data center e portaerei troppo piccoli, blackout poco leggibile (ora si scuriscono anche le facciate), porto al largo. **Non provati**: drone in volo, standby del data center, Globo 3D, FPS; l'aereo di linea si è visto solo da lontano.
 - **Gate del secondo blocco**: `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` → exit 0; `cargo test` → **442 passed, 0 failed** (ribasato su `ba6349b`).
 
-### Dimensioni e standard dei modelli 3D (2026-12-30, ramo `feat/hoi4-models-globe`)
+### Modelli 3D: resa, dimensioni e standard (2026-12-30, ramo `feat/hoi4-models-globe`)
 
-- Tutte le dimensioni sulla mappa 2.5D sono in `world3d::map_size`. Capitali da 0,95 a
-  1,45 e altre città da 0,70 a 1,00; navi, caccia e aerei di linea +0,20. Il drone passa
-  da 0,56 fisso a 1,2 con lo zoom. Centrali, porto, carri, soldati e globo invariati.
-- `tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` erano girati al contrario,
-  assenti dall'`.exe` pubblicato e senza colore amico/nemico: ora sono incorporati,
-  con il fronte su −Z e il materiale `IdPanel`.
-- Verifica: 447 test passati; controllo a schermo di città, carri, caccia, fregata e
-  portaerei. Da guardare: crociera, soldati da vicino, aereo di linea e droni.
-  Approvazione visiva di Nicholas in attesa.
+- **Resa più realistica.** I modelli originali hanno vernici spente e usura procedurale
+  (sporco, colature, bordi consumati); quelli a terra anche suolo e ombra propria. I siti
+  poggiano su un terrapieno, a mezza quota tra centro e punto più alto del lotto.
+- **Dimensioni in un solo punto**, `world3d::map_size`. Capitali da 0,95 a 1,45, altre
+  città da 0,70 a 1,00, caccia 0,98, portaerei 1,00, fregata 0,90 (non più piccola di uno
+  yacht). Navi civili e aerei di linea hanno i valori già pubblicati con `f520556`.
+- **Modelli Blender nell'eseguibile.** `tank`, `fighter`, `frigate`, `cruise_ship`,
+  `soldier` e `cargo_ship` stavano in `native/models/`, che la release non distribuisce.
+  `tools/standardize_models.py` li porta a fronte −Z, 0,98 unità e colori spenti; il
+  materiale `IdPanel` ridà il colore amico/nemico a carri, caccia e fanteria.
+- **Siti distanziati.** Centrali e data center non si sovrappongono più tra loro e, se
+  nessun lotto è piano, si sceglie il meno ripido. Icone e modelli usano la stessa lista.
+- **FPS.** Le posizioni dei siti si ricalcolavano a ogni frame: con la Russia si scendeva
+  a 53 FPS. Ora si calcolano una volta per elenco di siti e si resta a 75, il limite del
+  monitor di prova; la frequenza senza limite non è stata misurata.
+- **Visto in gioco** (release, 75 Hz): Italia, Ucraina, Russia e Cina, data center in
+  cantiere, attivo e in standby, blackout di Kyiv, raid di droni, fronte, porto, navi,
+  aerei e globo. L'approvazione estetica resta a Nicholas.
+- **Globo.** UV corrette (spariti i continenti fantasma sul mare), alone che sfuma verso
+  l'esterno, riflesso del sole più tenue.
 
 ### Globo 3D faccettato e nuvole stagionali (2026-12-29, ramo `feat/globe-3d-polish`)
 

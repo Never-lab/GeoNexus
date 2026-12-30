@@ -113,8 +113,24 @@ pub(crate) struct BattleTankUnit {
     on_globe: bool,
 }
 
-/// Fast straight direct-fire APFSDS tank shell streaking from barrel muzzle
-/// straight into the opposing tank (zero rainbow arcs or glowing spheres!).
+/// Active frontline infantry soldier firing 3-round assault-rifle tracer bursts
+/// with real muzzle flashes, gunsmoke puffs, and impact sparks across the front!
+#[derive(Component)]
+pub(crate) struct BattleSoldierUnit {
+    lat: f32,
+    lon: f32,
+    target_lat: f32,
+    target_lon: f32,
+    base_scale: f32,
+    fire_timer: f32,
+    fire_period: f32,
+    burst_left: u8,
+    burst_timer: f32,
+    shot_count: u32,
+}
+
+/// Fast straight direct-fire APFSDS tank shell (or thin infantry rifle tracer)
+/// streaking from barrel muzzle straight into the opposing unit!
 #[derive(Component)]
 pub(crate) struct BattleShellTracer {
     from_3d: Vec3,
@@ -125,6 +141,7 @@ pub(crate) struct BattleShellTracer {
     elapsed: f32,
     duration: f32,
     on_globe: bool,
+    is_bullet: bool,
     from_lat: f32,
     from_lon: f32,
 }
@@ -1114,6 +1131,21 @@ pub(crate) fn sync_war_front_units(
                 let s_att = (a_pos.0 + lat_off, a_pos.1 + lon_off);
                 let s_def = (d_pos.0 - lat_off, d_pos.1 - lon_off);
 
+                let s_att_heading = (flat_project(f64::from(s_def.1), f64::from(s_def.0)).y
+                    - flat_project(f64::from(s_att.1), f64::from(s_att.0)).y)
+                    .atan2(
+                        flat_project(f64::from(s_def.1), f64::from(s_def.0)).x
+                            - flat_project(f64::from(s_att.1), f64::from(s_att.0)).x,
+                    )
+                    - FRAC_PI_2;
+                let s_def_heading = (flat_project(f64::from(s_att.1), f64::from(s_att.0)).y
+                    - flat_project(f64::from(s_def.1), f64::from(s_def.0)).y)
+                    .atan2(
+                        flat_project(f64::from(s_att.1), f64::from(s_att.0)).x
+                            - flat_project(f64::from(s_def.1), f64::from(s_def.0)).x,
+                    )
+                    - FRAC_PI_2;
+
                 commands
                     .spawn((
                         Name::new(format!("WarSoldierAtt {}_{slot}_{f_idx}", front.attacker)),
@@ -1122,13 +1154,25 @@ pub(crate) fn sync_war_front_units(
                             base_scale: soldier_base_scale,
                         },
                         WarFrontEntity,
+                        BattleSoldierUnit {
+                            lat: s_att.0,
+                            lon: s_att.1,
+                            target_lat: s_def.0,
+                            target_lon: s_def.1,
+                            base_scale: soldier_base_scale,
+                            fire_timer: 0.25 + (slot as f32) * 0.37 + (f_idx as f32) * 0.43,
+                            fire_period: 1.45 + (f_idx as f32) * 0.32,
+                            burst_left: 0,
+                            burst_timer: 0.0,
+                            shot_count: (slot * 3 + f_idx) as u32,
+                        },
                         m_vis,
                         map_ground_transform(
                             s_att.0,
                             s_att.1,
                             0.02,
                             soldier_map_scale,
-                            att_heading,
+                            s_att_heading,
                         ),
                         Pickable::IGNORE,
                     ))
@@ -1144,13 +1188,25 @@ pub(crate) fn sync_war_front_units(
                             base_scale: soldier_base_scale,
                         },
                         WarFrontEntity,
+                        BattleSoldierUnit {
+                            lat: s_def.0,
+                            lon: s_def.1,
+                            target_lat: s_att.0,
+                            target_lon: s_att.1,
+                            base_scale: soldier_base_scale,
+                            fire_timer: 0.85 + (slot as f32) * 0.33 + (f_idx as f32) * 0.41,
+                            fire_period: 1.52 + (f_idx as f32) * 0.29,
+                            burst_left: 0,
+                            burst_timer: 0.0,
+                            shot_count: (slot * 5 + f_idx + 11) as u32,
+                        },
                         m_vis,
                         map_ground_transform(
                             s_def.0,
                             s_def.1,
                             0.02,
                             soldier_map_scale,
-                            def_heading,
+                            s_def_heading,
                         ),
                         Pickable::IGNORE,
                     ))
@@ -1281,7 +1337,7 @@ pub(crate) fn sync_war_front_units(
                         },
                         // Slightly larger, unmistakable 5th-gen fighter silhouette!
                         Transform::from_scale(Vec3::splat(if on_globe {
-                            0.030
+                            0.036
                         } else {
                             map_unit_scale(map_h, map_size::FIGHTER)
                         })),
@@ -1819,7 +1875,7 @@ pub(crate) fn animate_military_and_vfx(
             let fwd = (next_dir - dir).normalize_or(Vec3::X);
             tf.translation = pos;
             tf.look_to(fwd, dir);
-            tf.scale = Vec3::splat((0.030 * edge_fade).max(1e-4));
+            tf.scale = Vec3::splat((0.036 * edge_fade).max(1e-4));
 
             if dt > 0.0 && *view == MapView::Globe {
                 if !sortie.fired_missile && u >= 0.36 {
@@ -1891,14 +1947,15 @@ pub(crate) fn animate_military_and_vfx(
             tf.scale = Vec3::splat(s);
 
             if dt > 0.0 && *view == MapView::Map {
-                // Launch a REAL 3D sculpted air-to-ground missile as the fighter
-                // bears down on the opposing frontline!
+                // Launch a REAL 3D sculpted air-to-ground missile from forward
+                // under-wing pylon as the fighter bears down on the frontline!
                 if !sortie.fired_missile && u >= 0.36 {
                     sortie.fired_missile = true;
                     let t_xy =
                         flat_project(f64::from(sortie.target_lon), f64::from(sortie.target_lat));
                     let t_gz = crate::terrain::flat_surface_z_xy(t_xy.x, t_xy.y);
-                    let launch_pos = Vec3::new(pos.x, pos.y, z - 0.08);
+                    let launch_xy = pos + dir * (s * 0.25);
+                    let launch_pos = Vec3::new(launch_xy.x, launch_xy.y, z - 0.08);
                     let target_pos = Vec3::new(t_xy.x, t_xy.y, t_gz + 0.08);
                     spawn_battle_missile(
                         &mut commands,
@@ -2066,12 +2123,14 @@ pub(crate) fn animate_military_and_vfx(
     }
 }
 
-/// Spawns a straight direct-fire APFSDS armor-piercing tank shell dart!
+/// Spawns a straight direct-fire APFSDS armor-piercing tank shell dart
+/// (or thin high-velocity infantry assault rifle tracer when `is_bullet` is true)!
 #[allow(clippy::too_many_arguments)]
 fn spawn_direct_tank_shell(
     commands: &mut Commands,
     palette: &World3dPalette,
     on_globe: bool,
+    is_bullet: bool,
     vis: Visibility,
     from_3d: Vec3,
     to_3d: Vec3,
@@ -2084,6 +2143,8 @@ fn spawn_direct_tank_shell(
 ) {
     let bolt = if on_globe {
         0.011
+    } else if is_bullet {
+        map_unit_scale(map_h, 0.24)
     } else {
         map_unit_scale(map_h, 0.42)
     };
@@ -2093,18 +2154,27 @@ fn spawn_direct_tank_shell(
     } else {
         Vec3::Z
     };
-    let mut tf = Transform::from_translation(from_3d).with_scale(Vec3::new(
-        bolt * 0.52,
-        bolt * 0.52,
-        bolt * 1.95,
-    ));
+    let scale = if is_bullet {
+        Vec3::new(bolt * 0.24, bolt * 0.24, bolt * 1.45)
+    } else {
+        Vec3::new(bolt * 0.52, bolt * 0.52, bolt * 1.95)
+    };
+    let mut tf = Transform::from_translation(from_3d).with_scale(scale);
     tf.look_to(fwd, up);
 
     let mut e = commands.spawn((
-        Name::new("TankDirectAPFSDSShell"),
+        Name::new(if is_bullet {
+            "SoldierRifleTracer"
+        } else {
+            "TankDirectAPFSDSShell"
+        }),
         vis,
         Mesh3d(palette.tank_shell.clone()),
-        MeshMaterial3d(palette.tracer_shell.clone()),
+        MeshMaterial3d(if is_bullet {
+            palette.afterburner_orange.clone()
+        } else {
+            palette.tracer_shell.clone()
+        }),
         tf,
         BattleShellTracer {
             from_3d,
@@ -2113,8 +2183,9 @@ fn spawn_direct_tank_shell(
             to_lon,
             ridge_clearance,
             elapsed: 0.0,
-            duration: 0.34,
+            duration: if is_bullet { 0.19 } else { 0.34 },
             on_globe,
+            is_bullet,
             from_lat,
             from_lon,
         },
@@ -2260,6 +2331,7 @@ pub(crate) fn animate_battle_combat(
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
     mut tanks: Query<&mut BattleTankUnit>,
+    mut soldiers: Query<&mut BattleSoldierUnit>,
     mut tracers: Query<
         (Entity, &mut BattleShellTracer, &mut Transform),
         (Without<BattleMissile>, Without<VolumetricBattleParticle>),
@@ -2321,6 +2393,7 @@ pub(crate) fn animate_battle_combat(
                         &mut commands,
                         &palette,
                         true,
+                        false,
                         vis,
                         from_3d,
                         to_3d,
@@ -2424,6 +2497,7 @@ pub(crate) fn animate_battle_combat(
                         &mut commands,
                         &palette,
                         false,
+                        false,
                         vis,
                         muzzle_3d,
                         hit_3d,
@@ -2434,6 +2508,128 @@ pub(crate) fn animate_battle_combat(
                         ridge_clearance,
                         map_h,
                     );
+                }
+            }
+        }
+
+        // 1b. Frontline infantry soldiers fire crisp 3-round assault-rifle
+        //     tracer bursts with muzzle flash, gunsmoke, and impact puffs!
+        if *view == MapView::Map {
+            for mut soldier in &mut soldiers {
+                if soldier.burst_left == 0 {
+                    soldier.fire_timer += dt;
+                    if soldier.fire_timer >= soldier.fire_period {
+                        soldier.fire_timer -= soldier.fire_period;
+                        soldier.burst_left = 3;
+                        soldier.burst_timer = 0.0;
+                    }
+                }
+                if soldier.burst_left > 0 {
+                    soldier.burst_timer -= dt;
+                    if soldier.burst_timer <= 0.0 {
+                        soldier.burst_left -= 1;
+                        soldier.burst_timer = 0.095;
+                        soldier.shot_count = soldier.shot_count.wrapping_add(1);
+                        let seed = soldier.shot_count as f32 * 2.13 + soldier.fire_period;
+                        let spread_lat = (seed * 6.9).sin() * 0.045;
+                        let spread_lon = (seed * 8.3).cos() * 0.045;
+                        let tgt_lat = soldier.target_lat + spread_lat;
+                        let tgt_lon = soldier.target_lon + spread_lon;
+
+                        let s_scale = map_unit_scale(map_h, soldier.base_scale);
+                        let p_from_xy =
+                            flat_project(f64::from(soldier.lon), f64::from(soldier.lat));
+                        let p_to_xy = flat_project(f64::from(tgt_lon), f64::from(tgt_lat));
+                        let fwd_xy = (p_to_xy - p_from_xy).normalize_or(Vec2::X);
+                        let gz_from = crate::terrain::flat_surface_z_xy(p_from_xy.x, p_from_xy.y);
+                        let gz_to = crate::terrain::flat_surface_z_xy(p_to_xy.x, p_to_xy.y);
+
+                        let muzzle_xy = p_from_xy + fwd_xy * (s_scale * 0.52);
+                        let muzzle_3d =
+                            Vec3::new(muzzle_xy.x, muzzle_xy.y, gz_from + s_scale * 0.62);
+                        let hit_3d = Vec3::new(p_to_xy.x, p_to_xy.y, gz_to + s_scale * 0.52);
+
+                        let ridge_peak =
+                            crate::terrain::max_terrain_z_along_segment_xy(muzzle_xy, p_to_xy, 8);
+                        let mid_z = (muzzle_3d.z + hit_3d.z) * 0.5;
+                        let ridge_clearance = (ridge_peak + 0.12 - mid_z).max(0.0);
+
+                        if let Some(vfx) = volumetric.as_deref() {
+                            let flash_s = map_unit_scale(map_h, 0.28);
+                            commands.spawn((
+                                Name::new("SoldierMuzzleFlash"),
+                                MapSurface,
+                                m_vis,
+                                Mesh3d(vfx.billboard_quad.clone()),
+                                MeshMaterial3d(vfx.fireball_for_age(0.05)),
+                                Transform::from_translation(muzzle_3d)
+                                    .with_scale(Vec3::splat(flash_s)),
+                                BillboardVfx {
+                                    roll: seed * 3.7,
+                                    roll_speed: 1.4,
+                                    cloud_layer: false,
+                                },
+                                VolumetricBattleParticle {
+                                    kind: VolumetricParticleKind::Fireball,
+                                    elapsed: 0.0,
+                                    duration: 0.09,
+                                    start_scale: flash_s * 0.65,
+                                    peak_scale: flash_s * 1.25,
+                                    rise_speed: 0.02,
+                                    drift: fwd_xy * 0.10,
+                                    on_globe: false,
+                                    last_stage: 0,
+                                },
+                                Pickable::IGNORE,
+                            ));
+                            if soldier.burst_left == 0 {
+                                commands.spawn((
+                                    Name::new("SoldierGunsmoke"),
+                                    MapSurface,
+                                    m_vis,
+                                    Mesh3d(vfx.billboard_quad.clone()),
+                                    MeshMaterial3d(vfx.steam_for_age(0.18)),
+                                    Transform::from_translation(
+                                        muzzle_3d + Vec3::new(0.0, 0.0, 0.03),
+                                    )
+                                    .with_scale(Vec3::splat(flash_s * 0.65)),
+                                    BillboardVfx {
+                                        roll: seed * 2.1,
+                                        roll_speed: 0.4,
+                                        cloud_layer: false,
+                                    },
+                                    VolumetricBattleParticle {
+                                        kind: VolumetricParticleKind::MissileExhaust,
+                                        elapsed: 0.0,
+                                        duration: 0.65,
+                                        start_scale: flash_s * 0.55,
+                                        peak_scale: flash_s * 1.35,
+                                        rise_speed: 0.12,
+                                        drift: fwd_xy * 0.08 + Vec2::new(0.03, 0.02),
+                                        on_globe: false,
+                                        last_stage: 1,
+                                    },
+                                    Pickable::IGNORE,
+                                ));
+                            }
+                        }
+
+                        spawn_direct_tank_shell(
+                            &mut commands,
+                            &palette,
+                            false,
+                            true,
+                            m_vis,
+                            muzzle_3d,
+                            hit_3d,
+                            soldier.lat,
+                            soldier.lon,
+                            tgt_lat,
+                            tgt_lon,
+                            ridge_clearance,
+                            map_h,
+                        );
+                    }
                 }
             }
         }
@@ -2471,26 +2667,88 @@ pub(crate) fn animate_battle_combat(
             let pos = eval(u);
             let next_pos = eval(u_next);
             let vel = (next_pos - pos).normalize_or(Vec3::X);
-            let bolt = map_unit_scale(map_h, 0.42);
+            let bolt = map_unit_scale(map_h, if tr.is_bullet { 0.24 } else { 0.42 });
             tf.translation = pos;
             tf.look_to(vel, Vec3::Z);
-            tf.scale = Vec3::new(bolt * 0.46, bolt * 0.46, bolt * 2.15);
+            tf.scale = if tr.is_bullet {
+                Vec3::new(bolt * 0.22, bolt * 0.22, bolt * 1.55)
+            } else {
+                Vec3::new(bolt * 0.46, bolt * 0.46, bolt * 2.15)
+            };
         }
 
         if u >= 1.0 {
             let vis = if tr.on_globe { g_vis } else { m_vis };
-            spawn_volumetric_explosion(
-                &mut commands,
-                &palette,
-                volumetric.as_deref(),
-                tr.on_globe,
-                vis,
-                tr.to_lat,
-                tr.to_lon,
-                map_h,
-                false,
-                tr.to_lat * 3.1 + tr.to_lon * 1.7,
-            );
+            if tr.is_bullet {
+                // Crisp small-arms spark + dust/smoke puff at bullet impact!
+                if let Some(vfx) = volumetric.as_deref() {
+                    let s = map_unit_scale(map_h, 0.34);
+                    commands.spawn((
+                        Name::new("BulletImpactSpark"),
+                        MapSurface,
+                        vis,
+                        Mesh3d(vfx.billboard_quad.clone()),
+                        MeshMaterial3d(vfx.fireball_for_age(0.08)),
+                        Transform::from_translation(tr.to_3d).with_scale(Vec3::splat(s * 0.65)),
+                        BillboardVfx {
+                            roll: tr.to_lat * 5.1,
+                            roll_speed: 1.5,
+                            cloud_layer: false,
+                        },
+                        VolumetricBattleParticle {
+                            kind: VolumetricParticleKind::Fireball,
+                            elapsed: 0.0,
+                            duration: 0.14,
+                            start_scale: s * 0.55,
+                            peak_scale: s * 1.05,
+                            rise_speed: 0.06,
+                            drift: Vec2::ZERO,
+                            on_globe: false,
+                            last_stage: 0,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                    commands.spawn((
+                        Name::new("BulletImpactDust"),
+                        MapSurface,
+                        vis,
+                        Mesh3d(vfx.billboard_quad.clone()),
+                        MeshMaterial3d(vfx.battle_smoke_for_age(0.20)),
+                        Transform::from_translation(tr.to_3d + Vec3::new(0.0, 0.0, 0.04))
+                            .with_scale(Vec3::splat(s * 0.70)),
+                        BillboardVfx {
+                            roll: tr.to_lon * 3.7,
+                            roll_speed: -0.45,
+                            cloud_layer: false,
+                        },
+                        VolumetricBattleParticle {
+                            kind: VolumetricParticleKind::BattleSmoke,
+                            elapsed: 0.0,
+                            duration: 0.85,
+                            start_scale: s * 0.65,
+                            peak_scale: s * 1.55,
+                            rise_speed: 0.16,
+                            drift: Vec2::new(0.05, 0.02),
+                            on_globe: false,
+                            last_stage: 1,
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
+            } else {
+                spawn_volumetric_explosion(
+                    &mut commands,
+                    &palette,
+                    volumetric.as_deref(),
+                    tr.on_globe,
+                    vis,
+                    tr.to_lat,
+                    tr.to_lon,
+                    map_h,
+                    false,
+                    tr.to_lat * 3.1 + tr.to_lon * 1.7,
+                );
+            }
             commands.entity(entity).despawn();
         }
     }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Bring the Blender vehicles (tank, fighter, frigate, cruise ship, soldier) to
-the shared model standard: front towards -Z, longest side 0.98, base at Y=0,
+"""Bring the Blender vehicles (tank, fighter, frigate, cruise ship, cargo ship,
+soldier) to the shared model standard: front towards -Z, longest side 0.98, base at Y=0,
 muted paint without clearcoat, and an `IdPanel` material that the game recolours
 for friend or foe. Geometry and textures of the source files are untouched.
 
@@ -12,12 +12,13 @@ import math
 from asset_kit import AUTHORING, EMBEDDED, hex_linear, muted, read_glb, write_glb
 
 SIDE = 0.98
-# slot -> (node on the front of the vehicle, materials that show the faction)
+# slot -> (node on the front of the vehicle, None if it already faces -Z, materials that show the faction)
 MODELS = {
     "tank": ("Tank_MainCannon", ("Tank_Tactical_Amber", "Tank_ERA_Dark")),
     "fighter": ("F35_Radome", ("F35_RAM_LightTrim",)),
     "frigate": ("Frigate_BowTurret", ()),
     "cruise_ship": ("Cruise_BridgeWing", ()),
+    "cargo_ship": (None, ()),
     "soldier": ("Soldier_TacticalRifle", ("Sol_BrassPatch", "Sol_FAST_Helmet")),
 }
 
@@ -59,7 +60,7 @@ def standardize(slot, front, faction):
     lo, hi = bounds(doc)
     scale = SIDE / max(h - l for l, h in zip(lo, hi))
     tip = bounds(doc, front)
-    turn = tip[0][2] + tip[1][2] > 0  # modelled facing +Z: half a turn around Y
+    turn = front is not None and tip[0][2] + tip[1][2] > 0  # modelled facing +Z: half a turn around Y
     scene = doc["scenes"][doc.get("scene", 0)]
     doc["nodes"].append({
         "name": "standard", "children": scene["nodes"], "scale": [scale] * 3,

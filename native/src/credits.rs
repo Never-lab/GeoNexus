@@ -49,7 +49,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         "MODELLI 3D",
         &[
             (
-                "Centrali, città, data center, porto, cantiere, portaerei, aereo di linea e droni",
+                "Centrali, città, data center, porto, cantiere, globo, navi, aerei, droni, carri e fanteria",
                 "Modelli originali GeoNexus.",
             ),
             (

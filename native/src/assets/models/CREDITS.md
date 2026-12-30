@@ -6,7 +6,7 @@ Tutti i modelli `.glb` in questa cartella sono auto-contenuti (nessuna URI ester
 `carrier`, `airliner`, `drone`, `construction`, `port` e `globe` sono **originali
 GeoNexus** (CADCraft + Python + TextureCraft, sorgenti in `native/assets/authoring/`).
 
-`tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` sono **originali GeoNexus**
+`tank`, `fighter`, `frigate`, `cruise_ship`, `cargo_ship` e `soldier` sono **originali GeoNexus**
 modellati in Blender da andreimariocojocaru e portati allo standard comune con
 `native/tools/standardize_models.py`. I file di partenza sono
 `native/assets/authoring/<slot>/<slot>_before.glb`.

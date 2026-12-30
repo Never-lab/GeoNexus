@@ -8,6 +8,7 @@ use crate::countries::{lat_lon_to_vec3, CountryLandIndex};
 use crate::economy::PlantKind;
 use crate::globe::{resolve_nation_plant_coords, PlantMarkerInfo, GLOBE_RADIUS};
 use crate::picking::cursor_world_to_lon_lat;
+use crate::world3d::infra::separate_sites;
 
 #[derive(Resource, Default, Clone, Debug)]
 pub struct PlantPlacementState {
@@ -284,18 +285,11 @@ pub(crate) fn draw_plant_badges_overlay(
             economy,
             land_index,
         ));
-        for (plant, raw_lat, raw_lon) in plants {
-            let (lat, lon) = if view == MapView::Map {
-                crate::world3d::infra::separate_plant_from_cities(
-                    &nation.iso_num,
-                    raw_lat,
-                    raw_lon,
-                    cities,
-                    land_index,
-                )
-            } else {
-                (raw_lat, raw_lon)
-            };
+        let mut sites: Vec<_> = plants.iter().map(|&(_, lat, lon)| (lat, lon)).collect();
+        if view == MapView::Map {
+            sites = separate_sites(&nation.iso_num, sites, cities, land_index);
+        }
+        for ((plant, _, _), (lat, lon)) in plants.into_iter().zip(sites) {
             let world = match view {
                 MapView::Map => {
                     let p = crate::map::flat_project(lon as f64, lat as f64);
@@ -913,6 +907,18 @@ pub(crate) fn draw_nexus_map_overlay(
     let mut tooltip: Option<(egui::Pos2, String, egui::Color32)> = None;
     let mut clicked_target: Option<LivingMapClick> = None;
 
+    // Player's plants, then data centers: same order as the 3D models.
+    let plants = player.map_or_else(Vec::new, |econ| {
+        let coords = resolve_nation_plant_coords(&econ.iso_num, econ, land_index);
+        crate::globe::select_representative_plants(coords)
+    });
+    let mut sites: Vec<_> = plants.iter().map(|&(_, lat, lon)| (lat, lon)).collect();
+    sites.extend(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon)));
+    if view == MapView::Map {
+        sites = separate_sites(player_iso(), sites, cities, land_index);
+    }
+    let (plant_sites, ai_sites) = sites.split_at(plants.len());
+
     // 0A. Physical Power Grid Backbone & Energy Supply Corridors (visible on
     //     2.5D close-up or always in Energy map mode so infrastructure feels alive!).
     if let Some(econ) = player {
@@ -933,21 +939,8 @@ pub(crate) fn draw_nexus_map_overlay(
                 egui::Color32::from_rgba_unmultiplied(200, 174, 116, 128)
             };
             if let Some(cap_screen) = project_geo(cap_pos.0, cap_pos.1, 0.024) {
-                let plants = crate::globe::select_representative_plants(
-                    resolve_nation_plant_coords(&econ.iso_num, econ, land_index),
-                );
-                for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
-                    let (lat, lon) = if view == MapView::Map {
-                        crate::world3d::infra::separate_plant_from_cities(
-                            &econ.iso_num,
-                            raw_lat,
-                            raw_lon,
-                            cities,
-                            land_index,
-                        )
-                    } else {
-                        (raw_lat, raw_lon)
-                    };
+                for (idx, (plant, _, _)) in plants.iter().enumerate() {
+                    let (lat, lon) = plant_sites[idx];
                     let Some(p_screen) = project_geo(lat, lon, 0.024) else {
                         continue;
                     };
@@ -977,17 +970,7 @@ pub(crate) fn draw_nexus_map_overlay(
                 }
                 // High-density violet power feeds to active Sovereign AI Data Centers.
                 for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
-                    let (lat, lon) = if view == MapView::Map {
-                        crate::world3d::infra::separate_plant_from_cities(
-                            &econ.iso_num,
-                            dc.lat,
-                            dc.lon,
-                            cities,
-                            land_index,
-                        )
-                    } else {
-                        (dc.lat, dc.lon)
-                    };
+                    let (lat, lon) = ai_sites[idx];
                     let Some(dc_screen) = project_geo(lat, lon, 0.026) else {
                         continue;
                     };
@@ -1244,18 +1227,7 @@ pub(crate) fn draw_nexus_map_overlay(
     }
 
     // 2. Sovereign AI Super-Data Centers on player's regions (clickable -> Energia).
-    for dc in &nexus.ai_datacenters {
-        let (dc_lat, dc_lon) = if view == MapView::Map {
-            crate::world3d::infra::separate_plant_from_cities(
-                player_iso(),
-                dc.lat,
-                dc.lon,
-                cities,
-                land_index,
-            )
-        } else {
-            (dc.lat, dc.lon)
-        };
+    for (dc, &(dc_lat, dc_lon)) in nexus.ai_datacenters.iter().zip(ai_sites) {
         let Some(pos) = project_geo(dc_lat, dc_lon, 0.030) else {
             continue;
         };

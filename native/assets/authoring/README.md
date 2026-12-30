@@ -48,6 +48,14 @@ Insidie già incontrate:
   sembra leggibile nei render e si impasta in gioco. Base più scura degli edifici.
 - Il GLB sostituisce **tutto** il modello procedurale, compresi vapore, colori
   amico/nemico, blackout e altezza variabile: vanno riagganciati nel motore.
+- TextureCraft comprime le UV che escono da 0–1: sul globo la U arrivava a metà e
+  comparivano continenti fantasma. `globe` si importa dalla mesh non texturizzata.
+
+Resa comune (la applica `tools/asset_kit.py`, non i singoli script): `muted` spegne
+le vernici, `weathering` aggiunge sporco, colature e bordi consumati. Gli asset che
+passano `soil="#…"` a `run_pipeline` ricevono anche un piano `Ground` con suolo e
+ombra propria, allineata al sole fisso della mappa. `tools/asset_nuclear.py` fa
+passare il nucleare per le stesse fasi `texture` e `import`.
 
 ## Censimento (2026-12-29)
 
@@ -83,17 +91,15 @@ raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
 ### Fatti in Blender dal collaboratore: non rifare
 
-`tank`, `frigate`, `fighter`, `cruise_ship` e `soldier`: il file del collaboratore è
+`tank`, `frigate`, `fighter`, `cruise_ship`, `cargo_ship` e `soldier`: il file del collaboratore è
 `<slot>/<slot>_before.glb`, quello in gioco lo genera `tools/standardize_models.py`
 (fronte, misura, colori, pannelli amico/nemico) senza toccare la geometria. Prima
-stavano in `native/models/`, che la release non distribuisce. `docs/STATUS.md` cita anche un
-`cargo_ship` in Blender, ma il file non è nel repository.
+stavano in `native/models/`, che la release non distribuisce.
 
 ### Restano procedurali
 
 | Asset | Perché |
 |---|---|
-| `cargo_ship` | in attesa del file Blender citato sopra |
 | `missile`, `tanker` | mesh scolpite recenti, leggibili alla scala della mappa |
 | Rilievi, costa, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
 

@@ -57,7 +57,7 @@ Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione
 3. **Orientamento in Blender:**
    - **Alto:** asse `+Z` di Blender (l'esportatore glTF con `+Y Up` attivo lo converte automaticamente in `+Y` per Bevy).
    - **Prua / Fronte** (per navi, aerei, carri armati): punta verso **`+Y` di Blender**. L'esportatore glTF `+Y Up` mappa `(x, y, z) → (x, z, -y)`: `+Y` in Blender diventa **`-Z`** in glTF/Bevy, cioè il fronte di marcia del gioco (stessa convenzione dei modelli procedurali). Verificato su Blender 5.3.1 con export di prova (`-Y` finisce su `+Z`, quindi sarebbe invertito).
-   - `tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` erano stati esportati con il fronte su `+Z` e si muovevano all'indietro: `native/tools/standardize_models.py` li gira, li porta a 0,98 unità e li incorpora nell'eseguibile. Dopo un nuovo export, sostituisci `native/assets/authoring/<slot>/<slot>_before.glb` e rilancia lo script.
+   - **Eccezione:** `tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` sono esportati con il fronte su `+Z`. Un file con questi nomi in `models/` viene girato dal motore; per la versione nell'eseguibile ci pensa `native/tools/standardize_models.py`, che uniforma anche misura e colori (e include `cargo_ship`, già su `-Z`). Dopo un nuovo export, sostituisci `native/assets/authoring/<slot>/<slot>_before.glb` e rilancia lo script.
    - Le dimensioni sulla mappa stanno tutte in `map_size` (`native/src/world3d/mod.rs`).
    - Il materiale `IdPanel` prende il colore amico/nemico (carri, caccia, fanteria).
 4. **Budget poligoni (per restare a 100+ FPS):**
