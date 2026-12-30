@@ -153,9 +153,9 @@ pub const ACCENT_CRIMSON_TEXT: Color32 = Color32::from_rgb(0xf0, 0xb8, 0xb8);
 pub const BORDER_GLASS: Color32 = Color32::from_rgba_unmultiplied_const(170, 180, 192, 36);
 /// Map legend label #d8d2c3 (`.map-legend` inline label).
 pub const MAP_LEGEND_LABEL: Color32 = Color32::from_rgb(0xd8, 0xd2, 0xc3);
-/// Province labels: attenuated secondary text, visually below nation labels.
-#[allow(dead_code)]
-pub const MAP_LABEL_PROVINCE: Color32 = Color32::from_rgba_unmultiplied_const(180, 191, 203, 168);
+/// Province labels: translucent dark ink, readable on every map fill and
+/// visually below the gold nation labels.
+pub const MAP_LABEL_PROVINCE: Color32 = Color32::from_rgba_unmultiplied_const(16, 21, 28, 190);
 /// Drawer footer surface rgba(7,12,24,0.78) (`.drawer-footer`).
 pub const DRAWER_FOOTER_BG: Color32 = Color32::from_rgba_unmultiplied_const(7, 12, 24, 199);
 /// Foreign inspector border while at war rgba(194,93,93,0.65).
@@ -1830,7 +1830,7 @@ mod tests {
     fn floating_shell_tokens_and_shadows_match_layout_css() {
         approx_rgba(BORDER_GLASS, [170, 180, 192, 36]);
         assert_eq!(MAP_LEGEND_LABEL, Color32::from_rgb(0xd8, 0xd2, 0xc3));
-        approx_rgba(MAP_LABEL_PROVINCE, [180, 191, 203, 168]);
+        approx_rgba(MAP_LABEL_PROVINCE, [16, 21, 28, 190]);
         approx_rgba(DRAWER_FOOTER_BG, [7, 12, 24, 199]);
         approx_rgba(INSPECTOR_AT_WAR_BORDER, [194, 93, 93, 166]);
         let glass = shadow_glass();

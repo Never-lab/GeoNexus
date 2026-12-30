@@ -55,7 +55,6 @@ pub(crate) fn flat_y_range() -> (f32, f32) {
 /// the UI when zoomed into the flat map. Loaded from the same map asset
 /// the web map uses (`src/data/admin1.json`, copied to `native/assets/`).
 #[derive(Resource, Default)]
-#[allow(dead_code)]
 pub(crate) struct ProvinceLabels {
     pub anchors: Vec<(String, f32, f32, f64)>,
 }

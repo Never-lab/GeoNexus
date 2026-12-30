@@ -13,6 +13,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) cities: Option<Res<'w, crate::cities::WorldCities>>,
     pub(crate) land_index: Option<Res<'w, crate::countries::CountryLandIndex>>,
     pub(crate) province_index: Option<Res<'w, crate::map::ProvinceIndex>>,
+    pub(crate) province_labels: Option<Res<'w, crate::map::ProvinceLabels>>,
     pub(crate) land_borders: Option<Res<'w, crate::map::MapLandBorders>>,
     pub(crate) placement: ResMut<'w, PlantPlacementState>,
     pub(crate) start_menu: ResMut<'w, StartMenuState>,
@@ -1405,6 +1406,7 @@ ui.set_height(28.0);
                 hovered_iso.as_deref(),
                 &block,
                 shell.cities.as_deref(),
+                shell.province_labels.as_deref(),
             ),
         }
     }
