@@ -417,72 +417,70 @@ fn tooltip_anchor_flips_with_available_space_and_clamps_in_viewport() {
 }
 
 #[test]
-fn drawer_footer_blocked_covers_phase_modals_events_and_outcome() {
-    let overlay = UiOverlayState::default();
-    assert!(!drawer_footer_blocked(
-        PlayPhase::Running,
-        &overlay,
-        false,
-        false
-    ));
-    assert!(drawer_footer_blocked(
-        PlayPhase::Menu,
-        &overlay,
-        false,
-        false
-    ));
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &overlay,
-        true,
-        false
-    ));
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &overlay,
-        false,
-        true
-    ));
-    let modal = UiOverlayState {
-        pause_open: true,
-        ..Default::default()
+fn every_window_blocks_the_game_through_one_condition() {
+    #[derive(Default)]
+    struct Open {
+        overlay: UiOverlayState,
+        gov_ui: GovernmentUiState,
+        events: EventState,
+        mandate: MandateState,
+        nexus: crate::nexus::NexusState,
+    }
+    let blocked = |open: fn(&mut Open)| {
+        let mut state = Open::default();
+        open(&mut state);
+        let decision = decision_pending(&state.events, &state.mandate, &state.nexus);
+        let game = game_blocked_by_window(
+            &state.overlay,
+            &state.gov_ui,
+            &state.events,
+            &state.mandate,
+            &state.nexus,
+        );
+        (decision, game)
     };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
-    let modal = UiOverlayState {
-        settings_open: true,
-        ..Default::default()
-    };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
-    let modal = UiOverlayState {
-        save_load_open: true,
-        ..Default::default()
-    };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
-    let modal = UiOverlayState {
-        treaty_negotiator_iso: Some("076".into()),
-        ..Default::default()
-    };
-    assert!(drawer_footer_blocked(
-        PlayPhase::Running,
-        &modal,
-        false,
-        false
-    ));
+    assert_eq!(blocked(|_| {}), (false, false));
+    // Menus and dialogs opened by the player.
+    let dialogs: [fn(&mut Open); 6] = [
+        |s| s.overlay.pause_open = true,
+        |s| s.overlay.settings_open = true,
+        |s| s.overlay.save_load_open = true,
+        |s| s.overlay.treaty_negotiator_iso = Some("076".into()),
+        |s| s.gov_ui.dossier = Some("minister".into()),
+        |s| s.gov_ui.replace_ministry = Some(Ministry::Economy),
+    ];
+    for open in dialogs {
+        assert_eq!(blocked(open), (false, true));
+    }
+    // Windows that wait for an answer.
+    let decisions: [fn(&mut Open); 3] = [
+        |s| {
+            s.events.pending = Some(crate::events::PendingEvent {
+                template_id: "test".into(),
+                title: "Crisi".into(),
+                description: String::new(),
+                opposition: false,
+                choices: Vec::new(),
+            });
+        },
+        |s| s.mandate.council.open = true,
+        |s| {
+            s.nexus.pending_call = Some(crate::nexus::RedPhoneCall {
+                id: "test".into(),
+                kicker: String::new(),
+                title: String::new(),
+                speaker_iso: "840".into(),
+                speaker_ministry: None,
+                quote: String::new(),
+                context: String::new(),
+                chokepoint: None,
+                choices: Vec::new(),
+            });
+        },
+    ];
+    for open in decisions {
+        assert_eq!(blocked(open), (true, true));
+    }
 }
 
 #[test]

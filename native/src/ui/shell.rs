@@ -231,11 +231,13 @@ pub(crate) fn draw_nation_panel(
     let sfx: &mut SfxRequests = &mut shell.sfx;
     let world_ui: &mut WorldUiState = &mut shell.world_ui;
     let camera_focus: &mut CameraFocus = &mut shell.camera_focus;
-    let modal_open = overlay.any_modal_open()
-        || government_modal_open(&shell.gov_ui)
-        || world.events.pending.is_some()
-        || world.mandate.awaits_player()
-        || world.nexus.pending_call.is_some();
+    let modal_open = game_blocked_by_window(
+        overlay,
+        &shell.gov_ui,
+        &world.events,
+        &world.mandate,
+        &world.nexus,
+    );
     block.modal_open = modal_open;
     let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso()).to_string();
     let drawer_selected = nations
@@ -590,10 +592,13 @@ pub(crate) fn draw_nation_panel(
             );
         });
     // Interactive `?` beginner guide popup (takes priority over hover popover).
-    let modal_blocks_hud = overlay.any_modal_open()
-        || government_modal_open(&shell.gov_ui)
-        || world.events.pending.is_some()
-        || world.mandate.awaits_player();
+    let modal_blocks_hud = game_blocked_by_window(
+        overlay,
+        &shell.gov_ui,
+        &world.events,
+        &world.mandate,
+        &world.nexus,
+    );
     if let (Some(guide_kpi), Some(anchor)) = (world_ui.hud_guide_kpi, world_ui.hud_guide_anchor) {
         if modal_blocks_hud {
             world_ui.hud_guide_kpi = None;
@@ -1247,11 +1252,13 @@ ui.set_height(28.0);
     block.rail = Some(ui_rect(rail.response.rect));
     // A click in this same egui pass may have just opened a modal.
     block.modal_open = block.modal_open
-        || overlay.any_modal_open()
-        || government_modal_open(&shell.gov_ui)
-        || world.events.pending.is_some()
-        || world.mandate.awaits_player()
-        || world.nexus.pending_call.is_some();
+        || game_blocked_by_window(
+            overlay,
+            &shell.gov_ui,
+            &world.events,
+            &world.mandate,
+            &world.nexus,
+        );
     // Entering the floating shell clears map hover (web onPointerEnter={clearHover}).
     if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
         let point = Vec2::new(pointer.x, pointer.y);

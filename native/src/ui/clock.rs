@@ -1,11 +1,32 @@
 use super::*;
 
-/// Gate del tempo, unico per i bottoni manuali e per il continuo:
-/// evento in attesa di scelta e finestre del mandato fermano il mondo.
-pub(crate) fn time_blocked(world: &WorldResources) -> bool {
-    world.events.pending.is_some()
-        || world.mandate.awaits_player()
-        || world.nexus.pending_call.is_some()
+/// An event, a mandate window or a red phone call waits for the player's answer.
+pub(crate) fn decision_pending(
+    events: &EventState,
+    mandate: &MandateState,
+    nexus: &crate::nexus::NexusState,
+) -> bool {
+    events.pending.is_some() || mandate.awaits_player() || nexus.pending_call.is_some()
+}
+
+/// Time gate, the same for the manual buttons and for the running clock.
+pub(crate) fn time_blocked(overlay: &UiOverlayState, world: &WorldResources) -> bool {
+    overlay.any_modal_open() || decision_pending(&world.events, &world.mandate, &world.nexus)
+}
+
+/// A window covers the game: no shortcuts, map clicks or HUD popovers under it.
+/// Government dialogs count here but not in [`time_blocked`]: the clock keeps
+/// running behind them.
+pub(crate) fn game_blocked_by_window(
+    overlay: &UiOverlayState,
+    gov_ui: &GovernmentUiState,
+    events: &EventState,
+    mandate: &MandateState,
+    nexus: &crate::nexus::NexusState,
+) -> bool {
+    overlay.any_modal_open()
+        || government_modal_open(gov_ui)
+        || decision_pending(events, mandate, nexus)
 }
 
 /// Un giorno di mondo + valutazione mandato: lo stesso step usato dai
@@ -64,7 +85,7 @@ pub(crate) fn advance_continuous_time(
     // Web heartbeat pauses while Pause/Settings/SaveLoad are open (and
     // Pause has already forced GameSpeed::Paused, keeping Settings/SaveLoad
     // from overwriting the chosen speed underneath).
-    if *phase != PlayPhase::Running || time_blocked(&world) || overlay.any_modal_open() {
+    if *phase != PlayPhase::Running || time_blocked(&overlay, &world) {
         return;
     }
     let delta = time.delta_secs().min(MAX_FRAME_SECS);
@@ -84,7 +105,7 @@ pub(crate) fn advance_continuous_time(
             &mut news,
             settings.show_quarterly_briefing,
         );
-        if time_blocked(&world) || overlay.any_modal_open() {
+        if time_blocked(&overlay, &world) {
             time_speed.hour = 0;
             time_speed.carry_secs = 0.0;
             break;

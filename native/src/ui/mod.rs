@@ -772,8 +772,7 @@ fn handle_shortcuts(
                 overlay.drawer_open = false;
                 return;
             }
-            if events.pending.is_none() && !mandate.awaits_player() && nexus.pending_call.is_none()
-            {
+            if !decision_pending(&events, &mandate, &nexus) {
                 overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
             }
         }
@@ -781,11 +780,7 @@ fn handle_shortcuts(
     }
 
     let blocked = *phase != PlayPhase::Running
-        || overlay.any_modal_open()
-        || government_modal_open(&gov_ui)
-        || events.pending.is_some()
-        || mandate.awaits_player()
-        || nexus.pending_call.is_some();
+        || game_blocked_by_window(&overlay, &gov_ui, &events, &mandate, &nexus);
     if blocked {
         return;
     }
