@@ -130,7 +130,7 @@ selezionata (`nation_focus_target`).
 2. `advance_one_day`/`economy::advance_world` avanza il giorno: sanzioni, guerre,
    shock petrolio, clima, impianti, scioperi, economia giornaliera, intelligence,
    eventi, tempeste solari.
-3. A fine mese (giorno multiplo di 30) `settle_month` chiude i conti nazionali,
+3. L'ultimo giorno del mese mostrato (`GameClock::is_month_end`) `settle_month` chiude i conti nazionali,
    applica modificatori (trattati, gabinetto), fa avanzare la ricerca, aggiorna il
    mercato globale, i blocchi, l'IA maggiore, la diplomazia e l'intelligence.
 4. Le azioni del giocatore (leggi, diplomazia, gabinetto, guerra, economia, energia,
@@ -171,7 +171,7 @@ selezionata (`nation_focus_target`).
   `ExchangeRecord` in `DiplomacyState.exchange_log` (cap 50, più recente in testa).
 - **News strutturate**: `NewsDraft` viene convertito in `NewsItem` (giorno,
   categoria, gravità, titolo, corpo, nazione) e conservato in `NewsLog` (max 100)
-  mantenendo i tuple `(day, text)` per i salvataggi; i save legacy senza prefisso
+  salvato per intero accanto ai tuple `(day, text)`; i save legacy senza prefisso
   vengono letti come `general`/`info`.
 
 ## UI, azioni e lettura dello stato
@@ -233,7 +233,7 @@ un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runti
 
 ## Salvataggi e impostazioni
 
-- Formato: `NativeSave` con `day`, mercato, clima, guerre, intelligence, diplomazia,
+- Formato: `NativeSave` con `day`, `hour`, mercato, clima, guerre, intelligence, diplomazia,
   campagna, eventi, mandato, `player_iso`, notizie e nazioni; i campi aggiunti dopo
   il formato iniziale usano `#[serde(default)]` (anche in `DiplomacyState`,
   `IntelState` e `NationEconomy`) così i save vecchi vengono idratati con i default.

@@ -948,9 +948,7 @@ pub fn apply_treaty_to_nations(
             let cap = (nations[loser_index].gdp_b * 0.04).max(2.0);
             let paid = round2(purse.min(cap));
             nations[loser_index].treasury_b = round2(nations[loser_index].treasury_b - paid);
-            nations[winner_index].treasury_b = round2(
-                (nations[winner_index].treasury_b + paid).min(crate::economy::TREASURY_MAX_B),
-            );
+            nations[winner_index].move_treasury(paid);
             end_hostilities(nations, intel, winner_iso, loser_iso);
             format!("{loser_name} paga riparazioni per {paid:.1} miliardi.")
         }
@@ -1317,7 +1315,7 @@ pub fn send_aid(
             target.forces.sea = round2(clamp(target.forces.sea + gain.sea, 3.0, 100.0));
         }
         AidKind::Financial => {
-            nations[target_index].treasury_b = round2(nations[target_index].treasury_b + cost);
+            nations[target_index].move_treasury(cost);
             target_treasury_gain_b = cost;
         }
     }
@@ -1747,7 +1745,8 @@ mod tests {
                 .iter()
                 .any(|iso| iso.as_str() == "040")));
         let italy = find(&nations, "380");
-        assert_eq!(italy.treasury_b, crate::economy::TREASURY_MAX_B);
+        let (_, cap) = crate::economy::treasury_bounds_for_gdp(italy.gdp_b);
+        assert_eq!(italy.treasury_b, cap);
         for i in 0..italy.endowment.len() {
             // Two square-root scales overlap by at most sqrt(2).
             let ceiling = endowment_before[i].max(austria_before[i]) * 2f64.sqrt() + 0.01;

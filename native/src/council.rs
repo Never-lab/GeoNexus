@@ -123,8 +123,7 @@ impl Effect {
             }
             Self::Treasury(_) => {
                 let before = nation.treasury_b;
-                let (_, cap) = crate::economy::treasury_bounds_for_gdp(nation.gdp_b);
-                nation.treasury_b = round2((before + value).min(cap.max(before)));
+                nation.move_treasury(value);
                 nation.treasury_b - before
             }
             Self::Reserve(_) => {
@@ -901,7 +900,7 @@ fn causes(kpi: Kpi, before: &[Factor], now: &[Factor]) -> Vec<String> {
 }
 
 /// Months to compare: the one before last, so that the report always covers at
-/// least thirty days. `None` before the first month end.
+/// least a whole month. `None` before the first month end.
 pub fn reference_snapshot(council: &CouncilState) -> Option<&Snapshot> {
     council.snapshots.first()
 }
@@ -1376,9 +1375,9 @@ mod tests {
             let mut run = Run::new_with_role(iso, government, ScenarioId::Sandbox2026, 5);
             let mut seen: BTreeMap<String, u32> = BTreeMap::new();
             for month in 1..=24 {
-                run.advance(30);
+                run.advance(run.clock.days_to_month_end());
                 let council = &run.mandate.council;
-                assert_eq!(council.agenda_day, month * 30, "{iso}");
+                assert_eq!(council.agenda_day, run.clock.day, "{iso}");
                 assert!(
                     (1..=MAX_PROPOSALS).contains(&council.proposals.len()),
                     "{iso} month {month}: {:?}",

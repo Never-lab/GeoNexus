@@ -151,6 +151,17 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Calendar, saves and treasury v1.8.0: `#102`, `#103`, `#128` (2026-12-30, branch `fix/v1.8.0-calendar-save-treasury`)
+
+- **Month (`#102`)**: accounts, research, cabinet, AI and council close on the last day of
+  the displayed month, 12 times a year; the quarterly report at the end of March, June,
+  September and December. They used to run every 30 and 90 days.
+- **Saves (`#103`)**: a loaded game is identical to the saved one and stays equal for the
+  next 75 days (tested with Italy, USA and Russia). The HUD hour and the full news, with
+  title and nation, are kept. Older saves still load.
+- **Treasury (`#128`)**: every income outside the monthly close goes through
+  `NationEconomy::move_treasury`: GDP-proportional cap, never a loss.
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.
