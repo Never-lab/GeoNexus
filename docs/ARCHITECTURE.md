@@ -1,10 +1,12 @@
 # Architettura — GeoNexus (motore Rust)
 
+**Italiano** · [English](en/ARCHITECTURE.md)
+
 GeoNexus è un simulatore geopolitico client-side. Il motore attuale è un'app desktop
 Rust a processo singolo basata su **Bevy 0.20.1** (ECS, rendering wgpu, asset) e
 **bevy_egui 0.43.2** (egui 0.36) per l'interfaccia. Non c'è un server di gioco: lo
 stato vive nel processo e avanza con il clock di simulazione. Il vecchio frontend
-React/Electron in `src/` ed `electron/` è congelato come riferimento storico
+React/Electron è stato rimosso e resta nella storia git
 ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## Ingresso e plugin
@@ -13,12 +15,16 @@ React/Electron in `src/` ed `electron/` è congelato come riferimento storico
 
 1. carica le impostazioni (`settings::load_settings()`) e decide la modalità finestra
    (`fullscreen` / `borderless` / `windowed`);
-2. avvia Bevy con finestra 1600×900 centrata e `MeshPickingPlugin`;
-3. registra i plugin: `GlobePlugin`, `CountriesPlugin`, `MapPlugin`, `EconomyPlugin`,
+2. registra la sorgente asset `blender` sulla cartella `models/` accanto all'EXE (in
+   sviluppo `native/models/`): i `.glb` presenti lì sostituiscono quelli embedded;
+3. avvia Bevy con finestra 1600×900 centrata e `MeshPickingPlugin`, poi incorpora i 20
+   modelli `.glb` di `native/src/assets/models/`;
+4. registra i plugin: `WaterPlugin`, `HdriPlugin`, `VolumetricVfxPlugin`,
+   `GlobePlugin`, `CountriesPlugin`, `MapPlugin`, `EconomyPlugin`,
    `OrbitCameraPlugin`, `PickingPlugin`, `SavePlugin`, `ShipsPlugin`, `PlanesPlugin`,
-   `RoutesPlugin`, `ViewPlugin`, `SettingsPlugin`, `WarRoomAudioPlugin`,
-   `NationUiPlugin`;
-4. sul startup applica il tema egui (`theme::apply_theme`).
+   `RoutesPlugin`, `World3dPlugin`, `ViewPlugin`, `SettingsPlugin`,
+   `WarRoomAudioPlugin`, `NationUiPlugin`;
+5. sul startup applica il tema egui (`theme::apply_theme`).
 
 `NationUiPlugin` (`ui/mod.rs`) è il regista dell'interfaccia e delle azioni: legge lo
 stato, disegna la shell con egui e chiama le API pure del motore. La UI è divisa
@@ -33,8 +39,9 @@ testati restano raggiungibili da `crate::ui`.
 | Modulo | Ruolo |
 |---|---|
 | `main.rs` | Entry point, plugin Bevy, tema iniziale, finestra |
-| `game.rs` | `PlayPhase`, `MapView`, `MapMode`, `GameClock` (giorno 0 = 1 gen 2026), `GameSpeed`/`ClockSpeed` (orologio orario `00:00`–`23:00` via `advance_clock_hours` su Pausa, 1x, 2x, 4x, 8x), calcolo date civili, `IconTempo` per navi/aerei |
+| `game.rs` | `PlayPhase`, `MapView`, `MapMode`, `GameClock` (giorno 0 = 1 gen 2026), `GameSpeed`/`ClockSpeed` (orologio orario `00:00`–`23:00` via `advance_clock_hours` su Pausa, 0.5x, 1x, 2x, 4x, 8x), calcolo date civili, `IconTempo` per navi/aerei |
 | `economy.rs` | `NationEconomy` (`coalition_cohesion`, `active_bill`, `active_research`), `GlobalMarket`, `ClimateState`, caricamento mondo 2026 embedded, `opening_snapshot`/`opening_nation_for`/`opening_news` (sync Day-0), `advance_world` (tick giornaliero + iter parlamentare + chiusura mese), `KpiBreakdown`/`NationKpiBreakdowns`/`compute_nation_breakdowns`, curva di Laffer a campana (`LAFFER_PEAKS`/`laffer_rate` + `extreme_tax_growth_drag`, #42), manovra unificata tasse+spesa (`TaxManeuverDraft`/`confirm_tax_maneuver`), bilanciamento carico base/intermittenti (`intermittent_grid_penalty`) e affidabilità reale partner energetici (`compute_partner_energy_reliability`, #38), rigenerazione CP ricalibrata (`monthly_political_capital_gain`, #36), ricerca selettiva (`active_research`, #10), IA maggiore con rappresaglia sanzioni (#6), effetto farfalla |
+| `nexus.rs` | Livello strategico: 5 scenari 2026 con obiettivi, albero Dottrina Nazionale (5 percorsi × 3 livelli), Super-Data Center AI, 6 stretti strategici, memoria dei leader e Telefono Rosso, operazioni cyber e droni |
 | `blocs.rs` | `BlocId` (Occidentale, Orientale, Non allineato) e `review`: riallineamento geopolitico mensile da alleanze, relazioni, commercio, sanzioni e guerre |
 | `events.rs` | `EventState`/`PendingEvent` con scelte in sospeso; crisi dinamiche e tempesta solare (`solar_storm_days`, `resolve_choice`) |
 | `laws.rs` | Catalogo leggi, iter parlamentare 15–30 gg (`ActiveBill`, `introduce_bill`, `tick_active_bill`), franchi tiratori su margini stretti (`apply_franchi_tiratori`), negoziazione singoli partiti (`party_negotiation_offers`, `negotiate_party_on_bill`), impatto su `coalition_cohesion`, abrogazione (`repeal_law`) (#37), voti (`forecast_votes_with_negotiations`, `VoteFactor`) |
@@ -58,30 +65,42 @@ testati restano raggiungibili da `crate::ui`.
 | `cities.rs` | `WorldCities`: massimo 5 capoluoghi/città principali per ciascuna delle 173 nazioni (curati per le maggiori + capitale e ancore admin-1 per le altre) |
 | `map.rs` | Mappa piatta strategica: geometrie, province admin-1 (`ProvinceIndex`/`find_province_with_index`), texture terreno, bordi sottili |
 | `globe.rs` | Presentazioni Politica/Geografica del globo, texture Blue Marble embedded in quella geografica, atmosfera Fresnel custom (shader WGSL embedded), marker centrali compatti su terraferma (`resolve_nation_plant_coords`), graticola, stelle |
-| `camera.rs` | Camera orbitale/pan/zoom con easing, apertura iniziale sull'Europa, drag naturale non invertito, focus mirato per nazione (`nation_focus_target`), mappa piatta 2D full-screen clamped ai bordi senza sfondo vuoto |
+| `camera.rs` | Camera orbitale/pan/zoom con easing, apertura iniziale sull'Europa, drag naturale non invertito, focus mirato per nazione (`nation_focus_target`), mappa piatta full-screen vincolata ai bordi, inclinazione 2.5D automatica allo zoom (fino a circa 44°, 53° con il tasto destro), post-processing HDR/Bloom |
 | `picking.rs` | Hover/selezione nazione, `NationPaint`/`nation_look`, `ShellPointerBlock` per non cliccare dietro i pannelli |
 | `view.rs` | Visibilità di globo, mappa, atmosfera e stelle in base a vista/fase/qualità |
 | `sea.rs` | Rotte marittime: griglia terra/mare 0.5°, A*, smoothing, cache, stretti |
 | `ships.rs`, `planes.rs` | Entità 3D di navi mercantili e aerei lungo le rotte |
 | `routes.rs` | Archi linea trade/energia/guerra e marker |
 | `icon_mesh.rs` | Sagome prismatiche per navi/aerei |
+| `terrain.rs` | Rilievi montuosi scolpiti nelle mesh dei paesi, occlusione ambientale, scogliere costiere, altezza del terreno per appoggiare i modelli |
+| `water.rs` | Oceano PBR animato (`OceanWaterMaterial`), condiviso da mappa e globo |
+| `hdri.rs` | Cielo HDRI procedurale e luce sincronizzata tra mappa e globo |
+| `vfx_smoke.rs` | Fumo, esplosioni, scie e nebbia volumetrici (`VolumetricSmokeMaterial`) |
+| `world3d/mod.rs` | Plugin del mondo 3D e `map_size`, unico punto per le dimensioni dei modelli |
+| `world3d/models.rs` | `ModelSlot` (22 slot), modelli embedded, override da `models/`, stati di gioco (luci, rotori, fumo) |
+| `world3d/infra.rs` | Centrali, data center, città, porto, traffico navale e aereo |
+| `world3d/military.rs` | Task force sugli stretti, fronti, carri, caccia, missili, zone occupate |
+| `world3d/weather.rs` | Nebbia e nuvole stagionali |
+| `world3d/sculpt.rs`, `world3d/textures.rs` | Mesh scolpite e texture PBR procedurali |
 
 ### UI, media, persistenza
 
 | Modulo | Ruolo |
 |---|---|
-| `ui/` | Shell egui modulare (nessun file sopra ~2.500 righe): `mod.rs` (stati condivisi, `NationUiPlugin`, shortcut, riesportazioni), `shell.rs` (`draw_nation_panel`, geometria, `ShellState`), `labels.rs` (etichette paesi con estensione e fade allo zoom, capoluoghi, contorno provincia per segmento senza spike), `plants.rs` (icone vettoriali 2D centrali su mappa/globo e posizionamento interattivo su terraferma `#69`), `tooltip.rs`, `hud.rs`, `ticker.rs`, `drawer.rs`, `rail.rs`, `map_controls.rs`, `widgets.rs`, `crisis.rs`, `start.rs`, `session.rs`, `actions.rs`, `clock.rs`, `tests.rs` (test UI) |
+| `ui/` | Shell egui modulare (un file per area): `mod.rs` (stati condivisi, `NationUiPlugin`, shortcut, riesportazioni), `shell.rs` (`draw_nation_panel`, geometria, `ShellState`), `labels.rs` (etichette paesi con estensione e fade allo zoom, capoluoghi, contorno provincia per segmento senza spike), `plants.rs` (icone vettoriali 2D centrali su mappa/globo e posizionamento interattivo su terraferma `#69`), `tooltip.rs`, `hud.rs`, `ticker.rs`, `drawer.rs`, `rail.rs`, `map_controls.rs`, `widgets.rs`, `crisis.rs`, `start.rs`, `session.rs`, `actions.rs`, `clock.rs`, `tests.rs` (test UI) |
 | `ui/inspector/` | Inspector estero (header uniforme stile modale con bandiera e chiusura `#55`): `mod.rs` (helper, `draw_inspector`, trattati/vertici), `negotiator.rs` (Negoziatore Trattati), `diplomacy.rs`, `intel.rs` |
 | `ui/tabs/` | Un modulo per tab: `state.rs` (Stato/Overview), `government.rs` (con modali Nomina/Dossier uniformati), `economy.rs`, `energy.rs` (costruzione interattiva/auto centrali), `politics.rs`, `world.rs`, `war.rs`, `intelligence.rs` (con dossier estero su selezione `#55`), `news.rs` |
 | `flags.rs` | Bandiere vettoriali 3:2 procedurali per tutte le 173 nazioni (`draw_flag`/`paint_flag`), nessuna dipendenza esterna |
 | `theme.rs` | Token war-room (colori, raggi, spaziature), `apply_theme`, API bottoni/input/meter |
+| `artwork.rs` | Illustrazioni embedded (banner, card, miniature) tramite `ArtKey` |
+| `credits.rs` | Scheda Crediti con autori, fonti e testi delle licenze |
 | `modals.rs` | Modali Pausa, Impostazioni, Salva/Carica, FPS badge; restituiscono esiti puri a `ui/` |
 | `overlay.rs` | Stato overlay/modali e scorciatoie da tastiera condivise |
 | `icons.rs` | Icone vettoriali egui in griglia 24 (lucide-like) |
 | `portraits.rs` | Ritratti reali RGBA embedded + risoluzione stile web |
 | `audio.rs` | Sintesi PCM 48 kHz in memoria: due stem musicali monotraccia da 96 s (80 BPM) — base e tensione — montati con `MusicMixState` e crossfade su guerra/crisi, più SFX e bus/volumi `AudioSettings`; nessun file audio esterno |
 | `settings.rs` | `GameSettings` persistente JSON (`audio`, `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps, più `showQuarterlyBriefing` #38), parse per-campo sanificato, profili qualità, FPS meter |
-| `shaders/atmosphere.wgsl` | Shader WGSL dell'atmosfera Fresnel (embedded) |
+| `shaders/` | Shader WGSL embedded: `atmosphere` (Fresnel), `water` (oceano), `smoke` (fumo e nebbia) |
 
 `GlobePresentation` è una risorsa transitoria separata da `MapMode`: Politica è il
 default e Geografica è selezionabile dal dock flottante solo in vista Globo. La
@@ -98,8 +117,8 @@ selezionata (`nation_focus_target`).
 
 1. Il clock è `GameClock { day }`; il tempo continuo è in `ClockSpeed` (velocità,
    ora `00..=23` e residuo sub-orario) e viene avanzato da `ui/clock.rs` tramite
-   `advance_clock_hours` in base a `GameSpeed::secs_per_hour()` (1x 0.30 s/ora =
-   7.2 s/giorno, 2x 0.15 s/ora = 3.6 s/giorno, 4x 0.075 s/ora = 1.8 s/giorno,
+   `advance_clock_hours` in base a `GameSpeed::secs_per_hour()` (0.5x 0.60 s/ora =
+   14.4 s/giorno, 1x 0.30 s/ora = 7.2 s/giorno, 2x 0.15 s/ora = 3.6 s/giorno, 4x 0.075 s/ora = 1.8 s/giorno,
    8x 0.035 s/ora = 0.84 s/giorno). Allo scoccare delle 24 ore scatta il giorno
    successivo; in pausa il residuo è congelato e i passi manuali avanzano di giorni
    interi.
@@ -175,19 +194,22 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
   agenzie, politici, dati economia/clima/energia;
 - `native/assets/admin1.json` (~3.1 MB): regioni admin-1 per provincia/hover;
 - `native/assets/world_countries.geojson` (~3.9 MB): confini paese 50m;
-- `native/assets/portraits_hd/*.png`: 63 ritratti fittizi 512×512 (`include_bytes!`);
+- `native/assets/portraits_hd/*.png`: 103 ritratti fittizi 512×512 (`include_bytes!`);
 - `native/assets/art_hd/*.png`, `native/assets/art_rgba/*.rgba`: illustrazioni fittizie;
 - `native/assets/licenses/`: testi delle licenze mostrati nella scheda Crediti;
 - `native/src/assets/earth/world.topo.bathy.200401.3x5400x2700.png`: NASA Blue
   Marble: Next Generation, gennaio 2004, pubblico dominio; attribuzione Reto
   Stöckli / NASA Earth Observatory;
+- `native/src/assets/models/*.glb`: 20 modelli 3D (censimento in
+  `native/assets/authoring/README.md`, crediti in `CREDITS.md` della stessa cartella);
 - `native/src/assets/ships/ship_cargo_a.glb`: Kenney Watercraft Kit, CC0 1.0;
   credito facoltativo “Watercraft Kit by Kenney”;
-- shader `atmosphere.wgsl` (`embedded_asset!`).
+- gli shader WGSL di `native/src/shaders/` (`embedded_asset!`).
 
 Il codice usa `include_str!`/`include_bytes!` per dati e ritratti, e
 `embedded_asset!` per shader, PNG e GLB: non legge asset esterni da
-`CARGO_MANIFEST_DIR` a runtime. I file sorgente restano nel repository per
+`CARGO_MANIFEST_DIR` a runtime. L'unica eccezione facoltativa è la cartella `models/`
+([BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md)). I file sorgente restano nel repository per
 rigenerazione e test. Gli asset visuali elencati sopra sono embedded nel binario;
 un eventuale `.blend` è solo sorgente di authoring e non viene caricato a runtime.
 

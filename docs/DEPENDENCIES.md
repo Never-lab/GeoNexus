@@ -1,5 +1,7 @@
 # Dipendenze e supply chain
 
+**Italiano** · [English](en/DEPENDENCIES.md)
+
 ## Dipendenze Cargo dirette (`native/Cargo.toml`)
 
 Verifica su crates.io il 2026-12-24: **tutte sono già alla latest stable**, quindi
@@ -21,7 +23,7 @@ Note:
 - `native/Cargo.lock` è committato e le build CI usano `--locked` dove serve.
 - `bevy/dynamic_linking` è solo dietro feature `dev` per i rebuild locali.
 - `cargo-deny` richiede `[licenses.private] ignore = true` per il crate privato
-  `geonexus-native` (versione `0.1.0`, `publish = false`).
+  `geonexus-native` (`publish = false`).
 
 ## Tooling di repository (non dipendenze runtime)
 
@@ -38,7 +40,7 @@ un'alternativa documentata ma non configurata. Le PR del bot non vanno mergiate 
 automatico: passano dai gate e, se cambiano una major di Bevy/egui, richiedono
 verifica di compatibilità e ok esplicito.
 
-Nessun bot npm: `package.json`/`package-lock.json` sono parte del legacy congelato
+Nessun bot npm: `package.json`/`package-lock.json` sono stati rimossi con il legacy
 ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## `deny.toml` — policy

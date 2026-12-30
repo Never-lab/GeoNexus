@@ -1,5 +1,7 @@
 # Guida Asset 3D da Blender (`.glb`) — GeoNexus 2026
 
+**Italiano** · [English](en/BLENDER-ASSETS-GUIDE.md)
+
 GeoNexus carica automaticamente qualsiasi modello 3D esportato da **Blender** in formato **glTF Binary (`.glb`)** senza dover ricompilare il gioco né modificare codice Rust.
 
 ---
@@ -17,7 +19,7 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 
 ---
 
-## Slot `.glb` supportati (21 modelli)
+## Slot `.glb` supportati (22 modelli)
 
 | Nome file in `models/` | Cosa sostituisce in gioco |
 |---|---|
@@ -42,6 +44,7 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 | `drone.glb` | Drone d'attacco nei raid |
 | `construction.glb` | Cantiere al posto di centrali e data center in costruzione |
 | `port.glb` | Porto del giocatore, all'inizio della prima rotta navale |
+| `globe.glb` | Mesh del Globo 3D (raggio `2.0`, UV equirettangolari): non segue la misura 1×1 |
 
 Nomi con effetto in gioco: i materiali che iniziano per `Light` si spengono in
 blackout e in standby; i nodi `rotor_*` girano attorno a Z locale.
@@ -61,7 +64,7 @@ Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione
    - Le dimensioni sulla mappa stanno tutte in `map_size` (`native/src/world3d/mod.rs`).
    - Il materiale `IdPanel` prende il colore amico/nemico (carri, caccia, fanteria).
 4. **Budget poligoni (per restare a 100+ FPS):**
-   - Stile consigliato: miniature di sfondo **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello. I modelli "hero" smooth in `native/models/` (`tank`, `cargo_ship`, `cruise_ship`, `fighter`) usano invece loft a spline, bevel multi-segmento e shading liscio con ~**8.500–15.600 triangoli**, restando in budget per il rendering real-time.
+   - Stile consigliato: miniature di sfondo **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello. I modelli "hero" smooth fatti in Blender (`tank`, `cargo_ship`, `cruise_ship`, `fighter`) usano invece loft a spline, bevel multi-segmento e shading liscio con ~**8.500–15.600 triangoli**, restando in budget per il rendering real-time.
    - Usa materiali **Principled BSDF** (colore base, roughness, metallic, eventuale emissione per luci finestre/neon AI). Evita texture 4K su miniature piccole (`512×512` o solo colori PBR bastano e pesano pochi KB).
 5. **Esportazione da Blender (`File → Export → glTF 2.0 (.glb/.gltf)`):**
    - Format: **`glTF Binary (.glb)`**

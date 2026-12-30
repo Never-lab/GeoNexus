@@ -1,7 +1,9 @@
 # Build, CI e release
 
+**Italiano** · [English](en/BUILD.md)
+
 Il build attivo è quello del motore Rust in `native/`. Node/npm non servono più per
-il gioco: il frontend TypeScript è congelato ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
+il gioco: il frontend TypeScript è stato rimosso ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## Requisiti
 
@@ -10,8 +12,8 @@ il gioco: il frontend TypeScript è congelato ([LEGACY-TYPESCRIPT.md](LEGACY-TYP
   `rust-toolchain.toml` alla radice (`1.99.1`, con `rustfmt` e `clippy`); la MSRV del
   crate resta `rust-version = "1.97.1"` in `native/Cargo.toml`.
 - Al primo uso di `cargo` nella repo, `rustup` scarica la toolchain indicata se manca.
-- Non servono asset esterni: mondo 2026, province, confini e ritratti sono inclusi
-  nel binario.
+- Non servono asset esterni: mondo 2026, province, confini, ritratti, illustrazioni e
+  modelli 3D sono inclusi nel binario.
 
 ## Comandi locali (da `native/`)
 
@@ -117,7 +119,7 @@ Trigger: tag `v*` e `workflow_dispatch`. Run mai annullati a metà
 ### Workflow ritirato
 
 `build-windows.yml` (Electron/TypeScript) è stato rimosso il 2026-12-24: il
-frontend TypeScript è congelato e la pubblicazione delle release passa alla
+frontend TypeScript è stato poi rimosso e la pubblicazione delle release passa alla
 pipeline nativa.
 
 ## Dipendenze automatiche

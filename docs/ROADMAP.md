@@ -1,4 +1,6 @@
-# Roadmap e lavoro aperto — 2026-12-25
+# Roadmap e lavoro aperto — 2026-12-30
+
+**Italiano** · [English](en/ROADMAP.md)
 
 Solo fatti tracciati: issue GitHub aperte, verifiche in attesa, residui dichiarati
 nel track e nell'audit UI. Le priorità P1/P2/P3 sono quelle messe nelle issue, non
@@ -13,35 +15,33 @@ inventate qui.
   "fatto".
 - **Prova su hardware audio reale** e dei 3 display mode / F11.
 - **Apertura del repo in Antigravity** da parte del collega: preferenze
-  Settings → Customizations con `AGENTS.md`, 6 skill e 5 regole caricate.
+  Settings → Customizations con `AGENTS.md`, 6 skill e 7 regole caricate.
 
-## Issue GitHub (adattate al motore Rust il 2026-12-25)
+## Issue GitHub aperte
 
-Tutte le issue aperte sono state riscritte sul motore Rust (`native/`, base
-`e5deb6b`) con file/simboli nativi, criteri di accettazione e verifica `cargo`.
-#7 (pace legata all'andamento della guerra) e #12 (RNG deterministico) erano già
-risolte nel nativo e sono state chiuse con evidenza; le issue chiuse restano
-storiche.
+Elenco letto da `andreimariocojocaru/GeoNexus` il 2026-12-30: 15 issue.
 
-### Aperte (18)
+**Da fare**
 
-- Funzioni (#18): #5 alleanza (resta news + test), #6 reazione IA a sanzioni,
-  #8 alleati in guerra, #9 rapporto Intelligence dal pannello Governo, #10 ricerca
-  indirizzabile.
-- Codice/documentazione (#19): #11 allineare `ARCHITECTURE.md` al Blocco 5,
-  #13 spezzare `native/src/ui.rs` in moduli.
-- UI (#20): #28 mappa 2D (legenda con campioni + etichette), #30 globo 3D
-  (qualità + marker centrali), #32 difesa in pace/manovra/stinger audio.
-- P3: #36 trade-off decreti/vertici/CP, #37 parlamento dinamico, #38 posta in
-  gioco macro; P1: #42 curva di Laffer e tasse estreme; #22 pool nomi rumeno.
+| Issue | Priorità | Tema |
+|---|---|---|
+| #84 | P1, bug | La cassa negativa viene azzerata ogni mese: il default sovrano non scatta |
+| #85 | P1, bug | Gli effetti iniziali degli scenari spariscono il giorno 1 |
+| #86 | P1, bug | I data center AI non pesano davvero sulla rete elettrica |
+| #87 | P1, bug | Promesse e obiettivi si completano senza azioni del giocatore |
+| #88 | P1, bug | Nessuna nazione IA dichiara guerra o cambia alleanza |
+| #89 | P1 | Obiettivi, rivalità e ultimatum per le nazioni IA |
+| #90 | P1 | Ciclo mensile di decisioni, spiegazione delle cause, finale di legislatura |
+| #91 | P2 | Tutorial giocabile, salvataggio automatico, gioco in inglese |
+| #92 | P2 | Documentazione: identità, direzione artistica, provenienza dei ritratti |
 
-### Chiuse in questo giro
+**Implementate, issue ancora aperte** (in attesa di verifica o chiusura)
 
-- #7 — pace legata all'andamento della guerra: `war.rs::ceasefire_refusal` +
-  `foreign.rs::ProposePeace` + test.
-- #12 — RNG deterministico: `advance_world(..., rng)` iniettato, test con closure
-  fisse, `intel.rs` con hash/seeded, `ui.rs::live_roll` xorshift.
-- #14, #15, #16, #17, #23: già chiuse su upstream.
+- #28 mappa 2D, #30 globo 3D, #32 difesa in pace, manovra e stinger audio;
+- #58, #59, #60: transizione globo↔mappa, trade-off del gabinetto, rapporto trimestrale
+  (PR #72).
+
+**Ombrello:** #18, funzioni mancanti nel gioco.
 
 ## Blocco 5 — allineamento al web `573eaa5` (commit `e5deb6b`)
 

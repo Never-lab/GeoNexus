@@ -1,13 +1,15 @@
-# Stato GeoNexus — 2026-12-29
+# Stato GeoNexus — 2026-12-30
 
-Fotografia del progetto sul motore Rust nativo. Base: `main` a `528d555` (con
+**Italiano** · [English](en/STATUS.md)
+
+Fotografia del progetto sul motore Rust nativo. Base: `main` a `0935ae8` (con
 PR #44–#48, PR #68, PR #72 per `#58`/`#59`/`#60`, `#42`, `#5`, `#6`, `#8`, `#9`,
 `#10`, `#22`, P3 `#38`/`#37`/`#36`, orologio 24h, issue `#69`, `#55`, `#61`,
 `#11`, 63 ritratti fittizi con downsampling Lanczos-2, Satellite ISS puro, ottimizzazioni
 FPS e fix `planes.rs`) più etichette del globo 3D incollate/curvate lungo la
 superficie sferica con culling rigoroso dell'emisfero frontale e camera
-sincronizzata senza lag. Il codice TypeScript è congelato e non fa più parte
-del piano di sviluppo (vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
+sincronizzata senza lag. Il codice TypeScript è stato rimosso il 2026-12-27
+(`20ecc39`, vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
 ## In una frase
 
@@ -156,8 +158,7 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   (portable); in sviluppo restano in `native/saves` e `native/_userdata`.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,
   validazione risorse agenti); repo canonico di sviluppo e CI è
-  `andreimariocojocaru/GeoNexus` (Never-lab resta origine dei branch, il suo `main`
-  è fermo al pre-Rust). Release nativa: `.github/workflows/native-release.yml`, con
+  `andreimariocojocaru/GeoNexus` (Never-lab resta origine dei branch). Release nativa: `.github/workflows/native-release.yml`, con
   gli stessi gate (fmt/clippy/test + deny) a blocco di build e publish su tag.
   Cache CI: `rust-cache` + `sccache` (cache GitHub); linker `lld-link` se presente
   nel runner, altrimenti `link.exe` MSVC. In locale, alias veloci in
@@ -179,7 +180,10 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   La vecchia workflow Electron (`build-windows.yml`) è stata rimossa il 2026-12-24
   (vedi LEGACY-TYPESCRIPT e BUILD).
 - Manutenzione dipendenze: `.github/dependabot.yml` (Cargo settimanale, GitHub
-  Actions mensile); nessun bot npm sul codice congelato.
+  Actions mensile); nessun bot npm.
+- Documentazione: versione inglese in `docs/en/` dal 2026-12-30, fa fede l'italiano
+  (elenco in [README.md](README.md)). Grafo del progetto rigenerato lo stesso giorno,
+  senza `graph.html`, che non si aggiorna più ([GRAPH.md](GRAPH.md)).
 
 ## Storico dettagliato (giro per giro)
 

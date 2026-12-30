@@ -14,8 +14,12 @@ Eseguire dalla radice del repository:
 
 ```bash
 graphify update .
-graphify export html
+git restore graphify-out/graph.html
 ```
+
+`graph.html` non si aggiorna più: con migliaia di nodi è inutilizzabile. Il secondo
+comando annulla la copia che `graphify update` riscrive da solo. Dettagli e query in
+`docs/GRAPH.md`.
 
 `graphify update` ricalcola il grafo dai file del repo. Non sostituisce `cargo fmt`, `cargo clippy`, i test o la build EXE.
 
@@ -24,7 +28,7 @@ graphify export html
 Dopo l'esecuzione, controlla quanto segue e segna con `✅` o ❌ in `docs/STATUS.md` o nel track di migrazione:
 
 - [ ] **Nodi chiave presenti**: `NationEconomy`, `IntelState`, `DiplomacyState`, `ActiveWars`, `orbit_camera`, `economy.rs`, `war.rs`
-- [ ] **Community principali identificate**: almeno 10 community su 89 devono avere nodi (se tutte vuote, grafo danneggiato)
+- [ ] **Community principali identificate**: almeno 10 community devono avere nodi (se tutte vuote, grafo danneggiato)
 - [ ] **Nessun nodo isolato critico**: < 50 nodi con ≤1 connection (se ce ne sono molti, il grafo non cattura le connessioni reali)
 - [ ] **Riferimenti nei .MD aggiornati**: `GRAPH.md`, `docs/STATUS.md`, `docs/TRACK-MIGRAZIONE-NATIVA.md` riflettono le ultime community/nodi
 
@@ -35,12 +39,12 @@ Se dopo l'aggiornamento riscontri che:
 - Le community sono tutte "thin" (<3 nodi)
 - I collegamenti non hanno senso per il tuo workflow
 
-Allora **puoi** disabilitare l'esecuzione automatica e lasciare il grafo generato una tantum (`graphify export html` per consultazione manuale), ma **non** cancellare i file `graphify-out/` poiché contengono dati utili per future analisi.
+Allora **puoi** disabilitare l'esecuzione automatica e lasciare il grafo generato una tantum, ma **non** cancellare i file `graphify-out/` poiché contengono dati utili per future analisi.
 
 ## Integrazione nel workflow
 
 1. **Dopo merge/rebase su `upstream/main`**: eseguire `graphify update .`
-2. **Controllare velocemente**: aprire `graphify-out/graph.html` e verificare i nodi principali
+2. **Controllare velocemente**: aprire `graphify-out/GRAPH_REPORT.md` e verificare i nodi principali
 3. **Aggiornare la documentazione**: se i nodi/community sono cambiati, aggiornare i riferimenti in `GRAPH.md` e negli altri `.MD` files
 4. **Segnalare in STATUS.md**: annotare se il grafo è stato aggiornato e se i riferimenti sono corretti
 
