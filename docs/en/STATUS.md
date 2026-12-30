@@ -151,13 +151,6 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
-## Globe texture: `#110` (2026-12-30, branch `feat/v1.7.0-globe-mipmaps`)
-
-- **Blue Marble** as KTX2: 13 BC7 mip levels, 19.5 MB of video memory instead of 58.3.
-  Satellite map and globe share the same texture and filter.
-- Images the CPU never reads back stay in video memory only. Meshes and picking unchanged.
-- Textures generated at startup and those inside the GLBs still have no mipmaps or compression.
-
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 
 Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
@@ -231,6 +224,13 @@ Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
   proposals (`proposal_details`), and refreshed `causal_log` for non-major nations
   fixing Belarus's `107%` vs `117%` contradiction (`economy.rs`,
   `ui/inspector/diplomacy.rs`, `ui/tabs/world.rs`, `ui/tabs/war.rs`).
+
+## Globe texture: `#110` (2026-12-30, branch `feat/v1.7.0-globe-mipmaps`)
+
+- **Blue Marble** as KTX2: 13 BC7 mip levels, 19.5 MB of video memory instead of 58.3.
+  Satellite map and globe share the same texture and filter.
+- Images the CPU never reads back stay in video memory only. Meshes and picking unchanged.
+- Textures generated at startup and those inside the GLBs still have no mipmaps or compression.
 
 ## Awaiting checks
 
