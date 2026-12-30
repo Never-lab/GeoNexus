@@ -175,6 +175,15 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Prestazioni v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
+
+- **Elenco salvataggi (#104)**: legge solo versione, data e metadati; la validazione
+  completa avviene al caricamento. File troncati e versioni incompatibili restano segnalati
+  nell'elenco, i valori fuori intervallo al caricamento. Salvare, eliminare e importare
+  aggiornano solo la voce toccata.
+- **Colori mappa (#106)**: `MapMode` cambia solo quando il giocatore sceglie un'altra vista.
+- **Oceano (#106)**: con le animazioni ridotte i materiali non vengono riscritti a ogni frame.
+
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
 Corrette le 13 issue `#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

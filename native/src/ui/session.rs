@@ -113,15 +113,16 @@ pub(crate) fn process_save_outcome(
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = false;
                     notice.message = message;
+                    overlay.slot_written(meta);
                 }
                 Err(err) => {
                     let message = format!("Errore salvataggio: {err}");
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = true;
                     notice.message = message;
+                    overlay.refresh_saves();
                 }
             }
-            overlay.refresh_saves();
         }
         SaveOutcome::Load(raw_slot) => {
             let path = existing_slot_path(&save_dir(), &raw_slot);
@@ -156,7 +157,6 @@ pub(crate) fn process_save_outcome(
                         overlay.save_notice = message.clone();
                         overlay.save_notice_is_error = false;
                         notice.message = message;
-                        overlay.refresh_saves();
                     }
                     Err(err) => {
                         let message = format!("Impossibile caricare \"{raw_slot}\": {err}");
@@ -173,23 +173,22 @@ pub(crate) fn process_save_outcome(
                 }
             }
         }
-        SaveOutcome::Delete(slot) => {
-            match delete_save_slot(&save_dir(), &slot) {
-                Ok(()) => {
-                    let message = format!("Salvataggio \"{slot}\" eliminato.");
-                    overlay.save_notice = message.clone();
-                    overlay.save_notice_is_error = false;
-                    notice.message = message;
-                }
-                Err(err) => {
-                    let message = format!("Impossibile eliminare \"{slot}\": {err}");
-                    overlay.save_notice = message.clone();
-                    overlay.save_notice_is_error = true;
-                    notice.message = message;
-                }
+        SaveOutcome::Delete(slot) => match delete_save_slot(&save_dir(), &slot) {
+            Ok(()) => {
+                let message = format!("Salvataggio \"{slot}\" eliminato.");
+                overlay.save_notice = message.clone();
+                overlay.save_notice_is_error = false;
+                notice.message = message;
+                overlay.slot_removed(&slot);
             }
-            overlay.refresh_saves();
-        }
+            Err(err) => {
+                let message = format!("Impossibile eliminare \"{slot}\": {err}");
+                overlay.save_notice = message.clone();
+                overlay.save_notice_is_error = true;
+                notice.message = message;
+                overlay.refresh_saves();
+            }
+        },
         SaveOutcome::Export(slot) => {
             match crate::save::export_save_backup(&save_dir(), &crate::save::backup_dir(), &slot) {
                 Ok(path) => {
@@ -197,15 +196,17 @@ pub(crate) fn process_save_outcome(
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = false;
                     notice.message = message;
+                    overlay.backup_files =
+                        crate::save::list_backup_files(&crate::save::backup_dir());
                 }
                 Err(err) => {
                     let message = format!("Errore export backup \"{slot}\": {err}");
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = true;
                     notice.message = message;
+                    overlay.refresh_saves();
                 }
             }
-            overlay.refresh_saves();
         }
         SaveOutcome::Import(source) => {
             match crate::save::import_save_backup(&source, &crate::save::backup_dir(), &save_dir())
@@ -216,15 +217,16 @@ pub(crate) fn process_save_outcome(
                     overlay.save_notice_is_error = false;
                     overlay.import_backup_input.clear();
                     notice.message = message;
+                    overlay.slot_written(meta);
                 }
                 Err(err) => {
                     let message = format!("Errore import backup: {err}");
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = true;
                     notice.message = message;
+                    overlay.refresh_saves();
                 }
             }
-            overlay.refresh_saves();
         }
         SaveOutcome::DeleteCorrupted(file_name) => {
             match crate::save::delete_corrupted_file(&save_dir(), &file_name) {
@@ -233,15 +235,18 @@ pub(crate) fn process_save_outcome(
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = false;
                     notice.message = message;
+                    overlay
+                        .invalid_save_slots
+                        .retain(|entry| entry.file_name != file_name);
                 }
                 Err(err) => {
                     let message = format!("Impossibile rimuovere \"{file_name}\": {err}");
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = true;
                     notice.message = message;
+                    overlay.refresh_saves();
                 }
             }
-            overlay.refresh_saves();
         }
         SaveOutcome::ReturnToMenu => {
             return_to_main_menu(
