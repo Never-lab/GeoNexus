@@ -669,12 +669,99 @@ pub(crate) fn draw_outcome_modal(
     menu_clicked
 }
 
+/// Says why the quarterly report is waiting, what it is for and what it
+/// changes, before the player opens or skips it (#60).
+fn draw_quarterly_intro(
+    ctx: &egui::Context,
+    report: &mandate::QuarterlyReport,
+    opened: &mut bool,
+    sfx: &mut SfxRequests,
+) -> bool {
+    let width = 460.0_f32.min(ctx.viewport_rect().width() - 32.0).max(300.0);
+    let mut skipped = false;
+    egui::Window::new("Rapporto trimestrale pronto")
+        .id(egui::Id::new("quarterly-intro-modal"))
+        .title_bar(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .collapsible(false)
+        .resizable(false)
+        .movable(false)
+        .order(egui::Order::Foreground)
+        .frame(crate::modals::modal_frame())
+        .min_width(width)
+        .max_width(width)
+        .show(
+            ctx,
+            crate::skin::surface(egui::Margin::ZERO, |ui| {
+                ui.set_width(width);
+                crate::modals::modal_header(
+                    ui,
+                    width,
+                    "Rapporto trimestrale pronto",
+                    &report.nation_name,
+                    None,
+                );
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(20, 16))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 40.0);
+                        for (title, text) in mandate::quarterly_report_intro(report) {
+                            crate::theme::section_title(ui, title);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(text)
+                                        .size(13.0)
+                                        .color(crate::theme::TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(8.0);
+                        }
+                    });
+                crate::modals::modal_footer(ui, width, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::button(
+                            ui,
+                            "Apri rapporto",
+                            ButtonVariant::Primary,
+                            ButtonSize::Medium,
+                        )
+                        .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
+                            *opened = true;
+                        }
+                        if theme::button(ui, "Salta", ButtonVariant::Ghost, ButtonSize::Medium)
+                            .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
+                            skipped = true;
+                        }
+                    });
+                });
+            }),
+        );
+    skipped
+}
+
 /// Optional Quarterly Briefing modal every 90 days (Issue #38).
-pub(crate) fn draw_quarterly_report_modal(ctx: &egui::Context, world: &mut WorldResources) {
+pub(crate) fn draw_quarterly_report_modal(
+    ctx: &egui::Context,
+    world: &mut WorldResources,
+    overlay: &mut UiOverlayState,
+    sfx: &mut SfxRequests,
+) {
     let Some(report) = world.7.pending_quarterly_report.clone() else {
+        overlay.quarterly_opened = false;
         return;
     };
     let _ = crate::modals::backdrop(ctx, "quarterly-backdrop", 172);
+    if !overlay.quarterly_opened {
+        if draw_quarterly_intro(ctx, &report, &mut overlay.quarterly_opened, sfx) {
+            mandate::dismiss_quarterly_report(&mut world.7);
+        }
+        return;
+    }
     let width = 560.0_f32.min(ctx.viewport_rect().width() - 32.0).max(300.0);
     let mut dismissed = false;
     egui::Window::new("Rapporto Trimestrale")

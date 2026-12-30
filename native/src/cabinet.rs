@@ -1116,7 +1116,270 @@ pub fn intelligence_report(
     Ok((body, vec![news]))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Ministers under this integrity resent the anti-corruption audit.
+const AUDIT_SUSPECT_INTEGRITY: f64 = 72.0;
+/// The first minister under this integrity is exposed by the audit.
+const AUDIT_SCANDAL_INTEGRITY: f64 = 55.0;
+/// Under this approval, or with an open scandal, the public address backfires.
+const ADDRESS_MIN_APPROVAL: f64 = 45.0;
+
+/// What a directive changes if issued now. The Government panel describes it and
+/// `execute_cabinet_directive` applies it, so summary and effect cannot differ (#59).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DirectiveEffects {
+    stability: f64,
+    unrest: f64,
+    cohesion: f64,
+    infrastructure: f64,
+    recovery_b: f64,
+    /// Same shift for every social group, so also for the overall approval.
+    approval: f64,
+    groups: &'static [(SocialGroupId, f64)],
+    plant_days: u32,
+    integrity: f64,
+    loyalty: f64,
+    /// Loyalty of the ministers under `AUDIT_SUSPECT_INTEGRITY`, when it differs.
+    suspect_loyalty: Option<f64>,
+    suspects: usize,
+    /// Id and name of the minister whose scandal the audit brings out.
+    exposed: Option<(String, String)>,
+    /// Gains and costs as short texts, ready for the player.
+    pub gains: Vec<String>,
+    pub costs: Vec<String>,
+}
+
+/// Effects of `directive` in the current state of the nation.
+pub fn directive_effects(
+    nation: &NationEconomy,
+    directive: CabinetDirectiveId,
+) -> DirectiveEffects {
+    let ministers = || nation.politicians.iter().filter(|p| p.ministry.is_some());
+    let mut effects = match directive {
+        CabinetDirectiveId::CabinetCouncil => DirectiveEffects {
+            stability: 4.0,
+            unrest: -2.5,
+            cohesion: 6.0,
+            loyalty: 10.0,
+            // Issue #36 trade-off: closed-door cabinet bargaining irritates middle class & youth.
+            groups: &[
+                (SocialGroupId::MiddleClass, -2.0),
+                (SocialGroupId::Youth, -2.0),
+            ],
+            ..Default::default()
+        },
+        CabinetDirectiveId::FastTrackEnergy => DirectiveEffects {
+            infrastructure: 1.5,
+            plant_days: 35,
+            // Issue #36 trade-off: environmental/local fast-track overrides spark protests.
+            unrest: 2.0,
+            groups: &[
+                (SocialGroupId::Greens, -5.5),
+                (SocialGroupId::Farmers, -3.0),
+            ],
+            ..Default::default()
+        },
+        // Issue #36 trade-off: ministers with low integrity resent the audit and may trigger an internal scandal.
+        CabinetDirectiveId::AntiCorruptionAudit => DirectiveEffects {
+            stability: 3.0,
+            unrest: -1.5,
+            recovery_b: round2(clamp(nation.gdp_b * 0.0011, 1.5, 10.0)),
+            integrity: 8.0,
+            loyalty: 2.0,
+            suspect_loyalty: Some(-6.0),
+            suspects: ministers()
+                .filter(|p| p.integrity < AUDIT_SUSPECT_INTEGRITY)
+                .count(),
+            exposed: ministers()
+                .find(|p| {
+                    p.integrity < AUDIT_SCANDAL_INTEGRITY
+                        && p.ministry != Some(Ministry::HeadOfGovernment)
+                        && !p.in_scandal
+                })
+                .map(|p| (p.id.clone(), p.full_name())),
+            ..Default::default()
+        },
+        // Issue #36 trade-off: addressing the nation with low approval or an open scandal backfires.
+        CabinetDirectiveId::PublicAddress if address_backfires(nation).is_some() => {
+            DirectiveEffects {
+                approval: -2.5,
+                stability: -1.5,
+                unrest: 3.0,
+                ..Default::default()
+            }
+        }
+        CabinetDirectiveId::PublicAddress => {
+            let charisma = head_of_government(&nation.politicians).map_or(62.0, |pm| pm.charisma);
+            DirectiveEffects {
+                approval: round2(clamp(2.0 + ((charisma - 40.0) / 60.0) * 4.0, 1.5, 6.2)),
+                stability: 2.0,
+                unrest: -round2(clamp(2.5 + (charisma / 100.0) * 3.5, 2.5, 6.0)),
+                ..Default::default()
+            }
+        }
+    };
+    // Indices stop at 0 and 100: count only the part that really moves.
+    let room = |now: f64, delta: f64| round2(clamp(now + delta, 0.0, 100.0) - now);
+    effects.stability = room(nation.stability_pct, effects.stability);
+    effects.unrest = room(nation.unrest_pct, effects.unrest);
+    effects.cohesion = room(nation.coalition_cohesion, effects.cohesion);
+    effects.infrastructure = room(nation.infrastructure_quality, effects.infrastructure);
+    describe_effects(&mut effects, nation, directive, ministers().count());
+    effects
+}
+
+/// Why the public address would backfire now, if it would.
+fn address_backfires(nation: &NationEconomy) -> Option<String> {
+    if nation
+        .politicians
+        .iter()
+        .any(|p| p.ministry.is_some() && p.in_scandal)
+    {
+        Some("scandalo aperto nel Governo".into())
+    } else if nation.approval_pct < ADDRESS_MIN_APPROVAL {
+        Some(format!(
+            "consenso al {:.1}%, sotto il {ADDRESS_MIN_APPROVAL:.0}%",
+            nation.approval_pct
+        ))
+    } else {
+        None
+    }
+}
+
+fn describe_effects(
+    effects: &mut DirectiveEffects,
+    nation: &NationEconomy,
+    directive: CabinetDirectiveId,
+    ministers: usize,
+) {
+    let mut gains = Vec::new();
+    let mut costs = Vec::new();
+    // Rising unrest is the only index where more is worse.
+    for (delta, label, good) in [
+        (effects.approval, "% Consenso", effects.approval > 0.0),
+        (effects.stability, " Stabilità", effects.stability > 0.0),
+        (effects.unrest, " Tensioni", effects.unrest < 0.0),
+        (effects.cohesion, " Coesione", effects.cohesion > 0.0),
+        (
+            effects.infrastructure,
+            " Qualità Infrastrutture",
+            effects.infrastructure > 0.0,
+        ),
+    ] {
+        if delta != 0.0 {
+            let side = if good { &mut gains } else { &mut costs };
+            side.push(format!("{delta:+}{label}"));
+        }
+    }
+    for (group, delta) in effects.groups {
+        costs.push(format!(
+            "{delta:+} {}",
+            crate::economy::social_group_meta(*group).name
+        ));
+    }
+    if effects.recovery_b > 0.0 {
+        gains.push(format!(
+            "+{} di recupero fiscale",
+            format_billions(effects.recovery_b)
+        ));
+    }
+    if effects.integrity > 0.0 {
+        gains.push(format!("{:+} Integrità ai ministri", effects.integrity));
+    }
+    match effects.suspect_loyalty {
+        None if effects.loyalty > 0.0 => {
+            gains.push(format!("{:+} Lealtà a tutti i ministri", effects.loyalty));
+        }
+        Some(suspect_loyalty) => {
+            let limit = format!("integrità sotto {AUDIT_SUSPECT_INTEGRITY:.0}");
+            if ministers > effects.suspects {
+                gains.push(format!("{:+} Lealtà agli altri ministri", effects.loyalty));
+            }
+            if effects.suspects > 0 {
+                costs.push(format!(
+                    "{suspect_loyalty:+} Lealtà ai ministri con {limit} (ora {})",
+                    effects.suspects
+                ));
+            } else {
+                costs.push(format!(
+                    "nessun ministro ha {limit}: nessun attrito interno"
+                ));
+            }
+            if let Some((_, name)) = &effects.exposed {
+                costs.push(format!(
+                    "scandalo interno su {name}, che ha integrità sotto {AUDIT_SCANDAL_INTEGRITY:.0}"
+                ));
+            }
+        }
+        None => {}
+    }
+    if effects.plant_days > 0 {
+        match nation.building_plants() {
+            0 => costs.push("nessun cantiere energetico da accelerare".into()),
+            plants => gains.push(format!(
+                "fino a -{} giorni su {plants} {}",
+                effects.plant_days,
+                if plants == 1 {
+                    "cantiere energetico"
+                } else {
+                    "cantieri energetici"
+                }
+            )),
+        }
+    }
+    if directive == CabinetDirectiveId::PublicAddress {
+        costs.push(match address_backfires(nation) {
+            Some(reason) => format!("effetto boomerang certo: {reason}"),
+            None => format!(
+                "con consenso sotto il {ADDRESS_MIN_APPROVAL:.0}% o uno scandalo aperto il discorso si ritorcerebbe contro il Governo"
+            ),
+        });
+    }
+    effects.gains = gains;
+    effects.costs = costs;
+}
+
+fn apply_directive_effects(nation: &mut NationEconomy, effects: &DirectiveEffects) {
+    nation.stability_pct = round2(nation.stability_pct + effects.stability);
+    nation.unrest_pct = round2(nation.unrest_pct + effects.unrest);
+    nation.coalition_cohesion = round2(nation.coalition_cohesion + effects.cohesion);
+    nation.infrastructure_quality = round2(nation.infrastructure_quality + effects.infrastructure);
+    nation.treasury_b = round2(nation.treasury_b + effects.recovery_b);
+    if !effects.groups.is_empty() {
+        nation.shift_groups(effects.groups);
+    }
+    if effects.approval != 0.0 {
+        nation.shift_all_groups(effects.approval, &[]);
+    }
+    if effects.plant_days > 0 {
+        nation.accelerate_plants(effects.plant_days);
+    }
+    for person in &mut nation.politicians {
+        if person.ministry.is_none() {
+            continue;
+        }
+        let loyalty = effects
+            .suspect_loyalty
+            .filter(|_| person.integrity < AUDIT_SUSPECT_INTEGRITY)
+            .unwrap_or(effects.loyalty);
+        if loyalty != 0.0 {
+            person.loyalty = js_round(clamp(person.loyalty + loyalty, 5.0, 100.0));
+        }
+        if effects.integrity != 0.0 {
+            person.integrity = js_round(clamp(person.integrity + effects.integrity, 1.0, 100.0));
+        }
+        if effects
+            .exposed
+            .as_ref()
+            .is_some_and(|(id, _)| *id == person.id)
+        {
+            person.in_scandal = true;
+            person.scandal_headline = Some(
+                "Irregolarità sugli appalti emerse durante l'Audit Anti-Corruzione interno".into(),
+            );
+        }
+    }
+}
+
 pub fn execute_cabinet_directive(
     nation: &mut NationEconomy,
     directive: CabinetDirectiveId,
@@ -1162,6 +1425,12 @@ pub fn execute_cabinet_directive(
     ));
     nation.treasury_b = round2(nation.treasury_b - meta.treasury_cost_b);
 
+    let effects = directive_effects(nation, directive);
+    let backfires = address_backfires(nation).is_some();
+    apply_directive_effects(nation, &effects);
+    let gains = effects.gains.join(", ");
+    let costs = effects.costs.join(", ");
+
     let mut news_category = "politics";
     let mut news_severity = "info";
     let mut extra_news: Vec<NewsDraft> = Vec::new();
@@ -1170,19 +1439,6 @@ pub fn execute_cabinet_directive(
     let result_message;
     match directive {
         CabinetDirectiveId::CabinetCouncil => {
-            for person in &mut nation.politicians {
-                if person.ministry.is_some() {
-                    person.loyalty = js_round(clamp(person.loyalty + 10.0, 5.0, 100.0));
-                }
-            }
-            nation.stability_pct = round2(clamp(nation.stability_pct + 4.0, 0.0, 100.0));
-            nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.5, 0.0, 100.0));
-            nation.coalition_cohesion = round2(clamp(nation.coalition_cohesion + 6.0, 0.0, 100.0));
-            // Issue #36 trade-off: closed-door cabinet bargaining irritates middle class & youth.
-            nation.shift_groups(&[
-                (SocialGroupId::MiddleClass, -2.0),
-                (SocialGroupId::Youth, -2.0),
-            ]);
             let pm_name = head_of_government(&nation.politicians)
                 .map(Politician::full_name)
                 .unwrap_or_else(|| "Il Capo del Governo".into());
@@ -1191,75 +1447,30 @@ pub fn execute_cabinet_directive(
                 nation.capital
             );
             news_body = format!(
-                "{pm_name} ricompatta i ministri (+10 Lealtà, +4 Stabilità, +6 Coesione), ma l'opinione pubblica critica il vertice a porte chiuse (-2 Ceto Medio e Giovani)."
+                "{pm_name} ricompatta i ministri ({gains}), ma l'opinione pubblica critica il vertice a porte chiuse ({costs})."
             );
-            result_message = "Consiglio dei Ministri completato: +10 Lealtà, +4 Stabilità, +6 Coesione (compromesso: -2 Ceto Medio e Giovani).".to_string();
+            result_message =
+                format!("Consiglio dei Ministri completato: {gains} (compromesso: {costs}).");
         }
         CabinetDirectiveId::FastTrackEnergy => {
-            let accelerated = nation.accelerate_plants(35);
-            nation.infrastructure_quality =
-                round2(clamp(nation.infrastructure_quality + 1.5, 0.0, 100.0));
-            // Issue #36 trade-off: environmental/local fast-track overrides spark protests.
-            nation.shift_groups(&[
-                (SocialGroupId::Greens, -5.5),
-                (SocialGroupId::Farmers, -3.0),
-            ]);
-            nation.unrest_pct = round2(clamp(nation.unrest_pct + 2.0, 0.0, 100.0));
             news_category = "energy";
             news_title = format!("Decreto Energia Fast-Track approvato a {}", nation.capital);
-            news_body = if accelerated > 0 {
-                format!(
-                    "Procedure accelerate su {accelerated} cantieri energetici (-35 giorni) e +1.5 Infrastrutture, ma le deroghe ambientali scatenano proteste locali (-5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni)."
-                )
-            } else {
-                "Semplificate le autorizzazioni di rete (+1.5 Infrastrutture), con critiche da ambientalisti e comitati agricoli (-5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni).".into()
-            };
-            result_message = if accelerated > 0 {
-                format!(
-                    "Decreto Energia attuato: {accelerated} centrali accelerate di 35g e +1.5 Infrastrutture (compromesso: -5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni)."
-                )
-            } else {
-                "Decreto Energia attuato: +1.5 Infrastrutture (compromesso: -5.5 Ambientalisti, -3 Agricoltori, +2 Tensioni).".into()
-            };
+            news_body = format!(
+                "Autorizzazioni accelerate per rete e cantieri energetici ({gains}), ma le deroghe ambientali scatenano proteste locali ({costs})."
+            );
+            result_message = format!("Decreto Energia attuato: {gains} (compromesso: {costs}).");
         }
         CabinetDirectiveId::AntiCorruptionAudit => {
-            let recovery = round2(clamp(nation.gdp_b * 0.0011, 1.5, 10.0));
-            let mut exposed_name: Option<String> = None;
-            for person in &mut nation.politicians {
-                if person.ministry.is_none() {
-                    continue;
-                }
-                let prev_integrity = person.integrity;
-                // Issue #36 trade-off: ministers with low integrity resent the audit and may trigger an internal scandal.
-                let loyalty_shift = if prev_integrity < 72.0 { -6.0 } else { 1.5 };
-                if prev_integrity < 55.0
-                    && person.ministry != Some(Ministry::HeadOfGovernment)
-                    && !person.in_scandal
-                    && exposed_name.is_none()
-                {
-                    person.in_scandal = true;
-                    person.scandal_headline = Some(
-                        "Irregolarità sugli appalti emerse durante l'Audit Anti-Corruzione interno"
-                            .into(),
-                    );
-                    exposed_name = Some(person.full_name());
-                }
-                person.integrity = js_round(clamp(person.integrity + 8.0, 1.0, 100.0));
-                person.loyalty = js_round(clamp(person.loyalty + loyalty_shift, 5.0, 100.0));
-            }
-            nation.treasury_b = round2(nation.treasury_b + recovery);
-            nation.stability_pct = round2(clamp(nation.stability_pct + 3.0, 0.0, 100.0));
-            nation.unrest_pct = round2(clamp(nation.unrest_pct - 1.5, 0.0, 100.0));
             news_category = "economy";
             news_title = format!(
                 "Audit Anti-Corruzione: recuperati {} per il bilancio pubblico",
-                format_billions(recovery)
+                format_billions(effects.recovery_b)
             );
             news_body = format!(
-                "I controlli su appalti e riscossione in {} alzano l’integrità dei dicasteri (+8) e recuperano risorse, ma creano attriti interni (-6 Lealtà ai ministri sotto indagine).",
+                "Controlli su appalti e riscossione in {}: {gains}. Conseguenze interne: {costs}.",
                 nation.name
             );
-            if let Some(ref name) = exposed_name {
+            if let Some((_, name)) = &effects.exposed {
                 extra_news.push(NewsDraft {
                     day,
                     category: "politics",
@@ -1271,59 +1482,28 @@ pub fn execute_cabinet_directive(
                     nation_iso: nation.iso_num.clone(),
                 });
             }
-            result_message = if let Some(name) = exposed_name {
-                format!(
-                    "Audit completato: +8 Integrità e +{} recuperati, MA è esploso uno scandalo interno su {name}!",
-                    format_billions(recovery)
-                )
-            } else {
-                format!(
-                    "Audit completato: +8 Integrità, +3 Stabilità e +{} recuperati (compromesso: -6 Lealtà ai ministri con integrità < 72).",
-                    format_billions(recovery)
-                )
-            };
+            result_message = format!("Audit completato: {gains} (compromesso: {costs}).");
         }
         CabinetDirectiveId::PublicAddress => {
-            let pm = head_of_government(&nation.politicians).cloned();
-            let charisma = pm.as_ref().map(|person| person.charisma).unwrap_or(62.0);
-            let active_scandals = nation
-                .politicians
-                .iter()
-                .filter(|p| p.ministry.is_some() && p.in_scandal)
-                .count();
-            let speaker = pm
-                .as_ref()
+            let speaker = head_of_government(&nation.politicians)
                 .map(Politician::full_name)
                 .unwrap_or_else(|| nation.leader_title.clone());
-            // Issue #36 trade-off: addressing the nation with low approval (< 45%) or an open scandal backfires.
-            if nation.approval_pct < 45.0 || active_scandals > 0 {
+            if backfires {
                 news_severity = "warning";
-                nation.shift_all_groups(-2.5, &[]);
-                nation.stability_pct = round2(clamp(nation.stability_pct - 1.5, 0.0, 100.0));
-                nation.unrest_pct = round2(clamp(nation.unrest_pct + 3.0, 0.0, 100.0));
                 news_title =
                     format!("Discorso alla Nazione di {speaker} contestato: effetto boomerang");
                 news_body = format!(
-                    "Con consenso debole o scandali aperti, l'appello televisivo da {} non convince il Paese (-2.5% consenso, +3.0 tensioni).",
+                    "L'appello televisivo da {} non convince il Paese ({costs}).",
                     nation.capital
                 );
-                result_message = "Discorso alla Nazione fallito (effetto boomerang: consenso < 45% o scandalo aperto)! Consenso -2.5%, Tensioni +3.0.".into();
+                result_message = format!("Discorso alla Nazione fallito: {costs}.");
             } else {
-                let approval_boost =
-                    round2(clamp(2.0 + ((charisma - 40.0) / 60.0) * 4.0, 1.5, 6.2));
-                let unrest_drop = round2(clamp(2.5 + (charisma / 100.0) * 3.5, 2.5, 6.0));
-                nation.shift_all_groups(approval_boost, &[]);
-                nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
-                nation.unrest_pct = round2(clamp(nation.unrest_pct - unrest_drop, 0.0, 100.0));
                 news_title = format!("Discorso alla Nazione di {speaker}: consenso in crescita");
                 news_body = format!(
-                    "L’intervento televisivo da {} convince l’opinione pubblica (+{approval_boost:.1}% consenso medio) e allenta le tensioni sociali (-{unrest_drop:.1}).",
+                    "L’intervento televisivo da {} convince l’opinione pubblica ({gains}).",
                     nation.capital
                 );
-                result_message = format!(
-                    "Discorso alla Nazione riuscito! Consenso +{approval_boost:.1}% (Carisma {}/100) e tensioni -{unrest_drop:.1}.",
-                    currency_text(charisma)
-                );
+                result_message = format!("Discorso alla Nazione riuscito: {gains}.");
             }
         }
     }
@@ -2372,7 +2552,7 @@ mod tests {
         let (msg, news) =
             execute_cabinet_directive(&mut italy, CabinetDirectiveId::FastTrackEnergy, true, 5)
                 .unwrap();
-        assert!(msg.contains("accelerate"));
+        assert!(msg.contains("-35 giorni su 1 cantiere"), "{msg}");
         assert_eq!(news[0].category, "energy");
         assert!(italy.plant_build_days().contains(&55));
         assert!(execute_cabinet_directive(
@@ -2537,6 +2717,187 @@ mod tests {
         assert!(msg.contains("boomerang"));
         assert_eq!(bf_news[0].severity, "warning");
         assert!(backfire.unrest_pct > unrest_pre + 2.0);
+    }
+
+    /// Issues the directive and checks that the summary shown before it names
+    /// every change that really happened, with the measured figure, and no other.
+    fn assert_summary_matches_effect(
+        before: &NationEconomy,
+        directive: CabinetDirectiveId,
+    ) -> (DirectiveEffects, NationEconomy) {
+        let shown = directive_effects(before, directive);
+        let mut after = before.clone();
+        execute_cabinet_directive(&mut after, directive, true, 0).unwrap();
+        let lines: Vec<&String> = shown.gains.iter().chain(&shown.costs).collect();
+        for (label, old, new) in [
+            (" Stabilità", before.stability_pct, after.stability_pct),
+            (" Tensioni", before.unrest_pct, after.unrest_pct),
+            (
+                " Coesione",
+                before.coalition_cohesion,
+                after.coalition_cohesion,
+            ),
+            (
+                " Qualità Infrastrutture",
+                before.infrastructure_quality,
+                after.infrastructure_quality,
+            ),
+        ] {
+            let delta = round2(new - old);
+            let line = lines.iter().find(|line| line.ends_with(label));
+            if delta == 0.0 {
+                assert_eq!(line, None, "{directive:?}{label}");
+            } else {
+                assert_eq!(**line.unwrap(), format!("{delta:+}{label}"));
+            }
+        }
+        let shifts: Vec<f64> = before
+            .social_groups
+            .iter()
+            .zip(&after.social_groups)
+            .map(|(old, new)| round2(new.approval - old.approval))
+            .collect();
+        if directive == CabinetDirectiveId::PublicAddress {
+            assert!(shifts.iter().all(|shift| *shift == shifts[0]));
+            let line = format!("{:+}% Consenso", shifts[0]);
+            assert!(lines.contains(&&line), "{line} in {lines:?}");
+        } else {
+            for (group, shift) in before.social_groups.iter().zip(&shifts) {
+                let name = crate::economy::social_group_meta(group.id).name;
+                let line = lines.iter().find(|line| line.ends_with(name));
+                if *shift == 0.0 {
+                    assert_eq!(line, None, "{directive:?} {name}");
+                } else {
+                    assert_eq!(**line.unwrap(), format!("{shift:+} {name}"));
+                }
+            }
+        }
+        let recovered =
+            round2(after.treasury_b - before.treasury_b + directive.meta().treasury_cost_b);
+        let line = lines.iter().find(|line| line.contains("recupero fiscale"));
+        if recovered == 0.0 {
+            assert_eq!(line, None);
+        } else {
+            assert!(line.unwrap().contains(&format_billions(recovered)));
+        }
+        (shown, after)
+    }
+
+    fn minister(nation: &mut NationEconomy, ministry: Ministry) -> &mut Politician {
+        nation
+            .politicians
+            .iter_mut()
+            .find(|person| person.ministry == Some(ministry))
+            .unwrap()
+    }
+
+    #[test]
+    fn issue59_council_and_energy_summaries_match_what_they_change() {
+        let mut nation = sample_italy();
+        for person in &mut nation.politicians {
+            person.loyalty = 60.0;
+        }
+        for unrest in [0.0, 1.0, 40.0] {
+            nation.unrest_pct = unrest;
+            let (shown, after) =
+                assert_summary_matches_effect(&nation, CabinetDirectiveId::CabinetCouncil);
+            assert!(shown
+                .gains
+                .contains(&"+10 Lealtà a tutti i ministri".to_string()));
+            for person in &after.politicians {
+                let expected = if person.ministry.is_some() {
+                    70.0
+                } else {
+                    60.0
+                };
+                assert_eq!(person.loyalty, expected);
+            }
+            let (shown, _) =
+                assert_summary_matches_effect(&nation, CabinetDirectiveId::FastTrackEnergy);
+            assert!(!shown.costs.is_empty());
+        }
+        // Without building sites the summary says there is nothing to speed up.
+        assert_eq!(nation.building_plants(), 0);
+        let shown = directive_effects(&nation, CabinetDirectiveId::FastTrackEnergy);
+        assert!(shown
+            .costs
+            .iter()
+            .any(|line| line.contains("nessun cantiere")));
+    }
+
+    #[test]
+    fn issue59_audit_summary_follows_the_ministers_integrity() {
+        let audit = CabinetDirectiveId::AntiCorruptionAudit;
+        let mut clean = sample_italy();
+        for person in &mut clean.politicians {
+            person.integrity = 80.0;
+            person.loyalty = 60.0;
+        }
+        let (shown, after) = assert_summary_matches_effect(&clean, audit);
+        assert!(shown
+            .costs
+            .iter()
+            .any(|line| line.contains("nessun attrito")));
+        assert!(after
+            .politicians
+            .iter()
+            .filter(|person| person.ministry.is_some())
+            .all(|person| person.loyalty == 62.0 && person.integrity == 88.0));
+
+        // Right on the threshold a minister is not a suspect, one point below is.
+        let mut mixed = clean.clone();
+        minister(&mut mixed, Ministry::Economy).integrity = 72.0;
+        minister(&mut mixed, Ministry::Health).integrity = 71.0;
+        // The head of government resents the audit but is never exposed by it.
+        minister(&mut mixed, Ministry::HeadOfGovernment).integrity = 40.0;
+        let (shown, mut after) = assert_summary_matches_effect(&mixed, audit);
+        assert!(shown.costs.iter().any(|line| line.contains("(ora 2)")));
+        assert!(!shown.costs.iter().any(|line| line.contains("scandalo")));
+        assert_eq!(minister(&mut after, Ministry::Economy).loyalty, 62.0);
+        assert_eq!(minister(&mut after, Ministry::Health).loyalty, 54.0);
+        assert!(!after.politicians.iter().any(|person| person.in_scandal));
+
+        // Only one of two corrupt ministers is exposed, and it is the one named.
+        minister(&mut mixed, Ministry::Interior).integrity = 54.0;
+        minister(&mut mixed, Ministry::Justice).integrity = 30.0;
+        let (shown, after) = assert_summary_matches_effect(&mixed, audit);
+        let exposed: Vec<String> = after
+            .politicians
+            .iter()
+            .filter(|person| person.in_scandal)
+            .map(Politician::full_name)
+            .collect();
+        assert_eq!(exposed.len(), 1);
+        assert!(shown.costs.iter().any(|line| line.contains(&exposed[0])));
+    }
+
+    #[test]
+    fn issue59_public_address_summary_warns_when_it_backfires() {
+        let address = CabinetDirectiveId::PublicAddress;
+        let mut nation = sample_italy();
+        nation.unrest_pct = 30.0;
+        nation.shift_all_groups(50.0 - nation.approval_pct, &[]);
+        assert!(nation.approval_pct >= 45.0);
+        let (shown, after) = assert_summary_matches_effect(&nation, address);
+        assert!(after.approval_pct > nation.approval_pct);
+        assert!(!shown.costs.iter().any(|line| line.contains("boomerang")));
+        assert!(!shown.costs.is_empty());
+
+        let mut scandal = nation.clone();
+        minister(&mut scandal, Ministry::Health).in_scandal = true;
+        let mut unpopular = nation.clone();
+        unpopular.shift_all_groups(-8.0, &[]);
+        for (case, reason) in [(scandal, "scandalo aperto"), (unpopular, "sotto il 45%")] {
+            let (shown, after) = assert_summary_matches_effect(&case, address);
+            assert!(after.approval_pct < case.approval_pct);
+            assert!(shown.gains.is_empty());
+            let warning = shown
+                .costs
+                .iter()
+                .find(|line| line.contains("boomerang"))
+                .unwrap();
+            assert!(warning.contains(reason), "{warning}");
+        }
     }
 
     #[test]
