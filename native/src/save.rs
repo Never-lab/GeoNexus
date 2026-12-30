@@ -380,6 +380,21 @@ pub struct SaveSlotMeta {
     pub meta: SaveMeta,
 }
 
+/// `SaveFile` without its payload: serde checks the JSON syntax of `data` but
+/// builds nothing, which is what makes listing slots cheap (#104).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveEnvelope {
+    version: String,
+    #[allow(dead_code)] // required by the format; the file name wins in the list
+    slot: String,
+    saved_at: String,
+    #[serde(default)]
+    meta: SaveMeta,
+    #[allow(dead_code)]
+    data: serde::de::IgnoredAny,
+}
+
 /// Directory for multi-slot saves (`native/saves`, legacy `slot.json` lives here).
 pub fn save_dir() -> PathBuf {
     runtime_base_dir().join("saves")
@@ -756,8 +771,43 @@ pub fn read_save_entry(path: &Path) -> Result<(SaveSlotMeta, NativeSave), String
     }
 }
 
+/// Metadata of one save for the slot list. Reads only the envelope; the payload
+/// is validated by `read_save_entry` on load. Files without a complete envelope
+/// (legacy, truncated, unknown) take the full path and keep its diagnostics.
+fn read_slot_meta(path: &Path) -> Result<SaveSlotMeta, String> {
+    let envelope = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<SaveEnvelope>(&text).ok());
+    let mut entry = match envelope {
+        Some(file) if !meta_is_empty(&file.meta) && file.meta.nation_iso.is_some() => {
+            check_save_version(&file.version)?;
+            SaveSlotMeta {
+                slot: String::new(),
+                saved_at: file.saved_at,
+                meta: file.meta,
+            }
+        }
+        _ => read_save_entry(path)?.0,
+    };
+    // Load/delete/export address the file on disk: a copied or renamed save
+    // must not be listed under the slot name stored inside it.
+    entry.slot = slot_from_path(path);
+    Ok(entry)
+}
+
+/// Slot list order: newest first, then by name.
+pub fn sort_save_slots(slots: &mut [SaveSlotMeta]) {
+    slots.sort_by(|left, right| {
+        right
+            .saved_at
+            .cmp(&left.saved_at)
+            .then_with(|| left.slot.cmp(&right.slot))
+    });
+}
+
 /// Scan `dir` for all `*.json` saves, separating valid slots (sorted newest
 /// first) from corrupted/incompatible files with user-facing diagnostics (#61).
+/// Out-of-range values are reported on load, not here (#104).
 pub fn scan_save_slots(dir: &Path) -> SaveScanReport {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return SaveScanReport::default();
@@ -781,13 +831,8 @@ pub fn scan_save_slots(dir: &Path) -> SaveScanReport {
             .and_then(|n| n.to_str())
             .unwrap_or("unknown.json")
             .to_string();
-        match read_save_entry(&path) {
-            Ok((mut meta, _)) => {
-                // Load/delete/export address the file on disk: a copied or renamed
-                // save must not be listed under the slot name stored inside it.
-                meta.slot = slot_from_path(&path);
-                valid.push(meta);
-            }
+        match read_slot_meta(&path) {
+            Ok(meta) => valid.push(meta),
             Err(err) => {
                 warn!("Corrupted or incompatible save {}: {err}", path.display());
                 invalid.push(SaveSlotDiagnostic {
@@ -798,12 +843,7 @@ pub fn scan_save_slots(dir: &Path) -> SaveScanReport {
             }
         }
     }
-    valid.sort_by(|left, right| {
-        right
-            .saved_at
-            .cmp(&left.saved_at)
-            .then_with(|| left.slot.cmp(&right.slot))
-    });
+    sort_save_slots(&mut valid);
     invalid.sort_by(|a, b| a.file_name.cmp(&b.file_name));
     SaveScanReport { valid, invalid }
 }
@@ -1335,9 +1375,79 @@ mod slot_tests {
         std::fs::write(&path, serde_json::to_string(&value).expect("encode")).expect("write");
         let err = read_save_entry(&path).unwrap_err();
         assert!(err.starts_with("Salvataggio danneggiato:"), "{err}");
-        assert!(list_save_slots(&dir).is_empty());
+        // The list reads the envelope only: the bad value is reported on load.
+        assert_eq!(list_save_slots(&dir), vec![meta]);
         valid.day = 1;
         let _ = valid;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slot_list_reports_truncated_and_incompatible_wrappers() {
+        let dir = temp_dir("envelope");
+        let good = write_save_slot(&dir, "good", &sample_save()).expect("write");
+        let text = std::fs::read_to_string(save_path_for(&dir, "good")).expect("read");
+        // Cut inside `data`: the envelope fields themselves are intact.
+        std::fs::write(dir.join("cut.json"), &text[..text.len() - 40]).expect("cut");
+        let future = text.replacen(SAVE_VERSION, "2.0.0", 1);
+        std::fs::write(dir.join("future.json"), future).expect("future");
+        // Bare pre-wrapper file and wrapper without metadata: full read as before.
+        let bare = serde_json::to_string(&sample_save()).expect("bare");
+        std::fs::write(dir.join("bare.json"), bare).expect("bare");
+        let mut no_meta: serde_json::Value = serde_json::from_str(&text).expect("json");
+        no_meta.as_object_mut().expect("object").remove("meta");
+        std::fs::write(dir.join("no_meta.json"), no_meta.to_string()).expect("no meta");
+
+        let report = scan_save_slots(&dir);
+        assert_eq!(report.valid.len(), 3);
+        for slot in &report.valid {
+            assert_eq!(slot.meta, good.meta, "{}", slot.slot);
+        }
+        let errors: Vec<_> = report
+            .invalid
+            .iter()
+            .map(|diag| (diag.file_name.as_str(), diag.error.as_str()))
+            .collect();
+        assert_eq!(errors.len(), 2);
+        assert_eq!(
+            errors[0],
+            ("cut.json", "Salvataggio danneggiato: JSON non valido")
+        );
+        assert_eq!(errors[1].0, "future.json");
+        assert!(errors[1].1.contains("incompatibile"), "{}", errors[1].1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Timing for #104, same process and files: `cargo test --release -- --ignored
+    /// --nocapture listing_ten_slots`.
+    #[test]
+    #[ignore = "manual timing"]
+    fn listing_ten_slots_timing() {
+        let dir = temp_dir("timing");
+        for index in 0..10 {
+            write_save_slot(&dir, &format!("slot{index}"), &sample_save()).expect("write");
+        }
+        let bytes = std::fs::metadata(save_path_for(&dir, "slot0"))
+            .expect("metadata")
+            .len();
+        let median = |run: &dyn Fn()| {
+            let mut times: Vec<f64> = (0..15)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    run();
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            (times[7], times[14])
+        };
+        let full = median(&|| {
+            for index in 0..10 {
+                read_save_entry(&save_path_for(&dir, &format!("slot{index}"))).expect("read");
+            }
+        });
+        let light = median(&|| assert_eq!(scan_save_slots(&dir).valid.len(), 10));
+        println!("10 slots of {bytes} bytes, median/max ms: full {full:?}, envelope {light:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

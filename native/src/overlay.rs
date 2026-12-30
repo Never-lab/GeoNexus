@@ -7,7 +7,8 @@ use crate::audio::{SfxKind, SfxRequests};
 use crate::game::{ClockSpeed, GameSpeed};
 use crate::picking::NationFocus;
 use crate::save::{
-    backup_dir, list_backup_files, save_dir, scan_save_slots, SaveSlotDiagnostic, SaveSlotMeta,
+    backup_dir, list_backup_files, save_dir, scan_save_slots, sort_save_slots, SaveSlotDiagnostic,
+    SaveSlotMeta,
 };
 use crate::settings::DisplayMode;
 
@@ -208,6 +209,27 @@ impl UiOverlayState {
         self.backup_files = list_backup_files(&backup_dir());
     }
 
+    /// List update after writing one slot, without rereading the others (#104).
+    pub fn slot_written(&mut self, meta: SaveSlotMeta) {
+        self.slot_removed(&meta.slot);
+        self.save_slots.push(meta);
+        sort_save_slots(&mut self.save_slots);
+    }
+
+    /// List update after deleting one slot or corrupted file (#104).
+    pub fn slot_removed(&mut self, slot: &str) {
+        // Windows file names ignore case: `Test` overwrites `test.json`.
+        let same = |other: &str| {
+            if cfg!(windows) {
+                other.eq_ignore_ascii_case(slot)
+            } else {
+                other == slot
+            }
+        };
+        self.save_slots.retain(|entry| !same(&entry.slot));
+        self.invalid_save_slots.retain(|entry| !same(&entry.slot));
+    }
+
     pub fn close_all_overlays(&mut self) {
         self.pause_open = false;
         self.settings_open = false;
@@ -305,6 +327,32 @@ mod tests {
             hour: 0,
             carry_secs: 0.12,
         }
+    }
+
+    #[test]
+    fn slot_updates_touch_one_entry_and_keep_newest_first() {
+        let entry = |slot: &str, saved_at: &str| SaveSlotMeta {
+            slot: slot.into(),
+            saved_at: saved_at.into(),
+            meta: Default::default(),
+        };
+        let names = |overlay: &UiOverlayState| -> Vec<String> {
+            overlay.save_slots.iter().map(|s| s.slot.clone()).collect()
+        };
+        let mut overlay = UiOverlayState::default();
+        overlay.slot_written(entry("a", "2026-01-01T00:00:00Z"));
+        overlay.slot_written(entry("b", "2026-01-02T00:00:00Z"));
+        overlay.invalid_save_slots.push(SaveSlotDiagnostic {
+            file_name: "a.json".into(),
+            slot: "a".into(),
+            error: "rotto".into(),
+        });
+        assert_eq!(names(&overlay), ["b", "a"]);
+        overlay.slot_written(entry("a", "2026-01-03T00:00:00Z"));
+        assert_eq!(names(&overlay), ["a", "b"]);
+        assert!(overlay.invalid_save_slots.is_empty());
+        overlay.slot_removed("a");
+        assert_eq!(names(&overlay), ["b"]);
     }
 
     #[test]
