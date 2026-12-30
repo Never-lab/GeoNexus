@@ -445,7 +445,7 @@ pub(crate) fn draw_inspector_diplomacy(
                         label,
                         government && !war_capitulated,
                         format!(
-                            "Chiedi cessate il fuoco con {} ({:.0} CP · logoramento -20, stabilità +6)",
+                            "Chiedi cessate il fuoco con {} ({:.0} CP · fino a logoramento -20 e stabilità +6, secondo la durata della guerra)",
                             nation.name,
                             war::PEACE_COST
                         ),
@@ -516,6 +516,18 @@ pub(crate) fn draw_inspector_diplomacy(
                 .unwrap_or_else(|| {
                     "• Nessun blocco difensivo rilevato: probabile scontro diretto".to_string()
                 });
+            let shared = player_econ
+                .as_ref()
+                .zip(selected_economy.as_ref())
+                .map(|(own, target)| own.shared_alliances(target))
+                .unwrap_or_default();
+            let bloc_note = (!shared.is_empty()).then(|| {
+                format!(
+                    "• È un alleato: esci da {} e perdi {:.0} relazioni con ogni altro membro",
+                    shared.join(", "),
+                    -crate::foreign::ALLY_ATTACK_RELATION
+                )
+            });
             let can_declare = government && player_cp >= war::WAR_DECLARE_COST;
             crate::theme::notice(theme::ACCENT_CRIMSON).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -537,7 +549,10 @@ pub(crate) fn draw_inspector_diplomacy(
                     alliances_note,
                     "• Aumento del logoramento bellico e pressione su stabilità e spread"
                         .to_string(),
-                ] {
+                ]
+                .into_iter()
+                .chain(bloc_note)
+                {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(line)

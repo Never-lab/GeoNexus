@@ -1082,6 +1082,9 @@ pub fn can_unlock_doctrine(
     if !government {
         return Err("Solo il Governo può adottare una Dottrina Nazionale.".into());
     }
+    if let Some(refusal) = player.occupation_refusal() {
+        return Err(refusal);
+    }
     let node = doctrine_node(node_id).ok_or_else(|| "Dottrina non trovata.".to_string())?;
     if nexus.has_doctrine(node.id) {
         return Err("Dottrina già attiva.".into());
@@ -2379,6 +2382,7 @@ mod tests {
             winner: String::new(),
             loser: String::new(),
             allies: Vec::new(),
+            capitulated_day: None,
         });
         execute_tactical_war_op(
             &mut nexus,

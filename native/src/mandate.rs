@@ -246,6 +246,67 @@ pub struct MandateState {
     /// Readable outcome of the previous mandate closed on election or role change (#119).
     #[serde(default)]
     pub last_closed_mandate: Option<String>,
+    /// Day the foreign occupation of the player's nation was announced.
+    #[serde(default)]
+    pub occupied_since: Option<u32>,
+    /// Resistance gathered against the occupier, up to `LIBERATION_POINTS`.
+    #[serde(default)]
+    pub liberation_points: u32,
+}
+
+/// Outcome of a lost war: the game goes on as a government in exile.
+pub const OUTCOME_OCCUPIED: &str = "Nazione occupata";
+/// Outcome of a full annexation: the nation is gone and the game is over.
+pub const OUTCOME_ANNEXED: &str = "Nazione annessa";
+/// One point a day, two while the occupier is weak or at war.
+pub const LIBERATION_POINTS: u32 = 360;
+
+/// Daily state of the player's nation under foreign control: announces it once,
+/// builds up the resistance and frees the country when it is strong enough.
+pub fn advance_occupation(
+    mandate: &mut MandateState,
+    nations: &mut [NationEconomy],
+    player: &str,
+    day: u32,
+) -> Option<NewsDraft> {
+    let index = nations.iter().position(|n| n.iso_num == player)?;
+    if nations[index].is_annexed() {
+        mandate.outcome = Some(OUTCOME_ANNEXED.into());
+        return None;
+    }
+    if nations[index].under_foreign_control() {
+        if mandate.occupied_since.is_none() {
+            if mandate.outcome.is_none() {
+                mandate.occupied_since = Some(day);
+                mandate.liberation_points = 0;
+                mandate.outcome = Some(OUTCOME_OCCUPIED.into());
+            }
+            return None;
+        }
+        let holder = nations
+            .iter()
+            .find(|n| n.iso_num == nations[index].controller_iso);
+        let weak = holder.is_none_or(|n| {
+            n.war_count >= 1.0 || n.war_exhaustion >= 50.0 || n.stability_pct < 35.0
+        });
+        mandate.liberation_points += if weak { 2 } else { 1 };
+        if mandate.liberation_points < LIBERATION_POINTS {
+            return None;
+        }
+        nations[index].liberate();
+    } else {
+        mandate.occupied_since?;
+    }
+    mandate.occupied_since = None;
+    mandate.liberation_points = 0;
+    Some(NewsDraft {
+        day,
+        category: "war",
+        severity: "critical",
+        title: format!("{} è libera", nations[index].name),
+        body: "La resistenza e la pressione internazionale mettono fine all’occupazione: guerra, leggi e dottrine tornano in mano alle istituzioni nazionali.".into(),
+        nation_iso: player.to_string(),
+    })
 }
 
 /// Days in a row a condition must hold before the promise counts as kept.
@@ -1464,6 +1525,16 @@ pub fn acknowledge_with_transition(
                 severity: "critical",
                 title: format!("{}: governo di emergenza nazionale", nation.name),
                 body: "Le istituzioni evitano il collasso con un patto di emergenza, ma il capitale politico è azzerato.".into(),
+                nation_iso: nation.iso_num.clone(),
+            });
+        }
+        OUTCOME_OCCUPIED => {
+            news.push(NewsDraft {
+                day,
+                category: "war",
+                severity: "critical",
+                title: format!("{}: governo in esilio", nation.name),
+                body: "Le istituzioni riparano all’estero e organizzano la resistenza. Guerra, leggi e dottrine restano sospese fino alla liberazione.".into(),
                 nation_iso: nation.iso_num.clone(),
             });
         }

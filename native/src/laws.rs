@@ -1051,6 +1051,9 @@ fn propose_core(
                 .into(),
         );
     }
+    if let Some(refusal) = nation.occupation_refusal() {
+        return Err(refusal);
+    }
     if nation.has_law(law_id) {
         return Err(format!("La legge \"{}\" è già in vigore.", law.title));
     }
@@ -1291,6 +1294,9 @@ pub fn introduce_bill(
                 .into(),
         );
     }
+    if let Some(refusal) = nation.occupation_refusal() {
+        return Err(refusal);
+    }
     if let Some(current) = &nation.active_bill {
         let title = LAWS
             .iter()
@@ -1442,9 +1448,14 @@ pub fn tick_active_bill(
 ) -> Option<LawOutcome> {
     let player = player_iso().to_string();
     let index = nations.iter().position(|n| n.iso_num == player)?;
+    let occupied = nations[index].under_foreign_control();
     let bill = nations[index].active_bill.as_mut()?;
     if !player_government {
         nations[index].active_bill = None;
+        return None;
+    }
+    // Parliament is suspended under occupation: the bill waits for liberation.
+    if occupied {
         return None;
     }
     if bill.days_left > 1 {
@@ -1747,6 +1758,9 @@ pub fn repeal_law(
 ) -> Result<(String, NewsDraft), String> {
     if !player_government {
         return Err("Solo il Governo in carica può abrogare una legge.".into());
+    }
+    if let Some(refusal) = nation.occupation_refusal() {
+        return Err(refusal);
     }
     let Some(law) = LAWS.iter().find(|l| l.id == law_id) else {
         return Err("Legge non trovata.".into());

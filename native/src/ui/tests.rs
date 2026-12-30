@@ -1631,8 +1631,10 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
 
     let events = EventState::default();
     let mandate = MandateState::default();
+    let wars = ActiveWars::default();
     italy.next_election_day = 180;
-    let dl_election = next_hud_deadline(10, &italy, &events, &mandate).expect("election deadline");
+    let dl_election =
+        next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("election deadline");
     assert_eq!(dl_election.days_left, 170);
     assert_eq!(dl_election.tab, UiTab::Politics);
     assert_eq!(
@@ -1654,7 +1656,8 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
         seed: 42,
         deposit_cp,
     });
-    let dl_bill = next_hud_deadline(10, &italy, &events, &mandate).expect("bill deadline");
+    let dl_bill =
+        next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("bill deadline");
     assert_eq!(dl_bill.days_left, 5);
     assert!(dl_bill.urgent);
     assert_eq!(dl_bill.politics_sub_tab, Some(PoliticsSubTab::Laws));
