@@ -153,6 +153,8 @@ pub struct GovernmentUiState {
     pub candidate_search: String,
     pub dossier_ministry: Ministry,
     pub reserve_ministry: Ministry,
+    /// Directive whose trade-off is waiting for the player's go-ahead (#59).
+    pub confirm_directive: Option<CabinetDirectiveId>,
     pub intel_report_target: String,
     pub last_intel_report: Option<String>,
 }
@@ -590,6 +592,7 @@ impl Default for GovernmentUiState {
             candidate_search: String::new(),
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
+            confirm_directive: None,
             intel_report_target: "643".to_string(),
             last_intel_report: None,
         }

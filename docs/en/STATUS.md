@@ -159,6 +159,17 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - **Map colors (#106)**: `MapMode` changes only when the player picks another view.
 - **Ocean (#106)**: with reduced animations the materials are not rewritten every frame.
 
+## Directives and promises: `#59`, `#60` (2026-12-30, branch `feat/v1.7.0-directives-promises`)
+
+- **Directives (`#59`)**: summary and effect come from one function
+  (`cabinet::directive_effects`), computed on the current state: ministers under the
+  thresholds, a scandal about to break, an address bound to fail, indices already at 0 or
+  100. An amber confirmation shows the trade-off and the long-term consequences first.
+- **Promises (`#60`)**: progress, deadline, credibility and coalition/opposition polls share
+  one block, in the Government and State panels.
+- **Quarterly report (`#60`)**: before opening it says why it arrived, what it is for and
+  that it changes no value; it can be skipped.
+
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 
 Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

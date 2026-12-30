@@ -91,6 +91,8 @@ pub struct UiOverlayState {
     pub settings_test_notice: Option<String>,
     pub settings_test_notice_timer: f32,
     pub menu_confirm_quit: bool,
+    /// The pending quarterly report was opened, past its introduction (#60).
+    pub quarterly_opened: bool,
     /// Bilateral treaty negotiator modal (`None` = closed).
     pub treaty_negotiator_iso: Option<String>,
     pub treaty_negotiator_tab: TreatyNegotiatorTab,
@@ -118,6 +120,7 @@ impl Default for UiOverlayState {
             settings_test_notice: None,
             settings_test_notice_timer: 0.0,
             menu_confirm_quit: false,
+            quarterly_opened: false,
             treaty_negotiator_iso: None,
             treaty_negotiator_tab: TreatyNegotiatorTab::Treaties,
         }

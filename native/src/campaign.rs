@@ -316,7 +316,7 @@ pub fn settle_month(campaign: &mut CampaignState, nation: &mut NationEconomy, da
         let raw_total = clamp(
             campaign.momentum * 0.045
                 + (appeal * 0.12) * (coherence / 100.0)
-                + (campaign.credibility - 65.0) * 0.008,
+                + (campaign.credibility - NEUTRAL_CREDIBILITY) * 0.008,
             -1.2,
             1.6,
         );
@@ -342,6 +342,9 @@ pub fn settle_month(campaign: &mut CampaignState, nation: &mut NationEconomy, da
     campaign.active = should_be_active;
 }
 
+/// Above this credibility helps in the polls and at the vote, below it hurts.
+pub const NEUTRAL_CREDIBILITY: f64 = 65.0;
+
 pub fn election_boost(campaign: &CampaignState, nation: &NationEconomy) -> f64 {
     let Some(player) = nation.parties.iter().find(|party| party.is_player_party) else {
         return 0.0;
@@ -349,7 +352,7 @@ pub fn election_boost(campaign: &CampaignState, nation: &NationEconomy) -> f64 {
     let (appeal, coherence, _, _) = synergy(nation, player);
     let raw = campaign.momentum * 0.28
         + appeal * 0.55 * (coherence / 100.0)
-        + (campaign.credibility - 65.0) * 0.07;
+        + (campaign.credibility - NEUTRAL_CREDIBILITY) * 0.07;
     if campaign.player_government {
         return clamp(raw, -5.0, 12.0);
     }

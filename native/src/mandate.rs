@@ -324,6 +324,86 @@ pub fn advance_occupation(
 
 /// Days in a row a condition must hold before the promise counts as kept.
 pub const PROMISE_HOLD_DAYS: u32 = 30;
+/// Credibility and approval moved by a promise when it is settled.
+const KEPT_CREDIBILITY: f64 = 6.0;
+const KEPT_APPROVAL: f64 = 1.8;
+const BROKEN_CREDIBILITY: f64 = -10.0;
+const BROKEN_APPROVAL: f64 = -2.0;
+/// Points the governing coalition loses in the polls for a broken promise.
+const BROKEN_COALITION_POLLS: f64 = 1.8;
+/// Days covered by one quarterly report.
+const QUARTER_DAYS: u32 = 90;
+
+/// How promises are judged and what they move, for the panels (#60).
+pub fn promise_rules() -> String {
+    format!(
+        "Una promessa è mantenuta se l'obiettivo regge {PROMISE_HOLD_DAYS} giorni di fila grazie a una tua decisione presa dopo l'inizio del mandato: finché non c'è, l'avanzamento si ferma al 99%. Il voto alle urne vale subito.\n\nMantenuta: {KEPT_CREDIBILITY:+} credibilità, {KEPT_APPROVAL:+}% consenso nazionale.\nDisattesa: {BROKEN_CREDIBILITY:+} credibilità, {BROKEN_APPROVAL:+}% consenso nazionale, -{BROKEN_COALITION_POLLS} punti alla maggioranza nei sondaggi."
+    )
+}
+
+/// Poll standing of the two sides and of the player's party.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PollSummary {
+    pub coalition: f64,
+    pub opposition: f64,
+    /// Name and support of the player's party.
+    pub player: Option<(String, f64)>,
+    /// Strongest party outside the coalition.
+    pub opposition_leader: Option<(String, f64)>,
+}
+
+pub fn poll_summary(nation: &NationEconomy) -> PollSummary {
+    let side = |coalition: bool| {
+        nation
+            .parties
+            .iter()
+            .filter(move |party| party.in_coalition == coalition)
+    };
+    let entry =
+        |party: &crate::cabinet::Party| (party.short_name.clone(), round1(party.support_pct));
+    PollSummary {
+        coalition: round1(side(true).map(|party| party.support_pct).sum()),
+        opposition: round1(side(false).map(|party| party.support_pct).sum()),
+        player: nation
+            .parties
+            .iter()
+            .find(|party| party.is_player_party)
+            .map(entry),
+        opposition_leader: side(false)
+            .max_by(|a, b| a.support_pct.total_cmp(&b.support_pct))
+            .map(entry),
+    }
+}
+
+/// Days until the next quarterly report.
+pub fn days_to_quarterly_report(day: u32) -> u32 {
+    QUARTER_DAYS - day % QUARTER_DAYS
+}
+
+/// Why a quarterly report is waiting, what it is for and what it changes:
+/// shown before the player opens it (#60).
+pub fn quarterly_report_intro(report: &QuarterlyReport) -> [(&'static str, String); 3] {
+    [
+        (
+            "Perché ora",
+            format!(
+                "Si è chiuso il trimestre {}: il rapporto arriva ogni {QUARTER_DAYS} giorni e copre i giorni {}–{}.",
+                report.quarter_number, report.start_day, report.end_day
+            ),
+        ),
+        (
+            "A cosa serve",
+            "Confronta PIL, debito, spread e consenso con l'inizio del trimestre, riassume gli eventi principali e dice a che punto sono le promesse di legislatura.".into(),
+        ),
+        (
+            "Che effetto ha",
+            format!(
+                "È solo un riepilogo: aprirlo o saltarlo non cambia nessun valore. Il tempo resta fermo finché non scegli. Le conseguenze delle promesse sono già state applicate: {} mantenute, {} disattese, {} in corso.",
+                report.promises_kept, report.promises_broken, report.promises_active
+            ),
+        ),
+    ]
+}
 
 /// Decisions taken since the mandate opened that concern `area`, as text.
 fn decisive(mandate_opening: &[String], current: &[Choice], area: Area) -> Option<String> {
@@ -461,7 +541,7 @@ pub fn sync_for_role_or_election(
                     if !prom.settled {
                         prom.settled = true;
                         campaign.credibility =
-                            clamp(campaign.credibility + 6.0, 10.0, 100.0).round();
+                            clamp(campaign.credibility + KEPT_CREDIBILITY, 10.0, 100.0).round();
                     }
                 }
             }
@@ -857,8 +937,9 @@ pub fn evaluate_live(
         match promise.status {
             PromiseStatus::Kept => {
                 promise.settled = true;
-                campaign.credibility = clamp(campaign.credibility + 6.0, 10.0, 100.0).round();
-                nation.shift_all_groups(1.8, &[]);
+                campaign.credibility =
+                    clamp(campaign.credibility + KEPT_CREDIBILITY, 10.0, 100.0).round();
+                nation.shift_all_groups(KEPT_APPROVAL, &[]);
                 let detail = if promise.completion_reason.is_empty() {
                     "Il contratto di legislatura segna un punto chiave.".to_string()
                 } else {
@@ -869,28 +950,33 @@ pub fn evaluate_live(
                     category: "politics",
                     severity: "info",
                     title: format!("Promessa mantenuta: {}", promise.title),
-                    body: format!("{detail} (+6 Credibilità, +1.8% Consenso)."),
+                    body: format!(
+                        "{detail} ({KEPT_CREDIBILITY:+} Credibilità, {KEPT_APPROVAL:+}% Consenso)."
+                    ),
                     nation_iso: nation.iso_num.clone(),
                 });
             }
             PromiseStatus::Broken => {
                 promise.settled = true;
-                campaign.credibility = clamp(campaign.credibility - 10.0, 10.0, 100.0).round();
-                nation.shift_polls_against_coalition(1.8);
-                nation.shift_all_groups(-2.0, &[]);
+                campaign.credibility =
+                    clamp(campaign.credibility + BROKEN_CREDIBILITY, 10.0, 100.0).round();
+                nation.shift_polls_against_coalition(BROKEN_COALITION_POLLS);
+                nation.shift_all_groups(BROKEN_APPROVAL, &[]);
                 drafts.push(NewsDraft {
                     day,
                     category: "politics",
                     severity: "warning",
                     title: format!("Promessa disattesa: {}", promise.title),
-                    body: "Scadenza superata senza raggiungere l’obiettivo (-10 Credibilità, calo nei sondaggi di coalizione).".to_string(),
+                    body: format!(
+                        "Scadenza superata senza raggiungere l’obiettivo ({BROKEN_CREDIBILITY:+} Credibilità, {BROKEN_APPROVAL:+}% Consenso, calo nei sondaggi di coalizione)."
+                    ),
                     nation_iso: nation.iso_num.clone(),
                 });
             }
             PromiseStatus::Active => {}
         }
     }
-    if day >= 90 && day.is_multiple_of(90) && day > mandate.last_quarterly_day {
+    if day >= QUARTER_DAYS && day.is_multiple_of(QUARTER_DAYS) && day > mandate.last_quarterly_day {
         mandate.last_quarterly_day = day;
         let report = build_quarterly_report(mandate, nation, campaign, news, day);
         mandate.quarterly_baseline = Some(snapshot_baseline(nation, day));
@@ -911,7 +997,7 @@ pub fn build_quarterly_report(
     let baseline = mandate
         .quarterly_baseline
         .clone()
-        .unwrap_or_else(|| snapshot_baseline(nation, day.saturating_sub(90)));
+        .unwrap_or_else(|| snapshot_baseline(nation, day.saturating_sub(QUARTER_DAYS)));
     let start_day = baseline.day;
     let gdp_delta_pct = if baseline.gdp_b > 0.0 {
         round2(((nation.gdp_b - baseline.gdp_b) / baseline.gdp_b) * 100.0)
@@ -953,7 +1039,7 @@ pub fn build_quarterly_report(
         highlights.push("Trimestre senza emergenze gravi registrate in agenda.".into());
     }
     QuarterlyReport {
-        quarter_number: (day / 90).max(1),
+        quarter_number: (day / QUARTER_DAYS).max(1),
         start_day,
         end_day: day,
         nation_name: nation.name.clone(),
@@ -1927,6 +2013,76 @@ mod tests {
         assert_eq!(restructuring_nation.treasury_b, 0.0);
         assert_eq!(restructuring_nation.debt_to_gdp_pct, 172.41);
         assert!(restructuring_nation.spread_bps > 400.0);
+    }
+
+    #[test]
+    fn issue60_promise_rules_quote_the_real_consequences() {
+        let rules = promise_rules();
+        for (status, line) in [
+            (PromiseStatus::Kept, "Mantenuta"),
+            (PromiseStatus::Broken, "Disattesa"),
+        ] {
+            let mut nation = italy();
+            let mut campaign = CampaignState::default();
+            let mut mandate = MandateState::default();
+            evaluate(&mut mandate, &nation, &campaign, &[], 1, false);
+            mandate.promises[0].status = status;
+            let (credibility, group) = (campaign.credibility, nation.social_groups[0].approval);
+            let news = NewsLog::default();
+            evaluate_live(
+                &mut mandate,
+                &mut nation,
+                &mut campaign,
+                &[],
+                &news,
+                1,
+                false,
+                true,
+            );
+            let credibility = campaign.credibility - credibility;
+            let approval = round2(nation.social_groups[0].approval - group);
+            assert!(
+                rules.contains(&format!(
+                    "{line}: {credibility:+} credibilità, {approval:+}% consenso"
+                )),
+                "{credibility} {approval} not in {rules}"
+            );
+        }
+    }
+
+    #[test]
+    fn issue60_quarterly_report_is_introduced_and_polls_are_split_by_side() {
+        assert_eq!(days_to_quarterly_report(0), 90);
+        assert_eq!(days_to_quarterly_report(89), 1);
+        assert_eq!(days_to_quarterly_report(90), 90);
+
+        let mut nation = italy();
+        let polls = poll_summary(&nation);
+        assert!((polls.coalition + polls.opposition - 100.0).abs() < 0.3);
+        let (_, own) = polls.player.unwrap();
+        assert_eq!(own, round1(player_party_support(&nation).unwrap()));
+        assert!(polls.opposition_leader.unwrap().1 <= polls.opposition);
+
+        let mut campaign = CampaignState::default();
+        let mut mandate = MandateState::default();
+        let news = NewsLog::default();
+        for day in 1..=days_to_quarterly_report(0) {
+            assert!(mandate.pending_quarterly_report.is_none());
+            evaluate_live(
+                &mut mandate,
+                &mut nation,
+                &mut campaign,
+                &[],
+                &news,
+                day,
+                false,
+                true,
+            );
+        }
+        let report = mandate.pending_quarterly_report.unwrap();
+        let [(_, why), _, (_, effect)] = quarterly_report_intro(&report);
+        assert!(why.contains("trimestre 1") && why.contains("ogni 90 giorni"));
+        assert!(effect.contains(&format!("{} in corso", report.promises_active)));
     }
 
     #[test]

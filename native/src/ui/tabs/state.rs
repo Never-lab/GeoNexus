@@ -839,6 +839,137 @@ pub(crate) fn draw_mandate_objectives(ui: &mut egui::Ui, objectives: &[crate::ma
     });
 }
 
+/// Promises of the open mandate with live progress, deadline and what is at
+/// stake: credibility and polls (#60). Shared by the State and Government panels.
+/// `briefing` tells whether the quarterly report is enabled in the settings.
+pub(crate) fn draw_promises(
+    ui: &mut egui::Ui,
+    mandate: &MandateState,
+    campaign: &CampaignState,
+    economy: &NationEconomy,
+    day: u32,
+    briefing: bool,
+) {
+    if mandate.promises.is_empty() {
+        return;
+    }
+    crate::theme::section().show(ui, |ui| {
+        let report = if briefing {
+            format!(
+                "Prossimo rapporto tra {}g",
+                crate::mandate::days_to_quarterly_report(day)
+            )
+        } else {
+            "Rapporto trimestrale disattivato".to_string()
+        };
+        crate::theme::section_title_with(ui, "Promesse di legislatura", report);
+        ui.label(
+            egui::RichText::new("Come si mantengono e cosa cambiano")
+                .size(12.0)
+                .color(crate::theme::TEXT_MUTED),
+        )
+        .on_hover_cursor(egui::CursorIcon::Help)
+        .on_hover_text(crate::mandate::promise_rules());
+        ui.add_space(8.0);
+        let polls = crate::mandate::poll_summary(economy);
+        let party = |entry: Option<(String, f64)>| match entry {
+            Some((name, support)) => (format!("{support:.1}%"), name),
+            None => ("-".to_string(), String::new()),
+        };
+        let (own, own_name) = party(polls.player);
+        let rival = polls
+            .opposition_leader
+            .map(|(name, support)| format!("Primo: {name} {support:.1}%"))
+            .unwrap_or_default();
+        let neutral = crate::campaign::NEUTRAL_CREDIBILITY;
+        let credible = campaign.credibility >= neutral;
+        let figures = [
+            (
+                "La tua credibilità",
+                format!("{:.0}/100", campaign.credibility),
+                if credible {
+                    format!("Sopra {neutral:.0} aiuta al voto")
+                } else {
+                    format!("Sotto {neutral:.0} penalizza")
+                },
+                if credible {
+                    crate::theme::TEXT_PRIMARY
+                } else {
+                    crate::theme::TEXT_WARN
+                },
+            ),
+            ("Il tuo partito", own, own_name, crate::theme::TEXT_PRIMARY),
+            (
+                "Maggioranza",
+                format!("{:.1}%", polls.coalition),
+                "Sondaggi".to_string(),
+                crate::theme::TEXT_PRIMARY,
+            ),
+            (
+                "Opposizione",
+                format!("{:.1}%", polls.opposition),
+                rival,
+                crate::theme::TEXT_PRIMARY,
+            ),
+        ];
+        ui.columns(4, |columns| {
+            for (column, (label, value, note, color)) in columns.iter_mut().zip(&figures) {
+                crate::theme::stat(column, label, value, *color, Some(note));
+            }
+        });
+        for promise in &mandate.promises {
+            let (color, bar) = match promise.status {
+                crate::mandate::PromiseStatus::Kept => {
+                    (crate::theme::TEXT_OK, crate::theme::ACCENT_EMERALD)
+                }
+                crate::mandate::PromiseStatus::Broken => {
+                    (crate::theme::TEXT_DANGER, crate::theme::ACCENT_CRIMSON)
+                }
+                crate::mandate::PromiseStatus::Active => {
+                    (crate::theme::TEXT_MUTED, crate::theme::METER_NEUTRAL)
+                }
+            };
+            draw_progress_row(
+                ui,
+                &promise.title,
+                (&promise_status_text(promise, day), color),
+                Some(if promise.completion_reason.is_empty() {
+                    &promise.summary
+                } else {
+                    &promise.completion_reason
+                }),
+                promise.progress as f32 / 100.0,
+                bar,
+                &if promise.hold_days > 0 && promise.status == crate::mandate::PromiseStatus::Active
+                {
+                    format!(
+                        "Regge da {}/{} g",
+                        promise.hold_days,
+                        crate::mandate::PROMISE_HOLD_DAYS
+                    )
+                } else {
+                    format!("{}%", promise.progress)
+                },
+            );
+        }
+    });
+}
+
+/// State of a promise, with the days left while it is open.
+pub(crate) fn promise_status_text(
+    promise: &crate::mandate::LegislaturePromise,
+    day: u32,
+) -> String {
+    let label = promise.status.label();
+    if promise.status != crate::mandate::PromiseStatus::Active {
+        return label.to_string();
+    }
+    match promise.deadline_day.saturating_sub(day) {
+        0 => format!("{label} · in scadenza"),
+        left => format!("{label} · {left}g alla scadenza"),
+    }
+}
+
 /// Ledger row shared by objectives and promises: title and state, optional
 /// summary, then the meter with its figure in a fixed right column.
 fn draw_progress_row(
@@ -1450,6 +1581,7 @@ pub(crate) fn draw_tab_state(
     tab: &mut UiTab,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
+    briefing: bool,
 ) {
     let active = StateSubTab::ALL
         .iter()
@@ -1595,46 +1727,11 @@ pub(crate) fn draw_tab_state(
             draw_causal_chain_card(ui, economy, tab, overlay, sfx);
         }
     }
-    if !world.7.promises.is_empty() {
-        crate::theme::section().show(ui, |ui| {
-            crate::theme::section_title_with(
-                ui,
-                "Promesse di legislatura",
-                format!("Credibilità {:.0}/100", world.5.credibility),
-            );
-            for promise in &world.7.promises {
-                let (color, bar) = match promise.status {
-                    crate::mandate::PromiseStatus::Kept => {
-                        (crate::theme::TEXT_OK, crate::theme::ACCENT_EMERALD)
-                    }
-                    crate::mandate::PromiseStatus::Broken => {
-                        (crate::theme::TEXT_DANGER, crate::theme::ACCENT_CRIMSON)
-                    }
-                    crate::mandate::PromiseStatus::Active => {
-                        (crate::theme::TEXT_MUTED, crate::theme::METER_NEUTRAL)
-                    }
-                };
-                draw_progress_row(
-                    ui,
-                    &promise.title,
-                    (promise.status.label(), color),
-                    Some(&promise.summary),
-                    promise.progress as f32 / 100.0,
-                    bar,
-                    &if promise.hold_days > 0
-                        && promise.status == crate::mandate::PromiseStatus::Active
-                    {
-                        format!(
-                            "Regge da {}/{} g",
-                            promise.hold_days,
-                            crate::mandate::PROMISE_HOLD_DAYS
-                        )
-                    } else {
-                        format!("{}%", promise.progress)
-                    },
-                );
-            }
-        });
+    if let Some((_, economy)) = economies
+        .iter()
+        .find(|(nation, _)| nation.iso_num == player_iso())
+    {
+        draw_promises(ui, &world.7, &world.5, economy, clock.day, briefing);
     }
     if !world.7.objectives.is_empty() {
         draw_mandate_objectives(ui, &world.7.objectives);

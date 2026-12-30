@@ -1069,6 +1069,7 @@ ui.set_height(28.0);
                                                         &mut tab,
                                                         overlay,
                                                         sfx,
+                                                        settings.show_quarterly_briefing,
                                                     ),
                                                     UiTab::Government => draw_tab_government(
                                                         ui,
@@ -1079,6 +1080,8 @@ ui.set_height(28.0);
                                                         &mut notice,
                                                         &mut news,
                                                         &mut shell.gov_ui,
+                                                        sfx,
+                                                        settings.show_quarterly_briefing,
                                                     ),
                                                     UiTab::Economy => draw_tab_economy(
                                                         ui,
@@ -1389,7 +1392,7 @@ ui.set_height(28.0);
             &mut shell.economy_ui,
         );
     }
-    draw_quarterly_report_modal(ctx, &mut world);
+    draw_quarterly_report_modal(ctx, &mut world, overlay, sfx);
     draw_finale_modal(ctx, &mut world);
     draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
     // Nation labels and major cities (<= 5 per nation): never over modals.

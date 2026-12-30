@@ -615,6 +615,8 @@ pub(crate) fn draw_tab_government(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     gov_ui: &mut GovernmentUiState,
+    sfx: &mut SfxRequests,
+    briefing: bool,
 ) {
     let Some(player) = player_nation(economies) else {
         ui.label("Economia del giocatore non ancora pronta");
@@ -948,6 +950,9 @@ pub(crate) fn draw_tab_government(
                     });
                 ui.add_space(6.0);
             }
+
+            draw_promises(ui, &world.7, &world.5, &player, day, briefing);
+            ui.add_space(8.0);
 
             // 8 Ministry cards.
             crate::theme::section_title(
@@ -1325,22 +1330,59 @@ pub(crate) fn draw_tab_government(
                             .size(13.0)
                             .color(crate::theme::TEXT_SECONDARY),
                     );
-                    egui::Frame::new().show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(meta.effects_summary)
-                                .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
-                                .color(egui::Color32::from_rgb(166, 207, 176)),
-                        );
-                    });
-                    egui::Frame::new().show(ui, |ui| {
+                    let effects = cabinet::directive_effects(&player, directive_id);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(if effects.gains.is_empty() {
+                                "Nessun beneficio nelle condizioni attuali".to_string()
+                            } else {
+                                effects.gains.join(" · ")
+                            })
+                            .size(13.0)
+                            .color(if effects.gains.is_empty() {
+                                crate::theme::TEXT_MUTED
+                            } else {
+                                crate::theme::TEXT_OK
+                            }),
+                        )
+                        .wrap(),
+                    )
+                    .on_hover_text(meta.long_term);
+                    let costs = effects.costs.join(" · ");
+                    if can_execute && gov_ui.confirm_directive == Some(directive_id) {
+                        let mut cancel = false;
+                        if crate::modals::confirm_box(
+                            ui,
+                            crate::theme::ACCENT_AMBER,
+                            &format!("Compromesso: {costs}.\n\nNel tempo: {}", meta.long_term),
+                            "Emana comunque",
+                            sfx,
+                            &mut cancel,
+                        ) {
+                            pending = Some(GovAction::Directive(directive_id));
+                        }
+                        if cancel || pending.is_some() {
+                            gov_ui.confirm_directive = None;
+                        }
+                        return;
+                    }
+                    crate::theme::notice(crate::theme::ACCENT_AMBER).show(ui, |ui| {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(meta.tradeoff_summary)
+                                egui::RichText::new(format!("Compromesso: {costs}"))
                                     .size(13.0)
-                                    .color(egui::Color32::from_rgb(232, 198, 130)),
+                                    .color(crate::theme::TEXT_WARN),
                             )
                             .wrap(),
-                        );
+                        )
+                        .on_hover_text(meta.long_term);
+                        ui.label(
+                            egui::RichText::new("Conseguenze nel tempo")
+                                .size(12.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::Help)
+                        .on_hover_text(meta.long_term);
                     });
                     ui.horizontal(|ui| {
                         ui.label(
@@ -1382,7 +1424,8 @@ pub(crate) fn draw_tab_government(
                             })
                             .clicked()
                             {
-                                pending = Some(GovAction::Directive(meta.id));
+                                sfx.play(SfxKind::UiClick);
+                                gov_ui.confirm_directive = Some(directive_id);
                             }
                         });
                     });

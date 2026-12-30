@@ -334,8 +334,9 @@ pub struct DirectiveMeta {
     pub political_cost: f64,
     pub treasury_cost_b: f64,
     pub cooldown_days: u32,
-    pub effects_summary: &'static str,
-    pub tradeoff_summary: &'static str,
+    /// What happens in the months after; the immediate effects come from
+    /// `cabinet::directive_effects`.
+    pub long_term: &'static str,
 }
 
 pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
@@ -347,8 +348,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 8.0,
         treasury_cost_b: 0.0,
         cooldown_days: 60,
-        effects_summary: "+10 Lealtà a tutti i ministri • +4 Stabilità • -2.5 Tensioni • +6 Coesione",
-        tradeoff_summary: "Compromesso: percezione spartizione poltrone (-2.0 Consenso Ceto Medio e Giovani)",
+        long_term: "La stabilità e le tensioni tornano verso l'equilibrio: l'effetto si dimezza in 2-3 mesi. Il consenso dei gruppi colpiti recupera in modo graduale, metà in 3-4 mesi; più è basso, più cresce il rischio di sciopero. La coesione non cala da sola: sotto 55 aumentano i franchi tiratori nei voti in Aula. Una lealtà alta tiene lontane le dimissioni dei ministri.",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::FastTrackEnergy,
@@ -358,8 +358,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 10.0,
         treasury_cost_b: 1.5,
         cooldown_days: 90,
-        effects_summary: "-35 giorni ai cantieri energetici attivi • +1.5 Qualità Infrastrutture",
-        tradeoff_summary: "Compromesso: deroghe ambientali contestate (-5.5 Ambientalisti, -3.0 Agricoltori, +2.0 Tensioni)",
+        long_term: "Le proteste si dimezzano in circa 2 mesi. Ambientalisti e Agricoltori recuperano metà del consenso perso in 3-4 mesi: finché restano scontenti cresce il loro rischio di sciopero. Il guadagno sulle infrastrutture si riassorbe piano, metà in 5-6 mesi, mentre i giorni tolti ai cantieri sono definitivi.",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::AntiCorruptionAudit,
@@ -369,8 +368,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 12.0,
         treasury_cost_b: 0.5,
         cooldown_days: 120,
-        effects_summary: "+8 Integrità al Governo • +3 Stabilità • Recupero fiscale (+$1.5B–$10B)",
-        tradeoff_summary: "Rischio interno: -6 Lealtà ai ministri con integrità < 72; se un ministro è < 55 esplode uno scandalo interno",
+        long_term: "L'integrità guadagnata resta e riduce il rischio di nuovi scandali. La lealtà persa invece pesa: sotto 40 il ministro rende meno, sotto 18 può dimettersi se è molto ambizioso. Uno scandalo aperto toglie ogni mese lealtà al ministro, consenso e stabilità al Governo, finché non lo gestisci.",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::PublicAddress,
@@ -380,8 +378,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 8.0,
         treasury_cost_b: 0.0,
         cooldown_days: 60,
-        effects_summary: "Se Consenso >= 45% e 0 scandali: Consenso +2/+6% • +2 Stabilità • -4 Tensioni",
-        tradeoff_summary: "Rischio boomerang: se Consenso < 45% o scandalo aperto, il discorso fallisce (-2.5% Consenso, +3.0 Tensioni)",
+        long_term: "Il consenso guadagnato o perso si dimezza in 3-4 mesi, le tensioni in circa 2. Il consenso guida anche la lealtà dei ministri: sopra il 48% cresce ogni mese, sotto cala. Conviene chiudere gli scandali prima di parlare al Paese.",
     },
 ];
 
