@@ -61,6 +61,18 @@ pannelli, delle modali e dell'audio del porting.
 
 ## UI e rifiniture
 
+### HUD e pannelli rifatti (2026-12-30, branch `feat/ui-hud-panels-refactor`)
+
+Tutte le schermate usano ora un solo set di componenti in `theme.rs` e `modals.rs`
+(elenco e regole: [ART-DIRECTION.md](ART-DIRECTION.md) §5): HUD, rail, nove schede,
+scheda estera, tooltip, crisi, pausa, impostazioni, salvataggi e Nuova partita. Tolti
+cornici annidate, sfumature, maiuscoletti e varianti locali di pulsante. Nessuna modifica
+alle regole di gioco e nessuna dipendenza nuova. I test che fissavano i vecchi valori
+grafici del web sono stati aggiornati ai nuovi. La grafica sta in `native/assets/ui/`
+(SVG e ricetta MaterialCraft, PNG incorporati) e passa da `src/skin.rs`: icone, stemma,
+pulsanti e sfumature non sono più disegnati in Rust. Schermate:
+[pannelli](rust-ui-panels-2026-12-30.png), [Nuova partita](rust-ui-new-game-2026-12-30.png). Aspetto approvato da Nicholas il 2026-12-30.
+
 - Restyle UI nel commit `de7edab`; i ritratti di allora sono stati rimossi e
   sostituiti da volti inventati (2026-12-29).
 - **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli

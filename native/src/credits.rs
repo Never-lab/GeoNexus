@@ -16,7 +16,7 @@ const CC0: &str = include_str!("assets/models/LICENSE-CC0-1.0.txt");
 /// `(section, [(what, who / licence)])`.
 const SECTIONS: &[(&str, &[(&str, &str)])] = &[
     (
-        "GEONEXUS",
+        "GeoNexus",
         &[
             (
                 "Sviluppo",
@@ -29,7 +29,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "ILLUSTRAZIONI",
+        "Illustrazioni",
         &[
             (
                 "Ritratti, banner, scenari e miniature",
@@ -46,7 +46,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "MODELLI 3D",
+        "Modelli 3D",
         &[
             (
                 "Centrali, città, data center, porto, cantiere, globo, navi, aerei, droni, carri e fanteria",
@@ -59,7 +59,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "CARATTERI E MOTORE",
+        "Caratteri e motore",
         &[
             (
                 "Inter",
@@ -93,11 +93,7 @@ fn license_lines() -> &'static [&'static str] {
 
 pub fn draw_credits_tab(ui: &mut egui::Ui) {
     let heading = |ui: &mut egui::Ui, text: &str| {
-        ui.label(
-            egui::RichText::new(text)
-                .font(theme::font_ui_bold(ui.ctx(), 11.0))
-                .color(theme::ACCENT_BRASS),
-        );
+        theme::section_title(ui, text);
         ui.add_space(4.0);
     };
     for (section, entries) in SECTIONS {
@@ -105,7 +101,7 @@ pub fn draw_credits_tab(ui: &mut egui::Ui) {
         for (what, detail) in *entries {
             ui.label(
                 egui::RichText::new(*what)
-                    .font(theme::font_ui_bold(ui.ctx(), 12.5))
+                    .font(theme::font_ui_regular(ui.ctx(), 13.0))
                     .color(theme::TEXT_PRIMARY),
             );
             ui.label(
@@ -118,7 +114,7 @@ pub fn draw_credits_tab(ui: &mut egui::Ui) {
         ui.add_space(8.0);
     }
 
-    heading(ui, "TESTI DELLE LICENZE");
+    heading(ui, "Testi delle licenze");
     let lines = license_lines();
     egui::Frame::new()
         .fill(theme::BG_INPUT)

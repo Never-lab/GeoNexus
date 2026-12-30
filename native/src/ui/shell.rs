@@ -41,17 +41,22 @@ pub(crate) type WorldResources<'w> = (
 // --- Floating shell geometry (web layout.css:548-720, 907-998) -------------
 
 pub(crate) const RAIL_LEFT: f32 = 12.0;
-pub(crate) const RAIL_TOP: f32 = 78.0;
-pub(crate) const RAIL_WIDTH: f32 = 96.0;
-pub(crate) const DRAWER_LEFT: f32 = 118.0;
-pub(crate) const DRAWER_TOP: f32 = 78.0;
-pub(crate) const DOCK_RIGHT: f32 = 14.0;
+pub(crate) const RAIL_TOP: f32 = 72.0;
+pub(crate) const RAIL_WIDTH: f32 = 88.0;
+pub(crate) const DRAWER_LEFT: f32 = 108.0;
+pub(crate) const DRAWER_TOP: f32 = 72.0;
+pub(crate) const DOCK_RIGHT: f32 = 12.0;
 pub(crate) const DOCK_BOTTOM: f32 = 48.0;
-pub(crate) const INSPECTOR_RIGHT: f32 = 14.0;
-pub(crate) const INSPECTOR_TOP: f32 = 78.0;
-pub(crate) const DRAWER_HEADER_HEIGHT: f32 = 54.0;
-pub(crate) const DRAWER_FOOTER_ROW_HEIGHT: f32 = 30.0;
-pub(crate) const DRAWER_FOOTER_PAD_Y: f32 = 10.0;
+pub(crate) const INSPECTOR_RIGHT: f32 = 12.0;
+pub(crate) const INSPECTOR_TOP: f32 = 72.0;
+/// Height of the top bar.
+pub(crate) const HUD_HEIGHT: f32 = 60.0;
+/// Drawer header with its illustration.
+pub(crate) const DRAWER_HEADER_HEIGHT: f32 = 104.0;
+/// Horizontal padding of the drawer: every block sits on this one column.
+pub(crate) const DRAWER_PAD_X: f32 = 20.0;
+pub(crate) const DRAWER_FOOTER_ROW_HEIGHT: f32 = 32.0;
+pub(crate) const DRAWER_FOOTER_PAD_Y: f32 = 12.0;
 
 /// Expanded command drawer width: `clamp(540px, 40vw, 660px)` so enlarged HD
 /// cabinet portraits, larger bold typography, Economy analytics, and Energy
@@ -101,7 +106,7 @@ pub(crate) fn inspector_max_height(viewport_height: f32) -> f32 {
 }
 
 /// Drawer footer height from the wrapped notice height (0 when empty):
-/// top 1px divider + 10px padding + 30px buttons + notice gap/text + 10px.
+/// top 1px divider + padding + buttons + notice gap/text + padding.
 pub(crate) fn drawer_footer_height(notice_height: f32) -> f32 {
     let notice = if notice_height > 0.0 {
         6.0 + notice_height
@@ -126,12 +131,19 @@ pub(crate) fn rail_icon(tab: UiTab) -> Icon {
     }
 }
 
-/// Drawer header icon (web `App.tsx:1361-1385`); the rail uses `Landmark`
-/// for Government, the drawer keeps the web `Briefcase`.
-pub(crate) fn drawer_icon(tab: UiTab) -> Icon {
+/// Illustration of the drawer header. News has none: its rows carry their own.
+pub(crate) fn drawer_art(tab: UiTab) -> Option<crate::artwork::ArtKey> {
+    use crate::artwork::ArtKey;
     match tab {
-        UiTab::Government => Icon::Briefcase,
-        other => rail_icon(other),
+        UiTab::State => Some(ArtKey::StartBanner),
+        UiTab::Government => Some(ArtKey::GovernmentBanner),
+        UiTab::Economy => Some(ArtKey::EconomyBanner),
+        UiTab::Energy => Some(ArtKey::EnergyBanner),
+        UiTab::Politics => Some(ArtKey::PolBanner),
+        UiTab::World => Some(ArtKey::WorldBanner),
+        UiTab::War => Some(ArtKey::WarBanner),
+        UiTab::Intelligence => Some(ArtKey::IntelBanner),
+        UiTab::News => None,
     }
 }
 
@@ -342,10 +354,23 @@ pub(crate) fn draw_nation_panel(
             .max_rect(ctx.viewport_rect()),
     );
     let hud = egui::Panel::top("hud")
-        .min_size(68.0)
-        .max_size(68.0)
+        .min_size(HUD_HEIGHT)
+        .max_size(HUD_HEIGHT)
+        .frame(
+            egui::Frame::new()
+                .fill(theme::BG_CHROME)
+                .inner_margin(egui::Margin::symmetric(20, 8)),
+        )
+        .show_separator_line(false)
         .show(&mut root, |ui| {
             let hud_rect = ui.max_rect();
+            let bar = hud_rect.expand2(egui::vec2(20.0, 8.0));
+            ui.painter().add(crate::skin::panel_shape(
+                ui.ctx(),
+                bar,
+                0,
+                egui::Color32::WHITE,
+            ));
             let mut left_end_x = hud_rect.left() + 210.0;
             let mut right_start_x = hud_rect.right() - 440.0;
 
@@ -353,7 +378,7 @@ pub(crate) fn draw_nation_panel(
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(economy) = &player {
                     let nation_resp = draw_hud_nation_chip(ui, economy, &world.5);
-                    left_end_x = nation_resp.rect.right() + 10.0;
+                    left_end_x = nation_resp.rect.right() + 32.0;
                     if nation_resp.clicked() {
                         sfx.play(SfxKind::UiClick);
                         focus.selected = Some(player_iso().to_string());
@@ -373,7 +398,7 @@ pub(crate) fn draw_nation_panel(
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if crate::theme::button_with_icon(
                         ui,
                         "Menu",
@@ -381,7 +406,7 @@ pub(crate) fn draw_nation_panel(
                         crate::theme::ButtonVariant::Secondary,
                         crate::theme::ButtonSize::Small,
                     )
-                    .on_hover_text("Menu di Pausa, Impostazioni & Comandi (Esc)")
+                    .on_hover_text("Menu di pausa, impostazioni e comandi (Esc)")
                     .clicked()
                     {
                         sfx.play(SfxKind::UiClick);
@@ -394,7 +419,7 @@ pub(crate) fn draw_nation_panel(
                         crate::theme::ButtonVariant::Ghost,
                         crate::theme::ButtonSize::Small,
                     )
-                    .on_hover_text("Salva / Carica Partita")
+                    .on_hover_text("Salva o carica la partita")
                     .clicked()
                     {
                         sfx.play(SfxKind::UiClick);
@@ -420,20 +445,21 @@ pub(crate) fn draw_nation_panel(
                             sfx.play_delayed(SfxKind::UiClick, 0.02);
                         }
                     }
+                    ui.add_space(8.0);
                     draw_speed_controls(ui, &mut time_speed, overlay, sfx);
+                    ui.add_space(8.0);
                     let date_resp =
                         draw_hud_date_box(ui, clock.day, time_speed.hour, time_speed.speed);
-                    right_start_x = date_resp.rect.left() - 10.0;
+                    right_start_x = date_resp.rect.left() - 24.0;
                 });
             });
 
-            // KPI chips in alto a sinistra, subito dopo il chip nazione:
-            // il centro della barra HUD resta libero per la mappa.
+            // KPI figures on the same line, right after the nation.
             if let Some(economy) = &player {
                 let avail_w = (right_start_x - left_end_x).max(260.0);
                 let kpi_rect = egui::Rect::from_min_size(
-                    egui::pos2(left_end_x, hud_rect.top() + 4.0),
-                    egui::vec2(avail_w, hud_rect.height() - 8.0),
+                    egui::pos2(left_end_x, hud_rect.top()),
+                    egui::vec2(avail_w, hud_rect.height()),
                 );
                 let mut hovered_chip: Option<HudKpi> = None;
                 let mut hovered_anchor: Option<egui::Rect> = None;
@@ -445,7 +471,7 @@ pub(crate) fn draw_nation_panel(
                         .max_rect(kpi_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::TOP)),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.spacing_mut().item_spacing.x = 32.0;
                         for kpi in HudKpi::ALL {
                             let inspected = world_ui.hovered_hud_kpi == Some(kpi);
                             let guide_open = world_ui.hud_guide_kpi == Some(kpi);
@@ -510,9 +536,9 @@ pub(crate) fn draw_nation_panel(
                 world_ui.hud_guide_kpi = None;
             }
             ui.painter().hline(
-                hud_rect.x_range(),
-                hud_rect.bottom() - 0.5,
-                egui::Stroke::new(1.2, theme::HUD_BORDER),
+                ui.ctx().viewport_rect().x_range(),
+                HUD_HEIGHT - 0.5,
+                egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
             );
         });
     // Interactive `?` beginner guide popup (takes priority over hover popover).
@@ -593,13 +619,15 @@ pub(crate) fn draw_nation_panel(
     let ticker = egui::Panel::bottom("news-ticker")
         .min_size(36.0)
         .max_size(36.0)
-        .frame(
-            egui::Frame::new()
-                .fill(crate::theme::BG_CHROME)
-                .inner_margin(egui::Margin::same(0)),
-        )
+        .frame(egui::Frame::new().fill(crate::theme::BG_CHROME))
         .show_separator_line(false)
         .show(&mut root, |ui| {
+            ui.painter().add(crate::skin::panel_shape(
+                ui.ctx(),
+                ui.max_rect(),
+                0,
+                egui::Color32::WHITE,
+            ));
             draw_news_ticker(ui, &news, focus, &mut tab, overlay, sfx);
         });
     block.ticker = Some(ui_rect(ticker.response.rect));
@@ -647,12 +675,8 @@ pub(crate) fn draw_nation_panel(
         .anchor(egui::Align2::LEFT_TOP, rail_area_offset())
         .constrain_to(viewport)
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(theme::BG_CHROME)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_LG))
-                .shadow(theme::shadow_glass())
-                .inner_margin(egui::Margin::symmetric(6, 8))
+            theme::chrome_frame()
+                .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     let inner_w = RAIL_WIDTH - 12.0;
                     ui.set_width(inner_w);
@@ -690,17 +714,13 @@ pub(crate) fn draw_nation_panel(
                 // nested horizontal rows lay out right-to-left otherwise.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    egui::Frame::new()
-                        .fill(theme::BG_CHROME)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER_GLASS))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_MD))
-                        .shadow(theme::shadow_glass())
+                    theme::chrome_frame()
                         .inner_margin(egui::Margin::same(4))
                         .show(ui, |ui| {
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                    ui.spacing_mut().item_spacing.x = 2.0;
                                     if map_view_button(
                                         ui,
                                         "Mappa",
@@ -760,11 +780,7 @@ pub(crate) fn draw_nation_panel(
                             );
                         });
                     if !satellite_active {
-                        egui::Frame::new()
-                            .fill(theme::BG_CHROME)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER_GLASS))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_MD))
-                            .shadow(theme::shadow_glass())
+                        theme::chrome_frame()
                             .inner_margin(egui::Margin {
                                 left: 10,
                                 right: 8,
@@ -775,11 +791,11 @@ pub(crate) fn draw_nation_panel(
                                 ui.with_layout(
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
+ui.set_height(28.0);
                                         ui.spacing_mut().item_spacing.x = 8.0;
                                         ui.label(
-                                            egui::RichText::new("COLORI")
-                                                .size(11.0)
-                                                .strong()
+                                            egui::RichText::new("Colori")
+                                                .size(13.0)
                                                 .color(theme::TEXT_MUTED),
                                         );
                                         if map_mode_combo(ui, &mut map_mode) {
@@ -789,17 +805,13 @@ pub(crate) fn draw_nation_panel(
                                 );
                             });
                     } else {
-                        egui::Frame::new()
-                            .fill(theme::BG_CHROME)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER_STRONG))
-                            .corner_radius(egui::CornerRadius::same(theme::RADIUS_MD))
-                            .shadow(theme::shadow_glass())
-                            .inner_margin(egui::Margin::symmetric(10, 6))
+                        theme::chrome_frame()
+                            .inner_margin(egui::Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.label(
-                                    egui::RichText::new("SATELLITE ISS · PURO")
-                                        .font(theme::font_ui_bold(ui.ctx(), 11.5))
-                                        .color(theme::ACCENT_BRASS),
+                                    egui::RichText::new("Immagini NASA Blue Marble")
+                                        .font(theme::font_ui_regular(ui.ctx(), 13.0))
+                                        .color(theme::TEXT_SECONDARY),
                                 );
                             });
                     }
@@ -818,101 +830,52 @@ pub(crate) fn draw_nation_panel(
                 .anchor(egui::Align2::LEFT_TOP, drawer_area_offset())
                 .constrain_to(viewport)
                 .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(theme::BG_CHROME)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER_GLASS))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_LG))
-                        .shadow(theme::shadow_glass())
-                        .inner_margin(egui::Margin::same(0))
-                        .show(ui, |ui| {
-                            let (card_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(width, height),
-                                egui::Sense::hover(),
-                            );
-                            let header_rect = egui::Rect::from_min_size(
-                                card_rect.min,
-                                egui::vec2(width, DRAWER_HEADER_HEIGHT),
-                            );
-                            ui.painter().rect_filled(
-                                header_rect,
-                                egui::CornerRadius {
-                                    nw: theme::RADIUS_LG,
-                                    ne: theme::RADIUS_LG,
-                                    sw: 0,
-                                    se: 0,
+                    theme::chrome_frame().show(ui, |ui| {
+                        let (card_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+                        let art = drawer_art(active);
+                        let header_rect = egui::Rect::from_min_size(
+                            card_rect.min,
+                            egui::vec2(
+                                width,
+                                if art.is_some() {
+                                    DRAWER_HEADER_HEIGHT
+                                } else {
+                                    56.0
                                 },
-                                theme::DRAWER_HEADER_BG,
-                            );
-                            ui.scope_builder(
-                                egui::UiBuilder::new()
-                                    .max_rect(header_rect)
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                                |ui| {
-                                    egui::Frame::new()
-                                        .inner_margin(egui::Margin::symmetric(16, 13))
-                                        .show(ui, |ui| {
-                                            ui.set_width((width - 32.0).max(60.0));
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 9.0;
-                                                crate::icons::icon(
-                                                    ui,
-                                                    drawer_icon(active),
-                                                    16.0,
-                                                    theme::ACCENT_BRASS,
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(active.title().to_uppercase())
-                                                        .font(theme::font_ui_bold(ui.ctx(), 17.0))
-                                                        .color(theme::TEXT_PRIMARY),
-                                                );
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(egui::Align::Center),
-                                                    |ui| {
-                                                        if theme::icon_button(
-                                                            ui,
-                                                            Icon::Close,
-                                                            ButtonVariant::Ghost,
-                                                            ButtonSize::Small,
-                                                            Some(
-                                                                "Nascondi pannello per esplorare la mappa",
-                                                            ),
-                                                        )
-                                                        .clicked()
-                                                        {
-                                                            sfx.play(SfxKind::UiClick);
-                                                            overlay.drawer_open = false;
-                                                        }
-                                                    },
-                                                );
-                                            });
-                                        });
-                                },
-                            );
-                            ui.painter().hline(
-                                header_rect.x_range(),
-                                header_rect.bottom() - 0.5,
-                                egui::Stroke::new(1.0, theme::DRAWER_HEADER_BORDER),
-                            );
-                            // Footer pinned to the card bottom; measured notice reserves height.
-                            let notice_height = if notice.message.is_empty() {
-                                0.0
-                            } else {
-                                ui.painter()
-                                    .layout(
-                                        notice.message.clone(),
-                                        crate::theme::font_ui_regular(ui.ctx(), 11.5),
-                                        theme::TEXT_SECONDARY,
-                                        (width - 32.0).max(60.0),
-                                    )
-                                    .size()
-                                    .y
-                            };
-                            let footer_height = drawer_footer_height(notice_height);
-                            let footer_rect = egui::Rect::from_min_size(
-                                egui::pos2(card_rect.left(), card_rect.bottom() - footer_height),
-                                egui::vec2(width, footer_height),
-                            );
-                            ui.painter().add(egui::Shape::Rect(egui::epaint::RectShape::new(
+                            ),
+                        );
+                        if crate::artwork::panel_header(
+                            ui,
+                            header_rect,
+                            art,
+                            active.title(),
+                            "Nascondi pannello per esplorare la mappa",
+                        ) {
+                            sfx.play(SfxKind::UiClick);
+                            overlay.drawer_open = false;
+                        }
+                        // Footer pinned to the card bottom; measured notice reserves height.
+                        let notice_height = if notice.message.is_empty() {
+                            0.0
+                        } else {
+                            ui.painter()
+                                .layout(
+                                    notice.message.clone(),
+                                    crate::theme::font_ui_regular(ui.ctx(), 11.5),
+                                    theme::TEXT_SECONDARY,
+                                    (width - 2.0 * DRAWER_PAD_X).max(60.0),
+                                )
+                                .size()
+                                .y
+                        };
+                        let footer_height = drawer_footer_height(notice_height);
+                        let footer_rect = egui::Rect::from_min_size(
+                            egui::pos2(card_rect.left(), card_rect.bottom() - footer_height),
+                            egui::vec2(width, footer_height),
+                        );
+                        ui.painter()
+                            .add(egui::Shape::Rect(egui::epaint::RectShape::new(
                                 footer_rect,
                                 egui::CornerRadius {
                                     nw: 0,
@@ -924,157 +887,169 @@ pub(crate) fn draw_nation_panel(
                                 egui::Stroke::NONE,
                                 egui::StrokeKind::Inside,
                             )));
-                            ui.painter().hline(
-                                footer_rect.x_range(),
-                                footer_rect.top() + 0.5,
-                                egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
-                            );
-                            let footer_inner = egui::Rect::from_min_max(
-                                egui::pos2(footer_rect.left() + 16.0, footer_rect.top() + 11.0),
-                                egui::pos2(footer_rect.right() - 16.0, footer_rect.bottom() - 10.0),
-                            );
-                            ui.scope_builder(
-                                egui::UiBuilder::new()
-                                    .max_rect(footer_inner)
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                                |ui| {
-                                    ui.set_width((width - 32.0).max(60.0));
-                                    draw_drawer_footer(
-                                        ui,
-                                        **phase,
-                                        &mut clock,
-                                        &mut world,
-                                        &mut economies,
-                                        &mut notice,
-                                        &mut news,
-                                        overlay,
-                                        sfx,
-                                        settings.show_quarterly_briefing,
-                                    );
-                                },
-                            );
-                            // Scrollable body between header and footer.
-                            let body_rect = egui::Rect::from_min_max(
-                                egui::pos2(card_rect.left(), header_rect.bottom()),
-                                egui::pos2(card_rect.right(), footer_rect.top()),
-                            );
-                            let body_content = egui::Rect::from_min_max(
-                                egui::pos2(body_rect.left() + 16.0, body_rect.top() + 14.0),
-                                egui::pos2(
-                                    body_rect.right() - 16.0,
-                                    (body_rect.bottom() - 18.0).max(body_rect.top() + 34.0),
-                                ),
-                            );
-                            ui.scope_builder(
-                                egui::UiBuilder::new()
-                                    .max_rect(body_content)
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                                |ui| {
-                                    ui.set_width((width - 32.0).max(60.0));
-                                    egui::ScrollArea::vertical()
-                                        .max_height(body_content.height().max(40.0))
-                                        .show(ui, |ui| match active {
-                                            UiTab::State => draw_tab_state(
-                                                ui,
-                                                focus,
-                                                selected,
-                                                &selected_economy,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                &mut shell.state_ui,
-                                                &mut tab,
-                                                overlay,
-                                                sfx,
-                                            ),
-                                            UiTab::Government => draw_tab_government(
-                                                ui,
-                                                selected,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                &mut shell.gov_ui,
-                                                sfx,
-                                            ),
-                                            UiTab::Economy => draw_tab_economy(
-                                                ui,
-                                                selected,
-                                                &selected_economy,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                &mut shell.economy_ui,
-                                            ),
-                                            UiTab::Energy => draw_tab_energy(
-                                                ui,
-                                                selected,
-                                                &selected_economy,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                &mut shell.placement,
-                                                shell.land_index.as_deref(),
-                                                shell.province_index.as_deref(),
-                                                overlay,
-                                                sfx,
-                                            ),
-                                            UiTab::Politics => draw_tab_politics(
-                                                ui,
-                                                selected,
-                                                &mut clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                &mut shell.politics_ui,
-                                                sfx,
-                                            ),
-                                            UiTab::World => draw_tab_world(
-                                                ui,
-                                                focus,
-                                                &mut inspector_tab,
-                                                selected,
-                                                &selected_economy,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                world_ui,
-                                            ),
-                                            UiTab::War => draw_tab_war(
-                                                ui,
-                                                focus,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                                &mut news,
-                                                sfx,
-                                            ),
-                                            UiTab::Intelligence => draw_tab_intelligence(
-                                                ui,
-                                                selected,
-                                                &clock,
-                                                &mut world,
-                                                &mut economies,
-                                                &mut notice,
-                                            ),
-                                            UiTab::News => {
-                                                draw_tab_news(ui, &news, world_ui, focus, overlay, sfx)
-                                            }
-                                        });
-                                },
-                            );
-                        });
+                        ui.painter().hline(
+                            footer_rect.x_range(),
+                            footer_rect.top() + 0.5,
+                            egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+                        );
+                        let footer_inner = egui::Rect::from_min_max(
+                            egui::pos2(
+                                footer_rect.left() + DRAWER_PAD_X,
+                                footer_rect.top() + 1.0 + DRAWER_FOOTER_PAD_Y,
+                            ),
+                            egui::pos2(
+                                footer_rect.right() - DRAWER_PAD_X,
+                                footer_rect.bottom() - DRAWER_FOOTER_PAD_Y,
+                            ),
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(footer_inner)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                ui.set_width((width - 2.0 * DRAWER_PAD_X).max(60.0));
+                                draw_drawer_footer(
+                                    ui,
+                                    **phase,
+                                    &mut clock,
+                                    &mut world,
+                                    &mut economies,
+                                    &mut notice,
+                                    &mut news,
+                                    overlay,
+                                    sfx,
+                                    settings.show_quarterly_briefing,
+                                );
+                            },
+                        );
+                        // Scrollable body between header and footer.
+                        let body_rect = egui::Rect::from_min_max(
+                            egui::pos2(card_rect.left(), header_rect.bottom()),
+                            egui::pos2(card_rect.right(), footer_rect.top()),
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(body_rect)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(body_rect.height().max(40.0))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let content_width = (width - 2.0 * DRAWER_PAD_X).max(60.0);
+                                        egui::Frame::new()
+                                            .inner_margin(egui::Margin {
+                                                left: DRAWER_PAD_X as i8,
+                                                right: (DRAWER_PAD_X - theme::SCROLL_GUTTER) as i8,
+                                                top: 4,
+                                                bottom: 4,
+                                            })
+                                            .show(ui, |ui| {
+                                                ui.set_width(content_width);
+                                                match active {
+                                                    UiTab::State => draw_tab_state(
+                                                        ui,
+                                                        focus,
+                                                        selected,
+                                                        &selected_economy,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        &mut shell.state_ui,
+                                                        &mut tab,
+                                                        overlay,
+                                                        sfx,
+                                                    ),
+                                                    UiTab::Government => draw_tab_government(
+                                                        ui,
+                                                        selected,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        &mut shell.gov_ui,
+                                                        sfx,
+                                                    ),
+                                                    UiTab::Economy => draw_tab_economy(
+                                                        ui,
+                                                        selected,
+                                                        &selected_economy,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        &mut shell.economy_ui,
+                                                    ),
+                                                    UiTab::Energy => draw_tab_energy(
+                                                        ui,
+                                                        selected,
+                                                        &selected_economy,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        &mut shell.placement,
+                                                        shell.land_index.as_deref(),
+                                                        shell.province_index.as_deref(),
+                                                        overlay,
+                                                        sfx,
+                                                    ),
+                                                    UiTab::Politics => draw_tab_politics(
+                                                        ui,
+                                                        selected,
+                                                        &mut clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        &mut shell.politics_ui,
+                                                        sfx,
+                                                    ),
+                                                    UiTab::World => draw_tab_world(
+                                                        ui,
+                                                        focus,
+                                                        &mut inspector_tab,
+                                                        selected,
+                                                        &selected_economy,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        world_ui,
+                                                    ),
+                                                    UiTab::War => draw_tab_war(
+                                                        ui,
+                                                        focus,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                        &mut news,
+                                                        sfx,
+                                                    ),
+                                                    UiTab::Intelligence => draw_tab_intelligence(
+                                                        ui,
+                                                        selected,
+                                                        &clock,
+                                                        &mut world,
+                                                        &mut economies,
+                                                        &mut notice,
+                                                    ),
+                                                    UiTab::News => draw_tab_news(
+                                                        ui, &news, world_ui, focus, overlay, sfx,
+                                                    ),
+                                                }
+                                            });
+                                    });
+                            },
+                        );
+                    });
                 }),
         )
     } else {
@@ -1091,53 +1066,47 @@ pub(crate) fn draw_nation_panel(
             let max_height = inspector_max_height(viewport.height());
             let at_war = world.2.at_war(player_iso(), &nation.iso_num);
             let border = if at_war {
-                theme::INSPECTOR_AT_WAR_BORDER
+                egui::Stroke::new(1.0, theme::INSPECTOR_AT_WAR_BORDER)
             } else {
-                theme::BORDER_STRONG
+                egui::Stroke::NONE
             };
             egui::Area::new(egui::Id::new("inspector"))
                 .order(egui::Order::Middle)
                 .anchor(egui::Align2::RIGHT_TOP, inspector_area_offset())
                 .constrain_to(viewport)
                 .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(theme::BG_INSPECTOR)
-                        .stroke(egui::Stroke::new(1.0, border))
-                        .corner_radius(egui::CornerRadius::same(theme::RADIUS_LG))
-                        .shadow(theme::shadow_glass())
-                        .inner_margin(egui::Margin::same(0))
-                        .show(ui, |ui| {
-                            let inner_w = width;
-                            let inner_h = max_height.max(160.0);
-                            let origin = ui.cursor().min;
-                            ui.scope_builder(
-                                egui::UiBuilder::new()
-                                    .max_rect(egui::Rect::from_min_size(
-                                        origin,
-                                        egui::vec2(inner_w, inner_h),
-                                    ))
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                                |ui| {
-                                    ui.set_width(inner_w);
-                                    if draw_inspector(
-                                        ui,
-                                        nation,
-                                        &selected_economy,
-                                        &mut inspector_tab,
-                                        &clock,
-                                        &mut world,
-                                        &mut economies,
-                                        &mut notice,
-                                        &mut news,
-                                        &mut shell.world_ui,
-                                        overlay,
-                                        sfx,
-                                    ) {
-                                        close_inspector = true;
-                                    }
-                                },
-                            );
-                        });
+                    theme::chrome_frame().stroke(border).show(ui, |ui| {
+                        let inner_w = width;
+                        let inner_h = max_height.max(160.0);
+                        let origin = ui.cursor().min;
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(egui::Rect::from_min_size(
+                                    origin,
+                                    egui::vec2(inner_w, inner_h),
+                                ))
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                            |ui| {
+                                ui.set_width(inner_w);
+                                if draw_inspector(
+                                    ui,
+                                    nation,
+                                    &selected_economy,
+                                    &mut inspector_tab,
+                                    &clock,
+                                    &mut world,
+                                    &mut economies,
+                                    &mut notice,
+                                    &mut news,
+                                    &mut shell.world_ui,
+                                    overlay,
+                                    sfx,
+                                ) {
+                                    close_inspector = true;
+                                }
+                            },
+                        );
+                    });
                 })
         });
     if close_inspector {
@@ -1345,7 +1314,6 @@ pub(crate) fn draw_nation_panel(
             });
         let info = PauseInfo {
             nation_name,
-            nation_iso: player_iso().to_string(),
             date_str: format_sim_date(clock.day),
             role_government,
             saves_count: overlay.save_slots.len(),

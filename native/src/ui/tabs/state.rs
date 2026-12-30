@@ -20,145 +20,71 @@ pub(crate) fn draw_services_kpi(ui: &mut egui::Ui, economy: &NationEconomy) {
     let metrics = [
         ("Sanità", economy.healthcare_quality),
         ("Istruzione", economy.education_quality),
-        ("Infrastr.", economy.infrastructure_quality),
+        ("Infrastrutture", economy.infrastructure_quality),
         ("Difesa", economy.military_strength),
     ];
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
-            ui.columns(4, |columns| {
-                for (index, (label, value)) in metrics.iter().enumerate() {
-                    let column = &mut columns[index];
-                    column.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new(*label)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                                .color(crate::theme::TEXT_SECONDARY),
-                        );
-                        ui.label(
-                            egui::RichText::new(format!("{value:.0}"))
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 19.0))
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        let width = (ui.available_width() - 4.0).max(1.0);
-                        let (bar_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(width, 4.0), egui::Sense::hover());
-                        ui.painter().rect_filled(
-                            bar_rect,
-                            egui::CornerRadius::same(2),
-                            egui::Color32::from_rgba_unmultiplied(154, 165, 177, 46),
-                        );
-                        let fraction = (value / 100.0).clamp(0.0, 1.0) as f32;
-                        let mut fill = bar_rect;
-                        fill.set_width(bar_rect.width() * fraction);
-                        let color = if *value > 65.0 {
-                            parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD)
-                        } else if *value > 40.0 {
-                            parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER)
-                        } else {
-                            parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON)
-                        };
-                        ui.painter()
-                            .rect_filled(fill, egui::CornerRadius::same(2), color);
-                    });
+    crate::theme::section().show(ui, |ui| {
+        crate::theme::section_title(ui, "Servizi pubblici");
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.x = 16.0;
+        let per_row = if ui.available_width() < 480.0 { 2 } else { 4 };
+        for row in metrics.chunks(per_row) {
+            ui.columns(per_row, |columns| {
+                for (column, (label, value)) in columns.iter_mut().zip(row) {
+                    crate::theme::stat_meter(column, label, *value);
                 }
             });
-        });
+        }
+    });
 }
 
 pub(crate) fn draw_butterfly(ui: &mut egui::Ui, economy: &NationEconomy) {
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
+    crate::theme::section().show(ui, |ui| {
+        crate::theme::section_title(ui, "Perché sta cambiando");
+        if economy.causal_log.is_empty() {
             ui.label(
-                egui::RichText::new("Effetto Farfalla — Perché sta cambiando?")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                    .color(egui::Color32::from_rgb(228, 224, 212)),
+                egui::RichText::new(
+                    "Avvia la simulazione per vedere i legami tra energia, industria, fisco e consenso.",
+                )
+                .size(13.0)
+                .color(crate::theme::TEXT_SECONDARY),
             );
-            ui.add_space(5.0);
-            if economy.causal_log.is_empty() {
-                ui.label(
-                    egui::RichText::new(
-                        "Avvia la simulazione per osservare in tempo reale i legami causa-effetto tra energia, industria, fisco e consenso.",
-                    )
-                    .size(13.5)
-                    .color(egui::Color32::from_rgb(138, 150, 162)),
-                );
-                return;
-            }
-            for item in &economy.causal_log {
-                let (icon_color, border_color) = match item.impact {
-                    crate::economy::CausalImpact::Positive => (
-                        parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD),
-                        egui::Color32::from_rgba_unmultiplied(110, 168, 125, 87),
-                    ),
-                    crate::economy::CausalImpact::Negative => (
-                        parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
-                        egui::Color32::from_rgba_unmultiplied(194, 93, 93, 97),
-                    ),
-                    crate::economy::CausalImpact::Neutral => (
-                        parse_hex_color("#c8ae74", crate::theme::ACCENT_BRASS),
-                        egui::Color32::from_rgba_unmultiplied(154, 165, 177, 51),
-                    ),
-                };
-                let response = egui::Frame::new()
-                    .fill(egui::Color32::from_rgba_unmultiplied(14, 18, 23, 173))
-                    .stroke(egui::Stroke::new(1.0, border_color))
-                    .corner_radius(egui::CornerRadius::same(5))
-                    .inner_margin(egui::Margin::symmetric(10, 7))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (icon_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(13.0, 13.0),
-                                egui::Sense::hover(),
-                            );
-                            let center = icon_rect.center();
-                            match item.impact {
-                                crate::economy::CausalImpact::Negative => {
-                                    ui.painter().add(egui::Shape::convex_polygon(
-                                        vec![
-                                            egui::pos2(center.x, center.y - 5.5),
-                                            egui::pos2(center.x + 5.5, center.y + 5.0),
-                                            egui::pos2(center.x - 5.5, center.y + 5.0),
-                                        ],
-                                        icon_color,
-                                        egui::Stroke::NONE,
-                                    ));
-                                }
-                                _ => {
-                                    ui.painter().circle_filled(center, 4.0, icon_color);
-                                }
-                            }
-                            ui.label(
+            return;
+        }
+        for item in &economy.causal_log {
+            let color = match item.impact {
+                crate::economy::CausalImpact::Positive => crate::theme::ACCENT_EMERALD,
+                crate::economy::CausalImpact::Negative => crate::theme::ACCENT_CRIMSON,
+                crate::economy::CausalImpact::Neutral => crate::theme::METER_NEUTRAL,
+            };
+            crate::theme::row().show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(8.0, 18.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(egui::pos2(dot.left() + 3.5, dot.center().y), 3.5, color);
+                    ui.vertical(|ui| {
+                        ui.add(
+                            egui::Label::new(
                                 egui::RichText::new(&item.headline)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
+                                    .size(14.0)
                                     .color(crate::theme::TEXT_PRIMARY),
-                            );
-                        });
-                        ui.label(
-                            egui::RichText::new(&item.detail)
-                                .size(13.0)
-                                .color(crate::theme::TEXT_SECONDARY),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&item.detail)
+                                    .size(13.0)
+                                    .color(crate::theme::TEXT_SECONDARY),
+                            )
+                            .wrap(),
                         );
                     });
-                let rect = response.response.rect;
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(
-                        rect.left_top(),
-                        egui::pos2(rect.left() + 3.0, rect.bottom()),
-                    ),
-                    egui::CornerRadius::ZERO,
-                    icon_color,
-                );
-                ui.add_space(4.0);
-            }
-        });
+                });
+            });
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -205,168 +131,156 @@ pub(crate) fn draw_sparkline_card(
             format!("{value:.1}{unit}")
         }
     };
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(11, 9))
-        .show(ui, |ui| {
-            let avail = ui.available_width();
-            let delta_text = format!("{}{delta:.1}{unit}", if delta >= 0.0 { "+" } else { "" });
-            let delta_color = if delta >= 0.0 {
-                parse_hex_color("#10b981", crate::theme::ACCENT_EMERALD)
-            } else {
-                parse_hex_color("#f43f5e", crate::theme::ACCENT_CRIMSON)
-            };
-            let value_galley = ui.painter().layout_no_wrap(
-                fmt(latest),
-                crate::theme::font_ui_regular(ui.ctx(), 14.0),
-                crate::theme::TEXT_PRIMARY,
+    crate::theme::section().show(ui, |ui| {
+        let avail = ui.available_width();
+        let delta_text = format!("{}{delta:.1}{unit}", if delta >= 0.0 { "+" } else { "" });
+        let delta_color = crate::theme::TEXT_MUTED;
+        let value_galley = ui.painter().layout_no_wrap(
+            fmt(latest),
+            crate::theme::font_ui_regular(ui.ctx(), 14.0),
+            crate::theme::TEXT_PRIMARY,
+        );
+        let delta_galley = ui.painter().layout_no_wrap(
+            delta_text,
+            crate::theme::font_ui_regular(ui.ctx(), 12.0),
+            delta_color,
+        );
+        let right_w = value_galley.size().x + 6.0 + delta_galley.size().x;
+        let title_galley = truncate_galley(
+            ui,
+            title,
+            13.0,
+            crate::theme::TEXT_SECONDARY,
+            (avail - right_w - 8.0).max(40.0),
+        );
+        let head_h = title_galley.size().y.max(value_galley.size().y);
+        let (head_rect, head_response) =
+            ui.allocate_exact_size(egui::vec2(avail, head_h), egui::Sense::hover());
+        let painter = ui.painter();
+        painter.galley(
+            egui::pos2(
+                head_rect.left(),
+                head_rect.top() + (head_h - title_galley.size().y) * 0.5,
+            ),
+            title_galley,
+            crate::theme::TEXT_SECONDARY,
+        );
+        let value_x = head_rect.right() - right_w;
+        painter.galley(
+            egui::pos2(
+                value_x,
+                head_rect.top() + (head_h - value_galley.size().y) * 0.5,
+            ),
+            value_galley,
+            crate::theme::TEXT_PRIMARY,
+        );
+        painter.galley(
+            egui::pos2(
+                head_rect.right() - delta_galley.size().x,
+                head_rect.top() + (head_h - delta_galley.size().y) * 0.5,
+            ),
+            delta_galley,
+            delta_color,
+        );
+        head_response.on_hover_text(title);
+        let plot_width = ui.available_width().max(60.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(plot_width, h), egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        let map_point = |index: usize, value: f64| -> egui::Pos2 {
+            let x = pad_x
+                + (index as f32 / (safe_values.len().saturating_sub(1).max(1)) as f32)
+                    * (w - pad_x * 2.0);
+            let y = h - pad_y - (((value - min) / span) as f32) * (h - pad_y * 2.0);
+            egui::pos2(
+                rect.left() + x / w * rect.width(),
+                rect.top() + y / h * rect.height(),
+            )
+        };
+        let points: Vec<egui::Pos2> = safe_values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| map_point(index, *value))
+            .collect();
+        // Dashed center line.
+        let center_y = rect.top() + (h / 2.0) / h * rect.height();
+        let start_x = rect.left() + pad_x / w * rect.width();
+        let end_x = rect.left() + (w - pad_x) / w * rect.width();
+        let mut x = start_x;
+        while x < end_x {
+            let x2 = (x + rect.width() * (3.0 / w)).min(end_x);
+            painter.line_segment(
+                [egui::pos2(x, center_y), egui::pos2(x2, center_y)],
+                egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgba_unmultiplied(148, 163, 184, 31),
+                ),
             );
-            let delta_galley = ui.painter().layout_no_wrap(
-                delta_text,
-                crate::theme::font_ui_regular(ui.ctx(), 11.0),
-                delta_color,
+            x += rect.width() * (7.0 / w);
+        }
+        // Area fill as triangles between consecutive points and baseline
+        // (web SparklineChart polygon fill; never a non-convex polygon).
+        let bottom = rect.top() + (h - 2.0) / h * rect.height();
+        let fill = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 42);
+        let mut mesh = egui::Mesh::default();
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let ba = egui::pos2(a.x, bottom);
+            let bb = egui::pos2(b.x, bottom);
+            let index = mesh.vertices.len() as u32;
+            mesh.colored_vertex(a, fill);
+            mesh.colored_vertex(b, fill);
+            mesh.colored_vertex(bb, fill);
+            mesh.colored_vertex(ba, fill);
+            mesh.add_triangle(index, index + 1, index + 2);
+            mesh.add_triangle(index, index + 2, index + 3);
+        }
+        if !mesh.is_empty() {
+            painter.add(egui::Shape::mesh(mesh));
+        }
+        painter.add(egui::Shape::line(
+            points.clone(),
+            egui::Stroke::new(2.1, color),
+        ));
+        if let Some(last) = points.last() {
+            painter.circle_filled(*last, 3.4, color);
+            painter.circle_stroke(
+                *last,
+                3.4,
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(5, 9, 20)),
             );
-            let right_w = value_galley.size().x + 6.0 + delta_galley.size().x;
-            let title_galley = truncate_galley(
-                ui,
-                &title.to_uppercase(),
-                11.0,
-                crate::theme::TEXT_SECONDARY,
-                (avail - right_w - 8.0).max(40.0),
-            );
-            let head_h = title_galley.size().y.max(value_galley.size().y);
-            let (head_rect, head_response) =
-                ui.allocate_exact_size(egui::vec2(avail, head_h), egui::Sense::hover());
+        }
+        if labels.len() >= 2 {
+            let label_w = ui.available_width();
+            let (label_rect, _) =
+                ui.allocate_exact_size(egui::vec2(label_w, 13.0), egui::Sense::hover());
             let painter = ui.painter();
-            painter.galley(
-                egui::pos2(
-                    head_rect.left(),
-                    head_rect.top() + (head_h - title_galley.size().y) * 0.5,
-                ),
-                title_galley,
-                crate::theme::TEXT_SECONDARY,
+            let font = crate::theme::font_ui_regular(ui.ctx(), 12.0);
+            let left =
+                painter.layout_no_wrap(labels[0].clone(), font.clone(), crate::theme::TEXT_MUTED);
+            let right = painter.layout_no_wrap(
+                labels[labels.len() - 1].clone(),
+                font.clone(),
+                crate::theme::TEXT_MUTED,
             );
-            let value_x = head_rect.right() - right_w;
+            let mid_label = &labels[labels.len() / 2];
+            let mid = painter.layout_no_wrap(mid_label.clone(), font, crate::theme::TEXT_MUTED);
             painter.galley(
-                egui::pos2(
-                    value_x,
-                    head_rect.top() + (head_h - value_galley.size().y) * 0.5,
-                ),
-                value_galley,
-                crate::theme::TEXT_PRIMARY,
+                egui::pos2(label_rect.left(), label_rect.top()),
+                left,
+                crate::theme::TEXT_MUTED,
             );
             painter.galley(
-                egui::pos2(
-                    head_rect.right() - delta_galley.size().x,
-                    head_rect.top() + (head_h - delta_galley.size().y) * 0.5,
-                ),
-                delta_galley,
-                delta_color,
+                egui::pos2(label_rect.center().x - mid.size().x * 0.5, label_rect.top()),
+                mid,
+                crate::theme::TEXT_MUTED,
             );
-            head_response.on_hover_text(title);
-            let plot_width = ui.available_width().max(60.0);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(plot_width, h), egui::Sense::hover());
-            let painter = ui.painter_at(rect);
-            let map_point = |index: usize, value: f64| -> egui::Pos2 {
-                let x = pad_x
-                    + (index as f32 / (safe_values.len().saturating_sub(1).max(1)) as f32)
-                        * (w - pad_x * 2.0);
-                let y = h - pad_y - (((value - min) / span) as f32) * (h - pad_y * 2.0);
-                egui::pos2(
-                    rect.left() + x / w * rect.width(),
-                    rect.top() + y / h * rect.height(),
-                )
-            };
-            let points: Vec<egui::Pos2> = safe_values
-                .iter()
-                .enumerate()
-                .map(|(index, value)| map_point(index, *value))
-                .collect();
-            // Dashed center line.
-            let center_y = rect.top() + (h / 2.0) / h * rect.height();
-            let start_x = rect.left() + pad_x / w * rect.width();
-            let end_x = rect.left() + (w - pad_x) / w * rect.width();
-            let mut x = start_x;
-            while x < end_x {
-                let x2 = (x + rect.width() * (3.0 / w)).min(end_x);
-                painter.line_segment(
-                    [egui::pos2(x, center_y), egui::pos2(x2, center_y)],
-                    egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgba_unmultiplied(148, 163, 184, 31),
-                    ),
-                );
-                x += rect.width() * (7.0 / w);
-            }
-            // Area fill as triangles between consecutive points and baseline
-            // (web SparklineChart polygon fill; never a non-convex polygon).
-            let bottom = rect.top() + (h - 2.0) / h * rect.height();
-            let fill = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 42);
-            let mut mesh = egui::Mesh::default();
-            for pair in points.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                let ba = egui::pos2(a.x, bottom);
-                let bb = egui::pos2(b.x, bottom);
-                let index = mesh.vertices.len() as u32;
-                mesh.colored_vertex(a, fill);
-                mesh.colored_vertex(b, fill);
-                mesh.colored_vertex(bb, fill);
-                mesh.colored_vertex(ba, fill);
-                mesh.add_triangle(index, index + 1, index + 2);
-                mesh.add_triangle(index, index + 2, index + 3);
-            }
-            if !mesh.is_empty() {
-                painter.add(egui::Shape::mesh(mesh));
-            }
-            painter.add(egui::Shape::line(
-                points.clone(),
-                egui::Stroke::new(2.1, color),
-            ));
-            if let Some(last) = points.last() {
-                painter.circle_filled(*last, 3.4, color);
-                painter.circle_stroke(
-                    *last,
-                    3.4,
-                    egui::Stroke::new(1.5, egui::Color32::from_rgb(5, 9, 20)),
-                );
-            }
-            if labels.len() >= 2 {
-                let label_w = ui.available_width();
-                let (label_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(label_w, 13.0), egui::Sense::hover());
-                let painter = ui.painter();
-                let font = crate::theme::font_ui_regular(ui.ctx(), 10.0);
-                let left = painter.layout_no_wrap(
-                    labels[0].clone(),
-                    font.clone(),
-                    crate::theme::TEXT_MUTED,
-                );
-                let right = painter.layout_no_wrap(
-                    labels[labels.len() - 1].clone(),
-                    font.clone(),
-                    crate::theme::TEXT_MUTED,
-                );
-                let mid_label = &labels[labels.len() / 2];
-                let mid = painter.layout_no_wrap(mid_label.clone(), font, crate::theme::TEXT_MUTED);
-                painter.galley(
-                    egui::pos2(label_rect.left(), label_rect.top()),
-                    left,
-                    crate::theme::TEXT_MUTED,
-                );
-                painter.galley(
-                    egui::pos2(label_rect.center().x - mid.size().x * 0.5, label_rect.top()),
-                    mid,
-                    crate::theme::TEXT_MUTED,
-                );
-                painter.galley(
-                    egui::pos2(label_rect.right() - right.size().x, label_rect.top()),
-                    right,
-                    crate::theme::TEXT_MUTED,
-                );
-            }
-        });
+            painter.galley(
+                egui::pos2(label_rect.right() - right.size().x, label_rect.top()),
+                right,
+                crate::theme::TEXT_MUTED,
+            );
+        }
+    });
 }
 
 pub(crate) fn draw_history_sparklines(ui: &mut egui::Ui, economy: &NationEconomy) {
@@ -377,31 +291,25 @@ pub(crate) fn draw_history_sparklines(ui: &mut egui::Ui, economy: &NationEconomy
     let energy: Vec<f64> = history.iter().map(|point| point.energy_ratio_pct).collect();
     let inflation: Vec<f64> = history.iter().map(|point| point.inflation_pct).collect();
     let cards: [(&str, &[f64], egui::Color32, &str, bool); 4] = [
+        ("PIL", &gdp, crate::theme::ACCENT_STEEL, "", true),
         (
-            "PIL ($ Mld)",
-            &gdp,
-            parse_hex_color("#c8ae74", crate::theme::ACCENT_BRASS),
-            "",
-            true,
-        ),
-        (
-            "Consenso (%)",
+            "Consenso",
             &approval,
-            parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD),
+            crate::theme::ACCENT_STEEL,
             "%",
             false,
         ),
         (
-            "Copertura Energia (%)",
+            "Copertura energia",
             &energy,
-            parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER),
+            crate::theme::ACCENT_STEEL,
             "%",
             false,
         ),
         (
-            "Inflazione (%)",
+            "Inflazione",
             &inflation,
-            parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
+            crate::theme::ACCENT_STEEL,
             "%",
             false,
         ),
@@ -437,103 +345,52 @@ pub(crate) fn draw_state_header_kpi(
     diplomacy: &DiplomacyState,
     government: bool,
 ) {
-    egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(200, 174, 116, 28))
-        .stroke(egui::Stroke::new(
-            1.0,
-            egui::Color32::from_rgba_unmultiplied(200, 174, 116, 82),
-        ))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(&economy.name)
-                                .size(18.0)
-                                .strong()
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        let (bg, border, text) = if government {
-                            (
-                                egui::Color32::from_rgba_unmultiplied(110, 168, 125, 41),
-                                egui::Color32::from_rgba_unmultiplied(110, 168, 125, 102),
-                                parse_hex_color("#98c4a3", crate::theme::ACCENT_EMERALD),
-                            )
-                        } else {
-                            (
-                                egui::Color32::from_rgba_unmultiplied(201, 157, 80, 46),
-                                egui::Color32::from_rgba_unmultiplied(201, 157, 80, 115),
-                                parse_hex_color("#dec084", crate::theme::ACCENT_AMBER),
-                            )
-                        };
-                        egui::Frame::new()
-                            .fill(bg)
-                            .stroke(egui::Stroke::new(1.0, border))
-                            .corner_radius(egui::CornerRadius::same(4))
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(if government {
-                                        "Al Governo"
-                                    } else {
-                                        "All’Opposizione"
-                                    })
-                                    .size(10.0)
-                                    .strong()
-                                    .color(text),
-                                );
-                            });
-                    });
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} · {} · Popolazione: {:.1}M",
-                            economy.capital, economy.continent, economy.population_m
-                        ))
-                        .size(11.5)
-                        .color(crate::theme::TEXT_SECONDARY),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new("PIL pro capite")
-                                .size(10.0)
-                                .color(crate::theme::TEXT_SECONDARY),
-                        );
-                        let per_capita =
-                            (economy.gdp_b * 1000.0 / economy.population_m.max(0.1)).round() as i64;
-                        ui.label(
-                            egui::RichText::new(format!("${}", format_with_dots(per_capita)))
-                                .size(16.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(212, 189, 133)),
-                        );
-                    });
-                });
+    let per_capita = (economy.gdp_b * 1000.0 / economy.population_m.max(0.1)).round() as i64;
+    crate::theme::section().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(&economy.name)
+                    .size(18.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+            );
+            crate::theme::tag_frame().show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(if government {
+                        "Al governo"
+                    } else {
+                        "All’opposizione"
+                    })
+                    .size(12.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+                );
             });
-            if !economy.alliances.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    for alliance in &economy.alliances {
-                        ui.label(
-                            egui::RichText::new(alliance)
-                                .size(10.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(176, 198, 216)),
-                        );
-                    }
-                    if diplomacy.eu_federated && economy.has_alliance("UE") {
-                        ui.label(
-                            egui::RichText::new("★ FEDERAZIONE EUROPEA")
-                                .size(10.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(229, 207, 153)),
-                        );
-                    }
-                });
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("${}", format_with_dots(per_capita)))
+                        .size(18.0)
+                        .color(crate::theme::TEXT_PRIMARY),
+                );
+            });
         });
+        let mut place = format!(
+            "{} · {} · {:.1}M abitanti",
+            economy.capital, economy.continent, economy.population_m
+        );
+        if !economy.alliances.is_empty() {
+            place.push_str(" · ");
+            place.push_str(&economy.alliances.join(", "));
+        }
+        if diplomacy.eu_federated && economy.has_alliance("UE") {
+            place.push_str(" · Federazione europea");
+        }
+        crate::theme::title_with_status(
+            ui,
+            &place,
+            12.0,
+            "PIL pro capite",
+            crate::theme::TEXT_MUTED,
+        );
+    });
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -712,10 +569,6 @@ pub(crate) struct OverviewKpiCard {
     pub(crate) title: String,
 }
 
-pub(crate) fn overview_good_color() -> egui::Color32 {
-    parse_hex_color("#98c4a3", crate::theme::TEXT_OK)
-}
-
 pub(crate) fn overview_warn_color() -> egui::Color32 {
     parse_hex_color("#dec084", crate::theme::TEXT_WARN)
 }
@@ -732,24 +585,24 @@ pub(crate) fn overview_kpi_cards(economy: &NationEconomy) -> Vec<OverviewKpiCard
     } else if economy.inflation_pct >= 3.2 {
         overview_warn_color()
     } else {
-        overview_good_color()
+        crate::theme::TEXT_PRIMARY
     };
     let unemployment_color = if economy.unemployment_pct >= 10.0 {
         overview_bad_color()
     } else if economy.unemployment_pct >= 7.5 {
         overview_warn_color()
     } else {
-        overview_good_color()
+        crate::theme::TEXT_PRIMARY
     };
     let stability_color = if economy.stability_pct < 45.0 {
         overview_bad_color()
     } else if economy.stability_pct < 65.0 {
         overview_warn_color()
     } else {
-        overview_good_color()
+        crate::theme::TEXT_PRIMARY
     };
     let balance_color = if economy.monthly_balance_b >= 0.0 {
-        overview_good_color()
+        crate::theme::TEXT_PRIMARY
     } else if economy.monthly_balance_b < -5.0 {
         overview_bad_color()
     } else {
@@ -799,44 +652,14 @@ pub(crate) fn draw_overview_kpi_strip(
     sfx: &mut SfxRequests,
 ) {
     let cards = overview_kpi_cards(economy);
-    let gap = 7.0;
-    let avail = ui.available_width();
-    let card_w = ((avail - gap * 3.0) / 4.0).max(60.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for card in &cards {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(card_w, 58.0), egui::Sense::click());
-            let painter = ui.painter();
-            painter.rect(
-                rect,
-                egui::CornerRadius::same(8),
-                if response.hovered() {
-                    crate::theme::BG_CARD_HOVER
-                } else {
-                    crate::theme::BG_CARD
-                },
-                egui::Stroke::new(
-                    1.1,
-                    egui::Color32::from_rgba_unmultiplied(200, 174, 116, 84),
-                ),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                egui::pos2(rect.left() + 10.0, rect.top() + 8.0),
-                egui::Align2::LEFT_TOP,
-                card.label.to_uppercase(),
-                crate::theme::font_ui_bold(ui.ctx(), 11.0),
-                parse_hex_color("#b4bec8", crate::theme::TEXT_SECONDARY),
-            );
-            painter.text(
-                egui::pos2(rect.left() + 10.0, rect.top() + 25.0),
-                egui::Align2::LEFT_TOP,
-                &card.value,
-                crate::theme::font_ui_bold(ui.ctx(), 17.5),
-                card.color,
-            );
-            let response = response
+    ui.columns(cards.len(), |columns| {
+        for (column, card) in columns.iter_mut().zip(&cards) {
+            let response = column
+                .scope(|ui| {
+                    crate::theme::stat(ui, card.label, &card.value, card.color, None);
+                })
+                .response
+                .interact(egui::Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(&card.title);
             if response.clicked() {
@@ -846,7 +669,7 @@ pub(crate) fn draw_overview_kpi_strip(
             }
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(12.0);
 }
 
 pub(crate) fn draw_overview_quick_nav(
@@ -857,83 +680,43 @@ pub(crate) fn draw_overview_quick_nav(
     sfx: &mut SfxRequests,
 ) {
     let energy_alert = economy.energy_reserve_ratio < 0.98;
-    let items: [(&str, Icon, egui::Color32, UiTab, bool); 3] = [
-        (
-            "Economia",
-            Icon::BarChart3,
-            parse_hex_color("#c8ae74", crate::theme::ACCENT_BRASS),
-            UiTab::Economy,
-            false,
-        ),
-        (
-            "Energia",
-            Icon::Zap,
-            if energy_alert {
-                parse_hex_color("#e07b7b", crate::theme::TEXT_DANGER)
-            } else {
-                parse_hex_color("#dec084", crate::theme::TEXT_WARN)
-            },
-            UiTab::Energy,
-            energy_alert,
-        ),
-        (
-            "Politica",
-            Icon::Scale,
-            parse_hex_color("#9bc0db", crate::theme::ACCENT_STEEL),
-            UiTab::Politics,
-            false,
-        ),
+    let items = [
+        ("Economia", Icon::BarChart3, UiTab::Economy, false),
+        ("Energia", Icon::Zap, UiTab::Energy, energy_alert),
+        ("Politica", Icon::Scale, UiTab::Politics, false),
     ];
-    let gap = 7.0;
-    let avail = ui.available_width();
-    let button_w = ((avail - gap * 2.0) / 3.0).max(50.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (label, icon, icon_color, target, alert) in items {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(button_w, 32.0), egui::Sense::click());
-            let hovered = response.hovered();
-            let painter = ui.painter();
-            let border = if alert {
-                egui::Color32::from_rgba_unmultiplied(194, 93, 93, 128)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(200, 174, 116, 87)
+    ui.columns(items.len(), |columns| {
+        for (column, (label, icon, target, alert)) in columns.iter_mut().zip(items) {
+            let width = column.available_width();
+            let (rect, response) = crate::theme::tile(column, egui::vec2(width, 36.0));
+            let painter = column.painter();
+            let glyph = |x: f32| {
+                egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(14.0, 14.0))
             };
-            painter.rect(
-                rect,
-                egui::CornerRadius::same(crate::theme::RADIUS_XS),
-                if hovered {
-                    crate::theme::BG_CARD_HOVER
+            crate::icons::paint(
+                painter,
+                icon,
+                glyph(rect.left() + 19.0),
+                if alert {
+                    crate::theme::TEXT_DANGER
                 } else {
-                    egui::Color32::from_rgba_unmultiplied(28, 35, 44, 240)
+                    crate::theme::TEXT_MUTED
                 },
-                egui::Stroke::new(1.0, border),
-                egui::StrokeKind::Inside,
             );
-            let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.left() + 16.0, rect.center().y),
-                egui::vec2(13.0, 13.0),
-            );
-            crate::icons::paint(painter, icon, icon_rect, icon_color);
             painter.text(
-                egui::pos2(rect.left() + 27.0, rect.center().y),
+                egui::pos2(rect.left() + 34.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 label,
-                crate::theme::font_ui_bold(ui.ctx(), 13.5),
+                crate::theme::font_ui_regular(column.ctx(), 13.0),
                 crate::theme::TEXT_PRIMARY,
-            );
-            let chevron_rect = egui::Rect::from_center_size(
-                egui::pos2(rect.right() - 13.0, rect.center().y),
-                egui::vec2(12.0, 12.0),
             );
             crate::icons::paint(
                 painter,
                 Icon::ChevronRight,
-                chevron_rect,
-                parse_hex_color("#9ea8b3", crate::theme::TEXT_MUTED),
+                glyph(rect.right() - 16.0),
+                crate::theme::TEXT_MUTED,
             );
             if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(format!("Apri scheda {label}"))
                 .clicked()
             {
@@ -943,7 +726,7 @@ pub(crate) fn draw_overview_quick_nav(
             }
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(12.0);
 }
 
 pub(crate) fn draw_causal_chain_card(
@@ -953,204 +736,145 @@ pub(crate) fn draw_causal_chain_card(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
+    const NODE_HEIGHT: f32 = 48.0;
+    const ARROW_WIDTH: f32 = 20.0;
     let nodes = causal_chain_nodes(&causal_inputs(economy));
-    let has_critical = nodes.iter().any(|node| node.level == CausalLevel::Critical);
-    let footer = causal_footer_text(&nodes);
     let footer_color = if causal_bottlenecks(&nodes).is_empty() {
-        parse_hex_color("#8fd1a0", crate::theme::TEXT_OK)
+        crate::theme::TEXT_SECONDARY
     } else {
-        parse_hex_color("#dec084", crate::theme::TEXT_WARN)
+        crate::theme::TEXT_WARN
     };
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(
-            1.0,
-            if has_critical {
-                egui::Color32::from_rgba_unmultiplied(194, 93, 93, 107)
-            } else {
-                crate::theme::BORDER_SUBTLE
-            },
-        ))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let icon_rect = egui::Rect::from_center_size(
-                    ui.cursor().min + egui::vec2(6.5, 7.0),
-                    egui::vec2(13.0, 13.0),
+    crate::theme::section().show(ui, |ui| {
+        crate::theme::section_title_with(
+            ui,
+            "Catena causa-effetto",
+            "Ogni voce apre la sua scheda",
+        );
+        ui.add_space(4.0);
+        let gaps = ARROW_WIDTH * nodes.len().saturating_sub(1) as f32;
+        let node_w = ((ui.available_width() - gaps) / nodes.len() as f32).max(48.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (index, node) in nodes.iter().enumerate() {
+                let (rect, response) = crate::theme::tile(ui, egui::vec2(node_w, NODE_HEIGHT));
+                let painter = ui.painter();
+                painter.text(
+                    egui::pos2(rect.center().x, rect.top() + 7.0),
+                    egui::Align2::CENTER_TOP,
+                    node.label,
+                    crate::theme::font_ui_regular(ui.ctx(), 12.0),
+                    crate::theme::TEXT_SECONDARY,
                 );
-                crate::icons::paint(
-                    ui.painter(),
-                    Icon::Activity,
-                    icon_rect,
-                    parse_hex_color("#c8ae74", crate::theme::ACCENT_BRASS),
+                painter.text(
+                    egui::pos2(rect.center().x, rect.top() + 24.0),
+                    egui::Align2::CENTER_TOP,
+                    &node.value,
+                    crate::theme::font_ui_regular(ui.ctx(), 14.0),
+                    node.level.color(),
                 );
-                ui.add_space(16.0);
-                ui.label(
-                    egui::RichText::new("CATENA CAUSA-EFFETTO")
-                        .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                        .color(parse_hex_color("#e0dcd0", crate::theme::TEXT_PRIMARY)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new("Clicca un nodo per intervenire")
-                            .size(12.0)
-                            .color(parse_hex_color("#a9b4bf", crate::theme::TEXT_MUTED)),
-                    );
-                });
-            });
-            ui.add_space(8.0);
-            let avail = ui.available_width();
-            let arrow_w = 14.0;
-            let node_w = ((avail - arrow_w * (nodes.len().saturating_sub(1) as f32))
-                / nodes.len() as f32)
-                .max(48.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (index, node) in nodes.iter().enumerate() {
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(node_w, 50.0), egui::Sense::click());
-                    let color = node.level.color();
-                    let border_color =
-                        egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 112);
-                    let hovered = response.hovered();
-                    let painter = ui.painter();
-                    painter.rect(
-                        rect,
-                        egui::CornerRadius::same(6),
-                        node.level.bg(),
-                        egui::Stroke::new(1.0, if hovered { color } else { border_color }),
-                        egui::StrokeKind::Inside,
-                    );
-                    painter.text(
-                        egui::pos2(rect.center().x, rect.top() + 7.0),
-                        egui::Align2::CENTER_TOP,
-                        node.label,
-                        crate::theme::font_ui_bold(ui.ctx(), 11.5),
-                        parse_hex_color("#d7dfe7", crate::theme::TEXT_PRIMARY),
-                    );
-                    painter.text(
-                        egui::pos2(rect.center().x, rect.top() + 26.0),
-                        egui::Align2::CENTER_TOP,
-                        &node.value,
-                        crate::theme::font_ui_bold(ui.ctx(), 13.5),
-                        color,
-                    );
-                    let response = response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!("{} — Clicca per aprire la scheda", node.hint));
-                    if response.clicked() {
-                        sfx.play(SfxKind::UiClick);
-                        *tab = node.tab;
-                        overlay.drawer_open = true;
-                    }
-                    if index + 1 < nodes.len() {
-                        let (arrow_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(arrow_w, 42.0), egui::Sense::hover());
-                        let icon_rect = egui::Rect::from_center_size(
-                            arrow_rect.center(),
-                            egui::vec2(12.0, 12.0),
-                        );
-                        crate::icons::paint(
-                            ui.painter(),
-                            Icon::ArrowRight,
-                            icon_rect,
-                            node.level.arrow_color(),
-                        );
-                    }
+                if response.on_hover_text(&node.hint).clicked() {
+                    sfx.play(SfxKind::UiClick);
+                    *tab = node.tab;
+                    overlay.drawer_open = true;
                 }
-            });
-            ui.add_space(7.0);
-            ui.add(
-                egui::Label::new(egui::RichText::new(footer).size(13.0).color(footer_color)).wrap(),
-            );
+                if index + 1 < nodes.len() {
+                    let (arrow, _) = ui.allocate_exact_size(
+                        egui::vec2(ARROW_WIDTH, NODE_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    crate::icons::paint(
+                        ui.painter(),
+                        Icon::ChevronRight,
+                        egui::Rect::from_center_size(arrow.center(), egui::vec2(12.0, 12.0)),
+                        crate::theme::TEXT_MUTED,
+                    );
+                }
+            }
         });
-    ui.add_space(6.0);
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(causal_footer_text(&nodes))
+                    .size(13.0)
+                    .color(footer_color),
+            )
+            .wrap(),
+        );
+    });
 }
 
 pub(crate) fn draw_mandate_objectives(ui: &mut egui::Ui, objectives: &[crate::mandate::Objective]) {
-    for objective in objectives {
-        let (status, status_color) = if objective.done {
-            (
-                "Completato",
-                parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD),
-            )
-        } else if objective.failed {
-            (
-                "Fallito",
-                parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
-            )
-        } else {
-            (
-                "In corso",
-                parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER),
-            )
-        };
-        egui::Frame::new()
-            .fill(crate::theme::BG_CARD)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-            .corner_radius(egui::CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(10, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(&objective.title)
-                            .size(12.0)
-                            .strong()
-                            .color(crate::theme::TEXT_PRIMARY),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        egui::Frame::new()
-                            .fill(crate::theme::with_opacity(status_color, 0.16))
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                crate::theme::with_opacity(status_color, 0.45),
-                            ))
-                            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_XS))
-                            .inner_margin(egui::Margin::symmetric(6, 1))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(status.to_uppercase())
-                                        .size(9.5)
-                                        .strong()
-                                        .color(status_color),
-                                );
-                            });
-                    });
-                });
-                ui.add_space(4.0);
-                let progress_text = format!(
-                    "{:.0}/{:.0} {}%",
-                    objective.current, objective.target, objective.progress
-                );
-                let painter = ui.painter();
-                let text_galley = painter.layout_no_wrap(
-                    progress_text,
-                    crate::theme::font_ui_regular(ui.ctx(), 10.5),
+    crate::theme::section().show(ui, |ui| {
+        crate::theme::section_title(ui, "Obiettivi di mandato");
+        for objective in objectives {
+            let (status, color, bar) = if objective.done {
+                (
+                    "Completato",
+                    crate::theme::TEXT_OK,
+                    crate::theme::ACCENT_EMERALD,
+                )
+            } else if objective.failed {
+                (
+                    "Fallito",
+                    crate::theme::TEXT_DANGER,
+                    crate::theme::ACCENT_CRIMSON,
+                )
+            } else {
+                (
+                    "In corso",
                     crate::theme::TEXT_MUTED,
-                );
-                let meter_w = (ui.available_width() - text_galley.size().x - 8.0).max(40.0);
-                ui.horizontal(|ui| {
-                    crate::theme::meter(
-                        ui,
-                        objective.progress as f32 / 100.0,
-                        status_color,
-                        meter_w,
-                        5.0,
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{:.0}/{:.0} {}%",
-                            objective.current, objective.target, objective.progress
-                        ))
-                        .size(10.5)
+                    crate::theme::METER_NEUTRAL,
+                )
+            };
+            draw_progress_row(
+                ui,
+                &objective.title,
+                (status, color),
+                None,
+                objective.progress as f32 / 100.0,
+                bar,
+                &format!("{:.0} di {:.0}", objective.current, objective.target),
+            );
+        }
+    });
+}
+
+/// Ledger row shared by objectives and promises: title and state, optional
+/// summary, then the meter with its figure in a fixed right column.
+fn draw_progress_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    (status, status_color): (&str, egui::Color32),
+    summary: Option<&str>,
+    progress: f32,
+    bar: egui::Color32,
+    figure: &str,
+) {
+    const FIGURE_WIDTH: f32 = 72.0;
+    crate::theme::row().show(ui, |ui| {
+        crate::theme::title_with_status(ui, title, 14.0, status, status_color);
+        if let Some(summary) = summary {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(summary)
+                        .size(13.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                )
+                .wrap(),
+            );
+        }
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - FIGURE_WIDTH).max(40.0);
+            crate::theme::meter(ui, progress, bar, width, crate::theme::METER_HEIGHT);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(figure)
+                        .size(12.0)
                         .color(crate::theme::TEXT_MUTED),
-                    );
-                });
+                );
             });
-        ui.add_space(5.0);
-    }
+        });
+    });
 }
 
 pub(crate) fn switch_map_view(view: &mut MapView, next: MapView, focus: &mut NationFocus) {
@@ -1159,7 +883,7 @@ pub(crate) fn switch_map_view(view: &mut MapView, next: MapView, focus: &mut Nat
 }
 
 /// GeoNexus 2026 Overview Banner: Scenario progress, Active Doctrine,
-/// Sovereign AI Compute Index, and instant "Telefono Rosso" War-Room call.
+/// Sovereign AI Compute Index, and instant "Telefono rosso" War-Room call.
 #[allow(clippy::too_many_arguments)]
 fn draw_nexus_overview_strip(
     ui: &mut egui::Ui,
@@ -1171,122 +895,104 @@ fn draw_nexus_overview_strip(
 ) {
     let progress = crate::nexus::evaluate_scenario_progress(&world.8, economy, clock.day);
     let active_alerts = world.8.active_chokepoint_alerts();
-    egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(18, 25, 34, 240))
-        .stroke(egui::Stroke::new(
-            1.2,
-            if active_alerts > 0 {
-                crate::theme::ACCENT_AMBER
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(progress.title)
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    if progress.completed {
+                        ui.label(
+                            egui::RichText::new("Obiettivo completato")
+                                .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                                .color(crate::theme::ACCENT_EMERALD),
+                        );
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(&progress.goal_text)
+                        .size(13.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::button(
+                    ui,
+                    "Telefono rosso",
+                    ButtonVariant::Danger,
+                    ButtonSize::Small,
+                )
+                .on_hover_text("Apri subito la Sala Crisi / Consiglio con i tuoi ministri")
+                .clicked()
+                {
+                    sfx.play(SfxKind::Alert);
+                    crate::nexus::open_council_red_phone(&mut world.8, economy, None, None);
+                }
+            });
+        });
+        ui.add_space(4.0);
+        crate::theme::meter(
+            ui,
+            progress.progress_pct,
+            if progress.completed {
+                crate::theme::ACCENT_EMERALD
             } else {
                 crate::theme::ACCENT_BRASS
             },
-        ))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(world.8.scenario.short_tag())
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 10.5))
-                                .color(crate::theme::ACCENT_BRASS),
-                        );
-                        ui.label(
-                            egui::RichText::new(progress.title)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        if progress.completed {
-                            ui.label(
-                                egui::RichText::new("OBIETTIVO COMPLETATO")
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
-                                    .color(crate::theme::ACCENT_EMERALD),
-                            );
-                        }
-                    });
-                    ui.label(
-                        egui::RichText::new(&progress.goal_text)
-                            .size(12.5)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::button(
-                        ui,
-                        "Telefono Rosso",
-                        ButtonVariant::Danger,
-                        ButtonSize::Small,
-                    )
-                    .on_hover_text("Apri subito la Sala Crisi / Consiglio con i tuoi ministri")
-                    .clicked()
-                    {
-                        sfx.play(SfxKind::Alert);
-                        crate::nexus::open_council_red_phone(&mut world.8, economy, None, None);
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            crate::theme::meter(
+            ui.available_width().max(60.0),
+            crate::theme::METER_HEIGHT,
+        );
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+            let doc_label = match world.8.active_doctrine {
+                Some(path) => format!(
+                    "Dottrina: {} ({}/3)",
+                    path.title(),
+                    world.8.unlocked_doctrines.len()
+                ),
+                None => "Scegli una dottrina".into(),
+            };
+            if theme::button(ui, &doc_label, ButtonVariant::Secondary, ButtonSize::Small).clicked()
+            {
+                sfx.play(SfxKind::UiClick);
+                state_ui.tab = StateSubTab::Doctrine;
+            }
+            let cp_label = if active_alerts > 0 {
+                format!("Stretti in allerta: {active_alerts}")
+            } else {
+                "Stretti regolari".into()
+            };
+            if theme::button(
                 ui,
-                progress.progress_pct,
-                if progress.completed {
-                    crate::theme::ACCENT_EMERALD
+                &cp_label,
+                if active_alerts > 0 {
+                    ButtonVariant::Danger
                 } else {
-                    crate::theme::ACCENT_BRASS
+                    ButtonVariant::Ghost
                 },
-                ui.available_width().max(60.0),
-                6.0,
+                ButtonSize::Small,
+            )
+            .clicked()
+            {
+                sfx.play(SfxKind::UiClick);
+                state_ui.tab = StateSubTab::Chokepoints;
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "Indice AI: {:.0}/100 ({:.1} GW)",
+                    world.8.ai_compute_index,
+                    world.8.active_ai_power_gw().abs()
+                ))
+                .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                .color(crate::theme::TEXT_MUTED),
             );
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
-                let doc_label = match world.8.active_doctrine {
-                    Some(path) => format!(
-                        "Dottrina: {} ({}/3)",
-                        path.title(),
-                        world.8.unlocked_doctrines.len()
-                    ),
-                    None => "Dottrina: Scegli percorso →".into(),
-                };
-                if theme::button(ui, &doc_label, ButtonVariant::Secondary, ButtonSize::Small)
-                    .clicked()
-                {
-                    sfx.play(SfxKind::UiClick);
-                    state_ui.tab = StateSubTab::Doctrine;
-                }
-                let cp_label = if active_alerts > 0 {
-                    format!("Stretti: {active_alerts} ALLERTE!")
-                } else {
-                    "Stretti Globali: OK".into()
-                };
-                if theme::button(
-                    ui,
-                    &cp_label,
-                    if active_alerts > 0 {
-                        ButtonVariant::Danger
-                    } else {
-                        ButtonVariant::Ghost
-                    },
-                    ButtonSize::Small,
-                )
-                .clicked()
-                {
-                    sfx.play(SfxKind::UiClick);
-                    state_ui.tab = StateSubTab::Chokepoints;
-                }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Indice AI: {:.0}/100 ({:.1} GW)",
-                        world.8.ai_compute_index,
-                        world.8.active_ai_power_gw()
-                    ))
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                    .color(crate::theme::ACCENT_VIOLET),
-                );
-            });
         });
+    });
 }
 
 /// Interactive 5-Path Exclusive National Doctrine Focus Tree (Tier 1 -> Tier 2 -> Tier 3).
@@ -1304,18 +1010,10 @@ fn draw_doctrine_tree(
         return;
     };
     let government = world.5.player_government;
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+    crate::theme::section()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("DOTTRINA STRATEGICA NAZIONALE (2026–2040)")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                    .color(crate::theme::ACCENT_BRASS),
-            );
+            crate::theme::section_title(ui, "Dottrina nazionale 2026–2040");
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(match world.8.active_doctrine {
@@ -1323,9 +1021,9 @@ fn draw_doctrine_tree(
                             "Percorso attivo: {} — completa i 3 livelli per plasmare la tua nazione.",
                             path.title()
                         ),
-                        None => "Scegli UNA dottrina esclusiva tra 5 grandi strategie: il Livello 1 definisce l'identità della partita e sblocca i Livelli 2 e 3.".into(),
+                        None => "Scegli una sola dottrina tra cinque: il livello 1 definisce la partita e sblocca i livelli 2 e 3.".into(),
                     })
-                    .size(12.5)
+                    .size(13.0)
                     .color(crate::theme::TEXT_SECONDARY),
                 )
                 .wrap(),
@@ -1337,153 +1035,110 @@ fn draw_doctrine_tree(
     for path in crate::nexus::DoctrinePath::ALL {
         let is_chosen = world.8.active_doctrine == Some(path);
         let is_locked_out = world.8.active_doctrine.is_some_and(|p| p != path);
-        let border = if is_chosen {
-            crate::theme::ACCENT_BRASS
-        } else if is_locked_out {
-            crate::theme::BORDER_SUBTLE
-        } else {
-            crate::theme::BORDER_MEDIUM
-        };
-        let fill = if is_chosen {
-            egui::Color32::from_rgba_unmultiplied(36, 33, 24, 232)
-        } else if is_locked_out {
-            egui::Color32::from_rgba_unmultiplied(15, 18, 22, 165)
-        } else {
-            crate::theme::BG_CARD
-        };
-        egui::Frame::new()
-            .fill(fill)
-            .stroke(egui::Stroke::new(if is_chosen { 1.4 } else { 1.0 }, border))
-            .corner_radius(egui::CornerRadius::same(9))
-            .inner_margin(egui::Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(path.title())
-                            .font(crate::theme::font_ui_bold(ui.ctx(), 15.0))
-                            .color(if is_locked_out {
-                                crate::theme::TEXT_MUTED
-                            } else if is_chosen {
-                                crate::theme::ACCENT_BRASS
-                            } else {
-                                crate::theme::TEXT_PRIMARY
-                            }),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let status = if is_chosen {
-                            ("ATTIVA", crate::theme::ACCENT_EMERALD)
-                        } else if is_locked_out {
-                            ("ESCLUSA", crate::theme::TEXT_MUTED)
-                        } else {
-                            ("DISPONIBILE", crate::theme::ACCENT_BRASS)
-                        };
-                        ui.label(
-                            egui::RichText::new(status.0)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
-                                .color(status.1),
-                        );
-                    });
-                });
+        crate::theme::section().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new(path.subtitle())
-                        .size(12.0)
-                        .color(crate::theme::TEXT_SECONDARY),
+                    egui::RichText::new(path.title())
+                        .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
+                        .color(if is_locked_out {
+                            crate::theme::TEXT_MUTED
+                        } else if is_chosen {
+                            crate::theme::ACCENT_BRASS
+                        } else {
+                            crate::theme::TEXT_PRIMARY
+                        }),
                 );
-                ui.add_space(6.0);
-                for node in crate::nexus::DOCTRINE_NODES
-                    .iter()
-                    .filter(|n| n.path == path)
-                {
-                    let unlocked = world.8.has_doctrine(node.id);
-                    let check =
-                        crate::nexus::can_unlock_doctrine(&world.8, &player, government, node.id);
-                    let can_buy = check.is_ok();
-                    let row_bg = if unlocked {
-                        egui::Color32::from_rgba_unmultiplied(24, 42, 32, 220)
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let status = if is_chosen {
+                        ("Attiva", crate::theme::ACCENT_EMERALD)
+                    } else if is_locked_out {
+                        ("Esclusa", crate::theme::TEXT_MUTED)
                     } else {
-                        crate::theme::ROW_DARK_BG
+                        ("Disponibile", crate::theme::TEXT_MUTED)
                     };
-                    let row_border = if unlocked {
-                        crate::theme::ACCENT_EMERALD
-                    } else if can_buy {
-                        crate::theme::ACCENT_BRASS
-                    } else {
-                        crate::theme::ROW_DARK_BORDER
-                    };
-                    egui::Frame::new()
-                        .fill(row_bg)
-                        .stroke(egui::Stroke::new(1.0, row_border))
-                        .corner_radius(egui::CornerRadius::same(7))
-                        .inner_margin(egui::Margin::symmetric(10, 7))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("T{} · {}", node.tier, node.title))
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                                        .color(if unlocked {
-                                            crate::theme::ACCENT_EMERALD
-                                        } else if is_locked_out {
-                                            crate::theme::TEXT_MUTED
-                                        } else {
-                                            crate::theme::TEXT_PRIMARY
-                                        }),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if unlocked {
-                                            ui.label(
-                                                egui::RichText::new("SBLOCCATA")
-                                                    .font(crate::theme::font_ui_bold(
-                                                        ui.ctx(),
-                                                        11.5,
-                                                    ))
-                                                    .color(crate::theme::ACCENT_EMERALD),
-                                            );
-                                        } else {
-                                            let label = format!(
-                                                "Adotta ({:.0} CP · ${:.1}B)",
-                                                node.cp_cost, node.treasury_cost_b
-                                            );
-                                            let btn = theme::button_enabled(
-                                                ui,
-                                                &label,
-                                                ButtonVariant::Primary,
-                                                ButtonSize::Small,
-                                                can_buy,
-                                            );
-                                            let btn = if let Err(reason) = &check {
-                                                btn.on_disabled_hover_text(reason)
-                                                    .on_hover_text(reason)
-                                            } else {
-                                                btn
-                                            };
-                                            if btn.clicked() && can_buy {
-                                                chosen_node = Some(node.id);
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(node.description)
-                                        .size(12.0)
-                                        .color(crate::theme::TEXT_SECONDARY),
-                                )
-                                .wrap(),
-                            );
-                            ui.label(
-                                egui::RichText::new(node.effects_summary)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
-                                    .color(crate::theme::ACCENT_BRASS),
-                            );
-                        });
-                    ui.add_space(4.0);
-                }
+                    ui.label(
+                        egui::RichText::new(status.0)
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                            .color(status.1),
+                    );
+                });
             });
+            ui.label(
+                egui::RichText::new(path.subtitle())
+                    .size(12.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.add_space(6.0);
+            for node in crate::nexus::DOCTRINE_NODES
+                .iter()
+                .filter(|n| n.path == path)
+            {
+                let unlocked = world.8.has_doctrine(node.id);
+                let check =
+                    crate::nexus::can_unlock_doctrine(&world.8, &player, government, node.id);
+                let can_buy = check.is_ok();
+                crate::theme::row().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{}. {}", node.tier, node.title))
+                                .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                                .color(if unlocked {
+                                    crate::theme::ACCENT_EMERALD
+                                } else if is_locked_out {
+                                    crate::theme::TEXT_MUTED
+                                } else {
+                                    crate::theme::TEXT_PRIMARY
+                                }),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if unlocked {
+                                ui.label(
+                                    egui::RichText::new("Sbloccata")
+                                        .size(12.0)
+                                        .color(crate::theme::ACCENT_EMERALD),
+                                );
+                            } else {
+                                let label = format!(
+                                    "Adotta ({:.0} CP · ${:.1}B)",
+                                    node.cp_cost, node.treasury_cost_b
+                                );
+                                let btn = theme::button_enabled(
+                                    ui,
+                                    &label,
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Small,
+                                    can_buy,
+                                );
+                                let btn = if let Err(reason) = &check {
+                                    btn.on_disabled_hover_text(reason).on_hover_text(reason)
+                                } else {
+                                    btn
+                                };
+                                if btn.clicked() && can_buy {
+                                    chosen_node = Some(node.id);
+                                }
+                            }
+                        });
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(node.description)
+                                .size(12.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        )
+                        .wrap(),
+                    );
+                    ui.label(
+                        egui::RichText::new(node.effects_summary)
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                });
+                ui.add_space(4.0);
+            }
+        });
         ui.add_space(6.0);
     }
 
@@ -1510,7 +1165,7 @@ fn draw_doctrine_tree(
     }
 }
 
-/// Global Strategic Chokepoints & Diplomatic Leader Memory ("Telefono Rosso" dialer).
+/// Global Strategic Chokepoints & Diplomatic Leader Memory ("Telefono rosso" dialer).
 #[allow(clippy::too_many_arguments)]
 fn draw_chokepoints_and_memory(
     ui: &mut egui::Ui,
@@ -1527,131 +1182,95 @@ fn draw_chokepoints_and_memory(
     let government = world.5.player_government;
     let progress = crate::nexus::evaluate_scenario_progress(&world.8, &player, clock.day);
 
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.1, crate::theme::ACCENT_BRASS))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new(format!("SCENARIO ATTIVO: {}", progress.title))
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                    .color(crate::theme::ACCENT_BRASS),
-            );
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(world.8.scenario.summary())
-                        .size(12.5)
-                        .color(crate::theme::TEXT_SECONDARY),
-                )
-                .wrap(),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(&progress.goal_text)
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                    .color(if progress.completed {
-                        crate::theme::ACCENT_EMERALD
-                    } else {
-                        crate::theme::TEXT_PRIMARY
-                    }),
-            );
-            crate::theme::meter(
-                ui,
-                progress.progress_pct,
-                if progress.completed {
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        crate::theme::section_title(ui, format!("Scenario: {}", progress.title));
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(world.8.scenario.summary())
+                    .size(13.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+            )
+            .wrap(),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(&progress.goal_text)
+                .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
+                .color(if progress.completed {
                     crate::theme::ACCENT_EMERALD
                 } else {
-                    crate::theme::ACCENT_BRASS
-                },
-                ui.available_width().max(60.0),
-                6.0,
-            );
-        });
+                    crate::theme::TEXT_PRIMARY
+                }),
+        );
+        crate::theme::meter(
+            ui,
+            progress.progress_pct,
+            if progress.completed {
+                crate::theme::ACCENT_EMERALD
+            } else {
+                crate::theme::ACCENT_BRASS
+            },
+            ui.available_width().max(60.0),
+            crate::theme::METER_HEIGHT,
+        );
+    });
     ui.add_space(7.0);
 
     let mut escort_target: Option<crate::nexus::ChokepointId> = None;
     let chokepoints_snap = world.8.chokepoints.clone();
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_MEDIUM))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("STRETTI MARITTIMI & CORRIDOI ENERGIA (MAPPA VIVA)")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                    .color(crate::theme::TEXT_PRIMARY),
-            );
-            ui.add_space(5.0);
-            for cp in &chokepoints_snap {
-                let (status_color, border) = match cp.status {
-                    crate::nexus::ChokepointStatus::Open => {
-                        (crate::theme::ACCENT_EMERALD, crate::theme::ROW_DARK_BORDER)
-                    }
-                    crate::nexus::ChokepointStatus::Tension => {
-                        (crate::theme::ACCENT_AMBER, crate::theme::ACCENT_AMBER)
-                    }
-                    crate::nexus::ChokepointStatus::Blockaded => {
-                        (crate::theme::ACCENT_CRIMSON, crate::theme::ACCENT_CRIMSON)
-                    }
-                };
-                egui::Frame::new()
-                    .fill(crate::theme::ROW_DARK_BG)
-                    .stroke(egui::Stroke::new(1.0, border))
-                    .corner_radius(egui::CornerRadius::same(7))
-                    .inner_margin(egui::Margin::symmetric(10, 7))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(cp.id.name())
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                                    .color(crate::theme::TEXT_PRIMARY),
-                            );
-                            ui.label(
-                                egui::RichText::new(if cp.days_left > 0 {
-                                    format!("[{} · {}g]", cp.status.label_it(), cp.days_left)
-                                } else {
-                                    format!("[{}]", cp.status.label_it())
-                                })
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                                .color(status_color),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if cp.status != crate::nexus::ChokepointStatus::Open
-                                        && theme::button_enabled(
-                                            ui,
-                                            "Invia Scorta Navale",
-                                            ButtonVariant::Primary,
-                                            ButtonSize::Small,
-                                            government,
-                                        )
-                                        .clicked()
-                                        && government
-                                    {
-                                        escort_target = Some(cp.id);
-                                    }
-                                },
-                            );
-                        });
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} · {}",
-                                cp.id.strategic_role(),
-                                cp.cause
-                            ))
-                            .size(12.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                        );
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        crate::theme::section_title(ui, "Stretti marittimi e corridoi energetici");
+        ui.add_space(5.0);
+        for cp in &chokepoints_snap {
+            let status_color = match cp.status {
+                crate::nexus::ChokepointStatus::Open => crate::theme::TEXT_MUTED,
+                crate::nexus::ChokepointStatus::Tension => crate::theme::TEXT_WARN,
+                crate::nexus::ChokepointStatus::Blockaded => crate::theme::TEXT_DANGER,
+            };
+            crate::theme::row().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(cp.id.name())
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        egui::RichText::new(if cp.days_left > 0 {
+                            format!("{} · {}g", cp.status.label_it(), cp.days_left)
+                        } else {
+                            cp.status.label_it().to_string()
+                        })
+                        .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                        .color(status_color),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if cp.status != crate::nexus::ChokepointStatus::Open
+                            && theme::button_enabled(
+                                ui,
+                                "Invia scorta navale",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                                government,
+                            )
+                            .clicked()
+                            && government
+                        {
+                            escort_target = Some(cp.id);
+                        }
                     });
-                ui.add_space(4.0);
-            }
-        });
+                });
+                ui.label(
+                    egui::RichText::new(format!("{} · {}", cp.id.strategic_role(), cp.cause))
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                );
+            });
+            ui.add_space(4.0);
+        }
+    });
 
     if let Some(cp_id) = escort_target {
         for (nation, mut econ) in economies.iter_mut() {
@@ -1679,18 +1298,10 @@ fn draw_chokepoints_and_memory(
     // Diplomatic Leader Memory + Direct Telefono Rosso Calls
     let major_isos = ["840", "250", "276", "826", "643", "156", "792"];
     let mut dial_leader: Option<(String, String)> = None;
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_MEDIUM))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+    crate::theme::section()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("TELEFONO ROSSO & MEMORIA DEI LEADER MONDIALI")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                    .color(crate::theme::ACCENT_BRASS),
-            );
+            crate::theme::section_title(ui, "Telefono rosso");
             ui.label(
                 egui::RichText::new(
                     "I capi di stato ricordano patti mantenuti, crisi e attacchi. Apri una linea diretta per negoziare o rassicurare una cancelleria.",
@@ -1710,13 +1321,9 @@ fn draw_chokepoints_and_memory(
                 } else if mem.trust <= -10.0 {
                     crate::theme::ACCENT_CRIMSON
                 } else {
-                    crate::theme::ACCENT_STEEL
+                    crate::theme::TEXT_PRIMARY
                 };
-                egui::Frame::new()
-                    .fill(crate::theme::ROW_DARK_BG)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::ROW_DARK_BORDER))
-                    .corner_radius(egui::CornerRadius::same(7))
-                    .inner_margin(egui::Margin::symmetric(9, 6))
+                crate::theme::row()
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let (flag_rect, _) = ui.allocate_exact_size(
@@ -1731,13 +1338,13 @@ fn draw_chokepoints_and_memory(
                                         mem.stance_label(),
                                         mem.trust
                                     ))
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
+                                    .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
                                     .color(mem_color),
                                 );
                                 if !mem.last_note.is_empty() {
                                     ui.label(
                                         egui::RichText::new(&mem.last_note)
-                                            .size(11.5)
+                                            .size(12.0)
                                             .color(crate::theme::TEXT_MUTED),
                                     );
                                 }
@@ -1786,35 +1393,14 @@ pub(crate) fn draw_tab_state(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::StartBanner,
-        112.0,
-        "GEONEXUS 2026 — SALA STRATEGICA",
-        "Panoramica, Dottrina Nazionale, Scenari e Stretti Globali",
-        crate::theme::ACCENT_BRASS,
-    );
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-        for sub in StateSubTab::ALL {
-            if theme::segmented_button(ui, sub.label(), state_ui.tab == sub, true).clicked() {
-                sfx.play(SfxKind::UiClick);
-                state_ui.tab = sub;
-            }
-        }
-        if theme::button(
-            ui,
-            "La tua nazione",
-            ButtonVariant::Ghost,
-            ButtonSize::Small,
-        )
-        .clicked()
-        {
-            focus.selected = Some(player_iso().to_string());
-        }
-    });
-    ui.separator();
+    let active = StateSubTab::ALL
+        .iter()
+        .position(|sub| *sub == state_ui.tab)
+        .unwrap_or(0);
+    if let Some(index) = theme::tab_bar(ui, &StateSubTab::ALL.map(StateSubTab::label), active) {
+        sfx.play(SfxKind::UiClick);
+        state_ui.tab = StateSubTab::ALL[index];
+    }
 
     match state_ui.tab {
         StateSubTab::Doctrine => {
@@ -1831,8 +1417,22 @@ pub(crate) fn draw_tab_state(
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
     match selected {
         Some(nation) if nation.iso_num != player_iso() => {
-            ui.label(format!("{} ({})", nation.name, nation.iso_num));
-            ui.label("Dettagli nell'inspector a destra.");
+            crate::theme::section().show(ui, |ui| {
+                ui.label(format!(
+                    "{}: i dettagli sono nella scheda a destra.",
+                    nation.name
+                ));
+                if theme::button(
+                    ui,
+                    "Torna alla tua nazione",
+                    ButtonVariant::Secondary,
+                    ButtonSize::Small,
+                )
+                .clicked()
+                {
+                    focus.selected = Some(player_iso().to_string());
+                }
+            });
         }
         Some(nation) => {
             if let Some(economy) = selected_economy {
@@ -1855,171 +1455,115 @@ pub(crate) fn draw_tab_state(
             draw_overview_kpi_strip(ui, economy, tab, overlay, sfx);
             let mods = cabinet::compute_modifiers(economy);
             let head = cabinet::head_of_government(&economy.politicians);
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.1, crate::theme::BORDER_STRONG))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::symmetric(11, 9))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        if let Some(person) = head {
-                            draw_politician_portrait_in_roster(
-                                ui,
-                                person,
-                                &economy.politicians,
-                                Some(&economy.iso_num),
-                                90.0,
+            crate::theme::section().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if let Some(person) = head {
+                        draw_politician_portrait_in_roster(
+                            ui,
+                            person,
+                            &economy.politicians,
+                            Some(&economy.iso_num),
+                            90.0,
+                        );
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.label(
+                                egui::RichText::new(&person.role_title)
+                                    .size(12.0)
+                                    .color(crate::theme::TEXT_MUTED),
                             );
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.label(
+                                egui::RichText::new(person.full_name())
+                                    .size(18.0)
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                            ui.label(
+                                egui::RichText::new(&person.ideology_label)
+                                    .size(14.0)
+                                    .color(crate::theme::TEXT_SECONDARY),
+                            );
+                            ui.horizontal(|ui| {
+                                let summary = if mods.active_scandals > 0 {
+                                    format!("Scandali in corso: {}", mods.active_scandals)
+                                } else {
+                                    format!(
+                                        "{}/{} ministri",
+                                        mods.filled_ministries, mods.total_ministries
+                                    )
+                                };
                                 ui.label(
-                                    egui::RichText::new(&person.role_title)
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                                        .color(crate::theme::ACCENT_BRASS),
+                                    egui::RichText::new(summary)
+                                        .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
+                                        .color(if mods.active_scandals > 0 {
+                                            crate::theme::ACCENT_CRIMSON
+                                        } else {
+                                            crate::theme::TEXT_SECONDARY
+                                        }),
                                 );
                                 ui.label(
-                                    egui::RichText::new(person.full_name())
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 19.0))
-                                        .color(crate::theme::TEXT_PRIMARY),
+                                    egui::RichText::new(format!(
+                                        "· Comp. squadra {}/100",
+                                        mods.avg_competence.round() as i32
+                                    ))
+                                    .size(13.0)
+                                    .color(crate::theme::TEXT_MUTED),
                                 );
-                                ui.label(
-                                    egui::RichText::new(&person.ideology_label)
-                                        .size(13.5)
-                                        .color(crate::theme::TEXT_SECONDARY),
-                                );
-                                ui.horizontal(|ui| {
-                                    let summary = if mods.active_scandals > 0 {
-                                        format!("{} SCANDALO", mods.active_scandals)
-                                    } else {
-                                        format!(
-                                            "{}/{} Ministri",
-                                            mods.filled_ministries, mods.total_ministries
-                                        )
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(summary)
-                                            .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                                            .color(if mods.active_scandals > 0 {
-                                                crate::theme::ACCENT_CRIMSON
-                                            } else {
-                                                crate::theme::TEXT_SECONDARY
-                                            }),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "· Comp. squadra {}/100",
-                                            mods.avg_competence.round() as i32
-                                        ))
-                                        .size(13.0)
-                                        .color(crate::theme::TEXT_MUTED),
-                                    );
-                                });
-                                if theme::button(
-                                    ui,
-                                    "Apri Governo",
-                                    ButtonVariant::Secondary,
-                                    ButtonSize::Small,
-                                )
-                                .clicked()
-                                {
-                                    *tab = UiTab::Government;
-                                }
                             });
-                        }
-                    });
+                            if theme::button(
+                                ui,
+                                "Apri governo",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
+                                *tab = UiTab::Government;
+                            }
+                        });
+                    }
                 });
+            });
             ui.add_space(6.0);
             draw_overview_quick_nav(ui, economy, tab, overlay, sfx);
             draw_causal_chain_card(ui, economy, tab, overlay, sfx);
         }
     }
     if !world.7.promises.is_empty() {
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("CONTRATTO DI LEGISLATURA · PROMESSE")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                    .color(crate::theme::ACCENT_BRASS),
+        crate::theme::section().show(ui, |ui| {
+            crate::theme::section_title_with(
+                ui,
+                "Promesse di legislatura",
+                format!("Credibilità {:.0}/100", world.5.credibility),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cred = world.5.credibility;
-                let cred_color = if cred >= 70.0 {
-                    crate::theme::ACCENT_EMERALD
-                } else if cred >= 45.0 {
-                    crate::theme::ACCENT_AMBER
-                } else {
-                    crate::theme::ACCENT_CRIMSON
+            for promise in &world.7.promises {
+                let (color, bar) = match promise.status {
+                    crate::mandate::PromiseStatus::Kept => {
+                        (crate::theme::TEXT_OK, crate::theme::ACCENT_EMERALD)
+                    }
+                    crate::mandate::PromiseStatus::Broken => {
+                        (crate::theme::TEXT_DANGER, crate::theme::ACCENT_CRIMSON)
+                    }
+                    crate::mandate::PromiseStatus::Active => {
+                        (crate::theme::TEXT_MUTED, crate::theme::METER_NEUTRAL)
+                    }
                 };
-                ui.label(
-                    egui::RichText::new(format!("Credibilità: {cred:.0}/100"))
-                        .size(10.5)
-                        .strong()
-                        .color(cred_color),
+                draw_progress_row(
+                    ui,
+                    &promise.title,
+                    (promise.status.label(), color),
+                    Some(&promise.summary),
+                    promise.progress as f32 / 100.0,
+                    bar,
+                    &format!("{}%", promise.progress),
                 );
-            });
+            }
         });
-        ui.add_space(4.0);
-        for promise in &world.7.promises {
-            let color = match promise.status {
-                crate::mandate::PromiseStatus::Kept => crate::theme::ACCENT_EMERALD,
-                crate::mandate::PromiseStatus::Broken => crate::theme::ACCENT_CRIMSON,
-                crate::mandate::PromiseStatus::Active => crate::theme::ACCENT_BRASS,
-            };
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                .corner_radius(egui::CornerRadius::same(6))
-                .inner_margin(egui::Margin::symmetric(10, 7))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(&promise.title)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(promise.status.label().to_uppercase())
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
-                                    .color(color),
-                            );
-                        });
-                    });
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&promise.summary)
-                                .size(12.5)
-                                .color(crate::theme::TEXT_SECONDARY),
-                        )
-                        .wrap(),
-                    );
-                    let meter_w = (ui.available_width() - 42.0).max(40.0);
-                    ui.horizontal(|ui| {
-                        crate::theme::meter(
-                            ui,
-                            promise.progress as f32 / 100.0,
-                            color,
-                            meter_w,
-                            4.5,
-                        );
-                        ui.label(
-                            egui::RichText::new(format!("{}%", promise.progress))
-                                .size(10.0)
-                                .color(crate::theme::TEXT_MUTED),
-                        );
-                    });
-                });
-            ui.add_space(4.0);
-        }
     }
     if !world.7.objectives.is_empty() {
-        ui.separator();
         draw_mandate_objectives(ui, &world.7.objectives);
     }
     if let Some(economy) = selected_economy {
-        ui.add_space(6.0);
         draw_services_kpi(ui, economy);
         ui.add_space(6.0);
         draw_butterfly(ui, economy);

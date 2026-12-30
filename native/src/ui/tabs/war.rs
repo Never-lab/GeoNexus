@@ -16,91 +16,23 @@ pub(crate) fn war_choice_button(
     active: bool,
     enabled: bool,
 ) -> bool {
-    let (fill, stroke, text_color) = if active {
-        (
-            crate::theme::BUTTON_PRIMARY_TOP,
-            egui::Stroke::new(1.2, crate::theme::BUTTON_PRIMARY_BORDER),
-            crate::theme::BUTTON_PRIMARY_TEXT,
-        )
-    } else {
-        (
-            crate::theme::BUTTON_BG,
-            egui::Stroke::new(1.0, crate::theme::BORDER_MEDIUM),
-            crate::theme::TEXT_PRIMARY,
-        )
-    };
-    let text = egui::RichText::new(label)
-        .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-        .color(text_color);
-    ui.add_enabled(
+    theme::segmented_button(ui, label, active, enabled).clicked()
+}
+
+/// One-shot action of the war room, as opposed to the persistent choices.
+fn war_action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+    theme::button_enabled(
+        ui,
+        label,
+        ButtonVariant::Secondary,
+        ButtonSize::Small,
         enabled,
-        egui::Button::new(text)
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM)),
     )
     .clicked()
 }
 
-pub(crate) fn war_meter(ui: &mut egui::Ui, label: &str, value: f64) {
-    ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(label)
-                    .size(10.5)
-                    .color(crate::theme::TEXT_SECONDARY),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{value:.0}"))
-                        .size(10.5)
-                        .color(crate::theme::TEXT_SECONDARY),
-                );
-            });
-        });
-        let fill = if value >= 50.0 {
-            crate::theme::ACCENT_EMERALD
-        } else {
-            crate::theme::ACCENT_CRIMSON
-        };
-        theme::meter(
-            ui,
-            ((value / 100.0).clamp(0.0, 1.0)).max(0.02) as f32,
-            fill,
-            0.0,
-            5.0,
-        );
-    });
-}
-
-pub(crate) fn war_stat(ui: &mut egui::Ui, label: &str, value: String) {
-    egui::Frame::new()
-        .fill(crate::theme::BG_INPUT)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new(label.to_uppercase())
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
-                    .color(crate::theme::TEXT_MUTED),
-            );
-            ui.label(
-                egui::RichText::new(value)
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 18.5))
-                    .color(crate::theme::TEXT_PRIMARY),
-            );
-        });
-}
-
 pub(crate) fn war_frame(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_LG))
-        .inner_margin(egui::Margin::symmetric(11, 9))
-        .show(ui, add_contents);
+    crate::theme::section().show(ui, add_contents);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -137,84 +69,63 @@ pub(crate) fn draw_tab_war(
         .collect();
     let mut action: Option<WarUiAction> = None;
 
-    // Dramatic AI-generated War Command Room header illustration.
-    let active_count = wars_snapshot.fronts.len();
-    let subtitle = if active_count == 0 {
-        "Stato Maggiore in prontezza operativa · Nessun fronte attivo".to_string()
-    } else if active_count == 1 {
-        "1 conflitto attivo monitorato dallo Stato Maggiore".to_string()
-    } else {
-        format!("{active_count} conflitti attivi monitorati dallo Stato Maggiore")
-    };
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::WarBanner,
-        122.0,
-        "COMANDO SUPREMO & FORZE ARMATE",
-        &subtitle,
-        crate::theme::ACCENT_CRIMSON,
-    );
-    ui.add_space(6.0);
-
     war_frame(ui, |ui| {
         if let Some(economy) = &player_economy {
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("FORZE SCHIERABILI")
-                        .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                        .color(crate::theme::ACCENT_BRASS),
-                );
+                crate::theme::section_title(ui, "Forze schierabili");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(format!(
-                            "Dichiarazione: {:.0} CP · Disponibili: {:.0} CP",
+                            "Dichiarare guerra costa {:.0} CP, ne hai {:.0}",
                             WAR_DECLARE_COST, economy.political_capital
                         ))
-                        .size(12.5)
+                        .size(13.0)
                         .color(crate::theme::TEXT_SECONDARY),
                     );
                 });
             });
             ui.add_space(5.0);
             ui.columns(3, |columns| {
-                war_stat(
+                crate::theme::stat(
                     &mut columns[0],
-                    "Esercito (Terra)",
-                    format!("{:.0}", economy.forces.land),
+                    "Esercito",
+                    &format!("{:.0}", economy.forces.land),
+                    crate::theme::TEXT_PRIMARY,
+                    None,
                 );
-                war_stat(
+                crate::theme::stat(
                     &mut columns[1],
-                    "Aeronautica (Aria)",
-                    format!("{:.0}", economy.forces.air),
+                    "Aeronautica",
+                    &format!("{:.0}", economy.forces.air),
+                    crate::theme::TEXT_PRIMARY,
+                    None,
                 );
-                war_stat(
+                crate::theme::stat(
                     &mut columns[2],
-                    "Marina (Mare)",
-                    format!("{:.0}", economy.forces.sea),
+                    "Marina",
+                    &format!("{:.0}", economy.forces.sea),
+                    crate::theme::TEXT_PRIMARY,
+                    None,
                 );
             });
             ui.add_space(6.0);
             let land_mob = crate::war::land_mobility(economy.infrastructure_quality) * 100.0;
             let fuel_rdy = crate::war::fuel_readiness(economy) * 100.0;
             ui.columns(2, |cols| {
-                war_meter(&mut cols[0], "Logistica Terra (Infrastrutture)", land_mob);
-                war_meter(&mut cols[1], "Prontezza Aria/Mare (Carburante)", fuel_rdy);
+                crate::theme::stat_meter(&mut cols[0], "Logistica terrestre", land_mob);
+                crate::theme::stat_meter(&mut cols[1], "Carburante aria e mare", fuel_rdy);
             });
         }
     });
 
     war_frame(ui, |ui| {
-        ui.label(
-            egui::RichText::new("DIFESA IN TEMPO DI PACE")
-                .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                .color(crate::theme::TEXT_PRIMARY),
-        );
+        crate::theme::section_title(ui, "Difesa in tempo di pace");
         if !government {
             ui.label(
                 egui::RichText::new(
                     "Sei all'opposizione: solo il Governo imposta postura, modernizzazione e aiuti.",
                 )
-                .size(12.5)
+                .size(13.0)
                 .color(crate::theme::ACCENT_AMBER),
             );
         }
@@ -222,13 +133,13 @@ pub(crate) fn draw_tab_war(
             let profile = crate::war::defense_profile(economy);
             ui.add_space(4.0);
             ui.columns(2, |cols| {
-                war_meter(&mut cols[0], "Deterrenza Strategica", profile.deterrence);
-                war_meter(&mut cols[1], "Prontezza Operativa", profile.readiness);
+                crate::theme::stat_meter(&mut cols[0], "Deterrenza", profile.deterrence);
+                crate::theme::stat_meter(&mut cols[1], "Prontezza operativa", profile.readiness);
             });
             ui.add_space(5.0);
             ui.label(
-                egui::RichText::new("Postura Militare")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
+                egui::RichText::new("Postura")
+                    .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
                     .color(crate::theme::TEXT_PRIMARY),
             );
             ui.horizontal_wrapped(|ui| {
@@ -250,8 +161,8 @@ pub(crate) fn draw_tab_war(
             );
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Priorità di Modernizzazione")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
+                egui::RichText::new("Priorità di modernizzazione")
+                    .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
                     .color(crate::theme::TEXT_PRIMARY),
             );
             ui.horizontal_wrapped(|ui| {
@@ -266,48 +177,49 @@ pub(crate) fn draw_tab_war(
                     }
                 }
             });
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(
-                    "Aiuti a nazioni in conflitto: Militari ($2.5B) o Finanziari ($4.0B) con bonus relazioni.",
-                )
-                .size(12.0)
-                .color(crate::theme::TEXT_MUTED),
-            );
+            ui.add_space(8.0);
+            crate::theme::section_title(ui, "Aiuti a nazioni in conflitto");
             let targets = crate::war::aid_targets(&wars_snapshot, &war_nations, player);
             if targets.is_empty() {
                 ui.label(
                     egui::RichText::new("Nessuna nazione in conflitto disponibile per gli aiuti.")
-                        .size(12.5)
+                        .size(13.0)
                         .color(crate::theme::TEXT_MUTED),
                 );
             }
             for target in targets {
-                ui.horizontal_wrapped(|ui| {
-                    crate::flags::draw_flag(ui, &target.iso_num, 15.0);
-                    ui.label(
-                        egui::RichText::new(format!("{} · {}", target.name, target.role))
-                            .size(13.0)
-                            .strong()
-                            .color(crate::theme::TEXT_PRIMARY),
-                    );
-                    for kind in AidKind::ALL {
-                        let affordable = economy.treasury_b >= kind.cost_b();
-                        let label = format!("{} ({:.1}B $)", kind.label(), kind.cost_b());
-                        if war_choice_button(ui, &label, false, government && affordable) {
-                            action = Some(WarUiAction::Aid(target.iso_num.clone(), kind));
-                        }
-                    }
+                crate::theme::row().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        crate::flags::draw_flag(ui, &target.iso_num, 14.0);
+                        ui.label(
+                            egui::RichText::new(&target.name)
+                                .size(14.0)
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(target.role.to_lowercase())
+                                .size(12.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            for kind in AidKind::ALL {
+                                let affordable = economy.treasury_b >= kind.cost_b();
+                                let label = format!("{} (${:.1}B)", kind.label(), kind.cost_b());
+                                if war_action_button(ui, &label, government && affordable) {
+                                    action = Some(WarUiAction::Aid(target.iso_num.clone(), kind));
+                                }
+                            }
+                        });
+                    });
                 });
             }
         }
     });
 
     war_frame(ui, |ui| {
-        ui.label(
-            egui::RichText::new(format!("CONFLITTI ATTIVI ({})", wars_snapshot.fronts.len()))
-                .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
-                .color(crate::theme::TEXT_PRIMARY),
+        crate::theme::section_title(
+            ui,
+            format!("Conflitti attivi ({})", wars_snapshot.fronts.len()),
         );
         if wars_snapshot.fronts.is_empty() {
             ui.label(
@@ -353,8 +265,8 @@ pub(crate) fn draw_tab_war(
                     ui.spacing_mut().item_spacing.x = 5.0;
                     crate::flags::draw_flag(ui, &war.attacker, 12.0);
                     ui.label(
-                        egui::RichText::new(format!("{} vs ", attacker,))
-                            .size(11.5)
+                        egui::RichText::new(format!("{} contro", attacker,))
+                            .size(12.0)
                             .color(if mine {
                                 crate::theme::ACCENT_CRIMSON
                             } else {
@@ -369,7 +281,7 @@ pub(crate) fn draw_tab_war(
                             ally_suffix,
                             if mine { " · tuo" } else { "" }
                         ))
-                        .size(11.5)
+                        .size(12.0)
                         .color(if mine {
                             crate::theme::ACCENT_CRIMSON
                         } else {
@@ -383,7 +295,7 @@ pub(crate) fn draw_tab_war(
                                 if shown > 0.0 { "+" } else { "" },
                                 shown
                             ))
-                            .size(11.5)
+                            .size(12.0)
                             .color(crate::theme::TEXT_SECONDARY),
                         );
                     });
@@ -428,214 +340,192 @@ pub(crate) fn draw_tab_war(
             .as_ref()
             .map(|economy| economy.war_exhaustion)
             .unwrap_or(0.0);
-        egui::Frame::new()
-            .fill(crate::theme::CRIMSON_SOFT)
-            .stroke(egui::Stroke::new(1.0, crate::theme::ACCENT_CRIMSON))
-            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_XL))
-            .inner_margin(egui::Margin::symmetric(11, 10))
-            .show(ui, |ui| {
-                let enemy_header = ui.add(
-                    egui::Button::new(
-                        egui::RichText::new(&enemy.name)
-                            .size(13.0)
-                            .strong()
-                            .color(crate::theme::TEXT_PRIMARY),
-                    )
-                    .fill(crate::theme::BUTTON_BG)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM)),
-                );
-                if enemy_header.clicked() {
-                    focus.selected = Some(enemy.iso_num.clone());
-                }
-                if !war.allies.is_empty() {
-                    let ally_names: Vec<&str> = war
-                        .allies
-                        .iter()
-                        .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso.as_str()))
-                        .collect();
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Co-belligeranti difensore: {}",
-                            ally_names.join(", ")
-                        ))
-                        .size(10.5)
-                        .strong()
-                        .color(crate::theme::ACCENT_AMBER),
-                    );
-                }
+        crate::theme::notice(crate::theme::ACCENT_CRIMSON).show(ui, |ui| {
+            let enemy_header = theme::button(
+                ui,
+                &enemy.name,
+                ButtonVariant::Secondary,
+                ButtonSize::Medium,
+            );
+            if enemy_header.clicked() {
+                focus.selected = Some(enemy.iso_num.clone());
+            }
+            if !war.allies.is_empty() {
+                let ally_names: Vec<&str> = war
+                    .allies
+                    .iter()
+                    .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso.as_str()))
+                    .collect();
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} · {} {}",
-                        if war.attacker == player {
-                            "Sei l’attaccante"
-                        } else {
-                            "Sei il difensore"
-                        },
-                        days,
-                        if days == 1 { "giorno" } else { "giorni" }
+                        "Co-belligeranti difensore: {}",
+                        ally_names.join(", ")
                     ))
-                    .size(10.5)
-                    .color(crate::theme::TEXT_SECONDARY),
+                    .size(12.0)
+                    .color(crate::theme::ACCENT_AMBER),
                 );
-                ui.horizontal(|ui| {
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} · {} {}",
+                    if war.attacker == player {
+                        "Sei l’attaccante"
+                    } else {
+                        "Sei il difensore"
+                    },
+                    days,
+                    if days == 1 { "giorno" } else { "giorni" }
+                ))
+                .size(12.0)
+                .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(if capitulated {
+                        "Capitolazione"
+                    } else {
+                        crate::war::front_label(progress)
+                    })
+                    .size(12.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(if capitulated {
-                            "Capitolazione"
-                        } else {
-                            crate::war::front_label(progress)
-                        })
-                        .size(11.5)
+                        egui::RichText::new(format!(
+                            "{}{:.0}",
+                            if progress > 0.0 { "+" } else { "" },
+                            progress
+                        ))
+                        .size(12.0)
                         .color(crate::theme::TEXT_PRIMARY),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{}{:.0}",
-                                if progress > 0.0 { "+" } else { "" },
-                                progress
-                            ))
-                            .size(11.5)
-                            .color(crate::theme::TEXT_PRIMARY),
-                        );
-                    });
                 });
-                let ratio = (((progress + 100.0) / 2.0).clamp(2.0, 100.0)) / 100.0;
-                theme::meter(
-                    ui,
-                    ratio as f32,
-                    if progress >= 0.0 {
-                        crate::theme::ACCENT_EMERALD
-                    } else {
-                        crate::theme::ACCENT_CRIMSON
-                    },
-                    0.0,
-                    7.0,
+            });
+            let ratio = (((progress + 100.0) / 2.0).clamp(2.0, 100.0)) / 100.0;
+            theme::meter(
+                ui,
+                ratio as f32,
+                if progress >= 0.0 {
+                    crate::theme::METER_NEUTRAL
+                } else {
+                    crate::theme::ACCENT_CRIMSON
+                },
+                0.0,
+                crate::theme::METER_HEIGHT,
+            );
+            let half = ((ui.available_width() - 7.0) / 2.0).max(80.0);
+            egui::Grid::new(format!("war-meters-{index}"))
+                .num_columns(2)
+                .spacing([7.0, 7.0])
+                .min_col_width(half)
+                .show(ui, |ui| {
+                    crate::theme::stat_meter(ui, "Controllo", brief.control);
+                    crate::theme::stat_meter(ui, "Aria", brief.air);
+                    ui.end_row();
+                    crate::theme::stat_meter(ui, "Mare", brief.sea);
+                    crate::theme::stat_meter(ui, "Rifornimento", brief.supply);
+                    ui.end_row();
+                });
+            ui.label(
+                egui::RichText::new(format!(
+                    "Potenza {:.2} contro {:.2}. Logoramento tuo {:.0}% · loro {:.0}%.",
+                    brief.own_power, brief.enemy_power, own_exhaustion, enemy.war_exhaustion
+                ))
+                .size(12.0)
+                .color(crate::theme::TEXT_MUTED),
+            );
+            for cause in &brief.causes {
+                ui.label(
+                    egui::RichText::new(format!("• {cause}"))
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
                 );
-                let half = ((ui.available_width() - 7.0) / 2.0).max(80.0);
-                egui::Grid::new(format!("war-meters-{index}"))
-                    .num_columns(2)
-                    .spacing([7.0, 7.0])
-                    .min_col_width(half)
-                    .show(ui, |ui| {
-                        war_meter(ui, "Controllo", brief.control);
-                        war_meter(ui, "Aria", brief.air);
-                        ui.end_row();
-                        war_meter(ui, "Mare", brief.sea);
-                        war_meter(ui, "Rifornimento", brief.supply);
-                        ui.end_row();
-                    });
+            }
+            if !capitulated {
+                ui.label(
+                    egui::RichText::new("Direttiva")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_PRIMARY),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for item in CampaignDirective::ALL {
+                        if war_choice_button(ui, item.label(), item == directive, government) {
+                            action = Some(WarUiAction::Directive(index, item));
+                        }
+                    }
+                });
+                ui.label(
+                    egui::RichText::new("Priorità rinforzi")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_PRIMARY),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for item in ReinforcementPriority::ALL {
+                        if war_choice_button(ui, item.label(), item == priority, government) {
+                            action = Some(WarUiAction::Priority(index, item));
+                        }
+                    }
+                });
                 ui.label(
                     egui::RichText::new(format!(
-                        "Potenza {:.2} contro {:.2}. Logoramento tuo {:.0}% · loro {:.0}%.",
-                        brief.own_power, brief.enemy_power, own_exhaustion, enemy.war_exhaustion
+                        "Schierati: terra {:.0}, aria {:.0}, mare {:.0}.",
+                        commit.land, commit.air, commit.sea
                     ))
-                    .size(10.5)
+                    .size(12.0)
                     .color(crate::theme::TEXT_MUTED),
                 );
-                for cause in &brief.causes {
-                    ui.label(
-                        egui::RichText::new(format!("• {cause}"))
-                            .size(11.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    );
-                }
-                if !capitulated {
-                    ui.label(
-                        egui::RichText::new("Direttiva")
-                            .size(11.0)
-                            .color(crate::theme::TEXT_PRIMARY),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        for item in CampaignDirective::ALL {
-                            if war_choice_button(ui, item.label(), item == directive, government) {
-                                action = Some(WarUiAction::Directive(index, item));
-                            }
-                        }
-                    });
-                    ui.label(
-                        egui::RichText::new("Priorità rinforzi")
-                            .size(11.0)
-                            .color(crate::theme::TEXT_PRIMARY),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        for item in ReinforcementPriority::ALL {
-                            if war_choice_button(ui, item.label(), item == priority, government) {
-                                action = Some(WarUiAction::Priority(index, item));
-                            }
-                        }
-                    });
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Schierati: terra {:.0}, aria {:.0}, mare {:.0}.",
-                            commit.land, commit.air, commit.sea
-                        ))
-                        .size(10.5)
-                        .color(crate::theme::TEXT_MUTED),
-                    );
-                    ui.add_space(4.0);
-                    let cd_left = if world.8.last_war_op_day > 0
-                        && clock.day < world.8.last_war_op_day + 30
-                    {
+                ui.add_space(4.0);
+                let cd_left =
+                    if world.8.last_war_op_day > 0 && clock.day < world.8.last_war_op_day + 30 {
                         world.8.last_war_op_day + 30 - clock.day
                     } else {
                         0
                     };
-                    ui.label(
-                        egui::RichText::new(if cd_left > 0 {
-                            format!("Operazioni Nexus · Guerra <-> Energia & Cyber (ricarica {cd_left}g)")
-                        } else {
-                            format!(
-                                "Operazioni Nexus · Guerra <-> Energia & Cyber (Indice AI {:.0})",
-                                world.8.ai_compute_index
-                            )
-                        })
-                        .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
-                        .color(crate::theme::ACCENT_BRASS),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        let ops_ready = government && cd_left == 0;
-                        if war_choice_button(
-                            ui,
-                            "Cyber-Attacco Rete (-7 CP · -$1.4B)",
-                            false,
-                            ops_ready,
-                        ) {
-                            action = Some(WarUiAction::NexusOp(
-                                enemy.iso_num.clone(),
-                                crate::nexus::TacticalWarOp::CyberGridAttack,
-                            ));
+                ui.label(
+                    egui::RichText::new(if cd_left > 0 {
+                        format!("Operazioni cyber ed energia: pronte tra {cd_left}g")
+                    } else {
+                        format!(
+                            "Operazioni cyber ed energia (indice AI {:.0})",
+                            world.8.ai_compute_index
+                        )
+                    })
+                    .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                    .color(crate::theme::ACCENT_BRASS),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let ops_ready = government && cd_left == 0;
+                    if war_action_button(ui, "Cyberattacco alla rete (7 CP · $1.4B)", ops_ready) {
+                        action = Some(WarUiAction::NexusOp(
+                            enemy.iso_num.clone(),
+                            crate::nexus::TacticalWarOp::CyberGridAttack,
+                        ));
+                    }
+                    if war_action_button(ui, "Droni sulle centrali (9 CP · $2.2B)", ops_ready) {
+                        action = Some(WarUiAction::NexusOp(
+                            enemy.iso_num.clone(),
+                            crate::nexus::TacticalWarOp::DronePlantStrike,
+                        ));
+                    }
+                });
+            }
+            if player_won {
+                ui.horizontal_wrapped(|ui| {
+                    for term in TreatyTerm::ALL {
+                        if war_action_button(ui, term.label(), government) {
+                            action = Some(WarUiAction::Treaty(index, term));
                         }
-                        if war_choice_button(
-                            ui,
-                            "Raid Droni Centrali (-9 CP · -$2.2B)",
-                            false,
-                            ops_ready,
-                        ) {
-                            action = Some(WarUiAction::NexusOp(
-                                enemy.iso_num.clone(),
-                                crate::nexus::TacticalWarOp::DronePlantStrike,
-                            ));
-                        }
-                    });
-                }
-                if player_won {
-                    ui.horizontal_wrapped(|ui| {
-                        for term in TreatyTerm::ALL {
-                            if war_choice_button(ui, term.label(), false, government) {
-                                action = Some(WarUiAction::Treaty(index, term));
-                            }
-                        }
-                    });
-                }
-                if capitulated && !player_won {
-                    ui.label(
-                        egui::RichText::new("Hai capitolato. Il vincitore impone l’occupazione.")
-                            .size(11.5)
-                            .color(crate::theme::ACCENT_CRIMSON),
-                    );
-                }
-            });
+                    }
+                });
+            }
+            if capitulated && !player_won {
+                ui.label(
+                    egui::RichText::new("Hai capitolato. Il vincitore impone l’occupazione.")
+                        .size(12.0)
+                        .color(crate::theme::ACCENT_CRIMSON),
+                );
+            }
+        });
     }
 
     let held: Vec<(String, String, String)> = war_nations
@@ -656,22 +546,13 @@ pub(crate) fn draw_tab_war(
         .collect();
     if !held.is_empty() {
         war_frame(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Territori")
-                    .size(12.5)
-                    .strong()
-                    .color(crate::theme::TEXT_PRIMARY),
-            );
+            crate::theme::section_title(ui, "Territori");
             for (iso_num, name, status) in &held {
-                let territory = ui.add(
-                    egui::Button::new(
-                        egui::RichText::new(format!("{name} · {status}"))
-                            .size(11.5)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    )
-                    .fill(crate::theme::BUTTON_BG)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM)),
+                let territory = theme::button(
+                    ui,
+                    &format!("{name} · {status}"),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Small,
                 );
                 if territory.clicked() {
                     focus.selected = Some(iso_num.clone());
@@ -753,7 +634,7 @@ pub(crate) fn draw_tab_war(
     if !notice.message.is_empty() {
         ui.label(
             egui::RichText::new(&notice.message)
-                .size(11.5)
+                .size(12.0)
                 .color(crate::theme::TEXT_SECONDARY),
         );
     }

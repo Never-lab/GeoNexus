@@ -96,7 +96,8 @@ testati restano raggiungibili da `crate::ui`.
 | `credits.rs` | Scheda Crediti con autori, fonti e testi delle licenze |
 | `modals.rs` | Modali Pausa, Impostazioni, Salva/Carica, FPS badge; restituiscono esiti puri a `ui/` |
 | `overlay.rs` | Stato overlay/modali e scorciatoie da tastiera condivise |
-| `icons.rs` | Icone vettoriali egui in griglia 24 (lucide-like) |
+| `icons.rs` | Nomi delle icone; i disegni sono in `assets/ui/icons.svg` |
+| `skin.rs` | Texture dell'interfaccia (`assets/ui/`): pannelli, pulsanti, interruttori, icone |
 | `portraits.rs` | Ritratti reali RGBA embedded + risoluzione stile web |
 | `audio.rs` | Sintesi PCM 48 kHz in memoria: due stem musicali monotraccia da 96 s (80 BPM) — base e tensione — montati con `MusicMixState` e crossfade su guerra/crisi, più SFX e bus/volumi `AudioSettings`; nessun file audio esterno |
 | `settings.rs` | `GameSettings` persistente JSON (`audio`, `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps, più `showQuarterlyBriefing` #38), parse per-campo sanificato, profili qualità, FPS meter |

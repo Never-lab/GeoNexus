@@ -96,7 +96,8 @@ helpers stay reachable from `crate::ui`.
 | `credits.rs` | Credits tab with authors, sources and licence texts |
 | `modals.rs` | Pause, Settings and Save/Load modals, FPS badge; they return plain results to `ui/` |
 | `overlay.rs` | Overlay and modal state, shared keyboard shortcuts |
-| `icons.rs` | egui vector icons on a 24-unit grid (lucide-like) |
+| `icons.rs` | Icon names; the drawings are in `assets/ui/icons.svg` |
+| `skin.rs` | Interface textures (`assets/ui/`): panels, buttons, switches, icons |
 | `portraits.rs` | Embedded portraits and their resolution by role |
 | `audio.rs` | In-memory 48 kHz PCM synthesis: two 96-second music stems (80 BPM), base and tension, mixed with `MusicMixState` and crossfaded on war or crisis, plus effects and `AudioSettings` volumes; no audio files |
 | `settings.rs` | `GameSettings` persisted as JSON (`audio`; `graphics`: displayMode, quality, capDpr, reducedAnimations, showFps; `showQuarterlyBriefing`), sanitised per-field parsing, quality profiles, FPS meter |

@@ -1,0 +1,826 @@
+[
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/icons.svg",
+   "name": "icons"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/crest.svg",
+   "name": "crest"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/button.svg",
+   "name": "button"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/primary.svg",
+   "name": "primary"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/field.svg",
+   "name": "field"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/frame.svg",
+   "name": "frame"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/switch_on.svg",
+   "name": "switch_on"
+  }
+ },
+ {
+  "id": "file.importVector",
+  "params": {
+   "path": "assets/ui/switch_off.svg",
+   "name": "switch_off"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "icons",
+   "size": 512,
+   "height": 256,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "icons",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 2,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "crest",
+   "size": 256,
+   "height": 256,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "crest",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 2,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "field",
+   "size": 64,
+   "height": 64,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "field",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 2,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "frame",
+   "size": 64,
+   "height": 64,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "frame",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 2,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "switch_on",
+   "size": 128,
+   "height": 64,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "switch_on",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 2,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "switch_off",
+   "size": 128,
+   "height": 64,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "switch_off",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 2,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "button",
+   "size": 64,
+   "height": 64,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "button",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "pixel_processor",
+   "params": {
+    "color_mode": false,
+    "function": {
+     "t": "function",
+     "v": {
+      "nodes": [
+       {
+        "id": 1,
+        "inputs": [],
+        "op": "const_float1",
+        "pos": [
+         0,
+         0
+        ],
+        "type_code": 0,
+        "value": {
+         "t": "float",
+         "v": 1.0
+        }
+       },
+       {
+        "id": 2,
+        "inputs": [
+         1
+        ],
+        "op": "rand",
+        "pos": [
+         140,
+         0
+        ],
+        "type_code": 0
+       }
+      ],
+      "output": 2
+     }
+    }
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "directional_blur",
+   "params": {
+    "intensity": 24.0
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "levels",
+   "params": {
+    "in_low": [
+     0.38,
+     0.38,
+     0.38,
+     0
+    ],
+    "in_high": [
+     0.62,
+     0.62,
+     0.62,
+     1
+    ]
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "blend",
+   "params": {
+    "mode": 9,
+    "opacity": 0.1,
+    "color_blending": 1
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 2,
+   "to": 3,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 3,
+   "to": 4,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 4,
+   "to": 5,
+   "toPort": "foreground"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 5,
+   "toPort": "background"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 5,
+   "to": 6,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "primary",
+   "size": 64,
+   "height": 64,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "svg",
+   "params": {
+    "resource": "primary",
+    "color_mode": true
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "pixel_processor",
+   "params": {
+    "color_mode": false,
+    "function": {
+     "t": "function",
+     "v": {
+      "nodes": [
+       {
+        "id": 1,
+        "inputs": [],
+        "op": "const_float1",
+        "pos": [
+         0,
+         0
+        ],
+        "type_code": 0,
+        "value": {
+         "t": "float",
+         "v": 1.0
+        }
+       },
+       {
+        "id": 2,
+        "inputs": [
+         1
+        ],
+        "op": "rand",
+        "pos": [
+         140,
+         0
+        ],
+        "type_code": 0
+       }
+      ],
+      "output": 2
+     }
+    }
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "directional_blur",
+   "params": {
+    "intensity": 24.0
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "levels",
+   "params": {
+    "in_low": [
+     0.38,
+     0.38,
+     0.38,
+     0
+    ],
+    "in_high": [
+     0.62,
+     0.62,
+     0.62,
+     1
+    ]
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "blend",
+   "params": {
+    "mode": 9,
+    "opacity": 0.13,
+    "color_blending": 1
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 2,
+   "to": 3,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 3,
+   "to": 4,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 4,
+   "to": 5,
+   "toPort": "foreground"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 5,
+   "toPort": "background"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 5,
+   "to": 6,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ },
+ {
+  "id": "file.new",
+  "params": {
+   "name": "panel",
+   "size": 256,
+   "height": 256,
+   "template": "empty"
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "uniform",
+   "params": {
+    "color": "#141a21"
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "pixel_processor",
+   "params": {
+    "color_mode": false,
+    "function": {
+     "t": "function",
+     "v": {
+      "nodes": [
+       {
+        "id": 1,
+        "inputs": [],
+        "op": "const_float1",
+        "pos": [
+         0,
+         0
+        ],
+        "type_code": 0,
+        "value": {
+         "t": "float",
+         "v": 1.0
+        }
+       },
+       {
+        "id": 2,
+        "inputs": [
+         1
+        ],
+        "op": "rand",
+        "pos": [
+         140,
+         0
+        ],
+        "type_code": 0
+       }
+      ],
+      "output": 2
+     }
+    }
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "blur",
+   "params": {
+    "intensity": 0.6
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "emboss",
+   "params": {
+    "intensity": 0.05,
+    "light_angle": 0.25,
+    "highlight": [
+     0.3,
+     0.36,
+     0.44,
+     1
+    ],
+    "shadow": [
+     0,
+     0,
+     0,
+     1
+    ]
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "blend",
+   "params": {
+    "mode": 0,
+    "opacity": 0.3,
+    "color_blending": 1
+   }
+  }
+ },
+ {
+  "id": "graph.node.add",
+  "params": {
+   "def": "output",
+   "params": {
+    "identifier": "color",
+    "usage": 0
+   }
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 2,
+   "to": 3,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 4,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 3,
+   "to": 4,
+   "toPort": "height"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 4,
+   "to": 5,
+   "toPort": "foreground"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 1,
+   "to": 5,
+   "toPort": "background"
+  }
+ },
+ {
+  "id": "graph.connect",
+  "params": {
+   "from": 5,
+   "to": 6,
+   "toPort": "input"
+  }
+ },
+ {
+  "id": "file.export",
+  "params": {
+   "dir": "assets/ui",
+   "format": "png",
+   "depth": 8,
+   "pattern": "$(graph)"
+  }
+ }
+]

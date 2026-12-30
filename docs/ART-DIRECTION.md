@@ -70,7 +70,7 @@ Tutti i media UI del progetto sono gestiti in modo centralizzato da `native/src/
 - 5 card scenario HD `720×405` (`native/assets/art_hd/`): `scenario_sandbox`, `scenario_energy`, `scenario_ai`, `scenario_debt`, `scenario_storm`
 - 11 miniature editoriali `160×90` (`native/assets/art_rgba/`): `pol_rally`, `pol_tv`, `pol_social`, `pol_parliament`, `news_war`, `news_intel`, `news_economy`, `news_politics`, `news_energy`, `news_diplomacy`, `news_ai`
 
-Tutte caricate da `native/src/artwork.rs` tramite `ArtKey` e renderizzate con `draw_header_banner()`, `paint_art_cover()`, `draw_art_thumbnail()` e `draw_news_thumbnail()`.
+Tutte caricate da `native/src/artwork.rs` tramite `ArtKey` e renderizzate con `panel_header()`, `paint_art_cover()`, `draw_art_thumbnail()` e `draw_news_thumbnail()`.
 
 ---
 
@@ -87,21 +87,46 @@ Una sola famiglia per l'UI, una sola per la cartografia:
 
 ---
 
-## 5. Componenti UI coerenti
+## 5. Componenti UI: un set solo
 
-Tutte le schede, i banner, le card e i log usano lo stesso sistema componenti:
+Pulsanti, campi, schede e riquadri esistono **una volta sola**. L'aspetto sta nei file,
+non nel codice: `native/assets/ui/` contiene gli SVG (pulsanti, campo, cornice,
+interruttore, icone, stemma) e `recipe.json`, la ricetta MaterialCraft che aggiunge
+grana e satinatura e produce i PNG. `native/src/skin.rs` li mette a schermo, `theme.rs`
+e `modals.rs` li usano. Nessuna schermata disegna un widget proprio: se manca qualcosa,
+si aggiunge al set e poi si usa.
 
-| Componente | Helper / Token | Dove si usa |
-|---|---|---|
-| Header banner illustrato | `draw_header_banner(key, height, title, subtitle, accent)` | Guerra, Intelligence, Politica |
-| Thumbnail illustrato | `draw_art_thumbnail(key, w, h, border)` | Campagna, news |
-| Thumbnail news | `draw_news_thumbnail(category, w, h)` | Tab Notizie |
-| Bordo principale | `BORDER_STRONG` (brass) | Card attive, banner |
-| Bordo medio | `BORDER_MEDIUM` | Divisori standard |
-| Bordo sottile | `BORDER_SUBTLE` | Elementi secondari |
-| Radius | `RADIUS_SM` (5), `RADIUS_MD` (7), `RADIUS_LG` (9), `RADIUS_XL` (11), `RADIUS_PILL` (6) | Ovunque |
+**Per cambiare aspetto:** modifica l'SVG o la ricetta, poi da `native/` esegui
+`powershell -File tools/build_ui_kit.ps1` (serve MaterialCraft) e ricompila. I PNG sono
+incorporati nell'eseguibile. Una nuova icona è una cella in fondo a `icons.svg` e un
+nome in `Icon`, nello stesso ordine.
 
-**Regola:** una nuova scheda o sezione non inventa il proprio stile. Riutilizza `draw_header_banner` o `draw_art_thumbnail` con la `ArtKey` appropriata, o aggiunge una nuova chiave a `artwork.rs` seguendo le stesse specifiche.
+| Serve | Si usa |
+|---|---|
+| Pulsante | `button`, `button_enabled`, `button_with_icon*`, `icon_button`, `CommandButton` |
+| Peso del pulsante | `Primary` (ottone, uno per contesto), `Secondary`, `Ghost`, `Danger`; misure `Small` e `Medium` |
+| Schede di un pannello | `tab_bar` |
+| Filtro o scelta breve | `segmented_button`, `segmented_icon_button` |
+| Scelta con testo o foto | `choice_tile`; riquadro cliccabile `tile` |
+| Acceso/spento | `switch` |
+| Elenco a discesa, testo | `combo`, `text_input` |
+| Numero in evidenza | `stat`, `stat_note` |
+| Barra di valore | `meter`, `stat_meter` |
+| Blocchi di un pannello | `section`, `row`, `notice`, `section_title`, `title_with_status` |
+| Etichetta, legenda | `tag_frame`, `legend_chip` |
+| Riquadri sopra la mappa | `chrome_frame`, `popover_frame` |
+| Finestre | `modal_frame`, `modal_header`, `modal_footer`, `confirm_box` |
+| Testata illustrata | `artwork::panel_header`; miniature `draw_art_thumbnail`, `draw_news_thumbnail` |
+
+**Aspetto:**
+
+- Righe separate da filetti, non riquadri dentro riquadri. Pannelli opachi.
+- L'ottone segna solo la selezione e l'azione principale. Verde, ambra e rosso segnalano
+  uno stato; un valore normale resta neutro (`quality_color`).
+- Titoli di pannelli e finestre in Noto Serif, tutto il resto in Inter.
+- Testo minimo 12. Maiuscole solo a inizio frase, niente punti esclamativi; il maiuscolo
+  esteso resta alla cartografia.
+- Raggi: `RADIUS_SM` 4, `RADIUS_MD` 6, `RADIUS_LG` 8. Spazi a passi di 4.
 
 ---
 
@@ -110,8 +135,8 @@ Tutte le schede, i banner, le card e i log usano lo stesso sistema componenti:
 Per evitare il frammentamento che l'utente vuole evitare:
 
 1. **Non creare illustrazioni in stili diversi.** Una volta scelto il flat vector brass-themed, tutte le nuove illustrazioni devono seguirlo. Niente illustrazione "a acquerello" per una scheda e "a render 3D" per un'altra.
-2. **Non moltiplicare le schede con layout diversi.** Tutte le schede principali usano lo stesso schema: header banner + contenuto in card + frame con `BORDER_STRONG` / `BORDER_MEDIUM`.
-3. **Non creare "log" separati con stili diversi.** Se una sezione ha bisogno di un elemento illustrato, usa `ArtKey` + `draw_art_thumbnail` o `draw_header_banner`. Non si creano paralleli sistemi di immagini.
+2. **Non moltiplicare le schede con layout diversi.** Tutte le schede principali usano lo stesso schema: testata illustrata, schede, sezioni separate da filetti (§5).
+3. **Non creare "log" separati con stili diversi.** Se una sezione ha bisogno di un elemento illustrato, usa `ArtKey` + `draw_art_thumbnail` o `panel_header`. Non si creano paralleli sistemi di immagini.
 4. **Non usare colori fuori palette.** Ogni colore in un'illustrazione deve avere un corrispondente in `theme.rs`.
 5. **Non aggiungere font esterni.** Inter + Noto Serif sono gli unici due.
 

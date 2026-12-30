@@ -30,6 +30,13 @@ audio.
 | Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects; no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
 
+## Interface (2026-12-30, branch `feat/ui-hud-panels-refactor`)
+
+Every screen uses one component set (`theme.rs`, `modals.rs`). Its look lives in
+`native/assets/ui/` as SVG sources plus a MaterialCraft recipe; `src/skin.rs` draws the
+cooked PNG files. Game rules and dependencies are unchanged. Nicholas approved the look
+on 2026-12-30.
+
 ## Awaiting checks
 
 Green Rust gates do not replace manual checks. Still open:

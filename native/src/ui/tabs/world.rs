@@ -16,24 +16,16 @@ pub(crate) fn draw_eu_federation_card(
     if !player.has_alliance("UE") {
         return;
     }
-    egui::Frame::new()
-        .fill(egui::Color32::from_rgba_unmultiplied(30, 46, 68, 120))
-        .stroke(egui::Stroke::new(
-            1.0,
-            egui::Color32::from_rgba_unmultiplied(125, 156, 181, 122),
-        ))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 9))
+    crate::theme::section()
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(if diplomacy.eu_federated {
-                        "Federazione Europea Proclamata!"
+                        "Federazione europea proclamata"
                     } else {
                         "Progetto Federazione Europea"
                     })
-                    .size(12.5)
-                    .strong()
+                    .size(13.0)
                     .color(egui::Color32::from_rgb(212, 226, 238)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -43,7 +35,6 @@ pub(crate) fn draw_eu_federation_card(
                             diplomacy.eu_federation_progress.round()
                         ))
                         .size(13.0)
-                        .strong()
                         .color(egui::Color32::from_rgb(223, 208, 166)),
                     );
                 });
@@ -57,11 +48,11 @@ pub(crate) fn draw_eu_federation_card(
             );
             ui.label(
                 egui::RichText::new(if diplomacy.eu_federated {
-                    "Mercato unico integrato, difesa comune e debito federale attivo: spread ridotto e crescita PIL potenziata!"
+                    "Mercato unico integrato, difesa comune e debito federale attivo: spread ridotto e crescita del PIL più alta."
                 } else {
-                    "Approva i trattati UE in Parlamento, convoca Vertici Capi di Governo o fai pressione sui partner UE per raggiungere il 100%."
+                    "Approva i trattati UE in Parlamento, convoca vertici dei capi di governo o fai pressione sui partner."
                 })
-                .size(11.0)
+                .size(12.0)
                 .color(egui::Color32::from_rgb(196, 205, 214)),
             );
         });
@@ -103,132 +94,92 @@ pub(crate) fn draw_tab_world(
         .filter(|proposal| proposal.to_iso == player_iso)
         .cloned()
         .collect();
-    let sovereign_count = economies.iter().filter(|(_, n)| !n.annexed).count();
-    let world_subtitle =
-        format!("{sovereign_count} stati sovrani, relazioni e scenari internazionali");
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::WorldBanner,
-        112.0,
-        "MONDO & NAZIONI",
-        &world_subtitle,
-        crate::theme::ACCENT_STEEL,
-    );
-    ui.add_space(6.0);
     if !incoming.is_empty() {
-        egui::Frame::new()
-            .fill(egui::Color32::from_rgba_unmultiplied(201, 157, 80, 36))
-            .stroke(egui::Stroke::new(1.0, crate::theme::OPPOSITION_BORDER))
-            .corner_radius(egui::CornerRadius::same(7))
-            .inner_margin(egui::Margin::symmetric(10, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} proposte diplomatiche estere in attesa di risposta",
+        crate::theme::notice(crate::theme::ACCENT_AMBER).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(if incoming.len() == 1 {
+                    "Una proposta diplomatica attende risposta".to_string()
+                } else {
+                    format!(
+                        "{} proposte diplomatiche attendono risposta",
                         incoming.len()
-                    ))
-                    .size(11.5)
-                    .strong()
-                    .color(crate::theme::TEXT_SOFT_BRASS),
+                    )
+                })
+                .size(12.0)
+                .color(crate::theme::TEXT_SOFT_BRASS),
+            );
+            let mut accepted: Option<(String, bool)> = None;
+            for proposal in &incoming {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&proposal.title)
+                            .size(12.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                    )
+                    .wrap(),
                 );
-                let mut accepted: Option<(String, bool)> = None;
-                for proposal in &incoming {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&proposal.title)
-                                .size(11.5)
-                                .color(crate::theme::TEXT_PRIMARY),
-                        )
-                        .wrap(),
-                    );
-                    ui.horizontal(|ui| {
-                        if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)
-                            .clicked()
-                        {
-                            accepted = Some((proposal.id.clone(), true));
-                        }
-                        if theme::button(ui, "Rifiuta", ButtonVariant::Secondary, ButtonSize::Small)
-                            .clicked()
-                        {
-                            accepted = Some((proposal.id.clone(), false));
-                        }
-                    });
-                    ui.add_space(2.0);
-                }
-                if let Some((id, accept)) = accepted {
-                    answer_proposal(
-                        &mut world.4,
-                        &mut world.3,
-                        &world.2,
-                        &world.5,
-                        clock,
-                        economies,
-                        &id,
-                        accept,
-                        news,
-                    );
-                }
-            });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)
+                        .clicked()
+                    {
+                        accepted = Some((proposal.id.clone(), true));
+                    }
+                    if theme::button(ui, "Rifiuta", ButtonVariant::Secondary, ButtonSize::Small)
+                        .clicked()
+                    {
+                        accepted = Some((proposal.id.clone(), false));
+                    }
+                });
+                ui.add_space(2.0);
+            }
+            if let Some((id, accept)) = accepted {
+                answer_proposal(
+                    &mut world.4,
+                    &mut world.3,
+                    &world.2,
+                    &world.5,
+                    clock,
+                    economies,
+                    &id,
+                    accept,
+                    news,
+                );
+            }
+        });
     }
     draw_eu_federation_card(ui, &world.4, &player);
-    if !world.2.fronts.is_empty() {
-        ui.label(
-            egui::RichText::new(format!(
-                "Conflitti Attivi nel Mondo ({})",
-                world.2.fronts.len()
-            ))
-            .size(11.5)
-            .strong()
-            .color(crate::theme::ACCENT_CRIMSON_TEXT),
-        );
-    }
     // 3 KPI cards (web DiplomacyPanel:745-786).
-    ui.columns(3, |columns| {
-        for (index, (label, value, color)) in [
-            (
-                "ACCORDI COMM.",
-                player.partner_isos().len().to_string(),
-                crate::theme::ACCENT_STEEL,
-            ),
-            (
-                "PARTNER ENERGIA",
-                player.energy_partner_isos().len().to_string(),
-                crate::theme::ACCENT_AMBER,
-            ),
-            (
-                "SANZIONI ATTIVE",
-                world.3.sanctions_by(player_iso).len().to_string(),
-                crate::theme::ACCENT_CRIMSON,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                .corner_radius(egui::CornerRadius::same(6))
-                .inner_margin(egui::Margin::symmetric(8, 6))
-                .show(&mut columns[index], |ui| {
-                    ui.label(
-                        egui::RichText::new(label)
-                            .size(10.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    );
-                    ui.label(egui::RichText::new(value).size(16.0).strong().color(color));
-                });
-        }
+    crate::theme::section().show(ui, |ui| {
+        let figures = [
+            ("Accordi commerciali", player.partner_isos().len()),
+            ("Partner energetici", player.energy_partner_isos().len()),
+            ("Sanzioni attive", world.3.sanctions_by(player_iso).len()),
+            ("Conflitti nel mondo", world.2.fronts.len()),
+        ];
+        ui.columns(figures.len(), |columns| {
+            for (column, (label, value)) in columns.iter_mut().zip(figures) {
+                crate::theme::stat(
+                    column,
+                    label,
+                    &value.to_string(),
+                    crate::theme::TEXT_PRIMARY,
+                    None,
+                );
+            }
+        });
     });
     let search_response = theme::text_input(
         ui,
         "world-search",
         &mut world_ui.search,
-        "Cerca una nazione (es. Germania, USA, Cina, Ucraina)...",
+        "Cerca una nazione",
         0.0,
         32.0,
         Some(Icon::Search),
     );
+    ui.add_space(4.0);
     if search_response.changed() {
         world_ui.world_limit = WORLD_PAGE;
     }
@@ -335,7 +286,7 @@ pub(crate) fn draw_tab_world(
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(format!("Mostrate {visible_rows} di {total_rows}"))
-                .size(11.5)
+                .size(12.0)
                 .color(crate::theme::TEXT_MUTED),
         );
         if visible_rows < total_rows {
@@ -372,118 +323,67 @@ pub(crate) fn draw_tab_world(
         } = row;
         let rel_color = if at_war {
             crate::theme::ACCENT_CRIMSON
-        } else if rel >= 40 {
-            crate::theme::ACCENT_EMERALD
         } else if rel >= 0 {
-            crate::theme::TEXT_SECONDARY
+            crate::theme::TEXT_PRIMARY
         } else {
             crate::theme::TEXT_DANGER
         };
         let rel_text = if at_war {
-            "IN GUERRA".to_string()
+            "In guerra".to_string()
         } else {
             format!("{}{rel}", if rel >= 0 { "+" } else { "" })
         };
-        egui::Frame::new()
-            .fill(egui::Color32::from_rgba_unmultiplied(22, 28, 35, 235))
-            .stroke(egui::Stroke::new(
-                1.0,
-                if at_war {
-                    egui::Color32::from_rgba_unmultiplied(194, 93, 93, 140)
-                } else {
-                    crate::theme::BORDER_SUBTLE
-                },
-            ))
-            .corner_radius(egui::CornerRadius::same(7))
-            .inner_margin(egui::Margin::symmetric(9, 6))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    crate::flags::draw_flag(ui, &iso, 14.0);
-                    let rel_width = ui
-                        .painter()
-                        .layout_no_wrap(
-                            rel_text.clone(),
-                            crate::theme::font_ui_regular(ui.ctx(), 13.0),
-                            rel_color,
-                        )
-                        .size()
-                        .x;
-                    let name_width = (ui.available_width() - rel_width - 16.0).max(60.0);
-                    let name_response = ui.add_sized(
-                        [name_width, 18.0],
-                        egui::Label::new(
-                            egui::RichText::new(&name)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
-                                .color(crate::theme::TEXT_PRIMARY),
-                        )
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                    );
-                    let name_response = name_response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(&name);
-                    if name_response.clicked() {
-                        pending_select = Some((iso.clone(), false));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(rel_text.clone())
-                                .size(13.0)
-                                .strong()
-                                .color(rel_color),
-                        );
-                    });
-                });
-                ui.horizontal_wrapped(|ui| {
+        crate::theme::row().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                crate::flags::draw_flag(ui, &iso, 14.0);
+                let name_response = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&name)
+                            .size(14.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                    )
+                    .truncate()
+                    .sense(egui::Sense::click()),
+                );
+                let name_response = name_response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(&name);
+                if name_response.clicked() {
+                    pending_select = Some((iso.clone(), false));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new(&meta_text)
-                            .size(10.5)
-                            .color(crate::theme::TEXT_SECONDARY),
+                        egui::RichText::new(rel_text.clone())
+                            .size(13.0)
+                            .color(rel_color),
                     );
-                    if treaties > 0 {
-                        ui.label(
-                            egui::RichText::new(format!("{treaties}T"))
-                                .size(10.0)
-                                .strong()
-                                .color(crate::theme::TEXT_SOFT_BRASS),
-                        );
-                    }
-                    if has_trade {
-                        ui.label(
-                            egui::RichText::new("Comm.")
-                                .size(10.0)
-                                .color(crate::theme::ACCENT_STEEL),
-                        );
-                    }
-                    if has_energy {
-                        ui.label(
-                            egui::RichText::new("Energia")
-                                .size(10.0)
-                                .color(crate::theme::ACCENT_AMBER),
-                        );
-                    }
-                    if sanctioned {
-                        ui.label(
-                            egui::RichText::new("Sanzionata")
-                                .size(10.0)
-                                .strong()
-                                .color(crate::theme::ACCENT_CRIMSON),
-                        );
-                    }
                 });
-                if can_gov_act && !at_war {
-                    ui.horizontal_wrapped(|ui| {
-                        if theme::button(ui, "Dialogo", ButtonVariant::Secondary, ButtonSize::Small)
-                            .clicked()
-                        {
-                            pending_action =
-                                Some((iso.clone(), crate::foreign::ForeignAction::Improve));
-                        }
+            });
+            let mut meta = meta_text;
+            if treaties > 0 {
+                meta.push_str(&format!(
+                    " · {treaties} {}",
+                    if treaties == 1 {
+                        "trattato"
+                    } else {
+                        "trattati"
+                    }
+                ));
+            }
+            if has_trade {
+                meta.push_str(" · commercio");
+            }
+            if has_energy {
+                meta.push_str(" · energia");
+            }
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if can_gov_act && !at_war {
                         if theme::button(
                             ui,
-                            "Trattati & Vertici",
+                            "Trattati e vertici",
                             ButtonVariant::Ghost,
                             ButtonSize::Small,
                         )
@@ -491,9 +391,33 @@ pub(crate) fn draw_tab_world(
                         {
                             pending_select = Some((iso.clone(), true));
                         }
+                        if theme::button(ui, "Dialogo", ButtonVariant::Secondary, ButtonSize::Small)
+                            .clicked()
+                        {
+                            pending_action =
+                                Some((iso.clone(), crate::foreign::ForeignAction::Improve));
+                        }
+                    }
+                    if sanctioned {
+                        ui.label(
+                            egui::RichText::new("Sanzionata")
+                                .size(12.0)
+                                .color(crate::theme::TEXT_DANGER),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&meta)
+                                    .size(12.0)
+                                    .color(crate::theme::TEXT_MUTED),
+                            )
+                            .truncate(),
+                        );
                     });
-                }
+                });
             });
+        });
     }
     if show_more {
         world_ui.world_limit = world_next_limit(world_ui.world_limit, total_rows);

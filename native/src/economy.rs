@@ -436,45 +436,37 @@ pub(crate) const RESOURCE_META: [ResourceMeta; 8] = [
 pub(crate) struct SocialGroupMeta {
     pub(crate) name: &'static str,
     pub(crate) priority_label: &'static str,
-    pub(crate) color: &'static str,
 }
 
 pub(crate) fn social_group_meta(id: SocialGroupId) -> SocialGroupMeta {
     match id {
         SocialGroupId::Workers => SocialGroupMeta {
-            name: "Operai & Sindacati",
+            name: "Operai e Sindacati",
             priority_label: "Occupazione, salari, prezzi energia",
-            color: "#f97316",
         },
         SocialGroupId::MiddleClass => SocialGroupMeta {
-            name: "Ceto Medio & Famiglie",
+            name: "Ceto Medio e Famiglie",
             priority_label: "IRPEF, IVA, inflazione, sanità",
-            color: "#38bdf8",
         },
         SocialGroupId::Business => SocialGroupMeta {
-            name: "Imprenditori & Finanza",
+            name: "Imprenditori e Finanza",
             priority_label: "Tasse imprese, energia stabile, spread basso",
-            color: "#eab308",
         },
         SocialGroupId::Retirees => SocialGroupMeta {
             name: "Pensionati",
             priority_label: "Welfare, pensioni, sanità pubblica",
-            color: "#a78bfa",
         },
         SocialGroupId::Youth => SocialGroupMeta {
-            name: "Giovani & Studenti",
+            name: "Giovani e Studenti",
             priority_label: "Istruzione, lavoro, transizione verde",
-            color: "#2dd4bf",
         },
         SocialGroupId::Farmers => SocialGroupMeta {
             name: "Agricoltori",
             priority_label: "Dazi mirati, carburanti, filiera alimentare",
-            color: "#84cc16",
         },
         SocialGroupId::Greens => SocialGroupMeta {
             name: "Ambientalisti",
             priority_label: "Rinnovabili, tagli CO2, ricerca verde",
-            color: "#10b981",
         },
     }
 }

@@ -26,7 +26,7 @@ impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Audio => "Audio",
-            Self::Graphics => "Grafica & FPS",
+            Self::Graphics => "Grafica",
             Self::Controls => "Comandi",
             Self::Credits => "Crediti",
         }

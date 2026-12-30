@@ -10,19 +10,11 @@ use bevy_egui::egui::{self, Color32, CornerRadius, FontId, Stroke, StrokeKind};
 
 use crate::audio::{queue_test_sound, test_sound_allowed, SfxKind, SfxRequests};
 use crate::economy::format_billions;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::overlay::{PauseConfirm, SettingsTab, UiOverlayState};
 use crate::settings::{DisplayMode, FpsMeter, GameSettings, GraphicsQuality, GraphicsSettings};
-use crate::theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton};
+use crate::theme::{self, ButtonSize, ButtonVariant, CommandButton};
 
-const PAUSE_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 250);
-const SETTINGS_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 250);
-const MODAL_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 247);
-const MODAL_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 122);
-const PANEL_CARD_BG: Color32 = Color32::from_rgba_unmultiplied_const(24, 30, 38, 240);
-const PANEL_CARD_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(154, 165, 177, 48);
-const SAVE_SLOT_BG: Color32 = Color32::from_rgba_unmultiplied_const(24, 30, 38, 230);
-const SLIDER_GROUP_BG: Color32 = Color32::from_rgba_unmultiplied_const(18, 23, 29, 209);
 const MUTED_TEXT: Color32 = Color32::from_rgb(158, 168, 179);
 const FAINT_TEXT: Color32 = Color32::from_rgb(112, 123, 135);
 const BRASS_LIGHT: Color32 = Color32::from_rgb(223, 208, 166);
@@ -40,7 +32,7 @@ pub enum PauseOutcome {
 
 pub struct PauseInfo {
     pub nation_name: String,
-    pub nation_iso: String,
+
     pub date_str: String,
     pub role_government: bool,
     pub saves_count: usize,
@@ -68,13 +60,107 @@ fn modal_shadow() -> egui::Shadow {
     }
 }
 
-pub(crate) fn modal_frame(fill: Color32, border: Color32) -> egui::Frame {
+/// Frame of every dialog and menu panel; its content goes in [`crate::skin::surface`].
+pub(crate) fn modal_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
+        .fill(theme::BG_CHROME)
         .corner_radius(CornerRadius::same(theme::RADIUS_LG))
-        .inner_margin(egui::Margin::same(0))
         .shadow(modal_shadow())
+}
+
+/// Title bar of every dialog. Returns true when the close button is pressed;
+/// dialogs that need an answer pass no `close_tooltip` and get no button.
+pub(crate) fn modal_header(
+    ui: &mut egui::Ui,
+    width: f32,
+    title: &str,
+    caption: &str,
+    close_tooltip: Option<&str>,
+) -> bool {
+    let mut close = false;
+    let header = egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left: 20,
+            right: 16,
+            top: 16,
+            bottom: 14,
+        })
+        .show(ui, |ui| {
+            ui.set_width(width - 36.0);
+            ui.horizontal(|ui| {
+                let reserve = if close_tooltip.is_some() { 40.0 } else { 0.0 };
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width() - reserve);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(title)
+                                .font(theme::font_title(ui.ctx(), 22.0))
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .wrap(),
+                    );
+                    if !caption.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(caption)
+                                    .size(12.0)
+                                    .color(theme::TEXT_MUTED),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
+                if let Some(tooltip) = close_tooltip {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        close = theme::icon_button(
+                            ui,
+                            Icon::Close,
+                            ButtonVariant::Ghost,
+                            ButtonSize::Medium,
+                            Some(tooltip),
+                        )
+                        .clicked();
+                    });
+                }
+            });
+        })
+        .response
+        .rect;
+    ui.painter().hline(
+        header.x_range(),
+        header.bottom() - 0.5,
+        Stroke::new(1.0, theme::BORDER_SUBTLE),
+    );
+    close
+}
+
+/// Action bar at the bottom of a dialog.
+pub(crate) fn modal_footer(
+    ui: &mut egui::Ui,
+    width: f32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let footer = egui::Frame::new()
+        .fill(theme::DRAWER_FOOTER_BG)
+        .corner_radius(CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: theme::RADIUS_LG,
+            se: theme::RADIUS_LG,
+        })
+        .inner_margin(egui::Margin::symmetric(20, 12))
+        .show(ui, |ui| {
+            ui.set_width(width - 40.0);
+            add_contents(ui);
+        })
+        .response
+        .rect;
+    ui.painter().hline(
+        footer.x_range(),
+        footer.top() + 0.5,
+        Stroke::new(1.0, theme::BORDER_SUBTLE),
+    );
 }
 
 pub(crate) fn backdrop(ctx: &egui::Context, id: &str, alpha: u8) -> egui::Response {
@@ -96,53 +182,39 @@ pub(crate) fn backdrop(ctx: &egui::Context, id: &str, alpha: u8) -> egui::Respon
         .inner
 }
 
-fn letter_spaced(text: &str, size: f32, color: Color32, spacing: f32) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        text,
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::proportional(size),
-            color,
-            extra_letter_spacing: spacing,
-            ..Default::default()
-        },
-    );
-    job
-}
-
-pub(crate) fn badge(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32, border: Color32) {
-    egui::Frame::new()
-        .fill(bg)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(theme::RADIUS_PILL))
-        .inner_margin(egui::Margin::symmetric(8, 3))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(10.5).strong().color(fg));
-        });
-}
-
-fn panel_card_frame(stroke: Color32) -> egui::Frame {
-    egui::Frame::new()
-        .fill(PANEL_CARD_BG)
-        .stroke(Stroke::new(1.0, stroke))
-        .corner_radius(CornerRadius::same(theme::RADIUS_MD))
-        .inner_margin(egui::Margin::symmetric(14, 12))
+fn badge(ui: &mut egui::Ui, text: &str) {
+    theme::tag_frame().show(ui, |ui| {
+        ui.label(
+            egui::RichText::new(text)
+                .size(12.0)
+                .color(theme::TEXT_SECONDARY),
+        );
+    });
 }
 
 /// Left text column of a settings card constrained to `width`, so wrapped
 /// descriptions never starve the right-hand control.
-fn card_text_column(ui: &mut egui::Ui, width: f32, title: &str, desc: &str) {
-    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(
-            egui::RichText::new(title)
-                .size(13.0)
-                .strong()
-                .color(theme::TEXT_PRIMARY),
-        );
-        ui.add(egui::Label::new(egui::RichText::new(desc).size(11.5).color(MUTED_TEXT)).wrap());
+/// One line of the settings: name and hint on the left, control on the right.
+fn setting_row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
+    theme::row().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.set_min_height(36.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(
+                    egui::RichText::new(title)
+                        .size(14.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.label(
+                    egui::RichText::new(hint)
+                        .size(12.0)
+                        .color(theme::TEXT_MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        });
     });
 }
 
@@ -154,77 +226,39 @@ fn divider(ui: &mut egui::Ui, vertical_pad: f32) {
     ui.add_space(vertical_pad);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn confirm_box(
+/// Inline "are you sure" of every dialog and menu.
+pub(crate) fn confirm_box(
     ui: &mut egui::Ui,
     accent: Color32,
-    fill: Color32,
-    border: Color32,
     message: &str,
     confirm_label: &str,
-    confirm_variant: ButtonVariant,
     sfx: &mut SfxRequests,
     cancel: &mut bool,
 ) -> bool {
     let mut confirmed = false;
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                icons::paint(ui.painter(), Icon::AlertTriangle, icon_rect, accent);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(message)
-                            .size(12.0)
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
-                    )
-                    .wrap(),
-                );
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let total = ui.available_width();
-                let confirm_w = ((total - 8.0) * 0.66).max(90.0);
-                let cancel_w = (total - confirm_w - 8.0).max(60.0);
-                if theme::button_sized_surface(
-                    ui,
-                    confirm_label,
-                    confirm_variant,
-                    ButtonSize::Medium,
-                    egui::vec2(confirm_w, 32.0),
-                    ButtonSurface::Standard,
-                    true,
-                )
-                .clicked()
-                {
-                    sfx.play(SfxKind::UiClick);
-                    confirmed = true;
-                }
-                if theme::button_sized_surface(
-                    ui,
-                    "Annulla",
-                    ButtonVariant::Ghost,
-                    ButtonSize::Medium,
-                    egui::vec2(cancel_w, 32.0),
-                    ButtonSurface::Standard,
-                    true,
-                )
-                .clicked()
-                {
-                    sfx.play(SfxKind::UiClick);
-                    *cancel = true;
-                }
-            });
+    theme::notice(accent).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(message)
+                    .size(13.0)
+                    .color(theme::TEXT_PRIMARY),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if theme::button(ui, confirm_label, ButtonVariant::Danger, ButtonSize::Medium).clicked()
+            {
+                sfx.play(SfxKind::UiClick);
+                confirmed = true;
+            }
+            if theme::button(ui, "Annulla", ButtonVariant::Ghost, ButtonSize::Medium).clicked() {
+                sfx.play(SfxKind::UiClick);
+                *cancel = true;
+            }
         });
+    });
     confirmed
 }
 
@@ -253,244 +287,130 @@ pub fn draw_pause_modal(
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .frame(modal_frame(
-            PAUSE_BG,
-            Color32::from_rgba_unmultiplied(200, 174, 116, 122),
-        ))
+        .frame(modal_frame())
         .min_width(width)
         .max_width(width)
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            // Header: brass gradient band + brass .22 bottom border.
-            let bg_idx = ui.painter().add(egui::Shape::Noop);
-            let header = egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: 18,
-                    bottom: 14,
-                })
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let (dot_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
-                        ui.painter().circle_filled(
-                            dot_rect.center(),
-                            5.5,
-                            Color32::from_rgba_unmultiplied(201, 157, 80, 46),
-                        );
-                        ui.painter()
-                            .circle_filled(dot_rect.center(), 3.5, theme::ACCENT_AMBER);
-                        ui.label(letter_spaced(
-                            "SIMULAZIONE IN PAUSA",
-                            10.0,
-                            theme::ACCENT_BRASS,
-                            1.3,
-                        ));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge(
-                                ui,
-                                &info.date_str,
-                                Color32::from_rgb(223, 208, 166),
-                                theme::BRASS_SOFT,
-                                Color32::from_rgba_unmultiplied(200, 174, 116, 107),
-                            );
-                        });
-                    });
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("Menu di Pausa")
-                            .size(22.0)
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
-                    );
-                    ui.add_space(10.0);
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(13, 17, 22, 214))
-                        .stroke(Stroke::new(
-                            1.0,
-                            Color32::from_rgba_unmultiplied(154, 165, 177, 41),
-                        ))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 7.0;
-                                crate::flags::draw_flag(ui, &info.nation_iso, 16.0);
-                                ui.label(
-                                    egui::RichText::new(&info.nation_name)
-                                        .size(13.0)
-                                        .strong()
-                                        .color(theme::TEXT_PRIMARY),
-                                );
-                                ui.label(
-                                    egui::RichText::new(format!("({})", info.nation_iso))
-                                        .size(10.5)
-                                        .color(theme::TEXT_MUTED),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if info.role_government {
-                                            badge(
-                                                ui,
-                                                "GOVERNO",
-                                                theme::ACCENT_EMERALD,
-                                                theme::EMERALD_SOFT,
-                                                Color32::from_rgba_unmultiplied(110, 168, 125, 107),
-                                            );
-                                        } else {
-                                            badge(
-                                                ui,
-                                                "OPPOSIZIONE",
-                                                theme::ACCENT_AMBER,
-                                                theme::AMBER_SOFT,
-                                                Color32::from_rgba_unmultiplied(201, 157, 80, 107),
-                                            );
-                                        }
-                                    },
-                                );
-                            });
-                        });
-                });
-            let header_rect = header.response.rect;
-            ui.painter().set(
-                bg_idx,
-                theme::vertical_gradient_shape(
-                    header_rect,
-                    CornerRadius {
-                        nw: 8,
-                        ne: 8,
-                        sw: 0,
-                        se: 0,
-                    },
-                    Color32::from_rgba_unmultiplied(200, 174, 116, 31),
-                    Color32::from_rgba_unmultiplied(18, 23, 29, 13),
-                ),
-            );
-            ui.painter().hline(
-                header_rect.x_range(),
-                header_rect.bottom() - 0.5,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 56)),
-            );
+        .show(
+            ctx,
+            crate::skin::surface(egui::Margin::ZERO, |ui| {
+                ui.set_width(width);
+                let role = if info.role_government {
+                    "al governo"
+                } else {
+                    "all'opposizione"
+                };
+                modal_header(
+                    ui,
+                    width,
+                    "In pausa",
+                    &format!("{} {role} · {}", info.nation_name, info.date_str),
+                    None,
+                );
 
-            // Command actions
-            egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: 16,
-                    bottom: 18,
-                })
-                .show(ui, |ui| {
-                    ui.set_width(width - 40.0);
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    if CommandButton::new("Riprendi Partita", ButtonVariant::Primary)
-                        .icon(Icon::Play)
-                        .hint("ESC")
-                        .show(ui)
-                        .clicked()
-                    {
-                        outcome = PauseOutcome::Resume;
-                    }
-                    let saves_label = if info.saves_count > 0 {
-                        format!("{} slot", info.saves_count)
-                    } else {
-                        "Nuovo slot".into()
-                    };
-                    if CommandButton::new("Salva / Carica Partita", ButtonVariant::Secondary)
-                        .surface(ButtonSurface::PauseMenu)
-                        .icon(Icon::Save)
-                        .hint(&saves_label)
-                        .show(ui)
-                        .clicked()
-                    {
-                        sfx.play(SfxKind::UiClick);
-                        confirm = PauseConfirm::None;
-                        outcome = PauseOutcome::OpenSaveLoad;
-                    }
-                    if CommandButton::new("Impostazioni", ButtonVariant::Secondary)
-                        .surface(ButtonSurface::PauseMenu)
-                        .icon(Icon::Sliders)
-                        .hint("Audio & Grafica")
-                        .show(ui)
-                        .clicked()
-                    {
-                        sfx.play(SfxKind::UiClick);
-                        confirm = PauseConfirm::None;
-                        outcome = PauseOutcome::OpenSettings;
-                    }
-                    if CommandButton::new("Comandi", ButtonVariant::Secondary)
-                        .surface(ButtonSurface::PauseMenu)
-                        .icon(Icon::Keyboard)
-                        .hint("Tasti & Mappa")
-                        .show(ui)
-                        .clicked()
-                    {
-                        sfx.play(SfxKind::UiClick);
-                        confirm = PauseConfirm::None;
-                        outcome = PauseOutcome::OpenControls;
-                    }
-                    divider(ui, 2.0);
-                    if confirm == PauseConfirm::MainMenu {
-                        let mut cancel = false;
-                        if confirm_box(
-                            ui,
-                            theme::ACCENT_AMBER,
-                            Color32::from_rgba_unmultiplied(201, 157, 80, 31),
-                            Color32::from_rgba_unmultiplied(201, 157, 80, 115),
-                            "Tornare al Menu Iniziale? I progressi non salvati andranno persi.",
-                            "Conferma Ritorno",
-                            ButtonVariant::Amber,
-                            sfx,
-                            &mut cancel,
-                        ) {
-                            outcome = PauseOutcome::ReturnToMenu;
+                // Command actions
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 20,
+                        right: 20,
+                        top: 16,
+                        bottom: 18,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width - 40.0);
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        if CommandButton::new("Riprendi", ButtonVariant::Primary)
+                            .icon(Icon::Play)
+                            .hint("ESC")
+                            .show(ui)
+                            .clicked()
+                        {
+                            outcome = PauseOutcome::Resume;
                         }
-                        if cancel {
+                        let saves_label = if info.saves_count > 0 {
+                            format!("{} slot", info.saves_count)
+                        } else {
+                            "Nuovo slot".into()
+                        };
+                        if CommandButton::new("Salva o carica", ButtonVariant::Secondary)
+                            .icon(Icon::Save)
+                            .hint(&saves_label)
+                            .show(ui)
+                            .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
                             confirm = PauseConfirm::None;
+                            outcome = PauseOutcome::OpenSaveLoad;
                         }
-                    } else if CommandButton::new("Torna al Menu Iniziale", ButtonVariant::Secondary)
-                        .surface(ButtonSurface::PauseMenu)
-                        .icon(Icon::Home)
-                        .icon_color(theme::ACCENT_AMBER)
-                        .show(ui)
-                        .clicked()
-                    {
-                        sfx.play(SfxKind::UiClick);
-                        confirm = PauseConfirm::MainMenu;
-                    }
-                    if confirm == PauseConfirm::Quit {
-                        let mut cancel = false;
-                        if confirm_box(
-                            ui,
-                            theme::ACCENT_CRIMSON,
-                            Color32::from_rgba_unmultiplied(194, 93, 93, 36),
-                            Color32::from_rgba_unmultiplied(194, 93, 93, 128),
-                            "Uscire da GeoNexus 2026? I progressi non salvati andranno persi.",
-                            "Conferma Uscita",
-                            ButtonVariant::Danger,
-                            sfx,
-                            &mut cancel,
-                        ) {
-                            outcome = PauseOutcome::Quit;
-                        }
-                        if cancel {
+                        if CommandButton::new("Impostazioni", ButtonVariant::Secondary)
+                            .icon(Icon::Sliders)
+                            .hint("Audio e grafica")
+                            .show(ui)
+                            .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
                             confirm = PauseConfirm::None;
+                            outcome = PauseOutcome::OpenSettings;
                         }
-                    } else if CommandButton::new("Esci dal Gioco", ButtonVariant::Danger)
-                        .surface(ButtonSurface::PauseMenu)
-                        .icon(Icon::Power)
-                        .show(ui)
-                        .clicked()
-                    {
-                        sfx.play(SfxKind::UiClick);
-                        confirm = PauseConfirm::Quit;
-                    }
-                });
-        });
+                        if CommandButton::new("Comandi", ButtonVariant::Secondary)
+                            .icon(Icon::Keyboard)
+                            .hint("Tasti e mappa")
+                            .show(ui)
+                            .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
+                            confirm = PauseConfirm::None;
+                            outcome = PauseOutcome::OpenControls;
+                        }
+                        divider(ui, 2.0);
+                        if confirm == PauseConfirm::MainMenu {
+                            let mut cancel = false;
+                            if confirm_box(
+                                ui,
+                                theme::ACCENT_AMBER,
+                                "Tornare al menu? I progressi non salvati andranno persi.",
+                                "Torna al menu",
+                                sfx,
+                                &mut cancel,
+                            ) {
+                                outcome = PauseOutcome::ReturnToMenu;
+                            }
+                            if cancel {
+                                confirm = PauseConfirm::None;
+                            }
+                        } else if CommandButton::new("Torna al menu", ButtonVariant::Secondary)
+                            .icon(Icon::Home)
+                            .show(ui)
+                            .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
+                            confirm = PauseConfirm::MainMenu;
+                        }
+                        if confirm == PauseConfirm::Quit {
+                            let mut cancel = false;
+                            if confirm_box(
+                                ui,
+                                theme::ACCENT_CRIMSON,
+                                "Uscire da GeoNexus 2026? I progressi non salvati andranno persi.",
+                                "Esci",
+                                sfx,
+                                &mut cancel,
+                            ) {
+                                outcome = PauseOutcome::Quit;
+                            }
+                            if cancel {
+                                confirm = PauseConfirm::None;
+                            }
+                        } else if CommandButton::new("Esci dal gioco", ButtonVariant::Danger)
+                            .icon(Icon::Power)
+                            .show(ui)
+                            .clicked()
+                        {
+                            sfx.play(SfxKind::UiClick);
+                            confirm = PauseConfirm::Quit;
+                        }
+                    });
+            }),
+        );
     overlay.pause_confirm = confirm;
     outcome
 }
@@ -502,19 +422,19 @@ pub fn draw_pause_modal(
 const DISPLAY_MODES: [(DisplayMode, &str, &str, &str); 3] = [
     (
         DisplayMode::Fullscreen,
-        "Schermo Intero",
+        "Schermo intero",
         "Predefinita",
         "Occupa tutto il monitor a schermo intero per la massima immersione.",
     ),
     (
         DisplayMode::Borderless,
-        "Finestra Senza Bordi",
-        "Alt+Tab Rapido",
-        "Copre l’intero schermo senza bordi per passare subito ad altre app.",
+        "Senza bordi",
+        "Alt+Tab rapido",
+        "Copre lo schermo e lascia passare subito ad altre app.",
     ),
     (
         DisplayMode::Windowed,
-        "In Finestra",
+        "In finestra",
         "Ridimensionabile",
         "Finestra desktop ridimensionabile con barra di controllo in alto.",
     ),
@@ -524,7 +444,7 @@ const QUALITIES: [(GraphicsQuality, &str, &str, &str); 3] = [
     (
         GraphicsQuality::High,
         "Alta",
-        "Dettaglio Max",
+        "Massimo dettaglio",
         "Rilievi, vignettatura e confini vettoriali nitidi ad alta definizione.",
     ),
     (
@@ -535,8 +455,8 @@ const QUALITIES: [(GraphicsQuality, &str, &str, &str); 3] = [
     ),
     (
         GraphicsQuality::Performance,
-        "Prestazioni Max",
-        "Max FPS",
+        "Prestazioni",
+        "Priorità agli FPS",
         "Priorità assoluta al frame rate: DPR 1x, effetti decorativi disattivati.",
     ),
 ];
@@ -544,32 +464,32 @@ const QUALITIES: [(GraphicsQuality, &str, &str, &str); 3] = [
 const MAP_CONTROLS: [(&[&str], &str, &str); 6] = [
     (
         &["Trascina Sx"],
-        "Sposta Mappa / Ruota Globo",
+        "Sposta o ruota",
         "Trascina con il tasto sinistro del mouse per esplorare il mondo.",
     ),
     (
         &["Rotella"],
-        "Zoom sul Cursore",
+        "Zoom sul cursore",
         "Avvicina o allontana la visuale mantenendo il punto sotto il cursore.",
     ),
     (
         &["Doppio Clic"],
-        "Zoom Rapido",
+        "Zoom rapido",
         "Centra e ingrandisce rapidamente sull’area selezionata.",
     ),
     (
         &["W", "A", "S", "D"],
-        "Navigazione Tastiera",
+        "Scorri la mappa",
         "Scorrimento fluido della mappa (funziona anche con le Frecce).",
     ),
     (
         &["Frecce"],
-        "Scorrimento Direzionale",
+        "Scorri la mappa",
         "Alternativa a WASD per spostare la camera sulla mappa.",
     ),
     (
         &["Clic Nazione"],
-        "Ispezione & Dossier",
+        "Apri la scheda",
         "Apre la scheda diplomatica estera o il pannello della tua nazione.",
     ),
 ];
@@ -577,7 +497,7 @@ const MAP_CONTROLS: [(&[&str], &str, &str); 6] = [
 const SIM_CONTROLS: [(&[&str], &str, &str); 5] = [
     (
         &["Spazio"],
-        "Pausa / Riprendi",
+        "Pausa o riprendi",
         "Ferma o riavvia istantaneamente lo scorrimento dei giorni.",
     ),
     (
@@ -587,94 +507,25 @@ const SIM_CONTROLS: [(&[&str], &str, &str); 5] = [
     ),
     (
         &["Esc"],
-        "Chiudi Pannelli / Menu Pausa",
+        "Chiudi o menu di pausa",
         "Chiude le finestre aperte oppure apre/chiude il Menu di Pausa.",
     ),
     (
         &["F11", "Alt+Invio"],
-        "Schermo Intero / Finestra",
+        "Schermo intero o finestra",
         "Alterna rapidamente tra modalità Schermo Intero e In Finestra.",
     ),
     (
         &["Alt+1…9"],
-        "Pannello Comandi (hotkey nativa)",
-        "Apre i tab della rail: 1 Stato, 2 Governo, 3 Economia, 4 Energia, 5 Politica, 6 Mondo, 7 Guerra, 8 Intelligence, 9 Notizie. Aggiunta nativa: il web non ha hotkey per i tab.",
+        "Apri un pannello",
+        "1 Stato, 2 Governo, 3 Economia, 4 Energia, 5 Politica, 6 Mondo, 7 Guerra, 8 Intelligence, 9 Notizie.",
     ),
 ];
 
-const TEST_NOTICE_DEFAULT: &str =
-    "Motore audio offline (sintesi PCM in memoria) attivo — nessun file esterno richiesto.";
+const TEST_NOTICE_DEFAULT: &str = "Prova il volume con un suono di esempio.";
 pub const TEST_NOTICE_GUARD: &str =
     "Audio silenziato: disattiva il Muto o alza il volume per ascoltare.";
 pub const TEST_NOTICE_SUCCESS: &str = "Segnale acustico sala operativa riprodotto.";
-
-struct SettingsTabSpec {
-    label: &'static str,
-    icon: Icon,
-}
-
-fn settings_tab_spec(tab: SettingsTab) -> SettingsTabSpec {
-    let icon = match tab {
-        SettingsTab::Audio => Icon::Volume,
-        SettingsTab::Graphics => Icon::Monitor,
-        SettingsTab::Controls => Icon::Keyboard,
-        SettingsTab::Credits => Icon::FileText,
-    };
-    SettingsTabSpec {
-        label: tab.label(),
-        icon,
-    }
-}
-
-fn tab_button(
-    ui: &mut egui::Ui,
-    width: f32,
-    label: &str,
-    glyph: Icon,
-    active: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
-    let hovered = response.hovered();
-    let painter = ui.painter();
-    if active {
-        painter.rect_filled(rect, CornerRadius::same(4), theme::SELECTED_BG);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 115)),
-            StrokeKind::Inside,
-        );
-    } else if hovered {
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(4),
-            Color32::from_rgba_unmultiplied(154, 165, 177, 20),
-        );
-    }
-    let color = if active {
-        theme::SELECTED_TEXT
-    } else if hovered {
-        theme::TEXT_PRIMARY
-    } else {
-        theme::TEXT_SECONDARY
-    };
-    let galley = painter.layout_no_wrap(
-        label.to_string(),
-        theme::font_ui_regular(ui.ctx(), 12.0),
-        color,
-    );
-    let group_w = 14.0 + 7.0 + galley.size().x;
-    let x = rect.center().x - group_w * 0.5;
-    let icon_rect =
-        egui::Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), egui::vec2(14.0, 14.0));
-    icons::paint(painter, glyph, icon_rect, color);
-    painter.galley(
-        egui::pos2(x + 21.0, rect.center().y - galley.size().y * 0.5),
-        galley,
-        color,
-    );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
 
 pub fn draw_settings_modal(
     ctx: &egui::Context,
@@ -706,186 +557,86 @@ pub fn draw_settings_modal(
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .frame(modal_frame(SETTINGS_BG, MODAL_BORDER))
+        .frame(modal_frame())
         .min_width(width)
         .max_width(width)
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            // Header: brass gradient band, icon box, kicker + title, ghost X.
-            let bg_idx = ui.painter().add(egui::Shape::Noop);
-            let header = egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: 15,
-                    bottom: 13,
-                })
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 11.0;
-                        let (icon_box, _) =
-                            ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
-                        ui.painter().rect(
-                            icon_box,
-                            CornerRadius::same(6),
-                            Color32::from_rgba_unmultiplied(200, 174, 116, 36),
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 107)),
-                            StrokeKind::Inside,
-                        );
-                        let glyph_rect =
-                            egui::Rect::from_center_size(icon_box.center(), egui::vec2(17.0, 17.0));
-                        icons::paint(
-                            ui.painter(),
-                            Icon::Sliders,
-                            glyph_rect,
-                            Color32::from_rgb(212, 189, 133),
-                        );
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(letter_spaced(
-                                "CONFIGURAZIONE COMANDO",
-                                10.0,
-                                theme::ACCENT_BRASS,
-                                1.2,
-                            ));
-                            ui.label(
-                                egui::RichText::new("Impostazioni & Comandi")
-                                    .size(18.0)
-                                    .strong()
-                                    .color(theme::TEXT_PRIMARY),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::icon_button(
-                                ui,
-                                Icon::Close,
-                                ButtonVariant::Ghost,
-                                ButtonSize::Medium,
-                                Some("Chiudi Impostazioni (Esc)"),
-                            )
-                            .clicked()
-                            {
-                                sfx.play(SfxKind::UiClick);
-                                close = true;
-                            }
-                        });
+        .show(
+            ctx,
+            crate::skin::surface(egui::Margin::ZERO, |ui| {
+                ui.set_width(width);
+                if modal_header(
+                    ui,
+                    width,
+                    "Impostazioni",
+                    "",
+                    Some("Chiudi le impostazioni (Esc)"),
+                ) {
+                    sfx.play(SfxKind::UiClick);
+                    close = true;
+                }
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 20,
+                        right: 20,
+                        top: 8,
+                        bottom: 0,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width - 40.0);
+                        let labels = SettingsTab::ALL.map(|candidate| candidate.label());
+                        let active = SettingsTab::ALL
+                            .iter()
+                            .position(|candidate| *candidate == tab)
+                            .unwrap_or(0);
+                        if let Some(index) = theme::tab_bar(ui, &labels, active) {
+                            sfx.play(SfxKind::UiClick);
+                            tab = SettingsTab::ALL[index];
+                        }
                     });
-                });
-            let header_rect = header.response.rect;
-            ui.painter().set(
-                bg_idx,
-                theme::vertical_gradient_shape(
-                    header_rect,
-                    CornerRadius {
-                        nw: 8,
-                        ne: 8,
-                        sw: 0,
-                        se: 0,
-                    },
-                    Color32::from_rgba_unmultiplied(200, 174, 116, 28),
-                    Color32::from_rgba_unmultiplied(18, 23, 29, 26),
-                ),
-            );
-            ui.painter().hline(
-                header_rect.x_range(),
-                header_rect.bottom() - 0.5,
-                Stroke::new(1.0, theme::BORDER_SUBTLE),
-            );
 
-            // Tabs (`.tabs` + `.tab-btn`).
-            egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(15, 19, 24, 140))
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: 12,
-                    bottom: 0,
-                })
-                .show(ui, |ui| {
-                    let tabs_w = ui.available_width();
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(14, 18, 23, 230))
-                        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-                        .corner_radius(CornerRadius::same(theme::RADIUS_SM))
-                        .inner_margin(egui::Margin::same(4))
-                        .show(ui, |ui| {
-                            ui.set_width(tabs_w - 10.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                let total = ui.available_width();
-                                let tab_w = ((total - 12.0) / 4.0).max(70.0);
-                                for candidate in SettingsTab::ALL {
-                                    let spec = settings_tab_spec(candidate);
-                                    let glyph = match candidate {
-                                        SettingsTab::Audio => {
-                                            if settings.audio.muted {
-                                                Icon::Mute
-                                            } else {
-                                                Icon::Volume
-                                            }
-                                        }
-                                        _ => spec.icon,
-                                    };
-                                    if tab_button(ui, tab_w, spec.label, glyph, tab == candidate)
-                                        .clicked()
-                                    {
-                                        sfx.play(SfxKind::UiClick);
-                                        tab = candidate;
-                                    }
-                                }
+                // Body
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 20,
+                        right: 20,
+                        top: 14,
+                        bottom: 16,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(width - 40.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings-body")
+                            .max_height((ctx.viewport_rect().height() - 250.0).max(220.0))
+                            .show(ui, |ui| match tab {
+                                SettingsTab::Audio => draw_audio_tab(
+                                    ui,
+                                    settings,
+                                    sfx,
+                                    &mut notice,
+                                    &mut notice_timer,
+                                ),
+                                SettingsTab::Graphics => draw_graphics_tab(ui, settings, sfx),
+                                SettingsTab::Controls => draw_controls_tab(ui),
+                                SettingsTab::Credits => crate::credits::draw_credits_tab(ui),
                             });
-                        });
-                });
+                    });
 
-            // Body
-            egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: 14,
-                    bottom: 16,
-                })
-                .show(ui, |ui| {
-                    ui.set_width(width - 40.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("settings-body")
-                        .max_height((ctx.viewport_rect().height() - 250.0).max(220.0))
-                        .show(ui, |ui| match tab {
-                            SettingsTab::Audio => {
-                                draw_audio_tab(ui, settings, sfx, &mut notice, &mut notice_timer)
-                            }
-                            SettingsTab::Graphics => draw_graphics_tab(ui, settings, sfx),
-                            SettingsTab::Controls => draw_controls_tab(ui),
-                            SettingsTab::Credits => crate::credits::draw_credits_tab(ui),
-                        });
-                });
-
-            // Footer (`.modal-footer`, inline layout.css override bg rgba(13,17,22,0.94))
-            let footer_idx = ui.painter().add(egui::Shape::Noop);
-            let footer = egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(20, 12))
-                .show(ui, |ui| {
+                // Footer (`.modal-footer`, inline layout.css override bg rgba(13,17,22,0.94))
+                modal_footer(ui, width, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
                         let reset_label = if reset_armed {
-                            "Conferma Ripristino"
+                            "Conferma ripristino"
                         } else {
-                            "Ripristina Predefiniti"
+                            "Ripristina predefiniti"
                         };
                         let reset_variant = if reset_armed {
                             ButtonVariant::Danger
                         } else {
-                            ButtonVariant::Ghost
+                            ButtonVariant::Secondary
                         };
-                        let reset = theme::button_sized_surface(
-                            ui,
-                            reset_label,
-                            reset_variant,
-                            ButtonSize::Medium,
-                            egui::vec2(190.0, 32.0),
-                            ButtonSurface::Standard,
-                            true,
-                        );
+                        let reset =
+                            theme::button(ui, reset_label, reset_variant, ButtonSize::Medium);
                         let reset = if reset_armed {
                             reset.on_hover_text(
                                 "Clicca di nuovo per ripristinare audio, grafica e comandi",
@@ -911,7 +662,6 @@ pub fn draw_settings_modal(
                                 ButtonVariant::Primary,
                                 ButtonSize::Medium,
                                 egui::vec2(96.0, 32.0),
-                                ButtonSurface::Standard,
                                 true,
                             )
                             .clicked()
@@ -923,26 +673,8 @@ pub fn draw_settings_modal(
                         });
                     });
                 });
-            let footer_rect = footer.response.rect;
-            ui.painter().set(
-                footer_idx,
-                egui::Shape::rect_filled(
-                    footer_rect,
-                    CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: 8,
-                        se: 8,
-                    },
-                    Color32::from_rgba_unmultiplied(13, 17, 22, 240),
-                ),
-            );
-            ui.painter().hline(
-                footer_rect.x_range(),
-                footer_rect.top() + 0.5,
-                Stroke::new(1.0, theme::BORDER_SUBTLE),
-            );
-        });
+            }),
+        );
     if reset_armed && !close {
         ctx.memory_mut(|m| m.data.insert_temp(reset_confirm_id, true));
     } else {
@@ -962,72 +694,33 @@ fn draw_audio_tab(
     notice_timer: &mut f32,
 ) {
     let muted = settings.audio.muted;
-    panel_card_frame(if muted {
-        Color32::from_rgba_unmultiplied(194, 93, 93, 115)
-    } else {
-        Color32::from_rgba_unmultiplied(110, 168, 125, 89)
-    })
-    .show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let total = ui.available_width();
-            let btn_w = 136.0;
-            let text_w = (total - btn_w - 12.0).max(120.0);
-            card_text_column(
-                ui,
-                text_w,
-                "Muto Totale",
-                "Silenzia immediatamente musica ambientale ed effetti tattici dell’interfaccia.",
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (label, glyph, variant) = if muted {
-                    ("Muto Attivo", Icon::Mute, ButtonVariant::Danger)
-                } else {
-                    ("Audio Attivo", Icon::Volume, ButtonVariant::Emerald)
-                };
-                if theme::button_with_icon_sized(
-                    ui,
-                    label,
-                    glyph,
-                    variant,
-                    ButtonSize::Medium,
-                    egui::vec2(btn_w, 32.0),
-                    ButtonSurface::Standard,
-                    true,
-                )
-                .clicked()
-                {
-                    let next_muted = !muted;
-                    settings.audio.muted = next_muted;
-                    if !next_muted {
-                        sfx.play_delayed(SfxKind::UiClick, 0.02);
-                    }
-                }
-            });
-        });
+    setting_row(ui, "Muto", "Silenzia musica ed effetti", |ui| {
+        if theme::switch(ui, muted).clicked() {
+            settings.audio.muted = !muted;
+            if muted {
+                sfx.play_delayed(SfxKind::UiClick, 0.02);
+            }
+        }
     });
-    ui.add_space(10.0);
     // Volume sliders (still enabled while muted, faded to 0.52 like web).
     ui.scope(|ui| {
         ui.set_opacity(if settings.audio.muted { 0.52 } else { 1.0 });
-        ui.spacing_mut().item_spacing.y = 10.0;
         volume_slider(
             ui,
-            "Volume Generale",
-            "Controlla l’uscita complessiva di GeoNexus 2026",
+            "Volume generale",
+            "Regola insieme musica ed effetti",
             &mut settings.audio.master_volume,
         );
         volume_slider(
             ui,
-            "Musica / Ambience",
-            "Sottofondo armonico da sala operativa (sintesi locale offline)",
+            "Musica",
+            "Sottofondo da sala operativa",
             &mut settings.audio.music_volume,
         );
         volume_slider(
             ui,
-            "Effetti UI",
-            "Click tattici, selezione nazioni, pausa e notifiche di crisi",
+            "Effetti",
+            "Clic, selezione delle nazioni, pausa e avvisi di crisi",
             &mut settings.audio.sfx_volume,
         );
     });
@@ -1046,17 +739,16 @@ fn draw_audio_tab(
         };
         ui.allocate_ui(egui::vec2(text_w, 0.0), |ui| {
             ui.set_width(text_w);
-            ui.add(egui::Label::new(egui::RichText::new(text).size(11.5).color(color)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if theme::button_with_icon_sized(
                 ui,
-                "Test Suono",
+                "Prova suono",
                 Icon::Volume,
                 ButtonVariant::Secondary,
                 ButtonSize::Medium,
                 egui::vec2(btn_w, 32.0),
-                ButtonSurface::Standard,
                 true,
             )
             .clicked()
@@ -1076,451 +768,188 @@ fn draw_audio_tab(
 
 fn volume_slider(ui: &mut egui::Ui, label: &str, hint: &str, volume: &mut f32) {
     let mut pct = (volume.clamp(0.0, 1.0) * 100.0).round() as i32;
-    egui::Frame::new()
-        .fill(SLIDER_GROUP_BG)
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-        .corner_radius(CornerRadius::same(theme::RADIUS_SM))
-        .inner_margin(egui::Margin::symmetric(11, 9))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+    setting_row(ui, label, hint, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(40.0, 20.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(40.0);
                 ui.label(
-                    egui::RichText::new(label)
-                        .size(12.0)
-                        .strong()
+                    egui::RichText::new(format!("{pct}%"))
+                        .size(13.0)
                         .color(theme::TEXT_PRIMARY),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{pct}%"))
-                            .size(12.5)
-                            .strong()
-                            .color(theme::ACCENT_BRASS),
-                    );
-                });
-            });
-            ui.label(
-                egui::RichText::new(hint)
-                    .size(11.5)
-                    .color(theme::TEXT_MUTED),
-            );
-            ui.add_space(4.0);
-            let width = ui.available_width();
-            if ui
-                .add_sized(
-                    [width, 20.0],
-                    egui::Slider::new(&mut pct, 0..=100)
-                        .show_value(false)
-                        .suffix("%"),
-                )
-                .changed()
-            {
-                *volume = (pct as f32 / 100.0).clamp(0.0, 1.0);
-            }
-        });
+            },
+        );
+        ui.spacing_mut().slider_width = 240.0;
+        if ui
+            .add(egui::Slider::new(&mut pct, 0..=100).show_value(false))
+            .changed()
+        {
+            *volume = (pct as f32 / 100.0).clamp(0.0, 1.0);
+        }
+    });
 }
 
-/// Clickable option card with wrapped description (display modes / quality).
+/// Option with a wrapped description (display modes, map quality).
 fn option_card(
     ui: &mut egui::Ui,
     width: f32,
     active: bool,
-    is_quality: bool,
     label: &str,
     tag: &str,
     desc: &str,
 ) -> bool {
+    let regular = |size: f32| theme::font_ui_regular(ui.ctx(), size);
     let painter = ui.painter();
-    let tag_galley = painter.layout_no_wrap(
-        tag.to_uppercase(),
-        theme::font_ui_regular(ui.ctx(), 9.5),
-        if active {
-            Color32::from_rgb(229, 212, 166)
-        } else {
-            Color32::from_rgb(124, 134, 145)
-        },
-    );
-    let desc_galley = painter.layout(
-        desc.to_string(),
-        theme::font_ui_regular(ui.ctx(), 11.0),
-        Color32::from_rgb(158, 168, 179),
-        (width - 22.0).max(40.0),
-    );
-    let height = 10.0 + 17.0 + 4.0 + tag_galley.size().y + 4.0 + desc_galley.size().y + 10.0;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    let hovered = response.hovered();
-    let fill = if active {
-        Color32::from_rgba_unmultiplied(200, 174, 116, 41)
-    } else if hovered {
-        theme::BG_CARD_HOVER
-    } else {
-        Color32::from_rgba_unmultiplied(15, 19, 24, 217)
-    };
-    let border = if active {
-        Color32::from_rgba_unmultiplied(200, 174, 116, 166)
-    } else if hovered {
-        theme::BORDER_MEDIUM
-    } else {
-        Color32::from_rgba_unmultiplied(154, 165, 177, 46)
-    };
+    let wrap = (width - 24.0).max(40.0);
+    let label = painter.layout_no_wrap(label.to_string(), regular(14.0), theme::TEXT_PRIMARY);
+    let tag = painter.layout_no_wrap(tag.to_string(), regular(12.0), theme::TEXT_MUTED);
+    let desc = painter.layout(desc.to_string(), regular(12.0), theme::TEXT_SECONDARY, wrap);
+    // Four lines of description, so the three options of a row stay level.
+    let height = 56.0 + desc.size().y.max(60.0) + 12.0;
+    let (rect, response) = theme::choice_tile(ui, egui::vec2(width, height), active);
+    let origin = rect.left_top() + egui::vec2(12.0, 10.0);
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(6),
-        fill,
-        Stroke::new(1.0, border),
-        StrokeKind::Inside,
-    );
-    let origin = rect.left_top();
-    painter.text(
-        origin + egui::vec2(11.0, 10.0),
-        egui::Align2::LEFT_TOP,
-        label,
-        theme::font_ui_regular(ui.ctx(), 12.5),
-        theme::TEXT_PRIMARY,
-    );
-    if is_quality {
+    for (offset, galley) in [(0.0, label), (20.0, tag), (44.0, desc)] {
         painter.galley(
-            egui::pos2(
-                rect.right() - 11.0 - tag_galley.size().x,
-                origin.y + 10.0 + 2.0,
-            ),
-            tag_galley,
-            Color32::PLACEHOLDER,
-        );
-        painter.galley(
-            egui::pos2(origin.x + 11.0, origin.y + 31.0),
-            desc_galley,
-            Color32::PLACEHOLDER,
-        );
-    } else {
-        painter.galley(
-            origin + egui::vec2(11.0, 31.0),
-            tag_galley,
-            Color32::PLACEHOLDER,
-        );
-        painter.galley(
-            egui::pos2(origin.x + 11.0, origin.y + 31.0 + 14.0),
-            desc_galley,
-            Color32::PLACEHOLDER,
+            origin + egui::vec2(0.0, offset),
+            galley,
+            theme::TEXT_PRIMARY,
         );
     }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    response.clicked()
 }
 
 fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut SfxRequests) {
     let graphics: &mut GraphicsSettings = &mut settings.graphics;
     ui.spacing_mut().item_spacing.y = 10.0;
     // Display mode
-    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+    theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(
-                    egui::RichText::new("Modalità Schermo")
-                        .size(13.0)
-                        .strong()
+                    egui::RichText::new("Modalità schermo")
+                        .size(14.0)
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.label(
                     egui::RichText::new(
                         "Scegli come visualizzare il gioco all’avvio e durante la partita.",
                     )
-                    .size(11.5)
+                    .size(12.0)
                     .color(MUTED_TEXT),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                badge(
-                    ui,
-                    "F11 / Alt+Invio",
-                    BRASS_LIGHT,
-                    theme::BRASS_SOFT,
-                    Color32::from_rgba_unmultiplied(200, 174, 116, 107),
-                );
+                badge(ui, "F11 / Alt+Invio");
             });
         });
         ui.add_space(10.0);
         three_cards(ui, |ui, index, width| {
             let (mode, label, tag, desc) = DISPLAY_MODES[index];
-            if option_card(
-                ui,
-                width,
-                graphics.display_mode == mode,
-                false,
-                label,
-                tag,
-                desc,
-            ) {
+            if option_card(ui, width, graphics.display_mode == mode, label, tag, desc) {
                 sfx.play(SfxKind::UiClick);
                 graphics.display_mode = mode;
             }
         });
     });
     // Quality
-    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
+    theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(
-                    egui::RichText::new("Qualità Mappa")
-                        .size(13.0)
-                        .strong()
+                    egui::RichText::new("Qualità mappa")
+                        .size(14.0)
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.label(
                     egui::RichText::new(
                         "Bilancia fedeltà visiva e fluidità durante scorrimento e zoom.",
                     )
-                    .size(11.5)
+                    .size(12.0)
                     .color(MUTED_TEXT),
-                );
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                badge(
-                    ui,
-                    "Applicazione istantanea",
-                    BRASS_LIGHT,
-                    theme::BRASS_SOFT,
-                    Color32::from_rgba_unmultiplied(200, 174, 116, 107),
                 );
             });
         });
         ui.add_space(10.0);
         three_cards(ui, |ui, index, width| {
             let (quality, label, tag, desc) = QUALITIES[index];
-            if option_card(
-                ui,
-                width,
-                graphics.quality == quality,
-                true,
-                label,
-                tag,
-                desc,
-            ) {
+            if option_card(ui, width, graphics.quality == quality, label, tag, desc) {
                 sfx.play(SfxKind::UiClick);
                 graphics.quality = quality;
             }
         });
     });
-    // DPR segmented card
-    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let total = ui.available_width();
-            let control_w = 228.0;
-            let text_w = (total - control_w - 12.0).max(120.0);
-            card_text_column(
-                ui,
-                text_w,
-                "Risoluzione DPR",
-                "Limita la densità pixel a 1x per massimizzare gli FPS su monitor Retina/HiDPI.",
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Segmented control: 1x Max FPS | Auto Retina.
-                egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(14, 18, 23, 230))
-                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-                    .corner_radius(CornerRadius::same(theme::RADIUS_SM))
-                    .inner_margin(egui::Margin::same(4))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if segment_button(ui, "1x Max FPS", 104.0, graphics.cap_dpr) {
-                                sfx.play(SfxKind::UiClick);
-                                graphics.cap_dpr = true;
-                            }
-                            if segment_button(ui, "Auto Retina", 104.0, !graphics.cap_dpr) {
-                                sfx.play(SfxKind::UiClick);
-                                graphics.cap_dpr = false;
-                            }
-                        });
-                    });
-            });
-        });
-    });
-    // Reduced animations
-    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let total = ui.available_width();
-            let control_w = 112.0;
-            let text_w = (total - control_w - 12.0).max(120.0);
-            card_text_column(
-                ui,
-                text_w,
-                "Animazioni Mappa Ridotte",
-                "Rende statiche le rotte diplomatiche e gli indicatori pulsanti per una visuale più stabile.",
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let active = graphics.reduced_animations;
-                let variant = if active {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                };
-                if theme::button_sized_surface(
-                    ui,
-                    if active { "Attive" } else { "Disattive" },
-                    variant,
-                    ButtonSize::Medium,
-                    egui::vec2(112.0, 32.0),
-                    ButtonSurface::Standard,
-                    true,
-                )
-                .clicked()
-                {
+    setting_row(
+        ui,
+        "Risoluzione",
+        "Più FPS limita la densità dei pixel sui monitor ad alta risoluzione",
+        |ui| {
+            // Right-to-left: the last option comes first.
+            for (label, capped) in [("Automatica", false), ("Più FPS", true)] {
+                if theme::segmented_button(ui, label, graphics.cap_dpr == capped, true).clicked() {
                     sfx.play(SfxKind::UiClick);
-                    graphics.reduced_animations = !active;
+                    graphics.cap_dpr = capped;
                 }
-            });
-        });
-    });
-    // Show FPS
-    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let total = ui.available_width();
-            let control_w = 112.0;
-            let text_w = (total - control_w - 12.0).max(120.0);
-            card_text_column(
-                ui,
-                text_w,
-                "Mostra Contatore FPS",
-                "Visualizza un indicatore live dei fotogrammi al secondo nell’angolo in alto.",
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let active = graphics.show_fps;
-                let variant = if active {
-                    ButtonVariant::Emerald
-                } else {
-                    ButtonVariant::Secondary
-                };
-                if theme::button_sized_surface(
-                    ui,
-                    if active { "Visibile" } else { "Nascosto" },
-                    variant,
-                    ButtonSize::Medium,
-                    egui::vec2(112.0, 32.0),
-                    ButtonSurface::Standard,
-                    true,
-                )
-                .clicked()
-                {
-                    sfx.play(SfxKind::UiClick);
-                    graphics.show_fps = !active;
-                }
-            });
-        });
-    });
-    // Quarterly Briefing toggle (Issue #38)
-    panel_card_frame(PANEL_CARD_BORDER).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let total = ui.available_width();
-            let control_w = 112.0;
-            let text_w = (total - control_w - 12.0).max(120.0);
-            card_text_column(
-                ui,
-                text_w,
-                "Rapporto Trimestrale (90 giorni)",
-                "Mostra un riepilogo di PIL, debito, spread, promesse ed eventi ogni trimestre.",
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let active = settings.show_quarterly_briefing;
-                let variant = if active {
-                    ButtonVariant::Emerald
-                } else {
-                    ButtonVariant::Secondary
-                };
-                if theme::button_sized_surface(
-                    ui,
-                    if active { "Attivo" } else { "Disattivo" },
-                    variant,
-                    ButtonSize::Medium,
-                    egui::vec2(112.0, 32.0),
-                    ButtonSurface::Standard,
-                    true,
-                )
-                .clicked()
-                {
-                    sfx.play(SfxKind::UiClick);
-                    settings.show_quarterly_briefing = !active;
-                }
-            });
-        });
-    });
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Animazioni ridotte",
+        "Ferma le rotte diplomatiche e gli indicatori pulsanti",
+        |ui| {
+            if theme::switch(ui, graphics.reduced_animations).clicked() {
+                sfx.play(SfxKind::UiClick);
+                graphics.reduced_animations = !graphics.reduced_animations;
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Contatore FPS",
+        "Mostra i fotogrammi al secondo in alto",
+        |ui| {
+            if theme::switch(ui, graphics.show_fps).clicked() {
+                sfx.play(SfxKind::UiClick);
+                graphics.show_fps = !graphics.show_fps;
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Rapporto trimestrale",
+        "Riepilogo di PIL, debito, spread, promesse ed eventi ogni 90 giorni",
+        |ui| {
+            if theme::switch(ui, settings.show_quarterly_briefing).clicked() {
+                sfx.play(SfxKind::UiClick);
+                settings.show_quarterly_briefing = !settings.show_quarterly_briefing;
+            }
+        },
+    );
 }
 
 fn three_cards(ui: &mut egui::Ui, mut draw: impl FnMut(&mut egui::Ui, usize, f32)) {
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let total = ui.available_width();
-        let width = ((total - 16.0) / 3.0).max(80.0);
+        let width = ((ui.available_width() - 16.0) / 3.0).max(80.0);
         for index in 0..3 {
-            ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
-                ui.set_width(width);
-                draw(ui, index, width);
-            });
+            draw(ui, index, width);
         }
     });
 }
 
-fn segment_button(ui: &mut egui::Ui, label: &str, width: f32, active: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
-    let hovered = response.hovered();
-    let painter = ui.painter();
-    if active {
-        painter.rect_filled(rect, CornerRadius::same(4), theme::SELECTED_BG);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(4),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 115)),
-            StrokeKind::Inside,
-        );
-    } else if hovered {
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(4),
-            Color32::from_rgba_unmultiplied(154, 165, 177, 20),
-        );
-    }
-    let color = if active {
-        theme::SELECTED_TEXT
-    } else if hovered {
-        theme::TEXT_PRIMARY
-    } else {
-        theme::TEXT_SECONDARY
-    };
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        label,
-        theme::font_ui_regular(ui.ctx(), 11.5),
-        color,
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-}
-
 fn draw_controls_tab(ui: &mut egui::Ui) {
-    section_title(ui, "NAVIGAZIONE MAPPA & GLOBO");
+    theme::section_title(ui, "Mappa e globo");
     controls_grid(ui, &MAP_CONTROLS);
     ui.add_space(14.0);
-    section_title(ui, "SIMULAZIONE & COMANDI RAPIDI");
+    theme::section_title(ui, "Simulazione e pannelli");
     controls_grid(ui, &SIM_CONTROLS);
-}
-
-fn section_title(ui: &mut egui::Ui, title: &str) {
-    ui.label(letter_spaced(title, 10.5, theme::ACCENT_BRASS, 0.9));
-    ui.add_space(8.0);
 }
 
 fn controls_grid(ui: &mut egui::Ui, entries: &[(&[&str], &str, &str)]) {
@@ -1544,12 +973,12 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
     let painter = ui.painter();
     let detail_galley = painter.layout(
         detail.to_string(),
-        theme::font_ui_regular(ui.ctx(), 11.0),
+        theme::font_ui_regular(ui.ctx(), 12.0),
         Color32::from_rgb(158, 168, 179),
         (width - 24.0).max(60.0),
     );
     let kbd_font = FontId::monospace(11.0);
-    let kbd_color = Color32::from_rgb(229, 212, 166);
+    let kbd_color = theme::TEXT_PRIMARY;
     let kbd_galleys: Vec<_> = keys
         .iter()
         .map(|key| painter.layout_no_wrap((*key).to_string(), kbd_font.clone(), kbd_color))
@@ -1561,7 +990,7 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
         + (keys.len().saturating_sub(1) as f32) * 4.0;
     let action_galley = painter.layout_no_wrap(
         action.to_string(),
-        theme::font_ui_regular(ui.ctx(), 12.5),
+        theme::font_ui_regular(ui.ctx(), 13.0),
         theme::TEXT_PRIMARY,
     );
     let row_height = action_galley.size().y.max(
@@ -1573,13 +1002,6 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
     let height = 9.0 + row_height + 5.0 + detail_galley.size().y + 9.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(theme::RADIUS_MD),
-        Color32::from_rgba_unmultiplied(21, 27, 34, 240),
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(154, 165, 177, 46)),
-        StrokeKind::Inside,
-    );
     let origin = rect.left_top();
     painter.galley(
         origin + egui::vec2(12.0, 9.0 + 1.0),
@@ -1597,8 +1019,8 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
         painter.rect(
             chip,
             CornerRadius::same(4),
-            Color32::from_rgba_unmultiplied(14, 18, 24, 245),
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(200, 174, 116, 112)),
+            theme::BUTTON_BG,
+            Stroke::new(1.0, theme::BORDER_MEDIUM),
             StrokeKind::Inside,
         );
         painter.galley(chip.center() - galley.size() * 0.5, galley, kbd_color);
@@ -1644,56 +1066,18 @@ pub fn draw_save_load_modal(
         .collapsible(false)
         .resizable(false)
         .movable(false)
-        .frame(modal_frame(
-            MODAL_BG,
-            Color32::from_rgba_unmultiplied(200, 174, 116, 115),
-        ))
+        .frame(modal_frame())
         .min_width(width)
         .max_width(width)
-        .show(ctx, |ui| {
+        .show(ctx, crate::skin::surface(egui::Margin::ZERO, |ui| {
             ui.set_width(width);
+            if modal_header(ui, width, "Salvataggi", saves_dir_label, Some("Chiudi (Esc)")) {
+                outcome = SaveOutcome::Close;
+            }
             egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(22, 20))
+                .inner_margin(egui::Margin::symmetric(20, 16))
                 .show(ui, |ui| {
-                    ui.set_width(width - 44.0);
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                            if theme::icon_button(
-                                ui,
-                                Icon::Close,
-                                ButtonVariant::Ghost,
-                                ButtonSize::Medium,
-                                Some("Chiudi"),
-                            )
-                            .clicked()
-                            {
-                                outcome = SaveOutcome::Close;
-                            }
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                                let text_w = ui.available_width();
-                                ui.set_max_width(text_w);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.label(
-                                        egui::RichText::new("Salvataggi Locali")
-                                            .size(17.0)
-                                            .strong()
-                                            .color(theme::TEXT_PRIMARY),
-                                    );
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(saves_dir_label)
-                                                .size(10.0)
-                                                .color(theme::TEXT_MUTED),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(saves_dir_label);
-                                });
-                            });
-                        });
-                    });
-                    ui.add_space(14.0);
+                    ui.set_width(width - 40.0);
                     if in_game {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
@@ -1711,12 +1095,11 @@ pub fn draw_save_load_modal(
                             let can_save = !save_slot_name.trim().is_empty();
                             if theme::button_with_icon_sized(
                                 ui,
-                                "Salva Ora",
+                                "Salva",
                                 Icon::Save,
                                 ButtonVariant::Primary,
                                 ButtonSize::Medium,
                                 egui::vec2(save_btn_w, 34.0),
-                                ButtonSurface::Standard,
                                 can_save,
                             )
                             .clicked()
@@ -1727,12 +1110,7 @@ pub fn draw_save_load_modal(
                         });
                         ui.add_space(14.0);
                     }
-                    ui.label(letter_spaced(
-                        &format!("PARTITE SALVATE ({})", save_slots.len()),
-                        11.5,
-                        Color32::from_rgb(148, 163, 184),
-                        0.2,
-                    ));
+                    theme::section_title(ui, format!("Partite salvate ({})", save_slots.len()));
                     ui.add_space(7.0);
                     egui::ScrollArea::vertical()
                         .id_salt("saveload-list")
@@ -1743,7 +1121,7 @@ pub fn draw_save_load_modal(
                                     ui.add_space(16.0);
                                     ui.label(
                                         egui::RichText::new("Nessun salvataggio locale presente.")
-                                            .size(12.5)
+                                            .size(13.0)
                                             .color(Color32::from_rgb(100, 116, 139)),
                                     );
                                     ui.add_space(16.0);
@@ -1778,12 +1156,7 @@ pub fn draw_save_load_modal(
                                     ));
                                 }
                                 let meta_line = meta_parts.join(" · ");
-                                egui::Frame::new()
-                                    .fill(SAVE_SLOT_BG)
-                                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE))
-                                    .corner_radius(CornerRadius::same(theme::RADIUS_MD))
-                                    .inner_margin(egui::Margin::symmetric(12, 10))
-                                    .show(ui, |ui| {
+                                theme::row().show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 7.0;
@@ -1793,16 +1166,15 @@ pub fn draw_save_load_modal(
                                             ui.vertical(|ui| {
                                                 ui.label(
                                                     egui::RichText::new(format!(
-                                                        "{} — {}",
+                                                        "{} · {}",
                                                         slot.slot, nation_name
                                                     ))
                                                     .size(13.0)
-                                                    .strong()
                                                     .color(theme::TEXT_PRIMARY),
                                                 );
                                                 ui.label(
                                                     egui::RichText::new(meta_line)
-                                                        .size(10.5)
+                                                        .size(12.0)
                                                         .color(Color32::from_rgb(148, 163, 184)),
                                                 );
                                             });
@@ -1818,7 +1190,6 @@ pub fn draw_save_load_modal(
                                                             ButtonVariant::Danger,
                                                             ButtonSize::Small,
                                                             egui::vec2(62.0, 28.0),
-                                                            ButtonSurface::Standard,
                                                             true,
                                                         )
                                                         .on_hover_text(
@@ -1837,7 +1208,6 @@ pub fn draw_save_load_modal(
                                                             ButtonVariant::Ghost,
                                                             ButtonSize::Small,
                                                             egui::vec2(58.0, 28.0),
-                                                            ButtonSurface::Standard,
                                                             true,
                                                         )
                                                         .clicked()
@@ -1851,7 +1221,6 @@ pub fn draw_save_load_modal(
                                                             Icon::Trash,
                                                             ButtonVariant::Ghost,
                                                             ButtonSize::Small,
-                                                            ButtonSurface::Standard,
                                                             theme::BUTTON_DANGER_TEXT,
                                                             theme::BUTTON_DANGER_TEXT,
                                                         )
@@ -1867,7 +1236,6 @@ pub fn draw_save_load_modal(
                                                             ButtonVariant::Secondary,
                                                             ButtonSize::Small,
                                                             egui::vec2(62.0, 28.0),
-                                                            ButtonSurface::Standard,
                                                             true,
                                                         )
                                                         .on_hover_text(
@@ -1885,10 +1253,9 @@ pub fn draw_save_load_modal(
                                                         ui,
                                                         "Carica",
                                                         Icon::FolderOpen,
-                                                        ButtonVariant::Primary,
+                                                        ButtonVariant::Secondary,
                                                         ButtonSize::Small,
                                                         egui::vec2(76.0, 28.0),
-                                                        ButtonSurface::Standard,
                                                         true,
                                                     )
                                                     .clicked()
@@ -1907,23 +1274,14 @@ pub fn draw_save_load_modal(
                             // Corrupted / incompatible save file diagnostics (#61)
                             if !invalid_save_slots.is_empty() {
                                 ui.add_space(6.0);
-                                egui::Frame::new()
-                                    .fill(Color32::from_rgba_unmultiplied(194, 93, 93, 28))
-                                    .stroke(Stroke::new(
-                                        1.0,
-                                        Color32::from_rgba_unmultiplied(194, 93, 93, 125),
-                                    ))
-                                    .corner_radius(CornerRadius::same(theme::RADIUS_MD))
-                                    .inner_margin(egui::Margin::symmetric(10, 8))
-                                    .show(ui, |ui| {
+                                theme::notice(theme::ACCENT_CRIMSON).show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.label(
                                             egui::RichText::new(format!(
                                                 "File danneggiati o incompatibili ({})",
                                                 invalid_save_slots.len()
                                             ))
-                                            .size(11.0)
-                                            .strong()
+                                            .size(12.0)
                                             .color(Color32::from_rgb(251, 113, 133)),
                                         );
                                         for diag in invalid_save_slots.iter() {
@@ -1931,14 +1289,13 @@ pub fn draw_save_load_modal(
                                                 ui.vertical(|ui| {
                                                     ui.label(
                                                         egui::RichText::new(&diag.file_name)
-                                                            .size(11.0)
-                                                            .strong()
+                                                            .size(12.0)
                                                             .color(theme::TEXT_PRIMARY),
                                                     );
                                                     ui.add(
                                                         egui::Label::new(
                                                             egui::RichText::new(&diag.error)
-                                                                .size(10.0)
+                                                                .size(12.0)
                                                                 .color(theme::TEXT_SECONDARY),
                                                         )
                                                         .wrap(),
@@ -1973,12 +1330,7 @@ pub fn draw_save_load_modal(
                         });
                     // Backup import bar (#61)
                     ui.add_space(10.0);
-                    ui.label(letter_spaced(
-                        &format!("IMPORTA BACKUP JSON ({} in backups/)", backup_files.len()),
-                        10.5,
-                        Color32::from_rgb(148, 163, 184),
-                        0.2,
-                    ));
+                    theme::section_title_with(ui, "Importa un backup", format!("{} in saves/backups", backup_files.len()));
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -1988,7 +1340,7 @@ pub fn draw_save_load_modal(
                             ui,
                             "import-backup-path",
                             import_backup_input,
-                            "Nome file in saves/backups/ o percorso .json...",
+                            "Nome file in saves/backups/ o percorso .json",
                             input_w,
                             30.0,
                             None,
@@ -2000,7 +1352,6 @@ pub fn draw_save_load_modal(
                             ButtonVariant::Secondary,
                             ButtonSize::Small,
                             egui::vec2(import_btn_w, 30.0),
-                            ButtonSurface::Standard,
                             can_import,
                         )
                         .clicked()
@@ -2032,8 +1383,7 @@ pub fn draw_save_load_modal(
                         ui.add_space(8.0);
                         ui.label(
                             egui::RichText::new(save_notice.as_str())
-                                .size(11.5)
-                                .strong()
+                                .size(12.0)
                                 .color(if *save_notice_is_error {
                                     Color32::from_rgb(251, 113, 133)
                                 } else {
@@ -2041,18 +1391,17 @@ pub fn draw_save_load_modal(
                                 }),
                         );
                     }
-                    if in_game {
-                        ui.add_space(14.0);
-                        divider(ui, 2.0);
+                });
+            if in_game {
+                modal_footer(ui, width, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             if theme::button_sized_surface(
                                 ui,
-                                "Torna al Menu Iniziale",
+                                "Torna al menu",
                                 ButtonVariant::Danger,
                                 ButtonSize::Medium,
                                 egui::vec2(190.0, 32.0),
-                                ButtonSurface::Standard,
                                 true,
                             )
                             .clicked()
@@ -2064,11 +1413,10 @@ pub fn draw_save_load_modal(
                                 |ui| {
                                     if theme::button_sized_surface(
                                         ui,
-                                        "Continua Partita",
-                                        ButtonVariant::Ghost,
+                                        "Continua",
+                                        ButtonVariant::Secondary,
                                         ButtonSize::Medium,
                                         egui::vec2(130.0, 32.0),
-                                        ButtonSurface::Standard,
                                         true,
                                     )
                                     .clicked()
@@ -2078,9 +1426,9 @@ pub fn draw_save_load_modal(
                                 },
                             );
                         });
-                    }
                 });
-        });
+            }
+        }));
     outcome
 }
 
@@ -2110,17 +1458,8 @@ pub fn draw_fps_badge(
         .sense(egui::Sense::empty())
         .anchor(egui::Align2::RIGHT_TOP, [-right, top])
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(16, 21, 27, 245))
-                .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
-                .corner_radius(CornerRadius::same(theme::RADIUS_SM))
-                .inner_margin(egui::Margin::symmetric(9, 4))
-                .shadow(egui::Shadow {
-                    offset: [0, 4],
-                    blur: 14,
-                    spread: 0,
-                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 122),
-                })
+            theme::popover_frame()
+                .inner_margin(egui::Margin::symmetric(8, 4))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -2140,8 +1479,7 @@ pub fn draw_fps_badge(
                         };
                         ui.label(
                             egui::RichText::new(text)
-                                .size(11.5)
-                                .strong()
+                                .size(12.0)
                                 .color(theme::TEXT_PRIMARY),
                         );
                     });
@@ -2156,12 +1494,12 @@ mod tests {
     #[test]
     fn web_control_cards_texts_are_preserved() {
         assert_eq!(MAP_CONTROLS.len(), 6);
-        assert_eq!(MAP_CONTROLS[0].1, "Sposta Mappa / Ruota Globo");
+        assert_eq!(MAP_CONTROLS[0].1, "Sposta o ruota");
         assert_eq!(MAP_CONTROLS[3].0, &["W", "A", "S", "D"]);
-        assert_eq!(MAP_CONTROLS[5].1, "Ispezione & Dossier");
-        assert_eq!(SIM_CONTROLS[0].1, "Pausa / Riprendi");
+        assert_eq!(MAP_CONTROLS[5].1, "Apri la scheda");
+        assert_eq!(SIM_CONTROLS[0].1, "Pausa o riprendi");
         assert_eq!(SIM_CONTROLS[1].1, "Velocità 1x – 8x");
-        assert_eq!(SIM_CONTROLS[2].1, "Chiudi Pannelli / Menu Pausa");
+        assert_eq!(SIM_CONTROLS[2].1, "Chiudi o menu di pausa");
         assert_eq!(SIM_CONTROLS[3].0, &["F11", "Alt+Invio"]);
         // Native extension row documents the Alt+1..9 tab hotkeys.
         assert_eq!(SIM_CONTROLS[4].0, &["Alt+1…9"]);
@@ -2169,22 +1507,11 @@ mod tests {
 
     #[test]
     fn display_and_quality_options_match_web_labels() {
-        assert_eq!(DISPLAY_MODES[0].1, "Schermo Intero");
-        assert_eq!(DISPLAY_MODES[1].1, "Finestra Senza Bordi");
-        assert_eq!(DISPLAY_MODES[2].1, "In Finestra");
+        assert_eq!(DISPLAY_MODES[0].1, "Schermo intero");
+        assert_eq!(DISPLAY_MODES[1].1, "Senza bordi");
+        assert_eq!(DISPLAY_MODES[2].1, "In finestra");
         assert_eq!(QUALITIES[0].1, "Alta");
         assert_eq!(QUALITIES[1].1, "Bilanciata");
-        assert_eq!(QUALITIES[2].1, "Prestazioni Max");
-    }
-
-    #[test]
-    fn settings_tabs_keep_web_labels() {
-        assert_eq!(settings_tab_spec(SettingsTab::Audio).label, "Audio");
-        assert_eq!(
-            settings_tab_spec(SettingsTab::Graphics).label,
-            "Grafica & FPS"
-        );
-        assert_eq!(settings_tab_spec(SettingsTab::Controls).label, "Comandi");
-        assert_eq!(settings_tab_spec(SettingsTab::Credits).label, "Crediti");
+        assert_eq!(QUALITIES[2].1, "Prestazioni");
     }
 }

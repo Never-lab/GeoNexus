@@ -31,19 +31,19 @@ fn paint_legend_gradient(painter: &egui::Painter, rect: egui::Rect, stops: &[Map
 /// thematic views) and the full contextual text in the tooltip. Shared by the
 /// contextual view legend and the map-only wrapper for tests.
 pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
-    const LABEL_FONT: f32 = 10.5;
-    const LEGEND_FONT: f32 = 9.5;
-    const GAP: f32 = 6.0;
-    const GROUP_GAP: f32 = 7.0;
+    const LABEL_FONT: f32 = 12.0;
+    const LEGEND_FONT: f32 = 12.0;
+    const GAP: f32 = 12.0;
+    const GROUP_GAP: f32 = 12.0;
     const SWATCH: f32 = 10.0;
-    const SWATCH_GAP: f32 = 3.0;
+    const SWATCH_GAP: f32 = 6.0;
     const BAR_HEIGHT: f32 = 7.0;
     const BAR_LABEL_GAP: f32 = 3.0;
-    const LABEL_GAP: f32 = 4.0;
+    const LABEL_GAP: f32 = 8.0;
 
-    let label = format!("{}:", mode.label());
+    let label = mode.label().to_string();
     let model = mode.legend_model();
-    let full = format!("{label} {detail}");
+    let full = format!("{label}: {detail}");
     let label_galley = ui.painter().layout_no_wrap(
         label.clone(),
         crate::theme::font_ui_regular(ui.ctx(), LABEL_FONT),
@@ -97,12 +97,8 @@ pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
         label_galley.size().x + GAP + legend_size.x,
         label_galley.size().y.max(legend_size.y),
     );
-    egui::Frame::new()
-        .fill(theme::BG_CHROME)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SM))
-        .shadow(theme::shadow_light())
-        .inner_margin(egui::Margin::symmetric(11, 5))
+    theme::chrome_frame()
+        .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             let (rect, response) = ui.allocate_exact_size(content_size, egui::Sense::hover());
             let painter = ui.painter();
@@ -209,64 +205,7 @@ pub(crate) fn map_view_button(
     active: bool,
     tooltip: &str,
 ) -> egui::Response {
-    let font = crate::theme::font_ui_regular(ui.ctx(), 11.5);
-    let probe = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), font.clone(), theme::TEXT_SECONDARY);
-    let size = egui::vec2(20.0 + 13.0 + 5.0 + probe.size().x, 28.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let hovered = response.hovered() || response.has_focus();
-        let pressed = response.is_pointer_button_down_on();
-        let (fill, stroke, color) = if active {
-            (
-                theme::SELECTED_BG,
-                egui::Stroke::new(1.0, theme::SELECTED_BORDER),
-                theme::SELECTED_TEXT,
-            )
-        } else if pressed {
-            (
-                theme::BUTTON_BG_PRESSED,
-                egui::Stroke::new(1.0, theme::BORDER_MEDIUM),
-                theme::TEXT_PRIMARY,
-            )
-        } else if hovered {
-            (
-                theme::TICKER_HOVER_BG,
-                egui::Stroke::NONE,
-                theme::TEXT_PRIMARY,
-            )
-        } else {
-            (
-                egui::Color32::TRANSPARENT,
-                egui::Stroke::NONE,
-                theme::TEXT_SECONDARY,
-            )
-        };
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            egui::CornerRadius::same(theme::RADIUS_XS),
-            fill,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        let content_w = 13.0 + 5.0 + probe.size().x;
-        let start_x = rect.center().x - content_w * 0.5;
-        let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(start_x + 6.5, rect.center().y),
-            egui::vec2(13.0, 13.0),
-        );
-        crate::icons::paint(painter, glyph, icon_rect, color);
-        painter.text(
-            egui::pos2(start_x + 13.0 + 5.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            font,
-            color,
-        );
-    }
-    response
+    theme::segmented_icon_button(ui, label, Some(glyph), active, true)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tooltip)
 }
@@ -274,52 +213,13 @@ pub(crate) fn map_view_button(
 /// `.map-mode-select`: themed `ComboBox` for the 6 `MapMode` entries.
 /// Returns true when the selection changed.
 pub(crate) fn map_mode_combo(ui: &mut egui::Ui, map_mode: &mut MapMode) -> bool {
-    let mut changed = false;
-    ui.scope(|ui| {
-        let visuals = ui.visuals_mut();
-        visuals.widgets.inactive.weak_bg_fill = theme::BG_INPUT_DARK;
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::BORDER_SUBTLE);
-        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(theme::RADIUS_XS);
-        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, theme::TEXT_PRIMARY);
-        visuals.widgets.hovered.weak_bg_fill = theme::BG_CARD_HOVER;
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::BORDER_MEDIUM);
-        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(theme::RADIUS_XS);
-        visuals.widgets.open.weak_bg_fill = theme::BG_CARD_HOVER;
-        visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, theme::BORDER_STRONG);
-        visuals.widgets.open.corner_radius = egui::CornerRadius::same(theme::RADIUS_XS);
-        ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
-        ui.spacing_mut().icon_width = 10.0;
-        let mut picked: Option<MapMode> = None;
-        egui::ComboBox::from_id_salt("map_mode_select")
-            .selected_text(
-                egui::RichText::new(map_mode.label())
-                    .size(12.0)
-                    .strong()
-                    .color(theme::TEXT_PRIMARY),
-            )
-            .width(150.0)
-            .show_ui(ui, |ui| {
-                for candidate in MapMode::ALL {
-                    let selected = *map_mode == candidate;
-                    let text =
-                        egui::RichText::new(candidate.label())
-                            .size(12.0)
-                            .color(if selected {
-                                theme::SELECTED_TEXT
-                            } else {
-                                theme::TEXT_PRIMARY
-                            });
-                    if ui.selectable_label(selected, text).clicked() {
-                        picked = Some(candidate);
-                    }
-                }
-            });
-        if let Some(next) = picked {
-            if next != *map_mode {
-                *map_mode = next;
-                changed = true;
-            }
+    let mut picked = *map_mode;
+    theme::combo(ui, "map_mode_select", map_mode.label(), 150.0, |ui| {
+        for candidate in MapMode::ALL {
+            ui.selectable_value(&mut picked, candidate, candidate.label());
         }
     });
+    let changed = picked != *map_mode;
+    *map_mode = picked;
     changed
 }

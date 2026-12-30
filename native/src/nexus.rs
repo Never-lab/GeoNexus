@@ -70,16 +70,6 @@ impl ScenarioId {
         }
     }
 
-    pub fn short_tag(self) -> &'static str {
-        match self {
-            Self::Sandbox2026 => "LIBERO",
-            Self::EnergyCrisis2026 => "ENERGIA",
-            Self::AiSovereigntyRace => "AI & RETE",
-            Self::DebtRescue => "FINANZA",
-            Self::GlobalStorm => "CRISI MONDIALE",
-        }
-    }
-
     pub fn summary(self) -> &'static str {
         match self {
             Self::Sandbox2026 => {
@@ -1653,7 +1643,7 @@ pub fn tick_nexus_daily(
 pub fn build_chokepoint_call(id: ChokepointId, player_iso_num: &str, quote: &str) -> RedPhoneCall {
     RedPhoneCall {
         id: format!("call_chokepoint_{:?}", id),
-        kicker: "TELEFONO ROSSO · ALLERTA ROTTE STRATEGICHE".into(),
+        kicker: "Telefono rosso · Rotte strategiche".into(),
         title: format!("Crisi su {}", id.name()),
         speaker_iso: player_iso_num.to_string(),
         speaker_ministry: Some(Ministry::Defense),
@@ -1731,7 +1721,7 @@ pub fn build_grid_blackout_call(player: &NationEconomy, ai_gw: f64) -> RedPhoneC
 pub fn build_spread_emergency_call(player: &NationEconomy) -> RedPhoneCall {
     RedPhoneCall {
         id: "call_spread_emergency".into(),
-        kicker: "TELEFONO ROSSO · ALLERTA MERCATI & SPREAD".into(),
+        kicker: "Telefono rosso · Mercati e spread".into(),
         title: format!("Spread a {:.0} bps: Pressione sui Titoli di Stato", player.spread_bps),
         speaker_iso: player.iso_num.clone(),
         speaker_ministry: Some(Ministry::Economy),
@@ -1773,7 +1763,7 @@ pub fn open_council_red_phone(
         let mem = nexus.memory_for(iso);
         nexus.pending_call = Some(RedPhoneCall {
             id: format!("call_foreign_{iso}"),
-            kicker: format!("TELEFONO ROSSO · LINEA DIRETTA CON {}", name.to_uppercase()),
+            kicker: format!("Telefono rosso · Linea diretta con {name}"),
             title: format!("Colloquio Riservato con {name}"),
             speaker_iso: iso.to_string(),
             speaker_ministry: None,
@@ -1882,7 +1872,7 @@ pub fn resolve_red_phone_choice(
             (
                 "Scorta navale dispiegata: rotte protette e mercati rassicurati!".into(),
                 format!(
-                    "TELEFONO ROSSO: {} invia scorta navale per riaprire lo stretto",
+                    "Telefono rosso: {} invia scorta navale per riaprire lo stretto",
                     player.name
                 ),
                 "war",

@@ -37,6 +37,7 @@ mod save;
 mod sea;
 mod settings;
 mod ships;
+mod skin;
 mod terrain;
 mod theme;
 mod ui;

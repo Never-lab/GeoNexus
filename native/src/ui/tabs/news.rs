@@ -48,20 +48,11 @@ pub(crate) fn news_filter_categories(news: &NewsLog) -> Vec<String> {
     ordered
 }
 
-pub(crate) fn news_severity_colors(severity: &str) -> (egui::Color32, egui::Color32) {
+pub(crate) fn news_severity_color(severity: &str) -> egui::Color32 {
     match severity {
-        "critical" => (
-            egui::Color32::from_rgba_unmultiplied(194, 93, 93, 122),
-            parse_hex_color("#e07b7b", crate::theme::TEXT_DANGER),
-        ),
-        "warning" => (
-            egui::Color32::from_rgba_unmultiplied(201, 157, 80, 107),
-            parse_hex_color("#dec084", crate::theme::TEXT_WARN),
-        ),
-        _ => (
-            egui::Color32::from_rgba_unmultiplied(154, 165, 177, 46),
-            parse_hex_color("#8baec7", crate::theme::ACCENT_STEEL),
-        ),
+        "critical" => crate::theme::TEXT_DANGER,
+        "warning" => crate::theme::TEXT_WARN,
+        _ => crate::theme::TEXT_MUTED,
     }
 }
 
@@ -71,76 +62,53 @@ pub(crate) fn draw_news_card(
     index: usize,
     clickable: bool,
 ) -> bool {
-    let (border, accent) = news_severity_colors(&item.severity);
-    let card = egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, border))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin {
-            left: 14,
-            right: 12,
-            top: 10,
-            bottom: 10,
-        })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 11.0;
-                crate::artwork::draw_news_thumbnail(ui, &item.category, 112.0, 66.0);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width().max(120.0));
-                    ui.horizontal(|ui| {
+    let accent = news_severity_color(&item.severity);
+    let wash = ui.painter().add(egui::Shape::Noop);
+    let card = crate::theme::row().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 11.0;
+            crate::artwork::draw_news_thumbnail(ui, &item.category, 112.0, 66.0);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width().max(120.0));
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(news_category_label(&item.category))
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                            .color(accent),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(news_category_label(&item.category).to_uppercase())
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
-                                .color(accent),
+                            egui::RichText::new(format_sim_date(item.day))
+                                .size(12.0)
+                                .color(crate::theme::TEXT_MUTED),
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(format_sim_date(item.day))
-                                    .size(11.5)
-                                    .color(crate::theme::TEXT_MUTED),
-                            );
-                        });
                     });
+                });
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&item.title)
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                            .color(crate::theme::TEXT_PRIMARY),
+                    )
+                    .wrap(),
+                );
+                if !item.body.is_empty() {
                     ui.add_space(2.0);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(&item.title)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                                .color(parse_hex_color("#f2ede0", crate::theme::TEXT_PRIMARY)),
+                            egui::RichText::new(&item.body)
+                                .size(13.0)
+                                .color(crate::theme::TEXT_SECONDARY),
                         )
                         .wrap(),
                     );
-                    if !item.body.is_empty() {
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&item.body)
-                                    .size(13.0)
-                                    .color(crate::theme::TEXT_SECONDARY),
-                            )
-                            .wrap(),
-                        );
-                    }
-                });
+                }
             });
         });
+    });
     let rect = card.response.rect;
-    let painter = ui.painter();
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            rect.left_top(),
-            egui::pos2(rect.left() + 3.0, rect.bottom()),
-        ),
-        egui::CornerRadius {
-            nw: 10,
-            sw: 10,
-            ne: 0,
-            se: 0,
-        },
-        accent,
-    );
     let response = ui.interact(
         rect,
         ui.id()
@@ -150,11 +118,13 @@ pub(crate) fn draw_news_card(
     if clickable {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.hovered() {
-            painter.rect_stroke(
-                rect,
-                egui::CornerRadius::same(10),
-                egui::Stroke::new(1.0, crate::theme::BORDER_STRONG),
-                egui::StrokeKind::Inside,
+            ui.painter().set(
+                wash,
+                egui::Shape::rect_filled(
+                    rect.expand2(egui::vec2(crate::theme::LEDGER_BLEED, 0.0)),
+                    crate::theme::RADIUS_SM,
+                    crate::theme::TICKER_HOVER_BG,
+                ),
             );
         }
         response.clicked()
@@ -209,7 +179,7 @@ pub(crate) fn draw_tab_news(
         );
         return;
     }
-    ui.spacing_mut().item_spacing.y = 7.0;
+    ui.spacing_mut().item_spacing.y = 0.0;
     for (index, item) in filtered.iter().enumerate() {
         let clickable =
             !item.nation_iso.is_empty() && world_isos().any(|iso| iso == item.nation_iso.as_str());
