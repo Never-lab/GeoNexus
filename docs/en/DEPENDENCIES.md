@@ -8,7 +8,7 @@ Checked on crates.io on 2026-12-24: **all were at the latest stable version**.
 
 | Crate | Version | Licence | Used for | Repository |
 |---|---|---|---|---|
-| `bevy` (feature `bevy_anti_alias`) | 0.20.1 | MIT OR Apache-2.0 | ECS, wgpu rendering, window, assets, audio | https://github.com/bevyengine/bevy |
+| `bevy` (only `3d`, `audio`, `bevy_anti_alias`) | 0.20.1 | MIT OR Apache-2.0 | ECS, wgpu rendering, window, assets, audio | https://github.com/bevyengine/bevy |
 | `bevy_egui` | 0.43.2 | MIT | egui 0.36 integration in Bevy 0.20 | https://github.com/vladbat00/bevy_egui |
 | `geo` | 0.34.0 | MIT OR Apache-2.0 | Polygon geometry (earcut, triangulation) | https://github.com/georust/geo |
 | `geojson` | 1.0.0 | MIT/Apache-2.0 | Parsing the embedded 50m borders | https://github.com/georust/geojson |
@@ -22,6 +22,9 @@ Notes:
 - `native/Cargo.lock` is committed and CI builds use `--locked` where needed.
 - `serde_json/float_roundtrip` (#103): reads back every decimal exactly as written, so a
   loaded save equals the original. No extra crate.
+- `bevy` has no default features (#112): the 2D and UI plugins are no longer registered,
+  because the interface is egui. `bevy_ui`, `bevy_ui_render` and `bevy_sprite_render` are
+  still compiled: `bevy_egui` asks for them. Only `bevy_ui_widgets` goes away.
 - `bevy/dynamic_linking` is available only behind the `dev` feature, for local rebuilds.
 - `bevy/trace_tracy` is available only behind the `tracy` feature, off by default (#111).
   It adds `tracing-tracy`, `tracy-client`, `tracy-client-sys`, `tracing-error` and
@@ -34,7 +37,7 @@ Notes:
 
 | Tool | Version/action | Role |
 |---|---|---|
-| `rust-toolchain.toml` | 1.99.1 (rustfmt, clippy) | Working toolchain; crate MSRV 1.97.1 |
+| `rust-toolchain.toml` | 1.99.1 (rustfmt, clippy) | Working toolchain; crate MSRV 1.97.1, checked by the `msrv` job |
 | `cargo-deny` / `EmbarkStudios/cargo-deny-action@v2` | policy in `deny.toml` | RustSec advisories, SPDX licences, bans, sources |
 | Dependabot | `.github/dependabot.yml` | Weekly Cargo PRs (minor/patch and major groups), monthly GitHub Actions PRs |
 | `cargo test` / fmt / clippy | CI `native.yml` | Blocking gates |
