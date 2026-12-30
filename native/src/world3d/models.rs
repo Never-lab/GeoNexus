@@ -43,10 +43,11 @@ pub enum ModelSlot {
     Drone,
     Construction,
     Port,
+    Globe,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -68,6 +69,7 @@ impl ModelSlot {
         Self::Drone,
         Self::Construction,
         Self::Port,
+        Self::Globe,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -94,6 +96,7 @@ impl ModelSlot {
             Self::Drone => "drone.glb",
             Self::Construction => "construction.glb",
             Self::Port => "port.glb",
+            Self::Globe => "globe.glb",
         }
     }
 
@@ -141,7 +144,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 13] = [
+const ORIGINAL_MODELS: [ModelSlot; 14] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -155,6 +158,7 @@ const ORIGINAL_MODELS: [ModelSlot; 13] = [
     ModelSlot::Drone,
     ModelSlot::Construction,
     ModelSlot::Port,
+    ModelSlot::Globe,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
@@ -228,25 +232,37 @@ pub(crate) fn load_builtin_glb_models(
     // load via `scan_blender_glb_overrides`.
 }
 
+/// Resolves a user drop-in first, then the embedded original model.
+pub(crate) fn model_asset_uri(slot: ModelSlot) -> Option<String> {
+    let filename = slot.filename();
+    if blender_models_dir().join(filename).is_file() {
+        Some(format!("{BLENDER_ASSET_SOURCE}://{filename}"))
+    } else if ORIGINAL_MODELS.contains(&slot) {
+        Some(format!(
+            "embedded://geonexus_native/assets/models/{filename}"
+        ))
+    } else {
+        None
+    }
+}
+
 /// Preloads `<runtime_base_dir>/models/<slot>.glb` when present (registered
 /// `"blender"` asset source), otherwise the embedded original model, if any.
 pub(crate) fn scan_blender_glb_overrides(
     asset_server: Res<AssetServer>,
     mut overrides: ResMut<BlenderModelOverrides>,
 ) {
-    let dir = blender_models_dir();
     for slot in ModelSlot::ALL {
         let filename = slot.filename();
-        let uri = if dir.join(filename).is_file() {
-            info!("World3d: loaded Blender override models/{filename}");
-            format!("{BLENDER_ASSET_SOURCE}://{filename}")
-        } else if ORIGINAL_MODELS.contains(&slot) {
-            info!("World3d: loaded original model {filename}");
-            overrides.originals.insert(slot);
-            format!("embedded://geonexus_native/assets/models/{filename}")
-        } else {
+        let Some(uri) = model_asset_uri(slot) else {
             continue;
         };
+        if uri.starts_with("embedded://") {
+            info!("World3d: loaded original model {filename}");
+            overrides.originals.insert(slot);
+        } else {
+            info!("World3d: loaded Blender override models/{filename}");
+        }
         let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
         overrides.scenes.insert(slot, WorldAssetRoot(handle));
     }
@@ -1816,7 +1832,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 13] = [
+        let models: [(&[u8], usize); 14] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1830,6 +1846,7 @@ mod tests {
             (include_bytes!("../assets/models/drone.glb"), 1),
             (include_bytes!("../assets/models/construction.glb"), 0),
             (include_bytes!("../assets/models/port.glb"), 0),
+            (include_bytes!("../assets/models/globe.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {

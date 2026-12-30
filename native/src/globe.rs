@@ -1,6 +1,9 @@
+#[cfg(test)]
+use bevy::mesh::VertexAttributeValues;
 use bevy::{
     asset::RenderAssetUsages,
-    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues},
+    gltf::GltfAssetLabel,
+    mesh::{MeshVertexBufferLayoutRef, PrimitiveTopology},
     pbr::{Material, MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
@@ -51,6 +54,8 @@ pub const STAR_RADIUS: f32 = 40.0;
 pub const STAR_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 pub(crate) const BLUE_MARBLE_URI: &str =
     "embedded://geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png";
+pub(crate) const GLOBE_OCEAN_URI: &str =
+    "embedded://geonexus_native/assets/earth/globe_ocean_artcraft.png";
 
 // Plant markers (#69): compact, well-proportioned miniature pins seated flush
 // on the globe shell (tagged GlobeSurface so they never leak onto the 2D map),
@@ -72,9 +77,9 @@ pub(crate) struct AtmosphereSurface;
 #[derive(Component)]
 pub(crate) struct StarsSurface;
 
-/// Shared equirectangular textures generated once at startup. `relief` is
-/// multiplied over every nation's political base color; `ocean` carries the
-/// cartographic ocean gradient, bathymetry shelves and subtle sea noise.
+/// Shared equirectangular textures loaded once at startup. `relief` is baked
+/// procedurally and multiplied over political fills; `ocean` is the smooth
+/// ArtCraft latitude gradient used by the custom water shader.
 #[derive(Resource)]
 pub(crate) struct GlobeTextures {
     pub(crate) ocean: Handle<Image>,
@@ -149,6 +154,7 @@ impl Plugin for GlobePlugin {
         // Embed the WGSL source in the binary: no assets folder needed at runtime.
         bevy::asset::embedded_asset!(app, "shaders/atmosphere.wgsl");
         bevy::asset::embedded_asset!(app, "assets/earth/world.topo.bathy.200401.3x5400x2700.png");
+        bevy::asset::embedded_asset!(app, "assets/earth/globe_ocean_artcraft.png");
         app.add_plugins(MaterialPlugin::<AtmosphereMaterial>::default());
         app.init_resource::<GlobePresentation>();
         app.init_resource::<PlantMarkerLayer>();
@@ -210,22 +216,31 @@ impl Material for AtmosphereMaterial {
     }
 }
 
-/// Loads the country shapes once and bakes both equirectangular globe
-/// textures before the globe/country startup systems consume the handles.
+/// Loads the ArtCraft ocean and bakes the equirectangular relief before the
+/// globe/country startup systems consume the handles.
 pub(crate) fn setup_globe_textures(world: &mut World) {
     let countries = load_countries().unwrap_or_else(|err| {
         error!("Failed to load globe countries: {err}");
         Vec::new()
     });
-    let (ocean, relief) = generate_globe_textures(
+    let ocean = world
+        .resource::<AssetServer>()
+        .load_builder()
+        .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
+            settings.is_srgb = true;
+            settings.sampler =
+                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    ..default()
+                });
+        })
+        .load(GLOBE_OCEAN_URI);
+    let (_, relief) = generate_globe_textures(
         &countries,
         GLOBE_TEXTURE_W as usize,
         GLOBE_TEXTURE_H as usize,
     );
-    let (ocean, relief) = {
-        let mut images = world.resource_mut::<Assets<Image>>();
-        (images.add(ocean), images.add(relief))
-    };
+    let relief = world.resource_mut::<Assets<Image>>().add(relief);
     world.insert_resource(GlobeTextures { ocean, relief });
 }
 
@@ -240,15 +255,25 @@ fn spawn_globe(
     mut atmosphere_materials: ResMut<Assets<AtmosphereMaterial>>,
     asset_server: Res<AssetServer>,
 ) {
-    let political_mesh = meshes.add(ocean_mesh());
+    let globe_mesh = asset_server.load(
+        GltfAssetLabel::Primitive {
+            mesh: 0,
+            primitive: 0,
+        }
+        .from_asset(
+            crate::world3d::models::model_asset_uri(crate::world3d::models::ModelSlot::Globe)
+                .expect("the authored globe GLB must be embedded"),
+        ),
+    );
+    let political_mesh = globe_mesh.clone();
     let political_material = water_materials.add(crate::water::make_ocean_material(
         textures.ocean.clone(),
         water_shared.globe_coast_mask.clone(),
-        water_shared.wave_normal.clone(),
+        water_shared.globe_wave_normal.clone(),
         true,
         false,
     ));
-    let geographic_mesh = meshes.add(geographic_globe_mesh());
+    let geographic_mesh = globe_mesh;
     let blue_marble_tex = asset_server
         .load_builder()
         .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
@@ -262,7 +287,7 @@ fn spawn_globe(
     let geographic_material = water_materials.add(crate::water::make_ocean_material(
         blue_marble_tex,
         water_shared.globe_coast_mask.clone(),
-        water_shared.wave_normal.clone(),
+        water_shared.globe_wave_normal.clone(),
         true,
         true,
     ));
@@ -465,6 +490,7 @@ fn ocean_color_at_abs_latitude(abs_lat_deg: f32) -> [f32; 4] {
 /// Custom UV sphere aligned with `lat_lon_to_vec3` and the equirectangular
 /// textures: u = (lon + 180) / 360, v = (90 - lat) / 180, seam at the
 /// antimeridian (duplicate columns). Faces outward.
+#[cfg(test)]
 fn uv_sphere_mesh(radius: f32, lon_segments: u32, lat_segments: u32) -> Mesh {
     let lon_segments = lon_segments.max(3);
     let lat_segments = lat_segments.max(2);
@@ -509,6 +535,7 @@ fn uv_sphere_mesh(radius: f32, lon_segments: u32, lat_segments: u32) -> Mesh {
     .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
+#[cfg(test)]
 fn ocean_mesh() -> Mesh {
     uv_sphere_mesh(GLOBE_RADIUS, 128, 64)
 }
@@ -538,6 +565,7 @@ fn political_ocean_mesh() -> Mesh {
 
 /// Remap the UV sphere onto the game's +Y/equirectangular convention:
 /// U=0/1 at ±180°, U=0.5 at Greenwich, and V=0 at the north pole.
+#[cfg(test)]
 fn geographic_globe_mesh() -> Mesh {
     let mut mesh = Sphere::new(GLOBE_RADIUS).mesh().uv(128, 64);
     let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
@@ -1375,6 +1403,38 @@ mod tests {
                 "geonexus_native/assets/earth/world.topo.bathy.200401.3x5400x2700.png"
             )
         );
+    }
+
+    #[test]
+    fn authored_globe_glb_keeps_facets_uvs_and_embedded_assets() {
+        let bytes = include_bytes!("assets/models/globe.glb");
+        assert_eq!(&bytes[..4], b"glTF");
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        let mut triangles = 0;
+        let mut vertices = 0;
+        for mesh in doc["meshes"].as_array().unwrap() {
+            for primitive in mesh["primitives"].as_array().unwrap() {
+                let attributes = &primitive["attributes"];
+                let count = |name: &str| {
+                    let index = attributes[name].as_u64().unwrap() as usize;
+                    doc["accessors"][index]["count"].as_u64().unwrap()
+                };
+                let position_count = count("POSITION");
+                assert_eq!(count("NORMAL"), position_count);
+                assert_eq!(count("TEXCOORD_0"), position_count);
+                vertices += position_count as usize;
+                let indices = primitive["indices"].as_u64().unwrap() as usize;
+                triangles += doc["accessors"][indices]["count"].as_u64().unwrap() as usize / 3;
+            }
+        }
+        assert_eq!(triangles, 1280);
+        assert_eq!(vertices, 3840);
+        for key in ["buffers", "images"] {
+            for item in doc[key].as_array().into_iter().flatten() {
+                assert!(item.get("uri").is_none(), "external authored globe {key}");
+            }
+        }
     }
 
     #[test]

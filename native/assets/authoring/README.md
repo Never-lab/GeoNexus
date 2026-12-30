@@ -72,6 +72,12 @@ sono nell'eseguibile ma **nessun codice li carica**.
 | `drone` | 966 | slot nuovo, elica `rotor_0`; usato nei raid di droni | prova in gioco |
 | `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
 | `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
+| `globe` | 1.280 | UV equirettangolari; oceano WGSL e Blue Marble restano nel motore | approvazione visiva in gioco |
+
+`globe` è l'eccezione dimensionale alla miniatura 1×1: la mesh ha raggio `2.0`,
+coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animata
+e nuvole restano sistemi del motore. Il generatore `tools/asset_globe.py` legge il
+raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
 ### Fatti in Blender dal collaboratore: non rifare
 
@@ -85,7 +91,7 @@ e hanno la precedenza sugli originali. `docs/STATUS.md` cita anche un
 |---|---|
 | `cargo_ship` | in attesa del file Blender citato sopra |
 | `missile`, `tanker` | mesh scolpite recenti, leggibili alla scala della mappa |
-| Rilievi, costa, acqua, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
+| Rilievi, costa, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
 
 ### Stati di gioco sui GLB
 

@@ -1,0 +1,45 @@
+{
+  "height": {
+    "size": [
+      512,
+      512
+    ],
+    "channels": 1,
+    "bitDepth": 8,
+    "file": "globe_wave_height.png",
+    "colorSpace": "Non-Color height data",
+    "periodic": true,
+    "waves": [
+      {
+        "kx": 2,
+        "ky": 1,
+        "amplitude": 0.1,
+        "phase": 0.35
+      },
+      {
+        "kx": -3,
+        "ky": 2,
+        "amplitude": 0.05,
+        "phase": 1.4
+      },
+      {
+        "kx": 5,
+        "ky": -3,
+        "amplitude": 0.025,
+        "phase": 2.1
+      }
+    ]
+  },
+  "latitude": {
+    "size": [
+      512,
+      512
+    ],
+    "channels": 1,
+    "bitDepth": 8,
+    "file": "globe_latitude.png",
+    "colorSpace": "Non-Color UV coordinate",
+    "row0": 0,
+    "lastRow": 255
+  }
+}

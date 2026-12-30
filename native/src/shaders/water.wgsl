@@ -147,8 +147,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var wind_patch: f32;
     var detail_lod: f32;
 
+    var facet_n: vec3<f32>;
+
     if is_globe {
-        geom_n = normalize(in.world_normal);
+        facet_n = normalize(in.world_normal);
+        // Wave optics need a continuous sphere normal. Using the authored flat
+        // face normal here breaks triplanar weights, tangent frames and GGX into
+        // visible triangles. Keep that normal only for restrained facet shading.
+        geom_n = normalize(in.world_position.xyz);
         let ref_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(geom_n.y) > 0.96);
         tangent = normalize(cross(ref_up, geom_n));
         bitangent = normalize(cross(geom_n, tangent));
@@ -168,7 +174,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         wave_xy = blended.xy;
         wind_patch = blended.z;
     } else {
-        geom_n = vec3<f32>(0.0, 0.0, 1.0);
+        facet_n = vec3<f32>(0.0, 0.0, 1.0);
+        geom_n = facet_n;
         tangent = vec3<f32>(1.0, 0.0, 0.0);
         bitangent = vec3<f32>(0.0, 1.0, 0.0);
 
@@ -210,7 +217,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Pronounced directional wave-facet contrast so sunlit swells & dark troughs clearly ripple!
     let facet_lit = smoothstep(-0.35, 0.55, wave_xy.x * l_dir.x + wave_xy.y * l_dir.y);
     let diffuse_light = 0.36 + 0.88 * ndotl + facet_lit * 0.24 * (0.45 + 0.55 * detail_lod);
-    var color = water_body * diffuse_light;
+    let facet_light = select(1.0, 0.95 + 0.10 * saturate(dot(facet_n, l_dir)), is_globe);
+    var color = water_body * diffuse_light * facet_light;
 
     // 2. Clearcoat / Schlick Fresnel sky dome reflection (F0 = 0.022 for ocean water)
     // Kept deep & rich (never milky!) so liquid reflections enhance dark maritime blue.
