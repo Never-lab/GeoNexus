@@ -175,6 +175,13 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
+
+- **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.
+- **Errori di caricamento**: i motivi della validazione sono in italiano, con il nome della nazione.
+- **Fronti**: l'etichetta `FRONTE` non si disegna se tocca HUD o pannelli.
+- Prima (a sinistra) e dopo: `docs/rust-ui-small-defects-2026-12-30.png`.
+
 ## Prestazioni v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
 
 - **Elenco salvataggi (#104)**: legge solo versione, data e metadati; la validazione

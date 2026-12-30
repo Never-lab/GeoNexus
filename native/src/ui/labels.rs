@@ -713,7 +713,7 @@ pub(crate) fn wide_label_visible(
     !overlaps_shell(block, label_rect)
 }
 
-fn overlaps_shell(block: &ShellPointerBlock, label_rect: &egui::Rect) -> bool {
+pub(crate) fn overlaps_shell(block: &ShellPointerBlock, label_rect: &egui::Rect) -> bool {
     [
         block.hud,
         block.dock,

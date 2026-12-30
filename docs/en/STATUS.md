@@ -151,6 +151,13 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
+
+- **Saves**: the slot line wraps before the buttons, so the date stays readable.
+- **Load errors**: validation reasons are in Italian and name the nation.
+- **Fronts**: the `FRONTE` label is not drawn when it touches the HUD or a panel.
+- Before (left) and after: `docs/rust-ui-small-defects-2026-12-30.png`.
+
 ## Performance v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
 
 - **Save list (#104)**: it reads only version, date and metadata; full validation happens on

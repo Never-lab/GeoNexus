@@ -1078,6 +1078,10 @@ pub(crate) fn draw_nexus_map_overlay(
             let badge_pos = fpos + egui::vec2(0.0, -40.0);
             let pill_rect =
                 egui::Rect::from_center_size(badge_pos, galley.size() + egui::vec2(12.0, 5.0));
+            // `project_geo` only clears the anchor: the pill sits above it.
+            if overlaps_shell(block, &pill_rect) {
+                continue;
+            }
             let hovered = !over_shell
                 && pointer
                     .is_some_and(|p| pill_rect.expand(4.0).contains(p) || p.distance(fpos) <= 14.0);
