@@ -183,6 +183,12 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
   slot singolo, `set_commit`, il catalogo GLB sempre vuoto con il suo sistema di avvio e
   `ship_cargo_a.glb`, che nessuno mostrava. Nessun cambio di gioco.
 
+## Nazione del giocatore come risorsa: `#108` (2026-12-30, branch `refactor/v1.8.0-player-resource`)
+
+- La risorsa `PlayerNation` sostituisce la variabile globale; `advance_day` e le funzioni di
+  simulazione ricevono la nazione come parametro. 1095 giorni simulati danno lo stesso stato finale.
+- Un caricamento fallito lascia uguali nazione e mondo: un test lo prova in quattro casi.
+
 ## Stati Bevy e risorse con nome: `#109` (2026-12-30, branch `refactor/v1.8.0-states-resources`)
 
 - `PlayPhase` e `MapView` sono stati Bevy: condizioni `run_if`, pulizia in `OnExit` e ordine

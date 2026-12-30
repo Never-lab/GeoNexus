@@ -1,5 +1,5 @@
 use crate::diplomacy::DiplomacyState;
-use crate::economy::{player_iso, NationEconomy, SocialGroupId};
+use crate::economy::{NationEconomy, SocialGroupId};
 use crate::news::NewsDraft;
 
 /// Parliament laws. Passive books stay unchanged until a law is enacted.
@@ -1446,12 +1446,12 @@ pub fn negotiate_party_on_bill(
 
 /// Daily tick of any active parliamentary bill for the player nation (Issue #37).
 pub fn tick_active_bill(
+    player: &str,
     nations: &mut [NationEconomy],
     player_government: bool,
     diplomacy: &mut DiplomacyState,
     day: u32,
 ) -> Option<LawOutcome> {
-    let player = player_iso().to_string();
     let index = nations.iter().position(|n| n.iso_num == player)?;
     let occupied = nations[index].under_foreign_control();
     let bill = nations[index].active_bill.as_mut()?;
@@ -1468,10 +1468,11 @@ pub fn tick_active_bill(
         return None;
     }
     let finished = nations[index].active_bill.take()?;
-    resolve_bill(nations, index, &finished, diplomacy, day)
+    resolve_bill(player, nations, index, &finished, diplomacy, day)
 }
 
 fn resolve_bill(
+    player_iso: &str,
     nations: &mut [NationEconomy],
     index: usize,
     bill: &ActiveBill,
@@ -1690,9 +1691,9 @@ fn resolve_bill(
                 100.0,
             ));
             if diplomacy.eu_federation_progress >= 100.0 && !diplomacy.eu_federated {
-                if let Some(milestone) =
-                    crate::politics::apply_eu_federation_milestone(diplomacy, nations, day)
-                {
+                if let Some(milestone) = crate::politics::apply_eu_federation_milestone(
+                    player_iso, diplomacy, nations, day,
+                ) {
                     news.push(milestone);
                 }
             }
@@ -1833,6 +1834,7 @@ fn round1(value: f64) -> f64 {
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn propose_with_state(
+    player: &str,
     nations: &mut [NationEconomy],
     player_government: bool,
     law_id: &str,
@@ -1840,7 +1842,6 @@ pub fn propose_with_state(
     diplomacy: &mut DiplomacyState,
     day: u32,
 ) -> Result<LawOutcome, String> {
-    let player = player_iso().to_string();
     let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
         return Err("Disegno di legge o nazione non trovato.".into());
     };
@@ -1866,7 +1867,7 @@ pub fn propose_with_state(
                     ""
                 }
             ),
-            nation_iso: player.clone(),
+            nation_iso: player.to_string(),
         });
         if law.eu_unity_boost > 0.0 && nations[index].has_alliance("UE") {
             diplomacy.eu_federation_progress = round2(clamp(
@@ -1876,7 +1877,7 @@ pub fn propose_with_state(
             ));
             if diplomacy.eu_federation_progress >= 100.0 && !diplomacy.eu_federated {
                 if let Some(milestone) =
-                    crate::politics::apply_eu_federation_milestone(diplomacy, nations, day)
+                    crate::politics::apply_eu_federation_milestone(player, diplomacy, nations, day)
                 {
                     news.push(milestone);
                 }
@@ -1892,7 +1893,7 @@ pub fn propose_with_state(
                 "L’Aula respinge il provvedimento del Governo ({} favorevoli, {} contrari, {} astenuti). La maggioranza perde compattezza e capitale politico.",
                 core.forecast.yes_seats, core.forecast.no_seats, core.forecast.abstain_seats
             ),
-            nation_iso: player,
+            nation_iso: player.to_string(),
         });
     }
     Ok(LawOutcome {
@@ -2141,6 +2142,7 @@ mod b3_laws_tests {
         let mut diplomacy = DiplomacyState::default();
         align_parties(&mut nations[italy_index], 0.1, -0.45, 0.3);
         let first = propose_with_state(
+            "380",
             &mut nations,
             true,
             "eu_fiscal_union",
@@ -2162,6 +2164,7 @@ mod b3_laws_tests {
 
         align_parties(&mut nations[italy_index], 0.0, -0.55, 0.35);
         let second = propose_with_state(
+            "380",
             &mut nations,
             true,
             "eu_federal_referendum",
@@ -2193,6 +2196,7 @@ mod b3_laws_tests {
             ..DiplomacyState::default()
         };
         let outcome = propose_with_state(
+            "380",
             &mut nations,
             true,
             "eu_fiscal_union",
@@ -2234,16 +2238,15 @@ mod b3_laws_tests {
             0.0,
         );
         assert!(!forecast.will_pass);
-        let outcome = crate::economy::with_test_player("380", || {
-            propose_with_state(
-                &mut nations,
-                true,
-                "nationalize_grid",
-                false,
-                &mut diplomacy,
-                3,
-            )
-        })
+        let outcome = propose_with_state(
+            "380",
+            &mut nations,
+            true,
+            "nationalize_grid",
+            false,
+            &mut diplomacy,
+            3,
+        )
         .expect("vote");
         assert!(!outcome.passed);
         assert_eq!(
@@ -2266,6 +2269,7 @@ mod b3_laws_tests {
         let mut nations = world_nations();
         let mut diplomacy = DiplomacyState::default();
         let err = propose_with_state(
+            "380",
             &mut nations,
             false,
             "tax_wedge_cut",
@@ -2336,7 +2340,7 @@ mod b3_laws_tests {
         let days = nations[idx].active_bill.as_ref().unwrap().days_left;
         let mut final_outcome = None;
         for step in 0..days {
-            final_outcome = tick_active_bill(&mut nations, true, &mut diplomacy, 13 + step);
+            final_outcome = tick_active_bill("380", &mut nations, true, &mut diplomacy, 13 + step);
         }
         let outcome = final_outcome.expect("bill resolved on final day");
         assert!(outcome.passed);
@@ -2406,7 +2410,8 @@ mod b3_laws_tests {
             seed: 42,
             deposit_cp: 11.0,
         });
-        let outcome = tick_active_bill(&mut nations, true, &mut diplomacy, 29).expect("resolved");
+        let outcome =
+            tick_active_bill("380", &mut nations, true, &mut diplomacy, 29).expect("resolved");
         let ministers_after = nations[idx]
             .politicians
             .iter()
@@ -2427,66 +2432,64 @@ mod b3_laws_tests {
 
     #[test]
     fn issue130_bill_second_half_cp_enforced_covered_partial_and_zero() {
-        crate::economy::with_test_player("380", || {
-            let mut nations = world_nations();
-            let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
-            let mut diplomacy = DiplomacyState::default();
+        let mut nations = world_nations();
+        let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+        let mut diplomacy = DiplomacyState::default();
 
-            // 1. Fully covered balance: passes and pays full remaining CP.
-            nations[idx].political_capital = 60.0;
-            introduce_bill(&mut nations[idx], true, "tax_wedge_cut", false, 10).unwrap();
-            let remaining = committed_bill_cp(&nations[idx]);
-            assert!(remaining > 0.0);
-            let cp_before_vote = nations[idx].political_capital;
-            let days = nations[idx].active_bill.as_ref().unwrap().days_left;
-            let mut out_full = None;
-            for step in 0..days {
-                out_full = tick_active_bill(&mut nations, true, &mut diplomacy, 11 + step);
-            }
-            let out_full = out_full.expect("resolved");
-            assert!(out_full.passed);
-            assert_eq!(committed_bill_cp(&nations[idx]), 0.0);
-            assert!((nations[idx].political_capital - (cp_before_vote - remaining)).abs() < 0.05);
+        // 1. Fully covered balance: passes and pays full remaining CP.
+        nations[idx].political_capital = 60.0;
+        introduce_bill(&mut nations[idx], true, "tax_wedge_cut", false, 10).unwrap();
+        let remaining = committed_bill_cp(&nations[idx]);
+        assert!(remaining > 0.0);
+        let cp_before_vote = nations[idx].political_capital;
+        let days = nations[idx].active_bill.as_ref().unwrap().days_left;
+        let mut out_full = None;
+        for step in 0..days {
+            out_full = tick_active_bill("380", &mut nations, true, &mut diplomacy, 11 + step);
+        }
+        let out_full = out_full.expect("resolved");
+        assert!(out_full.passed);
+        assert_eq!(committed_bill_cp(&nations[idx]), 0.0);
+        assert!((nations[idx].political_capital - (cp_before_vote - remaining)).abs() < 0.05);
 
-            // 2. Zero CP at final vote: rejected, law NOT enacted.
-            let mut nations_zero = world_nations();
-            let iz = nations_zero
-                .iter()
-                .position(|n| n.iso_num == "380")
-                .unwrap();
-            nations_zero[iz].political_capital = 60.0;
-            introduce_bill(&mut nations_zero[iz], true, "tax_wedge_cut", false, 10).unwrap();
-            nations_zero[iz].political_capital = 0.0;
-            let days_z = nations_zero[iz].active_bill.as_ref().unwrap().days_left;
-            let mut out_zero = None;
-            for step in 0..days_z {
-                out_zero = tick_active_bill(&mut nations_zero, true, &mut diplomacy, 11 + step);
-            }
-            let out_zero = out_zero.expect("resolved");
-            assert!(!out_zero.passed, "bill with 0 CP balance must fail");
-            assert!(!nations_zero[iz].has_law("tax_wedge_cut"));
-            assert!(out_zero.message.contains("saldo CP scoperto"));
+        // 2. Zero CP at final vote: rejected, law NOT enacted.
+        let mut nations_zero = world_nations();
+        let iz = nations_zero
+            .iter()
+            .position(|n| n.iso_num == "380")
+            .unwrap();
+        nations_zero[iz].political_capital = 60.0;
+        introduce_bill(&mut nations_zero[iz], true, "tax_wedge_cut", false, 10).unwrap();
+        nations_zero[iz].political_capital = 0.0;
+        let days_z = nations_zero[iz].active_bill.as_ref().unwrap().days_left;
+        let mut out_zero = None;
+        for step in 0..days_z {
+            out_zero = tick_active_bill("380", &mut nations_zero, true, &mut diplomacy, 11 + step);
+        }
+        let out_zero = out_zero.expect("resolved");
+        assert!(!out_zero.passed, "bill with 0 CP balance must fail");
+        assert!(!nations_zero[iz].has_law("tax_wedge_cut"));
+        assert!(out_zero.message.contains("saldo CP scoperto"));
 
-            // 3. Partial CP at final vote: drains CP to 0 and applies shortfall penalty.
-            let mut nations_part = world_nations();
-            let ip = nations_part
-                .iter()
-                .position(|n| n.iso_num == "380")
-                .unwrap();
-            nations_part[ip].political_capital = 60.0;
-            introduce_bill(&mut nations_part[ip], true, "tax_wedge_cut", false, 10).unwrap();
-            let rem_p = committed_bill_cp(&nations_part[ip]);
-            nations_part[ip].political_capital = (rem_p * 0.4).max(1.0);
-            let coh_before = nations_part[ip].coalition_cohesion;
-            let days_p = nations_part[ip].active_bill.as_ref().unwrap().days_left;
-            let mut out_part = None;
-            for step in 0..days_p {
-                out_part = tick_active_bill(&mut nations_part, true, &mut diplomacy, 11 + step);
-            }
-            let out_part = out_part.expect("resolved");
-            assert_eq!(nations_part[ip].political_capital, 0.0);
-            assert!(out_part.message.contains("CP parziali"));
-            assert!(nations_part[ip].coalition_cohesion < coh_before);
-        });
+        // 3. Partial CP at final vote: drains CP to 0 and applies shortfall penalty.
+        let mut nations_part = world_nations();
+        let ip = nations_part
+            .iter()
+            .position(|n| n.iso_num == "380")
+            .unwrap();
+        nations_part[ip].political_capital = 60.0;
+        introduce_bill(&mut nations_part[ip], true, "tax_wedge_cut", false, 10).unwrap();
+        let rem_p = committed_bill_cp(&nations_part[ip]);
+        nations_part[ip].political_capital = (rem_p * 0.4).max(1.0);
+        let coh_before = nations_part[ip].coalition_cohesion;
+        let days_p = nations_part[ip].active_bill.as_ref().unwrap().days_left;
+        let mut out_part = None;
+        for step in 0..days_p {
+            out_part = tick_active_bill("380", &mut nations_part, true, &mut diplomacy, 11 + step);
+        }
+        let out_part = out_part.expect("resolved");
+        assert_eq!(nations_part[ip].political_capital, 0.0);
+        assert!(out_part.message.contains("CP parziali"));
+        assert!(nations_part[ip].coalition_cohesion < coh_before);
     }
 }

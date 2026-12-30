@@ -177,8 +177,8 @@ pub(crate) fn draw_tab_world(
     world_ui: &mut WorldUiState,
     sfx: &mut SfxRequests,
 ) {
-    let player_iso = player_iso();
-    let Some(player) = player_nation(economies) else {
+    let player_iso = world.player.iso();
+    let Some(player) = player_nation(player_iso, economies) else {
         ui.label("Dati della nazione non disponibili.");
         return;
     };
@@ -233,6 +233,7 @@ pub(crate) fn draw_tab_world(
             }
             if let Some((id, accept)) = accepted {
                 answer_proposal(
+                    player_iso,
                     &mut world.diplomacy,
                     &mut world.intel,
                     &world.wars,
@@ -531,6 +532,7 @@ pub(crate) fn draw_tab_world(
     }
     if let Some((target, action)) = pending_action {
         let message = run_foreign_action(
+            player_iso,
             &mut world.intel,
             &mut world.wars,
             &mut world.diplomacy,

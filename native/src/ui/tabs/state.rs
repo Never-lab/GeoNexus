@@ -1186,7 +1186,8 @@ fn draw_doctrine_tree(
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) {
-    let Some(player) = player_nation(economies) else {
+    let player_iso = world.player.iso();
+    let Some(player) = player_nation(player_iso, economies) else {
         return;
     };
     let government = world.campaign.player_government;
@@ -1324,7 +1325,7 @@ fn draw_doctrine_tree(
 
     if let Some(node_id) = chosen_node {
         for (nation, mut econ) in economies.iter_mut() {
-            if nation.iso_num == player_iso() {
+            if nation.iso_num == player_iso {
                 match crate::nexus::unlock_doctrine(
                     &mut world.nexus,
                     &mut econ,
@@ -1356,7 +1357,8 @@ fn draw_chokepoints_and_memory(
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) {
-    let Some(player) = player_nation(economies) else {
+    let player_iso = world.player.iso();
+    let Some(player) = player_nation(player_iso, economies) else {
         return;
     };
     let government = world.campaign.player_government;
@@ -1456,7 +1458,7 @@ fn draw_chokepoints_and_memory(
 
     if let Some(cp_id) = escort_target {
         for (nation, mut econ) in economies.iter_mut() {
-            if nation.iso_num == player_iso() {
+            if nation.iso_num == player_iso {
                 match crate::nexus::escort_chokepoint(
                     &mut world.nexus,
                     &mut econ,
@@ -1493,7 +1495,7 @@ fn draw_chokepoints_and_memory(
             );
             ui.add_space(5.0);
             for iso in major_isos {
-                if iso == player_iso() {
+                if iso == player_iso {
                     continue;
                 }
                 let name = crate::economy::nation_name(iso).unwrap_or(iso);
@@ -1588,6 +1590,7 @@ pub(crate) fn draw_tab_state(
     sfx: &mut SfxRequests,
     briefing: bool,
 ) {
+    let player_iso = world.player.iso();
     let active = StateSubTab::ALL
         .iter()
         .position(|sub| *sub == state_ui.tab)
@@ -1613,9 +1616,9 @@ pub(crate) fn draw_tab_state(
         StateSubTab::Overview => {}
     }
 
-    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
+    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso);
     match selected {
-        Some(nation) if nation.iso_num != player_iso() => {
+        Some(nation) if nation.iso_num != player_iso => {
             crate::theme::section().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     crate::flags::draw_flag(ui, &nation.iso_num, 16.0);
@@ -1632,7 +1635,7 @@ pub(crate) fn draw_tab_state(
                 )
                 .clicked()
                 {
-                    focus.selected = Some(player_iso().to_string());
+                    focus.selected = Some(player_iso.to_string());
                 }
             });
         }
@@ -1739,7 +1742,7 @@ pub(crate) fn draw_tab_state(
     }
     if let Some((_, economy)) = economies
         .iter()
-        .find(|(nation, _)| nation.iso_num == player_iso())
+        .find(|(nation, _)| nation.iso_num == player_iso)
     {
         draw_promises(
             ui,

@@ -7,7 +7,7 @@ use crate::{
     campaign::CampaignState,
     countries::Nation,
     diplomacy::DiplomacyState,
-    economy::{world_isos, ClimateState, GlobalMarket, NationEconomy},
+    economy::{world_isos, ClimateState, GlobalMarket, IsoCode, NationEconomy, PlayerNation},
     events::EventState,
     game::{ClockSpeed, GameClock},
     intel::IntelState,
@@ -83,6 +83,7 @@ pub struct SavedClimate {
 impl NativeSave {
     #[allow(clippy::too_many_arguments)]
     pub fn capture(
+        player: PlayerNation,
         clock: &GameClock,
         hour: u8,
         market: &GlobalMarket,
@@ -118,7 +119,7 @@ impl NativeSave {
             mandate: mandate.clone(),
             nexus: nexus.clone(),
             rng_state: rng.state(),
-            player_iso: crate::economy::player_iso().to_string(),
+            player_iso: player.iso().to_string(),
             news: news_log.to_save_items(),
             news_items: news_log.structured_items().to_vec(),
             nations: saved,
@@ -128,6 +129,7 @@ impl NativeSave {
     #[allow(clippy::too_many_arguments)]
     pub fn apply(
         &self,
+        player_nation: &mut PlayerNation,
         clock: &mut GameClock,
         market: &mut GlobalMarket,
         climate: &mut ClimateState,
@@ -143,17 +145,28 @@ impl NativeSave {
         nations: &mut Query<(&Nation, &mut NationEconomy)>,
     ) -> Result<(), String> {
         self.validate()?;
+        // Every check comes before the first write: a load that fails changes nothing.
+        let chosen = IsoCode::known(&self.player_iso)
+            .ok_or_else(|| format!("nazione del giocatore sconosciuta ({})", self.player_iso))?;
         for iso in world_isos() {
             if !nations.iter().any(|(nation, _)| nation.iso_num == iso) {
                 return Err(format!("manca l'economia di {}", nation_label(iso)));
             }
         }
-        if !crate::economy::set_player_iso(&self.player_iso) {
-            return Err(format!(
-                "nazione del giocatore sconosciuta ({})",
-                self.player_iso
-            ));
+        for (nation, _) in nations.iter() {
+            if self
+                .nations
+                .iter()
+                .all(|saved| saved.iso_num != nation.iso_num)
+            {
+                return Err(format!(
+                    "manca l'economia di {}",
+                    nation_label(&nation.iso_num)
+                ));
+            }
         }
+        *player_nation = PlayerNation(chosen);
+        let player = player_nation.iso();
         clock.day = self.day;
         *market = self.market.clone();
         climate.co2_ppm = self.climate.co2_ppm;
@@ -163,7 +176,7 @@ impl NativeSave {
         for war in &mut wars.fronts {
             war.sync_phase();
         }
-        crate::war::allocate_player_fronts(wars, crate::economy::player_iso());
+        crate::war::allocate_player_fronts(wars, player);
         *intel = self.intel.clone();
         *diplomacy = self.diplomacy.clone();
         *campaign = self.campaign.clone();
@@ -179,17 +192,13 @@ impl NativeSave {
                 .iter()
                 .find(|entry| entry.iso_num == nation.iso_num)
             else {
-                return Err(format!(
-                    "manca l'economia di {}",
-                    nation_label(&nation.iso_num)
-                ));
+                continue;
             };
             *economy = saved.clone();
             if !economy.is_annexed() {
                 crate::economy::ensure_politicians(&mut economy);
             }
         }
-        let player = crate::economy::player_iso();
         let missing_party = nations.iter().any(|(nation, economy)| {
             nation.iso_num == player && !economy.parties.iter().any(|party| party.is_player_party)
         });
@@ -206,7 +215,7 @@ impl NativeSave {
         // player's current Government / Opposition role.
         if let Some((_, player_econ)) = nations.iter().find(|(nation, _)| nation.iso_num == player)
         {
-            let strategic = crate::choices::strategic(nexus, diplomacy);
+            let strategic = crate::choices::strategic(player, nexus, diplomacy);
             crate::mandate::reconcile_loaded_mandate(
                 mandate,
                 player_econ,
@@ -444,7 +453,6 @@ pub fn reset_opening_world_as(
     *campaign = CampaignState::default();
     *events = EventState::default();
     *mandate = MandateState::default();
-    let _ = crate::economy::set_player_iso(player);
     news.clear();
     for draft in snapshot.news.iter().rev() {
         news.push_draft(draft);
@@ -458,7 +466,7 @@ pub fn reset_opening_world_as(
             *nation = fresh.clone();
         }
     }
-    crate::diplomacy::reseat_opening(diplomacy, intel, wars, nations);
+    crate::diplomacy::reseat_opening(player, diplomacy, intel, wars, nations);
 }
 
 /// Sanitize a slot name like web `sanitizeSlot`: every char outside
@@ -1085,6 +1093,7 @@ mod slot_tests {
         );
         for _ in 0..61 {
             crate::economy::advance_world(
+                "380",
                 &mut clock,
                 &mut save.market,
                 &mut climate,
@@ -1616,7 +1625,6 @@ mod slot_tests {
         assert_eq!(campaign, CampaignState::default());
         assert_eq!(events, EventState::default());
         assert_eq!(mandate, MandateState::default());
-        assert_eq!(crate::economy::player_iso(), "380");
 
         // Diplomacy opening restored: EU 22% / not federated, 12 treaties,
         // proposal rebuilt for the default player.
@@ -2125,6 +2133,7 @@ mod b3_save_tests {
         save.intel.add_sanction("380", "250");
         save.intel.set_sanction_instruments(
             "380",
+            "380",
             "250",
             &[
                 crate::intel::SanctionInstrument::Trade,
@@ -2367,7 +2376,6 @@ mod b3_save_tests {
 #[cfg(test)]
 mod exact_reload_tests {
     use super::*;
-    use crate::economy::with_test_player;
     use crate::nexus::ScenarioId;
     use crate::sim::{advance_day, harness::Run, WorldDay};
     use bevy::ecs::system::{RunSystemOnce, SystemParam};
@@ -2376,6 +2384,7 @@ mod exact_reload_tests {
     /// Everything a save must hold, as the game keeps it.
     #[derive(SystemParam)]
     struct Live<'w, 's> {
+        player: ResMut<'w, PlayerNation>,
         clock: ResMut<'w, GameClock>,
         market: ResMut<'w, GlobalMarket>,
         climate: ResMut<'w, ClimateState>,
@@ -2393,6 +2402,7 @@ mod exact_reload_tests {
 
     fn new_world(nations: Vec<NationEconomy>) -> World {
         let mut world = World::new();
+        world.init_resource::<PlayerNation>();
         world.init_resource::<GameClock>();
         world.init_resource::<GlobalMarket>();
         world.init_resource::<ClimateState>();
@@ -2419,6 +2429,7 @@ mod exact_reload_tests {
         world
             .run_system_once(|live: Live| {
                 NativeSave::capture(
+                    *live.player,
                     &live.clock,
                     14,
                     &live.market,
@@ -2438,11 +2449,11 @@ mod exact_reload_tests {
             .expect("capture")
     }
 
-    fn load(save: NativeSave) -> World {
-        let mut world = new_world(crate::economy::opening_snapshot("380", true).nations);
+    fn load_into(world: &mut World, save: NativeSave) -> Result<(), String> {
         world
             .run_system_once(move |mut live: Live| {
                 save.apply(
+                    &mut live.player,
                     &mut live.clock,
                     &mut live.market,
                     &mut live.climate,
@@ -2459,7 +2470,11 @@ mod exact_reload_tests {
                 )
             })
             .expect("system")
-            .expect("load");
+    }
+
+    fn load(save: NativeSave) -> World {
+        let mut world = new_world(crate::economy::opening_snapshot("380", true).nations);
+        load_into(&mut world, save).expect("load");
         world
     }
 
@@ -2474,6 +2489,7 @@ mod exact_reload_tests {
                 for _ in 0..days {
                     advance_day(
                         &mut WorldDay {
+                            player: live.player.iso(),
                             clock: &mut live.clock,
                             market: &mut live.market,
                             climate: &mut live.climate,
@@ -2544,55 +2560,105 @@ mod exact_reload_tests {
     fn a_loaded_game_is_equal_and_stays_equal() {
         let dir = std::env::temp_dir().join(format!("geonexus-exact-{}", std::process::id()));
         for iso in ["380", "840", "643"] {
-            // Outside: `Run::new` resets the test player when it ends.
             let run = Run::new(iso, ScenarioId::Sandbox2026, 2026);
-            with_test_player(iso, || {
-                let mut live = new_world(run.nations);
-                live.insert_resource(run.market);
-                live.insert_resource(run.campaign);
-                live.insert_resource(run.mandate);
-                live.insert_resource(run.nexus);
-                live.insert_resource(run.rng);
-                advance(&mut live, 75);
+            let mut live = new_world(run.nations);
+            live.insert_resource(PlayerNation(IsoCode::known(iso).expect("iso")));
+            live.insert_resource(run.market);
+            live.insert_resource(run.campaign);
+            live.insert_resource(run.mandate);
+            live.insert_resource(run.nexus);
+            live.insert_resource(run.rng);
+            advance(&mut live, 75);
 
-                let saved = capture(&mut live);
-                write_save_slot(&dir, iso, &saved).expect("write");
-                let (_, read) = read_save_entry(&save_path_for(&dir, iso)).expect("read");
-                assert_same(&saved, &read, iso);
-                assert_eq!(read.hour, 14);
+            let saved = capture(&mut live);
+            write_save_slot(&dir, iso, &saved).expect("write");
+            let (_, read) = read_save_entry(&save_path_for(&dir, iso)).expect("read");
+            assert_same(&saved, &read, iso);
+            assert_eq!(read.hour, 14);
 
-                let mut loaded = load(read);
-                assert_same(&saved, &capture(&mut loaded), &format!("{iso} loaded"));
-                for days in [1, 14, 60] {
-                    advance(&mut live, days);
-                    advance(&mut loaded, days);
-                    let label = format!("{iso} after {days} more days");
-                    assert_same(&capture(&mut live), &capture(&mut loaded), &label);
-                }
-            });
+            let mut loaded = load(read);
+            assert_same(&saved, &capture(&mut loaded), &format!("{iso} loaded"));
+            for days in [1, 14, 60] {
+                advance(&mut live, days);
+                advance(&mut loaded, days);
+                let label = format!("{iso} after {days} more days");
+                assert_same(&capture(&mut live), &capture(&mut loaded), &label);
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn saves_without_hour_and_structured_news_still_load() {
-        with_test_player("380", || {
-            let run = Run::new("380", ScenarioId::Sandbox2026, 1);
-            let mut live = new_world(run.nations);
-            live.insert_resource(run.campaign);
-            live.insert_resource(run.mandate);
-            advance(&mut live, 31);
-            let mut value = serde_json::to_value(capture(&mut live)).unwrap();
-            let fields = value.as_object_mut().unwrap();
-            assert!(fields.remove("hour").is_some());
-            assert!(fields.remove("news_items").is_some());
-            let old: NativeSave = serde_json::from_value(value).expect("old save");
-            assert_eq!(old.hour, 0);
-            let news = old.news.len();
-            assert!(news > 0);
-            let mut loaded = load(old);
-            assert_eq!(loaded.resource::<NewsLog>().structured_items().len(), news);
-            assert_eq!(capture(&mut loaded).day, 31);
-        });
+        let run = Run::new("380", ScenarioId::Sandbox2026, 1);
+        let mut live = new_world(run.nations);
+        live.insert_resource(run.campaign);
+        live.insert_resource(run.mandate);
+        advance(&mut live, 31);
+        let mut value = serde_json::to_value(capture(&mut live)).unwrap();
+        let fields = value.as_object_mut().unwrap();
+        assert!(fields.remove("hour").is_some());
+        assert!(fields.remove("news_items").is_some());
+        let old: NativeSave = serde_json::from_value(value).expect("old save");
+        assert_eq!(old.hour, 0);
+        let news = old.news.len();
+        assert!(news > 0);
+        let mut loaded = load(old);
+        assert_eq!(loaded.resource::<NewsLog>().structured_items().len(), news);
+        assert_eq!(capture(&mut loaded).day, 31);
+    }
+
+    /// Issue #108: a load that fails leaves the player and the world as they were.
+    #[test]
+    fn a_failed_load_changes_neither_the_player_nor_the_world() {
+        let run = Run::new("380", ScenarioId::Sandbox2026, 3);
+        let mut live = new_world(run.nations);
+        live.insert_resource(run.campaign);
+        live.insert_resource(run.mandate);
+        advance(&mut live, 40);
+        let before = capture(&mut live);
+
+        let french = Run::new("250", ScenarioId::Sandbox2026, 4);
+        let mut other = new_world(french.nations);
+        other.insert_resource(PlayerNation(IsoCode::known("250").expect("France")));
+        other.insert_resource(french.campaign);
+        other.insert_resource(french.mandate);
+        advance(&mut other, 5);
+        let good = capture(&mut other);
+
+        let mut unknown_player = good.clone();
+        unknown_player.player_iso = "999".into();
+        let mut missing_nation = good.clone();
+        missing_nation
+            .nations
+            .retain(|nation| nation.iso_num != "076");
+        let mut out_of_range = good.clone();
+        out_of_range.nations[0].gdp_b = f64::NAN;
+        for (label, broken) in [
+            ("unknown player", unknown_player),
+            ("missing nation", missing_nation),
+            ("out of range", out_of_range),
+        ] {
+            assert!(load_into(&mut live, broken).is_err(), "{label}");
+            assert_eq!(live.resource::<PlayerNation>().iso(), "380", "{label}");
+            assert_same(&before, &capture(&mut live), label);
+        }
+        // An entity the save knows nothing about: found before anything is written.
+        let stray = live
+            .spawn((
+                Nation {
+                    iso_num: "999".into(),
+                    name: "Test".into(),
+                },
+                NationEconomy::default(),
+            ))
+            .id();
+        assert!(load_into(&mut live, good.clone()).is_err());
+        live.despawn(stray);
+        assert_same(&before, &capture(&mut live), "stray entity");
+
+        load_into(&mut live, good.clone()).expect("the same save, intact");
+        assert_eq!(live.resource::<PlayerNation>().iso(), "250");
+        assert_same(&good, &capture(&mut live), "loaded");
     }
 }

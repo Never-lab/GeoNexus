@@ -938,6 +938,7 @@ pub const INTEL_REPORT_COOLDOWN_DAYS: u32 = 45;
 /// backed by the native Intelligence ministry (`Ministry::Intelligence`, `TraitId::Spymaster`)
 /// and `IntelState` data (stability, war status, sanctions, bloc, dossier level).
 pub fn intelligence_report(
+    player_iso: &str,
     nations: &mut [NationEconomy],
     intel: &IntelState,
     wars: &ActiveWars,
@@ -950,11 +951,10 @@ pub fn intelligence_report(
             "Sei all’opposizione: solo il Governo può richiedere un Rapporto Intelligence.".into(),
         );
     }
-    let player_iso_val = crate::economy::player_iso();
-    if target_iso == player_iso_val {
+    if target_iso == player_iso {
         return Err("Seleziona una nazione estera per il Rapporto Intelligence.".into());
     }
-    let Some(player_idx) = nations.iter().position(|n| n.iso_num == player_iso_val) else {
+    let Some(player_idx) = nations.iter().position(|n| n.iso_num == player_iso) else {
         return Err("Nazione giocatore assente.".into());
     };
     let Some(target) = nations.iter().find(|n| n.iso_num == target_iso).cloned() else {
@@ -1006,8 +1006,8 @@ pub fn intelligence_report(
     let quality_score = minister_comp + if has_spymaster { 15.0 } else { 0.0 };
 
     let at_war = wars.involves(target_iso).is_some();
-    let sanctioned_by_us = intel.sanctions_against(player_iso_val, target_iso);
-    let sanctions_on_us = intel.sanctions_against(target_iso, player_iso_val);
+    let sanctioned_by_us = intel.sanctions_against(player_iso, target_iso);
+    let sanctions_on_us = intel.sanctions_against(target_iso, player_iso);
     let sanctions_label = match (sanctioned_by_us, sanctions_on_us) {
         (true, true) => "Sanzioni bilaterali attive",
         (true, false) => "Sotto nostre sanzioni",
@@ -1019,7 +1019,7 @@ pub fn intelligence_report(
         .map(crate::blocs::BlocId::label)
         .unwrap_or("Non allineato");
     let dossier_lvl = intel
-        .agency(player_iso_val)
+        .agency(player_iso)
         .map_or(0.0, |agency| agency.dossier(target_iso));
     let war_label = if at_war { "In guerra" } else { "In pace" };
 
@@ -1061,7 +1061,7 @@ pub fn intelligence_report(
                 sanctions_label,
                 bloc_label,
                 dossier_lvl,
-                intel.relation(player_iso_val, target_iso)
+                intel.relation(player_iso, target_iso)
             ),
         )
     } else {
@@ -2187,6 +2187,7 @@ mod tests {
         let diplomacy = crate::diplomacy::DiplomacyState::default();
         let mut nations = vec![italy.clone()];
         build_player_plant(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -2806,6 +2807,7 @@ mod tests {
         let mut found = false;
         for _ in 0..120 {
             let drafts = crate::economy::advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -2876,12 +2878,12 @@ mod tests {
         let wars = ActiveWars::default();
 
         // Opposition blocked.
-        assert!(intelligence_report(&mut nations, &intel, &wars, "643", false, 10).is_err());
+        assert!(intelligence_report("380", &mut nations, &intel, &wars, "643", false, 10).is_err());
 
         // Insufficient CP blocked.
         let p_idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
         nations[p_idx].political_capital = 4.0;
-        assert!(intelligence_report(&mut nations, &intel, &wars, "643", true, 10).is_err());
+        assert!(intelligence_report("380", &mut nations, &intel, &wars, "643", true, 10).is_err());
 
         // Strong minister with Spymaster -> Approfondito tier with detailed metrics.
         nations[p_idx].political_capital = 50.0;
@@ -2897,7 +2899,7 @@ mod tests {
             }
         }
         let (strong_msg, strong_news) =
-            intelligence_report(&mut nations, &intel, &wars, "643", true, 10)
+            intelligence_report("380", &mut nations, &intel, &wars, "643", true, 10)
                 .expect("strong report");
         assert!(strong_msg.contains("Rapporto Approfondito"));
         assert!(strong_msg.contains("Forza militare"));
@@ -2906,7 +2908,7 @@ mod tests {
         assert_eq!(nations[p_idx].political_capital, 42.0);
 
         // Cooldown blocks immediate re-use, allows after INTEL_REPORT_COOLDOWN_DAYS.
-        assert!(intelligence_report(&mut nations, &intel, &wars, "643", true, 25).is_err());
+        assert!(intelligence_report("380", &mut nations, &intel, &wars, "643", true, 25).is_err());
 
         // Weak minister without Spymaster -> Sommario tier.
         if let Some(m) = nations[p_idx]
@@ -2918,6 +2920,7 @@ mod tests {
             m.traits.clear();
         }
         let (weak_msg, _) = intelligence_report(
+            "380",
             &mut nations,
             &intel,
             &wars,

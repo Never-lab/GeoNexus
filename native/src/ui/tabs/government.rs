@@ -480,6 +480,7 @@ pub(crate) fn draw_ideology_pill(ui: &mut egui::Ui, text: &str) {
 }
 
 pub(crate) fn run_directive(
+    player_iso: &str,
     campaign: &CampaignState,
     day: u32,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
@@ -487,7 +488,7 @@ pub(crate) fn run_directive(
     news: &mut NewsLog,
 ) -> String {
     for (nation, mut economy) in economies.iter_mut() {
-        if nation.iso_num == player_iso() {
+        if nation.iso_num == player_iso {
             return match cabinet::execute_cabinet_directive(
                 &mut economy,
                 directive,
@@ -506,6 +507,7 @@ pub(crate) fn run_directive(
 }
 
 pub(crate) fn run_recruit(
+    player_iso: &str,
     campaign: &CampaignState,
     day: u32,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
@@ -513,7 +515,7 @@ pub(crate) fn run_recruit(
     news: &mut NewsLog,
 ) -> String {
     for (nation, mut economy) in economies.iter_mut() {
-        if nation.iso_num == player_iso() {
+        if nation.iso_num == player_iso {
             return match cabinet::recruit_technocrat(
                 &mut economy,
                 preferred,
@@ -532,6 +534,7 @@ pub(crate) fn run_recruit(
 }
 
 pub(crate) fn run_scandal(
+    player_iso: &str,
     campaign: &CampaignState,
     day: u32,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
@@ -540,7 +543,7 @@ pub(crate) fn run_scandal(
     news: &mut NewsLog,
 ) -> String {
     for (nation, mut economy) in economies.iter_mut() {
-        if nation.iso_num == player_iso() {
+        if nation.iso_num == player_iso {
             return match cabinet::resolve_minister_scandal(
                 &mut economy,
                 politician_id,
@@ -572,7 +575,8 @@ pub(crate) fn draw_tab_government(
     sfx: &mut SfxRequests,
     briefing: bool,
 ) {
-    let Some(player) = player_nation(economies) else {
+    let player_iso = world.player.iso();
+    let Some(player) = player_nation(player_iso, economies) else {
         ui.label("Economia del giocatore non ancora pronta");
         return;
     };
@@ -1402,7 +1406,7 @@ pub(crate) fn draw_tab_government(
                 let intel_enough_cp = player.political_capital >= cabinet::INTEL_REPORT_COST_CP;
                 let mut foreign_targets: Vec<(String, String, f64)> = economies
                     .iter()
-                    .filter(|(n, _)| n.iso_num != player_iso())
+                    .filter(|(n, _)| n.iso_num != player_iso)
                     .map(|(n, e)| (n.iso_num.clone(), n.name.clone(), e.gdp_b))
                     .collect();
                 foreign_targets.sort_by(|a, b| b.2.total_cmp(&a.2));
@@ -2364,6 +2368,7 @@ pub(crate) fn draw_tab_government(
         let message = match action {
             GovAction::Appoint(ministry, id) => {
                 let message = run_cabinet(
+                    player_iso,
                     &world.campaign,
                     day,
                     economies,
@@ -2375,20 +2380,28 @@ pub(crate) fn draw_tab_government(
                 message
             }
             GovAction::Dismiss(ministry) => {
-                let message =
-                    run_cabinet(&world.campaign, day, economies, Some(ministry), None, news);
+                let message = run_cabinet(
+                    player_iso,
+                    &world.campaign,
+                    day,
+                    economies,
+                    Some(ministry),
+                    None,
+                    news,
+                );
                 gov_ui.replace_ministry = None;
                 message
             }
             GovAction::Recruit(preferred) => {
-                run_recruit(&world.campaign, day, economies, preferred, news)
+                run_recruit(player_iso, &world.campaign, day, economies, preferred, news)
             }
             GovAction::Directive(directive) => {
-                run_directive(&world.campaign, day, economies, directive, news)
+                run_directive(player_iso, &world.campaign, day, economies, directive, news)
             }
             GovAction::IntelReport(target_iso) => {
                 let mut nations = nation_slice(economies);
                 match cabinet::intelligence_report(
+                    player_iso,
                     &mut nations,
                     &world.intel,
                     &world.wars,
@@ -2405,9 +2418,15 @@ pub(crate) fn draw_tab_government(
                     Err(err) => err,
                 }
             }
-            GovAction::Scandal(id, choice) => {
-                run_scandal(&world.campaign, day, economies, &id, choice, news)
-            }
+            GovAction::Scandal(id, choice) => run_scandal(
+                player_iso,
+                &world.campaign,
+                day,
+                economies,
+                &id,
+                choice,
+                news,
+            ),
         };
         notice.message = message;
     }

@@ -46,9 +46,9 @@ pub(crate) fn draw_tab_war(
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) {
-    let player = player_iso();
+    let player = world.player.iso();
     let government = world.campaign.player_government;
-    let player_economy = player_nation(economies);
+    let player_economy = player_nation(player, economies);
     let wars_snapshot = world.wars.clone();
     // Avoid cloning all 173 NationEconomy structs every frame: collect only
     // nations actually involved in active wars (typically 2-6) for war UI reads,
@@ -687,6 +687,7 @@ pub(crate) fn draw_tab_war(
                 Err(message) => Err(message),
             },
             WarUiAction::NexusOp(target, op) => match crate::nexus::execute_tactical_war_op(
+                player,
                 &mut world.nexus,
                 &mut nations,
                 &mut world.wars,

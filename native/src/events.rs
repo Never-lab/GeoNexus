@@ -186,6 +186,7 @@ struct Template {
 }
 
 pub fn maybe_trigger(
+    player_iso: &str,
     events: &mut EventState,
     nations: &[NationEconomy],
     campaign: &CampaignState,
@@ -195,10 +196,7 @@ pub fn maybe_trigger(
     if events.pending.is_some() {
         return;
     }
-    let Some(player) = nations
-        .iter()
-        .find(|nation| nation.iso_num == crate::economy::player_iso())
-    else {
+    let Some(player) = nations.iter().find(|nation| nation.iso_num == player_iso) else {
         return;
     };
     let event = solar_storm(events, player, campaign, day, rng)
@@ -211,6 +209,7 @@ pub fn maybe_trigger(
 
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_choice(
+    player: &str,
     events: &mut EventState,
     nations: &mut [NationEconomy],
     campaign: &mut CampaignState,
@@ -227,7 +226,6 @@ pub fn resolve_choice(
     let Some(choice) = catalog_choice(&pending.template_id, choice_id) else {
         return Err("Scelta non valida per questa crisi.".into());
     };
-    let player = crate::economy::player_iso().to_string();
     let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
         events.pending = None;
         return Err("Nazione del giocatore non trovata.".into());
@@ -251,7 +249,7 @@ pub fn resolve_choice(
         events.solar_storm_days = choice.storm_days;
         nations[index].grid_shock = true;
     }
-    refresh_nation(nations, &player, market, wars, diplomacy, day);
+    refresh_nation(nations, player, market, wars, diplomacy, day);
     if !pending.template_id.is_empty() {
         // Issue #127: clear matching active alert and start per-template cooldown.
         events
@@ -2590,6 +2588,7 @@ mod tests {
         let mut events = EventState::default();
         for _ in 0..60 {
             crate::economy::advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -2613,6 +2612,7 @@ mod tests {
         assert_eq!(nations[italy].energy_reserve_ratio, 1.01);
         assert!((nations[italy].electricity_price_idx - 116.81).abs() <= 0.15);
         resolve_choice(
+            "380",
             &mut events,
             &mut nations,
             &mut campaign,
@@ -2762,67 +2762,66 @@ mod crisis_alert_tests {
         }
 
         // Engine refuses unaffordable CP choices without mutating state or clearing pending.
-        crate::economy::with_test_player("380", || {
-            let mut nations: Vec<NationEconomy> = world_isos()
-                .map(|iso| economy_for(iso).expect(iso))
-                .collect();
-            let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
-            nations[idx].political_capital = 0.0;
-            let snapshot_before = nations[idx].clone();
-            let tpl = TEMPLATES
-                .iter()
-                .find(|t| t.id == "gov_general_strike")
-                .unwrap();
-            let mut events = EventState {
-                pending: Some(build_event(tpl, &nations[idx])),
-                ..Default::default()
-            };
-            let pending_choice = events
-                .pending
-                .as_ref()
-                .unwrap()
-                .choices
-                .iter()
-                .find(|c| c.id == "parliament_dialogue")
-                .unwrap();
-            assert_eq!(pending_choice.required_cp, 16.0);
-            let mut campaign = CampaignState::default();
-            let mut intel = IntelState::default();
-            let market = GlobalMarket::default();
-            let wars = ActiveWars::default();
-            let diplomacy = DiplomacyState::default();
-            let err = resolve_choice(
-                &mut events,
-                &mut nations,
-                &mut campaign,
-                &mut intel,
-                &market,
-                &wars,
-                &diplomacy,
-                50,
-                "parliament_dialogue",
-            )
-            .expect_err("0 CP must reject 16 CP choice");
-            assert!(err.contains("16 CP"), "unexpected err: {err}");
-            assert!(events.pending.is_some(), "pending event must remain open");
-            assert_eq!(nations[idx], snapshot_before);
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+        nations[idx].political_capital = 0.0;
+        let snapshot_before = nations[idx].clone();
+        let tpl = TEMPLATES
+            .iter()
+            .find(|t| t.id == "gov_general_strike")
+            .unwrap();
+        let mut events = EventState {
+            pending: Some(build_event(tpl, &nations[idx])),
+            ..Default::default()
+        };
+        let pending_choice = events
+            .pending
+            .as_ref()
+            .unwrap()
+            .choices
+            .iter()
+            .find(|c| c.id == "parliament_dialogue")
+            .unwrap();
+        assert_eq!(pending_choice.required_cp, 16.0);
+        let mut campaign = CampaignState::default();
+        let mut intel = IntelState::default();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        let err = resolve_choice(
+            "380",
+            &mut events,
+            &mut nations,
+            &mut campaign,
+            &mut intel,
+            &market,
+            &wars,
+            &diplomacy,
+            50,
+            "parliament_dialogue",
+        )
+        .expect_err("0 CP must reject 16 CP choice");
+        assert!(err.contains("16 CP"), "unexpected err: {err}");
+        assert!(events.pending.is_some(), "pending event must remain open");
+        assert_eq!(nations[idx], snapshot_before);
 
-            // Debt warning metadata flags cash-shortfall choices.
-            nations[idx].treasury_b = 1.0;
-            let built = build_event(tpl, &nations[idx]);
-            let costly = built
-                .choices
-                .iter()
-                .find(|c| c.id == "negotiate_table")
-                .unwrap();
-            assert!(costly.creates_debt);
-            assert!(costly.treasury_delta_b < -1.0);
-        });
+        // Debt warning metadata flags cash-shortfall choices.
+        nations[idx].treasury_b = 1.0;
+        let built = build_event(tpl, &nations[idx]);
+        let costly = built
+            .choices
+            .iter()
+            .find(|c| c.id == "negotiate_table")
+            .unwrap();
+        assert!(costly.creates_debt);
+        assert!(costly.treasury_delta_b < -1.0);
     }
 
     #[test]
     fn issue125_event_amounts_and_thresholds_scale_with_gdp_and_demand() {
-        use crate::economy::{with_test_player, world_isos, GlobalMarket};
+        use crate::economy::{world_isos, GlobalMarket};
         let deficit_tpl = TEMPLATES
             .iter()
             .find(|t| t.id == "gov_excessive_deficit")
@@ -2848,79 +2847,31 @@ mod crisis_alert_tests {
         // Belize ($3.4B), Vanuatu ($1.2B), Italy ($2370B), USA ($29800B):
         // no single blackout choice spikes debt/GDP by > 5 percentage points.
         for iso in ["084", "548", "380", "840"] {
-            with_test_player(iso, || {
-                let mut nations: Vec<NationEconomy> =
-                    world_isos().map(|i| economy_for(i).expect(i)).collect();
-                let idx = nations.iter().position(|n| n.iso_num == iso).unwrap();
-                let debt_before = nations[idx].debt_to_gdp_pct;
-                let built = build_event(blackout_tpl, &nations[idx]);
-                let imp = built
-                    .choices
-                    .iter()
-                    .find(|c| c.id == "import_emergency")
-                    .unwrap();
-                if nations[idx].gdp_b < 20.0 {
-                    assert!(
-                        imp.preview.contains('M'),
-                        "{iso} preview should display $M, got {}",
-                        imp.preview
-                    );
-                }
-                let mut events = EventState {
-                    pending: Some(built),
-                    ..Default::default()
-                };
-                let mut campaign = CampaignState::default();
-                let mut intel = IntelState::default();
-                resolve_choice(
-                    &mut events,
-                    &mut nations,
-                    &mut campaign,
-                    &mut intel,
-                    &market,
-                    &wars,
-                    &diplomacy,
-                    10,
-                    "import_emergency",
-                )
-                .expect("resolve blackout");
-                let debt_jump = nations[idx].debt_to_gdp_pct - debt_before;
-                assert!(
-                    debt_jump < 5.0,
-                    "{iso} debt jumped by {debt_jump:.2} pt from one blackout choice!"
-                );
-            });
-        }
-    }
-
-    #[test]
-    fn issue127_resolving_crisis_clears_alert_and_prevents_back_to_back_repeat() {
-        use crate::economy::{with_test_player, world_isos, GlobalMarket};
-        with_test_player("380", || {
             let mut nations: Vec<NationEconomy> =
                 world_isos().map(|i| economy_for(i).expect(i)).collect();
-            let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
-            nations[idx].spread_bps = 210.0;
-            let spread_tpl = TEMPLATES
+            let idx = nations.iter().position(|n| n.iso_num == iso).unwrap();
+            let debt_before = nations[idx].debt_to_gdp_pct;
+            let built = build_event(blackout_tpl, &nations[idx]);
+            let imp = built
+                .choices
                 .iter()
-                .find(|t| t.id == "gov_spread_storm")
+                .find(|c| c.id == "import_emergency")
                 .unwrap();
+            if nations[idx].gdp_b < 20.0 {
+                assert!(
+                    imp.preview.contains('M'),
+                    "{iso} preview should display $M, got {}",
+                    imp.preview
+                );
+            }
             let mut events = EventState {
-                pending: Some(build_event(spread_tpl, &nations[idx])),
-                alerts: vec![CrisisAlert {
-                    template_id: "gov_spread_storm".into(),
-                    since_day: 30,
-                    deadline: 60,
-                }],
-                last_event_day: 59,
+                pending: Some(built),
                 ..Default::default()
             };
             let mut campaign = CampaignState::default();
             let mut intel = IntelState::default();
-            let market = GlobalMarket::default();
-            let wars = ActiveWars::default();
-            let diplomacy = DiplomacyState::default();
             resolve_choice(
+                iso,
                 &mut events,
                 &mut nations,
                 &mut campaign,
@@ -2928,37 +2879,83 @@ mod crisis_alert_tests {
                 &market,
                 &wars,
                 &diplomacy,
-                60,
-                "hold_firm",
+                10,
+                "import_emergency",
             )
-            .expect("resolve");
+            .expect("resolve blackout");
+            let debt_jump = nations[idx].debt_to_gdp_pct - debt_before;
             assert!(
-                events.alerts.is_empty(),
-                "matching alert must be removed on resolution"
+                debt_jump < 5.0,
+                "{iso} debt jumped by {debt_jump:.2} pt from one blackout choice!"
             );
-            assert_eq!(events.last_resolved_day.get("gov_spread_storm"), Some(&60));
-            // Even with spread still >= 165, the same crisis cannot re-alert or re-fire next day.
-            nations[idx].spread_bps = 220.0;
-            let drafts = update_crisis_alerts(&mut events, &nations[idx], 61, true);
-            assert!(drafts.iter().all(|d| !d.title.contains("Spread")));
-            assert!(events.pending.is_none());
+        }
+    }
 
-            // Dynamic crisis must also skip templates currently in alerts.
-            let mut ev2 = EventState {
-                alerts: vec![CrisisAlert {
-                    template_id: "gov_spread_storm".into(),
-                    since_day: 100,
-                    deadline: 130,
-                }],
-                last_event_day: 0,
-                ..Default::default()
-            };
-            for d in 101..120 {
-                if let Some(p) = dynamic_crisis(&ev2, &nations[idx], &campaign, d, &mut || 0.0) {
-                    assert_ne!(p.template_id, "gov_spread_storm");
-                    ev2.last_event_day = d;
-                }
+    #[test]
+    fn issue127_resolving_crisis_clears_alert_and_prevents_back_to_back_repeat() {
+        use crate::economy::{world_isos, GlobalMarket};
+        let mut nations: Vec<NationEconomy> =
+            world_isos().map(|i| economy_for(i).expect(i)).collect();
+        let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
+        nations[idx].spread_bps = 210.0;
+        let spread_tpl = TEMPLATES
+            .iter()
+            .find(|t| t.id == "gov_spread_storm")
+            .unwrap();
+        let mut events = EventState {
+            pending: Some(build_event(spread_tpl, &nations[idx])),
+            alerts: vec![CrisisAlert {
+                template_id: "gov_spread_storm".into(),
+                since_day: 30,
+                deadline: 60,
+            }],
+            last_event_day: 59,
+            ..Default::default()
+        };
+        let mut campaign = CampaignState::default();
+        let mut intel = IntelState::default();
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        resolve_choice(
+            "380",
+            &mut events,
+            &mut nations,
+            &mut campaign,
+            &mut intel,
+            &market,
+            &wars,
+            &diplomacy,
+            60,
+            "hold_firm",
+        )
+        .expect("resolve");
+        assert!(
+            events.alerts.is_empty(),
+            "matching alert must be removed on resolution"
+        );
+        assert_eq!(events.last_resolved_day.get("gov_spread_storm"), Some(&60));
+        // Even with spread still >= 165, the same crisis cannot re-alert or re-fire next day.
+        nations[idx].spread_bps = 220.0;
+        let drafts = update_crisis_alerts(&mut events, &nations[idx], 61, true);
+        assert!(drafts.iter().all(|d| !d.title.contains("Spread")));
+        assert!(events.pending.is_none());
+
+        // Dynamic crisis must also skip templates currently in alerts.
+        let mut ev2 = EventState {
+            alerts: vec![CrisisAlert {
+                template_id: "gov_spread_storm".into(),
+                since_day: 100,
+                deadline: 130,
+            }],
+            last_event_day: 0,
+            ..Default::default()
+        };
+        for d in 101..120 {
+            if let Some(p) = dynamic_crisis(&ev2, &nations[idx], &campaign, d, &mut || 0.0) {
+                assert_ne!(p.template_id, "gov_spread_storm");
+                ev2.last_event_day = d;
             }
-        });
+        }
     }
 }

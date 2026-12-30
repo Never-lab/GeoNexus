@@ -17,9 +17,9 @@ use crate::{
     economy::{
         confirm_tax_maneuver, estimated_tax_revenue_b, format_billions, format_signed_billions,
         laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos, ClimateState, GlobalMarket,
-        KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns, TaxManeuverDraft, LAFFER_PEAKS,
+        IsoCode, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns, PlayerNation,
+        TaxManeuverDraft, LAFFER_PEAKS,
     },
-    economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},
     game::{
         advance_clock_hours, view_legend_detail, ClockSpeed, GameClock, GameSet, GameSpeed,
@@ -645,11 +645,16 @@ impl Plugin for NationUiPlugin {
     }
 }
 
-fn refresh_saves_on_startup(mut overlay: ResMut<UiOverlayState>, mut focus: ResMut<NationFocus>) {
+fn refresh_saves_on_startup(
+    mut overlay: ResMut<UiOverlayState>,
+    mut focus: ResMut<NationFocus>,
+    player: Res<crate::economy::PlayerNation>,
+) {
+    let player_iso = player.iso();
     overlay.refresh_saves();
     // Web StartScreen defaults to Italia (`menuNationIso = '380'`).
     if focus.selected.is_none() {
-        focus.selected = Some(player_iso().to_string());
+        focus.selected = Some(player_iso.to_string());
     }
 }
 
@@ -709,7 +714,9 @@ fn handle_shortcuts(
     nexus: Res<crate::nexus::NexusState>,
     mut tab: ResMut<UiTab>,
     mut sfx: ResMut<SfxRequests>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let player_iso = player.iso();
     // Web input-focus guard: never steal keys from an active TextEdit.
     if egui.wants_any_keyboard_input() {
         return;
@@ -767,9 +774,9 @@ fn handle_shortcuts(
         if *phase == PlayPhase::Running {
             // Close foreign inspector selection (web selectedForeignIso -> null).
             if let Some(selected) = focus.selected.clone() {
-                if selected != player_iso() {
+                if selected != player_iso {
                     sfx.play(SfxKind::UiClick);
-                    focus.selected = Some(player_iso().to_string());
+                    focus.selected = Some(player_iso.to_string());
                     focus.hovered_province = None;
                     return;
                 }

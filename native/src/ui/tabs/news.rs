@@ -134,6 +134,7 @@ pub(crate) fn draw_news_card(
 }
 
 pub(crate) fn draw_tab_news(
+    player_iso: &str,
     ui: &mut egui::Ui,
     news: &NewsLog,
     world_ui: &mut WorldUiState,
@@ -189,7 +190,7 @@ pub(crate) fn draw_tab_news(
             focus.selected = Some(iso.clone());
             focus.hovered = None;
             focus.hovered_province = None;
-            if iso != player_iso() {
+            if iso != player_iso {
                 overlay.drawer_open = false;
             }
         }

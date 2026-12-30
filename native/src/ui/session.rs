@@ -8,15 +8,16 @@ pub(crate) fn reset_live_world(
     world: &mut WorldResources,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
-    player_iso: &str,
+    player: IsoCode,
     role_government: bool,
 ) {
     let mut nations: Vec<NationEconomy> = economies
         .iter()
         .map(|(_, economy)| economy.clone())
         .collect();
+    *world.player = PlayerNation(player);
     crate::save::reset_opening_world_as(
-        player_iso,
+        world.player.iso(),
         role_government,
         clock,
         time_speed,
@@ -54,12 +55,20 @@ pub(crate) fn return_to_main_menu(
     menu: &mut StartMenuState,
     economy_ui: &mut EconomyUiState,
 ) {
-    reset_live_world(clock, time_speed, world, economies, news, "380", true);
+    reset_live_world(
+        clock,
+        time_speed,
+        world,
+        economies,
+        news,
+        PlayerNation::default().0,
+        true,
+    );
     economy_ui.draft.clear();
     overlay.reset_for_main_menu();
     focus.hovered = None;
     focus.hovered_province = None;
-    focus.selected = Some(player_iso().to_string());
+    focus.selected = Some(world.player.iso().to_string());
     phase.set_if_different(PlayPhase::Menu);
     *tab = UiTab::State;
     *inspector_tab = InspectorTab::Overview;
@@ -109,6 +118,7 @@ pub(crate) fn process_save_outcome(
         SaveOutcome::Close => overlay.close_save_load(),
         SaveOutcome::Save(raw_slot) => {
             let snapshot = NativeSave::capture(
+                *world.player,
                 clock,
                 time_speed.hour,
                 &world.market,
@@ -145,6 +155,7 @@ pub(crate) fn process_save_outcome(
             let path = existing_slot_path(&save_dir(), &raw_slot);
             match read_save_entry(&path) {
                 Ok((_, save)) => match save.apply(
+                    &mut world.player,
                     clock,
                     &mut world.market,
                     &mut world.climate,
@@ -165,7 +176,7 @@ pub(crate) fn process_save_outcome(
                         phase.set_if_different(PlayPhase::Running);
                         focus.hovered = None;
                         focus.hovered_province = None;
-                        focus.selected = Some(player_iso().to_string());
+                        focus.selected = Some(world.player.iso().to_string());
                         *inspector_tab = InspectorTab::Overview;
                         menu.role_government = world.campaign.player_government;
                         menu.view = StartMenuView::Main;
@@ -389,21 +400,18 @@ pub(crate) fn begin_run(
     // Web handleStartGame always creates `createInitialWorldState(iso, role)`:
     // reset the live world first so a new game never inherits the previous one,
     // even if this is reached without the menu-return reset.
-    if !world_isos().any(|known| known == iso) {
+    let Some(player) = IsoCode::known(iso) else {
         return;
-    }
+    };
     reset_live_world(
         clock,
         time_speed,
         world,
         economies,
         news,
-        iso,
+        player,
         role_government,
     );
-    if !set_player_iso(iso) {
-        return;
-    }
     let mut nations: Vec<NationEconomy> = economies
         .iter()
         .map(|(_, economy)| economy.clone())
@@ -437,10 +445,16 @@ pub(crate) fn begin_run(
             }
         }
     }
-    crate::diplomacy::reseat_opening(&mut world.diplomacy, &world.intel, &world.wars, &nations);
+    crate::diplomacy::reseat_opening(
+        iso,
+        &mut world.diplomacy,
+        &world.intel,
+        &world.wars,
+        &nations,
+    );
     crate::war::allocate_player_fronts(&mut world.wars, iso);
     if let Some(player) = nations.iter().find(|nation| nation.iso_num == iso) {
-        let strategic = crate::choices::strategic(&world.nexus, &world.diplomacy);
+        let strategic = crate::choices::strategic(iso, &world.nexus, &world.diplomacy);
         crate::mandate::open_mandate(
             &mut world.mandate,
             player,
@@ -518,10 +532,11 @@ pub(crate) fn begin_run(
 }
 
 pub(crate) fn player_nation(
+    player_iso: &str,
     economies: &Query<(&Nation, &mut NationEconomy)>,
 ) -> Option<NationEconomy> {
     economies
         .iter()
-        .find(|(nation, _)| nation.iso_num == player_iso())
+        .find(|(nation, _)| nation.iso_num == player_iso)
         .map(|(_, economy)| economy.clone())
 }

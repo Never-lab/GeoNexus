@@ -50,7 +50,7 @@ use bevy::audio::{
 };
 use bevy::prelude::*;
 
-use crate::economy::{player_iso, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::events::EventState;
 use crate::game::{GameClock, PlayPhase};
 use crate::settings::{AudioSettings, GameSettings};
@@ -671,12 +671,13 @@ fn detect_politics_stingers(
     nations: Query<&NationEconomy, Changed<NationEconomy>>,
     mut requests: ResMut<SfxRequests>,
     mut watch: Local<Option<PoliticsWatch>>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let player = player.iso();
     // A new game starts from its own state, not from the previous one.
     if phase.is_changed() {
         *watch = None;
     }
-    let player = player_iso();
     let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
         return;
     };
@@ -2217,7 +2218,6 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::economy::with_test_player;
     use crate::war::{CampaignDirective, ForceCommit, ReinforcementPriority, WarFront, WarPhase};
 
     fn peak(samples: &[f32]) -> f32 {
@@ -2641,6 +2641,7 @@ mod tests {
     fn stinger_app(nation: NationEconomy) -> App {
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_resource::<crate::economy::PlayerNation>()
             .insert_state(PlayPhase::Running)
             .init_resource::<GameClock>()
             .init_resource::<crate::campaign::CampaignState>()
@@ -2656,7 +2657,7 @@ mod tests {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
         app.world_mut().spawn(nation);
-        with_test_player("380", || app.update());
+        app.update();
         app
     }
 
@@ -2675,11 +2676,9 @@ mod tests {
         app.world_mut().resource_mut::<GameClock>().day = day;
         let mut query = app.world_mut().query::<&mut NationEconomy>();
         *query.single_mut(app.world_mut()).expect("player") = nation.clone();
-        with_test_player("380", || {
-            for _ in 0..3 {
-                app.update();
-            }
-        });
+        for _ in 0..3 {
+            app.update();
+        }
     }
 
     #[test]

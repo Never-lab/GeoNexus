@@ -10,7 +10,7 @@ use geo::{Coord, LineString, Polygon, TriangulateEarcut};
 use geojson::{GeoJson, Geometry, GeometryValue};
 
 use crate::blocs::BlocId;
-use crate::economy::{player_iso, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::game::{GlobePresentation, MapMode};
 use crate::globe::{setup_globe_textures, GlobeTextures, GLOBE_RADIUS};
 use crate::picking::{nation_look, NationFocus};
@@ -604,12 +604,13 @@ fn recolor_nations_by_mode(
     )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut last_sig: Local<Option<String>>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let player = player.iso();
     if last_sig.is_some() && !mode.is_changed() && !presentation.is_changed() && changed.is_empty()
     {
         return;
     }
-    let player = player_iso();
     let mut controller_sig: Vec<String> = economies
         .iter()
         .map(|(nation, economy)| format!("{}:{}", nation.iso_num, economy.controller_iso))
@@ -1933,7 +1934,7 @@ mod tests {
             bloc,
         };
         let assert_stops = |mode: MapMode, samples: &[NationMetrics]| {
-            let model = mode.legend_model();
+            let model = mode.legend_model("380");
             assert_eq!(model.stops.len(), samples.len(), "{mode:?}");
             for (stop, metrics) in model.stops.iter().zip(samples) {
                 assert_color(paint_color(mode, "380", Some(*metrics)), stop.color);
@@ -1971,7 +1972,7 @@ mod tests {
                 metrics(20.0, 1.0, 10.0, 0.8, Some(BlocId::Western)),
             ],
         );
-        let bloc_legend = MapMode::Blocco.legend_model();
+        let bloc_legend = MapMode::Blocco.legend_model("380");
         for bloc in [BlocId::Western, BlocId::Eastern, BlocId::Nonaligned] {
             let stop = bloc_legend
                 .stops

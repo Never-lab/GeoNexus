@@ -32,6 +32,7 @@ pub(crate) struct ShellState<'w> {
 /// The simulated world as the UI and the daily tick see it.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct WorldResources<'w> {
+    pub(crate) player: ResMut<'w, PlayerNation>,
     pub(crate) market: ResMut<'w, GlobalMarket>,
     pub(crate) climate: ResMut<'w, ClimateState>,
     pub(crate) wars: ResMut<'w, ActiveWars>,
@@ -218,6 +219,7 @@ pub(crate) fn draw_nation_panel(
     mut news: ResMut<NewsLog>,
     mut app_exit: MessageWriter<AppExit>,
 ) -> Result {
+    let player_iso = world.player.iso();
     // Apply the single source of truth for the war-room egui style each frame.
     let ctx = contexts.ctx_mut()?;
     crate::theme::apply_theme(ctx);
@@ -243,7 +245,7 @@ pub(crate) fn draw_nation_panel(
         &world.nexus,
     );
     block.modal_open = modal_open;
-    let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso()).to_string();
+    let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso).to_string();
     let drawer_selected = nations
         .iter()
         .find(|(_, nation)| nation.iso_num == drawer_iso.as_str())
@@ -282,13 +284,13 @@ pub(crate) fn draw_nation_panel(
     let hovered_province = focus.hovered_province.clone();
     let hovered_province_index = focus.hovered_province_index;
     if phase == PlayPhase::Running && world.mandate.objectives.is_empty() {
-        if let Some(nation) = player_nation(&economies) {
+        if let Some(nation) = player_nation(player_iso, &economies) {
             let had_outcome = world.mandate.outcome.is_some();
             mandate::evaluate(
                 &mut world.mandate,
                 &nation,
                 &world.campaign,
-                &crate::choices::strategic(&world.nexus, &world.diplomacy),
+                &crate::choices::strategic(player_iso, &world.nexus, &world.diplomacy),
                 clock.day,
                 // Month-end defeat checks belong to the daily tick: repeating them
                 // here would count the same month twice in the crisis streak.
@@ -335,7 +337,7 @@ pub(crate) fn draw_nation_panel(
                 &centroids,
                 &economies,
                 &cameras,
-                player_iso(),
+                player_iso,
                 selected_iso.as_deref(),
                 hovered_iso.as_deref(),
                 &block,
@@ -371,7 +373,7 @@ pub(crate) fn draw_nation_panel(
         return Ok(());
     }
 
-    let player = player_nation(&economies);
+    let player = player_nation(player_iso, &economies);
     let mut root = egui::Ui::new(
         ctx.clone(),
         "shell".into(),
@@ -407,7 +409,7 @@ pub(crate) fn draw_nation_panel(
                     left_end_x = nation_resp.rect.right() + 32.0;
                     if nation_resp.clicked() {
                         sfx.play(SfxKind::UiClick);
-                        focus.selected = Some(player_iso().to_string());
+                        focus.selected = Some(player_iso.to_string());
                         focus.hovered = None;
                         focus.hovered_province = None;
                         focus.hovered_province_index = None;
@@ -549,7 +551,7 @@ pub(crate) fn draw_nation_panel(
                     world_ui.hud_popover_rect = None;
                 } else if let Some(dl) = clicked_deadline {
                     sfx.play(SfxKind::UiClick);
-                    focus.selected = Some(player_iso().to_string());
+                    focus.selected = Some(player_iso.to_string());
                     focus.hovered = None;
                     focus.hovered_province = None;
                     *tab = dl.tab;
@@ -563,7 +565,7 @@ pub(crate) fn draw_nation_panel(
                     world_ui.hud_guide_kpi = None;
                 } else if let Some(kpi) = clicked_chip {
                     sfx.play(SfxKind::UiClick);
-                    focus.selected = Some(player_iso().to_string());
+                    focus.selected = Some(player_iso.to_string());
                     focus.hovered = None;
                     focus.hovered_province = None;
                     *tab = kpi.tab();
@@ -695,7 +697,7 @@ pub(crate) fn draw_nation_panel(
                 0,
                 egui::Color32::WHITE,
             ));
-            draw_news_ticker(ui, &news, focus, &mut tab, overlay, sfx);
+            draw_news_ticker(player_iso, ui, &news, focus, &mut tab, overlay, sfx);
         });
     block.ticker = Some(ui_rect(ticker.response.rect));
     let viewport = ctx.viewport_rect();
@@ -706,7 +708,6 @@ pub(crate) fn draw_nation_panel(
         let mods = cabinet::compute_modifiers(economy);
         mods.active_scandals > 0 || mods.filled_ministries < mods.total_ministries
     });
-    let player_code = player_iso();
     let alerts = RailAlerts {
         government: gov_warning,
         energy: player
@@ -721,13 +722,13 @@ pub(crate) fn draw_nation_panel(
             .diplomacy
             .proposals
             .iter()
-            .filter(|proposal| proposal.to_iso == player_code && proposal.expires_day > clock.day)
+            .filter(|proposal| proposal.to_iso == player_iso && proposal.expires_day > clock.day)
             .count(),
         war: world
             .wars
             .fronts
             .iter()
-            .any(|front| front.attacker == player_code || front.defender == player_code),
+            .any(|front| front.attacker == player_iso || front.defender == player_iso),
     };
     // Nav rail: floating card LEFT_TOP (12, 70), 72px wide, scrollable.
     let rail = egui::Area::new(egui::Id::new("nav-rail"))
@@ -766,7 +767,7 @@ pub(crate) fn draw_nation_panel(
                 let satellite_active =
                     **presentation == crate::game::GlobePresentation::Geographic;
                 if !satellite_active {
-                    draw_view_legend(
+                    draw_view_legend(player_iso,
                         ui,
                         view,
                         *map_mode,
@@ -995,7 +996,7 @@ ui.set_height(28.0);
                         // Pinned Economy maneuver dock right above the footer so
                         // staged changes + CP + confirm stay visible while scrolling (#133).
                         let show_maneuver_dock = active == UiTab::Economy
-                            && drawer_iso == player_iso()
+                            && drawer_iso == player_iso
                             && !shell.economy_ui.draft.is_empty()
                             && drawer_economy.as_ref().is_some_and(|econ| {
                                 !shell.economy_ui.draft.changes(econ).is_empty()
@@ -1172,7 +1173,8 @@ ui.set_height(28.0);
                                                         &mut notice,
                                                     ),
                                                     UiTab::News => draw_tab_news(
-                                                        ui, &news, world_ui, focus, overlay, sfx,
+                                                        player_iso, ui, &news, world_ui, focus,
+                                                        overlay, sfx,
                                                     ),
                                                 }
                                             });
@@ -1189,12 +1191,12 @@ ui.set_height(28.0);
     let mut close_inspector = false;
     let inspector = selected
         .filter(|nation| {
-            nation.iso_num != player_iso() && !selected_economy.as_ref().is_some_and(|e| e.annexed)
+            nation.iso_num != player_iso && !selected_economy.as_ref().is_some_and(|e| e.annexed)
         })
         .map(|nation| {
             let width = inspector_width(viewport.width());
             let max_height = inspector_max_height(viewport.height());
-            let at_war = world.wars.at_war(player_iso(), &nation.iso_num);
+            let at_war = world.wars.at_war(player_iso, &nation.iso_num);
             let border = if at_war {
                 egui::Stroke::new(1.0, theme::INSPECTOR_AT_WAR_BORDER)
             } else {
@@ -1240,7 +1242,7 @@ ui.set_height(28.0);
                 })
         });
     if close_inspector {
-        focus.selected = Some(player_iso().to_string());
+        focus.selected = Some(player_iso.to_string());
         focus.hovered_province = None;
         focus.hovered_province_index = None;
         shell.world_ui.war_declare_confirm = None;
@@ -1284,6 +1286,7 @@ ui.set_height(28.0);
     let (hovered_badge_plant, clicked_plant_region) =
         if phase == PlayPhase::Running && !block.modal_open {
             draw_plant_badges_overlay(
+                player_iso,
                 ctx,
                 view,
                 marker_layer.visible,
@@ -1309,6 +1312,7 @@ ui.set_height(28.0);
     // Sanction Rings, Global Chokepoints, AI Data Centers & Regional Protests.
     if phase == PlayPhase::Running && !block.modal_open && shell.placement.pending_kind.is_none() {
         if let Some(clicked_living) = draw_nexus_map_overlay(
+            player_iso,
             ctx,
             view,
             *map_mode,
@@ -1350,6 +1354,7 @@ ui.set_height(28.0);
     }
     if shell.placement.pending_kind.is_none() {
         draw_hover_tooltip(
+            player_iso,
             ctx,
             hovered,
             hovered_economy.as_ref(),
@@ -1423,7 +1428,7 @@ ui.set_height(28.0);
                 &centroids,
                 &economies,
                 &cameras,
-                player_iso(),
+                player_iso,
                 selected_iso.as_deref(),
                 hovered_iso.as_deref(),
                 &block,
@@ -1434,7 +1439,7 @@ ui.set_height(28.0);
                 &centroids,
                 &economies,
                 &cameras,
-                player_iso(),
+                player_iso,
                 selected_iso.as_deref(),
                 hovered_iso.as_deref(),
                 &block,
@@ -1467,7 +1472,7 @@ ui.set_height(28.0);
             .as_ref()
             .map(|economy| economy.name.clone())
             .unwrap_or_else(|| {
-                crate::economy::nation_name(player_iso())
+                crate::economy::nation_name(player_iso)
                     .unwrap_or("Italia")
                     .to_string()
             });

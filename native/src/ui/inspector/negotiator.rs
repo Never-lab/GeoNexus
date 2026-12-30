@@ -13,6 +13,7 @@ pub(crate) fn draw_treaty_negotiator(
     sfx: &mut SfxRequests,
     world_ui: &mut WorldUiState,
 ) {
+    let player_iso = world.player.iso();
     let Some(target_iso) = overlay.treaty_negotiator_iso.clone() else {
         return;
     };
@@ -105,7 +106,7 @@ pub(crate) fn draw_treaty_negotiator(
                                     for kind in TREATY_ORDER {
                                         let meta = treaty_meta(kind);
                                         let evaluation = evaluate_treaty_acceptance(
-                                            player_iso(),
+                                            player_iso,
                                             &target_iso,
                                             kind,
                                             &nations_snapshot,
@@ -128,7 +129,7 @@ pub(crate) fn draw_treaty_negotiator(
                                     let nations_snapshot = nation_slice(economies);
                                     let player_econ = nations_snapshot
                                         .iter()
-                                        .find(|nation| nation.iso_num == player_iso());
+                                        .find(|nation| nation.iso_num == player_iso);
                                     let target_econ = nations_snapshot
                                         .iter()
                                         .find(|nation| nation.iso_num == target_iso);
@@ -213,6 +214,7 @@ pub(crate) fn draw_treaty_negotiator(
     }
     if let Some(track) = clicked_summit {
         notice.message = perform_hold_summit(
+            player_iso,
             &mut world.diplomacy,
             &mut world.intel,
             &world.wars,

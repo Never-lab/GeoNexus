@@ -196,7 +196,12 @@ pub fn nation_focus_target(iso: &str, fallback_lat: f32, fallback_lon: f32) -> (
     }
 }
 
-fn spawn_camera(mut commands: Commands, hdri: Option<Res<crate::hdri::ProceduralHdri>>) {
+fn spawn_camera(
+    mut commands: Commands,
+    hdri: Option<Res<crate::hdri::ProceduralHdri>>,
+    player: Res<crate::economy::PlayerNation>,
+) {
+    let player_iso = player.iso();
     let (start_yaw, start_pitch) = yaw_pitch_for_lat_lon(START_EUROPE_LAT, START_EUROPE_LON);
     let orbit = OrbitCamera {
         yaw: start_yaw,
@@ -206,7 +211,7 @@ fn spawn_camera(mut commands: Commands, hdri: Option<Res<crate::hdri::Procedural
         focus_nonce: 0,
         // Seed with the default initial selection so opening the main menu
         // stays framed over Europe until the user explicitly picks a nation.
-        selected_iso: Some(crate::economy::player_iso().to_string()),
+        selected_iso: Some(player_iso.to_string()),
     };
     let europe_flat = crate::map::flat_project(12.0, 44.0);
     let mut cam = commands.spawn((

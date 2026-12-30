@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::economy::{player_iso, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::war::ActiveWars;
 
 /// Sanction instrument packages (web `SanctionInstrument`, `systems.ts:10`).
@@ -350,6 +350,7 @@ impl IntelState {
     /// Store the full cumulative instrument package for a sanctioned pair.
     pub fn set_sanction_instruments(
         &mut self,
+        player_iso: &str,
         from: &str,
         to: &str,
         instruments: &[SanctionInstrument],
@@ -359,7 +360,7 @@ impl IntelState {
             .entry(from.to_string())
             .or_default();
         row.insert(to.to_string(), instruments.to_vec());
-        if from == crate::economy::player_iso()
+        if from == player_iso
             && !instruments.is_empty()
             && !self
                 .pending_sanction_retaliation
@@ -370,14 +371,14 @@ impl IntelState {
         }
     }
 
-    pub fn remove_sanction(&mut self, from: &str, to: &str) {
+    pub fn remove_sanction(&mut self, player_iso: &str, from: &str, to: &str) {
         if let Some(list) = self.sanctions_against.get_mut(from) {
             list.retain(|iso| iso != to);
         }
         if let Some(row) = self.sanction_instruments.get_mut(from) {
             row.remove(to);
         }
-        if from == crate::economy::player_iso() {
+        if from == player_iso {
             self.pending_sanction_retaliation.retain(|iso| iso != to);
         }
     }
@@ -473,8 +474,7 @@ fn intel_treasury_floor(gdp_b: f64) -> f64 {
 
 /// Ensure the player's chosen nation always has an operational intelligence agency,
 /// even if it is one of the 122 minor nations (`is_major == false`, Bug #2).
-pub fn ensure_player_agency(intel: &mut IntelState, nations: &[NationEconomy]) {
-    let player = player_iso();
+pub fn ensure_player_agency(player: &str, intel: &mut IntelState, nations: &[NationEconomy]) {
     if intel.agencies.iter().any(|a| a.iso == player) {
         return;
     }
@@ -690,12 +690,13 @@ pub fn preview_success(
 }
 
 pub fn set_budget_level(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &[NationEconomy],
     government: bool,
     level: BudgetLevel,
 ) -> Result<String, String> {
-    let agency = player_agency(intel, nations, government)?;
+    let agency = player_agency(player_iso, intel, nations, government)?;
     if agency.budget_level == level {
         return Err(format!("Bilancio già impostato su {}", level.label()));
     }
@@ -709,12 +710,13 @@ pub fn set_budget_level(
 }
 
 pub fn set_posture(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &[NationEconomy],
     government: bool,
     posture: Posture,
 ) -> Result<String, String> {
-    let agency = player_agency(intel, nations, government)?;
+    let agency = player_agency(player_iso, intel, nations, government)?;
     if agency.posture == posture {
         return Err(format!("Postura già impostata su {}", posture.label()));
     }
@@ -723,17 +725,18 @@ pub fn set_posture(
 }
 
 pub fn assign_agent(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &[NationEconomy],
     government: bool,
     target: &str,
     agent_id: &str,
 ) -> Result<String, String> {
-    player_agency(intel, nations, government)?;
+    player_agency(player_iso, intel, nations, government)?;
     let Some(agency) = intel
         .agencies
         .iter_mut()
-        .find(|agency| agency.iso == player_iso())
+        .find(|agency| agency.iso == player_iso)
     else {
         return Err("Agenzia assente".into());
     };
@@ -767,16 +770,17 @@ pub fn assign_agent(
 }
 
 pub fn exfiltrate_network(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &[NationEconomy],
     government: bool,
     target: &str,
 ) -> Result<String, String> {
-    player_agency(intel, nations, government)?;
+    player_agency(player_iso, intel, nations, government)?;
     let Some(agency) = intel
         .agencies
         .iter_mut()
-        .find(|agency| agency.iso == player_iso())
+        .find(|agency| agency.iso == player_iso)
     else {
         return Err("Agenzia assente".into());
     };
@@ -795,7 +799,9 @@ pub fn exfiltrate_network(
     Ok(format!("Rete ritirata da {target}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn launch_player_op(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
     wars: &ActiveWars,
@@ -807,14 +813,16 @@ pub fn launch_player_op(
     if !government {
         return Err("Solo il governo dirige i servizi".into());
     }
-    if target == player_iso() {
+    if target == player_iso {
         return Err("Non puoi operare contro la tua nazione".into());
     }
-    ensure_player_agency(intel, nations);
-    if let Some(reason) = launch_block(intel, nations, player_iso(), target, kind, day) {
+    ensure_player_agency(player_iso, intel, nations);
+    if let Some(reason) = launch_block(player_iso, intel, nations, player_iso, target, kind, day) {
         return Err(reason.into());
     }
-    if launch(intel, nations, wars, player_iso(), target, kind, day) {
+    if launch(
+        player_iso, intel, nations, wars, player_iso, target, kind, day,
+    ) {
         Ok(format!("{} avviata contro {target}", kind.label()))
     } else {
         Err("Operazione rifiutata".into())
@@ -822,14 +830,14 @@ pub fn launch_player_op(
 }
 
 pub fn recruit_agent(
+    player: &str,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
     day: u32,
     government: bool,
 ) -> Result<String, String> {
-    let player = player_iso().to_string();
     let slot = {
-        let agency = player_agency(intel, nations, government)?;
+        let agency = player_agency(player, intel, nations, government)?;
         let active = agency
             .agents
             .iter()
@@ -877,15 +885,15 @@ pub fn recruit_agent(
 }
 
 pub fn player_sweep(
+    player: &str,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
     day: u32,
     government: bool,
 ) -> Result<String, String> {
-    let player = player_iso();
     refresh_directors(intel, nations);
     {
-        let agency = player_agency(intel, nations, government)?;
+        let agency = player_agency(player, intel, nations, government)?;
         let waited = day as i32 - agency.last_sweep_day;
         if waited < 30 {
             return Err(format!(
@@ -905,6 +913,7 @@ pub fn player_sweep(
 }
 
 fn player_agency<'a>(
+    player: &str,
     intel: &'a mut IntelState,
     nations: &[NationEconomy],
     government: bool,
@@ -912,14 +921,13 @@ fn player_agency<'a>(
     if !government {
         return Err("Solo il governo dirige i servizi".into());
     }
-    let player = player_iso();
     let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
     if nation.is_annexed() {
         return Err("Questa nazione non ha un servizio autonomo".into());
     }
-    ensure_player_agency(intel, nations);
+    ensure_player_agency(player, intel, nations);
     intel
         .agencies
         .iter_mut()
@@ -929,6 +937,7 @@ fn player_agency<'a>(
 
 /// Daily operation countdown and resolution. Returns nations whose books changed.
 pub fn advance_day(
+    player: &str,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
     wars: &mut ActiveWars,
@@ -956,7 +965,7 @@ pub fn advance_day(
                 remaining.push(CovertOp { days_left, ..op });
                 continue;
             }
-            resolve_op(intel, nations, wars, day, &iso, &op, &mut mutated);
+            resolve_op(player, intel, nations, wars, day, &iso, &op, &mut mutated);
         }
         if let Some(agency) = intel.agencies.iter_mut().find(|agency| agency.iso == iso) {
             agency.operations = remaining;
@@ -965,10 +974,9 @@ pub fn advance_day(
     mutated
 }
 
-pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: u32) {
-    ensure_player_agency(intel, nations);
+pub fn settle_month(player: &str, intel: &mut IntelState, nations: &mut [NationEconomy], day: u32) {
+    ensure_player_agency(player, intel, nations);
     refresh_directors(intel, nations);
-    let player = player_iso().to_string();
     let snapshot: Vec<(String, Posture)> = intel
         .agencies
         .iter()
@@ -1089,9 +1097,14 @@ pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: 
     let _ = day;
 }
 
-pub fn run_ai(intel: &mut IntelState, nations: &mut [NationEconomy], wars: &ActiveWars, day: u32) {
+pub fn run_ai(
+    player: &str,
+    intel: &mut IntelState,
+    nations: &mut [NationEconomy],
+    wars: &ActiveWars,
+    day: u32,
+) {
     refresh_directors(intel, nations);
-    let player = player_iso();
     let majors: Vec<String> = intel
         .nation_order
         .iter()
@@ -1188,7 +1201,7 @@ pub fn run_ai(intel: &mut IntelState, nations: &mut [NationEconomy], wars: &Acti
             kinds.extend([OpKind::ExtractDossier, OpKind::InfiltrateNetwork]);
         }
         for kind in kinds {
-            if launch(intel, nations, wars, &iso, &target, kind, day) {
+            if launch(player, intel, nations, wars, &iso, &target, kind, day) {
                 started += 1;
                 break;
             }
@@ -1242,7 +1255,9 @@ fn best_target(
     scored.into_iter().next().map(|(target, _)| target)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn launch(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
     wars: &ActiveWars,
@@ -1252,7 +1267,7 @@ fn launch(
     day: u32,
 ) -> bool {
     let _ = wars;
-    if !can_launch(intel, nations, actor, target, kind, day) {
+    if !can_launch(player_iso, intel, nations, actor, target, kind, day) {
         return false;
     }
     let blueprint = blueprint(kind);
@@ -1307,6 +1322,7 @@ fn launch(
 }
 
 fn can_launch(
+    player_iso: &str,
     intel: &IntelState,
     nations: &[NationEconomy],
     actor: &str,
@@ -1314,10 +1330,11 @@ fn can_launch(
     kind: OpKind,
     day: u32,
 ) -> bool {
-    launch_block(intel, nations, actor, target, kind, day).is_none()
+    launch_block(player_iso, intel, nations, actor, target, kind, day).is_none()
 }
 
 fn launch_block(
+    player_iso: &str,
     intel: &IntelState,
     nations: &[NationEconomy],
     actor: &str,
@@ -1334,7 +1351,7 @@ fn launch_block(
     let Some(agency) = intel.agency(actor) else {
         return Some("Agenzia assente");
     };
-    if (!actor_nation.is_major && actor != player_iso())
+    if (!actor_nation.is_major && actor != player_iso)
         || actor_nation.is_annexed()
         || target_nation.is_annexed()
         || actor == target
@@ -1376,7 +1393,7 @@ fn launch_block(
     if agency.intel_points < blueprint.cost_ip {
         return Some("Punti intelligence insufficienti");
     }
-    let floor = if actor == player_iso() || day > 60 {
+    let floor = if actor == player_iso || day > 60 {
         intel_treasury_floor(actor_nation.gdp_b)
     } else {
         -30.0
@@ -1486,7 +1503,9 @@ fn run_sweep(intel: &mut IntelState, nations: &mut [NationEconomy], actor: &str,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_op(
+    player_iso: &str,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
     wars: &mut ActiveWars,
@@ -1600,7 +1619,7 @@ fn resolve_op(
         intel.incidents.truncate(60);
     } else if succeeded {
         let alert = !matches!(op.kind, OpKind::InfiltrateNetwork | OpKind::ExtractDossier);
-        if alert || actor == player_iso() || op.target == player_iso() {
+        if alert || actor == player_iso || op.target == player_iso {
             intel.incidents.insert(
                 0,
                 Incident {
@@ -2217,7 +2236,7 @@ mod tests {
             intel.instruments_from("380", "250"),
             SanctionInstrument::ALL.to_vec()
         );
-        intel.set_sanction_instruments("380", "250", &[SanctionInstrument::Trade]);
+        intel.set_sanction_instruments("380", "380", "250", &[SanctionInstrument::Trade]);
         assert_eq!(
             intel.instruments_from("380", "250"),
             vec![SanctionInstrument::Trade]
@@ -2226,10 +2245,11 @@ mod tests {
         // A legacy pair without a stored list falls back to all three.
         intel.add_sanction("276", "250");
         assert_eq!(intel.sanction_pressure("250"), (2.0, 1.0, 1.0));
-        intel.remove_sanction("380", "250");
+        intel.remove_sanction("380", "380", "250");
         assert!(intel.instruments_from("380", "250").is_empty());
         assert_eq!(intel.sanction_pressure("250"), (1.0, 1.0, 1.0));
         intel.set_sanction_instruments(
+            "380",
             "276",
             "250",
             &[SanctionInstrument::Finance, SanctionInstrument::Energy],

@@ -165,10 +165,11 @@ pub(crate) fn draw_crisis_modal(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
 ) {
+    let player_iso = world.player.iso();
     let Some(pending) = world.events.pending.clone() else {
         return;
     };
-    let player_econ = player_nation(economies);
+    let player_econ = player_nation(player_iso, economies);
     let briefing_ministry = crisis_briefing_ministry(&pending.title, &pending.description);
     let speaker = player_econ.as_ref().and_then(|econ| {
         econ.politicians
@@ -282,6 +283,7 @@ pub(crate) fn draw_red_phone_modal(
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) {
+    let player_iso = world.player.iso();
     let Some(call) = world.nexus.pending_call.clone() else {
         return;
     };
@@ -300,8 +302,8 @@ pub(crate) fn draw_red_phone_modal(
                 .or_else(|| crate::cabinet::head_of_government(&econ.politicians)),
             None => crate::cabinet::head_of_government(&econ.politicians),
         });
-    let is_foreign = call.speaker_iso != player_iso();
-    let player_econ = player_nation(economies);
+    let is_foreign = call.speaker_iso != player_iso;
+    let player_econ = player_nation(player_iso, economies);
     let accent = if is_foreign {
         crate::theme::ACCENT_BRASS
     } else {
@@ -478,6 +480,7 @@ pub(crate) fn draw_red_phone_modal(
         let government = world.campaign.player_government;
         let result = if call.id == crate::initiative::ULTIMATUM_CALL {
             crate::nexus::resolve_ultimatum_choice(
+                player_iso,
                 &mut world.nexus,
                 &mut world.wars,
                 &mut world.diplomacy,
@@ -489,6 +492,7 @@ pub(crate) fn draw_red_phone_modal(
             )
         } else {
             crate::nexus::resolve_red_phone_choice(
+                player_iso,
                 &mut world.nexus,
                 &mut nations,
                 &mut world.intel,
@@ -521,13 +525,14 @@ pub(crate) fn draw_outcome_modal(
     news: &mut NewsLog,
     tab: &mut UiTab,
 ) -> bool {
+    let player_iso = world.player.iso();
     let Some(outcome) = world.mandate.outcome.clone() else {
         return false;
     };
     let is_occupied = outcome == mandate::OUTCOME_OCCUPIED;
     let is_annexed = outcome == mandate::OUTCOME_ANNEXED;
     let holder = if is_occupied || is_annexed {
-        player_nation(economies)
+        player_nation(player_iso, economies)
             .and_then(|nation| crate::economy::nation_name(&nation.controller_iso))
             .unwrap_or("una potenza straniera")
     } else {
@@ -545,7 +550,7 @@ pub(crate) fn draw_outcome_modal(
     let player = economies
         .iter()
         .map(|(_, economy)| economy)
-        .find(|economy| economy.iso_num == player_iso());
+        .find(|economy| economy.iso_num == player_iso);
     egui::Window::new("Esito mandato")
         .id(egui::Id::new("outcome-modal"))
         .title_bar(false)
@@ -911,6 +916,7 @@ pub(crate) fn run_pending_choice(
     choice_id: &str,
     news: &mut NewsLog,
 ) {
+    let player_iso = world.player.iso();
     // Titolo/label clonati prima della risoluzione, che svuota `pending`.
     let pending_title = world.events.pending.as_ref().map(|p| p.title.clone());
     let choice_label = world.events.pending.as_ref().and_then(|pending| {
@@ -926,6 +932,7 @@ pub(crate) fn run_pending_choice(
         .map(|(_, economy)| economy.clone())
         .collect();
     if let Err(err) = resolve_choice(
+        player_iso,
         &mut world.events,
         &mut nations,
         &mut world.campaign,
@@ -950,12 +957,12 @@ pub(crate) fn run_pending_choice(
     if let (Some(title), Some(label)) = (pending_title, choice_label) {
         news.push(clock.day, format!("{title} — scelta: {label}"));
     }
-    if let Some(nation) = player_nation(economies) {
+    if let Some(nation) = player_nation(player_iso, economies) {
         mandate::evaluate(
             &mut world.mandate,
             &nation,
             &world.campaign,
-            &crate::choices::strategic(&world.nexus, &world.diplomacy),
+            &crate::choices::strategic(player_iso, &world.nexus, &world.diplomacy),
             clock.day,
             // Month-end defeat checks belong to the daily tick: repeating them
             // here would count the same month twice in the crisis streak.

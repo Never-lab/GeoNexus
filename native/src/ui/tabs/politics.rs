@@ -623,6 +623,7 @@ pub(crate) fn draw_tab_politics(
     politics_ui: &mut PoliticsUiState,
     sfx: &mut SfxRequests,
 ) {
+    let player_iso = world.player.iso();
     let active = PoliticsSubTab::ALL
         .iter()
         .position(|tab| *tab == politics_ui.tab)
@@ -631,7 +632,7 @@ pub(crate) fn draw_tab_politics(
     {
         politics_ui.tab = PoliticsSubTab::ALL[index];
     }
-    let Some(nation) = player_nation(economies) else {
+    let Some(nation) = player_nation(player_iso, economies) else {
         ui.label("Dati della nazione non disponibili.");
         return;
     };
@@ -1109,7 +1110,7 @@ pub(crate) fn draw_tab_politics(
                 });
                 if let Some(party_id) = negotiate_party {
                     let mut nations = player_nations(economies);
-                    if let Some(player_n) = nations.iter_mut().find(|n| n.iso_num == player_iso()) {
+                    if let Some(player_n) = nations.iter_mut().find(|n| n.iso_num == player_iso) {
                         match crate::laws::negotiate_party_on_bill(
                             player_n, &party_id, government, clock.day,
                         ) {
@@ -1246,7 +1247,7 @@ pub(crate) fn draw_tab_politics(
                                 if repeal_btn.clicked() && can_repeal {
                                     let mut nations = player_nations(economies);
                                     if let Some(player_n) =
-                                        nations.iter_mut().find(|n| n.iso_num == player_iso())
+                                        nations.iter_mut().find(|n| n.iso_num == player_iso)
                                     {
                                         match crate::laws::repeal_law(
                                             player_n,
@@ -1300,7 +1301,7 @@ pub(crate) fn draw_tab_politics(
                                 if propose.clicked() && can_propose {
                                     let mut nations = player_nations(economies);
                                     if let Some(player_n) =
-                                        nations.iter_mut().find(|n| n.iso_num == player_iso())
+                                        nations.iter_mut().find(|n| n.iso_num == player_iso)
                                     {
                                         match crate::laws::introduce_bill(
                                             player_n,
@@ -1758,10 +1759,12 @@ pub(crate) fn draw_tab_politics(
                     });
             }
             if let Some(action) = pending_campaign {
-                notice.message = run_campaign_action(&mut world.campaign, clock, economies, action);
+                notice.message =
+                    run_campaign_action(player_iso, &mut world.campaign, clock, economies, action);
             }
             if pending_snap {
-                notice.message = run_snap_election(&mut world.campaign, clock, economies);
+                notice.message =
+                    run_snap_election(player_iso, &mut world.campaign, clock, economies);
             }
             // Issue #137: explain the main vote-shift causes after the latest election.
             if let Some(report) = &world.campaign.last_election_report {

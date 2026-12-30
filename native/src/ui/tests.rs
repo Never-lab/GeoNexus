@@ -606,7 +606,7 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
             .order(egui::Order::Middle)
             .anchor(egui::Align2::LEFT_TOP, rail_area_offset())
             .show(ui.ctx(), |ui| {
-                draw_map_legend(ui, MapMode::Politica, Some("Italia"));
+                draw_map_legend("380", ui, MapMode::Politica, Some("Italia"));
                 let map = map_view_button(
                     ui,
                     "Mappa",
@@ -1253,8 +1253,8 @@ fn map_legend_chips_paint_compactly_in_every_mode() {
                 .order(egui::Order::Middle)
                 .show(ui.ctx(), |ui| {
                     ui.spacing_mut().item_spacing.y = 7.0;
-                    draw_map_legend(ui, mode, None);
-                    draw_map_legend(ui, mode, Some("Italia"));
+                    draw_map_legend("380", ui, mode, None);
+                    draw_map_legend("380", ui, mode, Some("Italia"));
                 });
             assert!(
                 area.response.rect.width() <= 400.0,
@@ -1497,9 +1497,14 @@ fn hud_beginner_guides_and_regional_energy_slots_work() {
         .find(|n| n.iso_num == "380")
         .unwrap()
         .region_max_slots("Lombardia", base);
-    let msg =
-        crate::economy::expand_player_region_slot(&mut snapshot.nations, "Lombardia", base, true)
-            .expect("expand slot");
+    let msg = crate::economy::expand_player_region_slot(
+        "380",
+        &mut snapshot.nations,
+        "Lombardia",
+        base,
+        true,
+    )
+    .expect("expand slot");
     assert!(msg.contains("Lombardia"));
     let after = snapshot
         .nations
@@ -1669,14 +1674,12 @@ fn representative_plants_cap_hundreds_in_same_region() {
 
 #[test]
 fn issue132_ocean_click_and_drawer_fallback_keep_player_active() {
-    crate::economy::with_test_player("380", || {
-        assert_eq!(
-            crate::picking::ocean_click_selection().as_deref(),
-            Some("380")
-        );
-        assert_eq!(effective_drawer_iso(None, "380"), "380");
-        assert_eq!(effective_drawer_iso(Some("112"), "380"), "112");
-    });
+    assert_eq!(
+        crate::picking::ocean_click_selection("380").as_deref(),
+        Some("380")
+    );
+    assert_eq!(effective_drawer_iso(None, "380"), "380");
+    assert_eq!(effective_drawer_iso(Some("112"), "380"), "112");
 }
 
 #[test]
@@ -1873,22 +1876,21 @@ fn accepting_a_foreign_treaty_plays_the_signature_once() {
                       mut news: ResMut<NewsLog>,
                       mut sfx: ResMut<SfxRequests>| {
                     // The second answer finds no proposal left.
-                    crate::economy::with_test_player("380", || {
-                        for _ in 0..2 {
-                            answer_proposal(
-                                &mut diplomacy,
-                                &mut intel,
-                                &wars,
-                                &campaign,
-                                &clock,
-                                &mut economies,
-                                "p1",
-                                accept,
-                                &mut news,
-                                &mut sfx,
-                            );
-                        }
-                    });
+                    for _ in 0..2 {
+                        answer_proposal(
+                            "380",
+                            &mut diplomacy,
+                            &mut intel,
+                            &wars,
+                            &campaign,
+                            &clock,
+                            &mut economies,
+                            "p1",
+                            accept,
+                            &mut news,
+                            &mut sfx,
+                        );
+                    }
                 },
             )
             .expect("system");
@@ -1936,6 +1938,7 @@ use bevy::ecs::system::RunSystemOnce;
 fn day_world(seed: u64) -> World {
     let run = crate::sim::harness::Run::new("380", crate::nexus::ScenarioId::Sandbox2026, seed);
     let mut world = World::new();
+    world.init_resource::<PlayerNation>();
     world.insert_resource(run.clock);
     world.insert_resource(run.market);
     world.insert_resource(run.climate);
@@ -1971,96 +1974,96 @@ fn drop_pending(world: &mut WorldResources) {
 #[test]
 fn a_day_on_the_clock_equals_a_day_on_a_plain_list() {
     const DAYS: u32 = 400;
-    crate::economy::with_test_player("380", || {
-        let mut live = day_world(105);
-        let mut plain = day_world(105);
-        live.run_system_once(
+    let mut live = day_world(105);
+    let mut plain = day_world(105);
+    live.run_system_once(
+        |mut clock: ResMut<GameClock>,
+         mut world: WorldResources,
+         mut economies: Query<(&Nation, &mut NationEconomy)>,
+         mut news: ResMut<NewsLog>| {
+            for _ in 0..DAYS {
+                advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
+                drop_pending(&mut world);
+            }
+        },
+    )
+    .expect("live");
+    plain
+        .run_system_once(
             |mut clock: ResMut<GameClock>,
              mut world: WorldResources,
              mut economies: Query<(&Nation, &mut NationEconomy)>,
              mut news: ResMut<NewsLog>| {
+                let mut nations: Vec<NationEconomy> =
+                    economies.iter().map(|(_, n)| n.clone()).collect();
+                nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
                 for _ in 0..DAYS {
-                    advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
+                    let had_outcome = world.mandate.outcome.is_some();
+                    let rng = &mut *world.rng;
+                    crate::sim::advance_day(
+                        &mut crate::sim::WorldDay {
+                            player: world.player.iso(),
+                            clock: &mut clock,
+                            market: &mut world.market,
+                            climate: &mut world.climate,
+                            wars: &mut world.wars,
+                            intel: &mut world.intel,
+                            diplomacy: &mut world.diplomacy,
+                            campaign: &mut world.campaign,
+                            events: &mut world.events,
+                            mandate: &mut world.mandate,
+                            nexus: &mut world.nexus,
+                            nations: &mut nations,
+                            news: &mut news,
+                        },
+                        true,
+                        &mut || rng.roll(),
+                    );
+                    push_outcome_if_new(&mut news, &world, had_outcome, clock.day);
                     drop_pending(&mut world);
+                }
+                for (nation, mut economy) in economies.iter_mut() {
+                    let next = nations.iter().find(|n| n.iso_num == nation.iso_num);
+                    *economy = next.expect("nation").clone();
                 }
             },
         )
-        .expect("live");
-        plain
+        .expect("plain");
+    let capture = |world: &mut World| {
+        world
             .run_system_once(
-                |mut clock: ResMut<GameClock>,
-                 mut world: WorldResources,
-                 mut economies: Query<(&Nation, &mut NationEconomy)>,
-                 mut news: ResMut<NewsLog>| {
-                    let mut nations: Vec<NationEconomy> =
-                        economies.iter().map(|(_, n)| n.clone()).collect();
-                    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
-                    for _ in 0..DAYS {
-                        let had_outcome = world.mandate.outcome.is_some();
-                        let rng = &mut *world.rng;
-                        crate::sim::advance_day(
-                            &mut crate::sim::WorldDay {
-                                clock: &mut clock,
-                                market: &mut world.market,
-                                climate: &mut world.climate,
-                                wars: &mut world.wars,
-                                intel: &mut world.intel,
-                                diplomacy: &mut world.diplomacy,
-                                campaign: &mut world.campaign,
-                                events: &mut world.events,
-                                mandate: &mut world.mandate,
-                                nexus: &mut world.nexus,
-                                nations: &mut nations,
-                                news: &mut news,
-                            },
-                            true,
-                            &mut || rng.roll(),
-                        );
-                        push_outcome_if_new(&mut news, &world, had_outcome, clock.day);
-                        drop_pending(&mut world);
+                |clock: Res<GameClock>,
+                 world: WorldResources,
+                 economies: Query<(&Nation, &mut NationEconomy)>,
+                 news: Res<NewsLog>| {
+                    for (nation, economy) in &economies {
+                        assert_eq!(nation.iso_num, economy.iso_num);
                     }
-                    for (nation, mut economy) in economies.iter_mut() {
-                        let next = nations.iter().find(|n| n.iso_num == nation.iso_num);
-                        *economy = next.expect("nation").clone();
-                    }
+                    NativeSave::capture(
+                        *world.player,
+                        &clock,
+                        0,
+                        &world.market,
+                        &world.climate,
+                        &world.wars,
+                        &world.intel,
+                        &world.diplomacy,
+                        &world.campaign,
+                        &world.events,
+                        &world.mandate,
+                        &world.nexus,
+                        &world.rng,
+                        &news,
+                        &economies,
+                    )
                 },
             )
-            .expect("plain");
-        let capture = |world: &mut World| {
-            world
-                .run_system_once(
-                    |clock: Res<GameClock>,
-                     world: WorldResources,
-                     economies: Query<(&Nation, &mut NationEconomy)>,
-                     news: Res<NewsLog>| {
-                        for (nation, economy) in &economies {
-                            assert_eq!(nation.iso_num, economy.iso_num);
-                        }
-                        NativeSave::capture(
-                            &clock,
-                            0,
-                            &world.market,
-                            &world.climate,
-                            &world.wars,
-                            &world.intel,
-                            &world.diplomacy,
-                            &world.campaign,
-                            &world.events,
-                            &world.mandate,
-                            &world.nexus,
-                            &world.rng,
-                            &news,
-                            &economies,
-                        )
-                    },
-                )
-                .expect("capture")
-        };
-        let (live, plain) = (capture(&mut live), capture(&mut plain));
-        assert_eq!(live.day, DAYS);
-        assert_eq!(live.nations.len(), world_isos().count());
-        assert!(live == plain, "the two worlds differ after {DAYS} days");
-    });
+            .expect("capture")
+    };
+    let (live, plain) = (capture(&mut live), capture(&mut plain));
+    assert_eq!(live.day, DAYS);
+    assert_eq!(live.nations.len(), world_isos().count());
+    assert!(live == plain, "the two worlds differ after {DAYS} days");
 }
 
 /// Cost of a day as the clock runs it, and a fingerprint of the final state to
@@ -2069,57 +2072,55 @@ fn a_day_on_the_clock_equals_a_day_on_a_plain_list() {
 #[test]
 #[ignore = "manual timing"]
 fn day_cost_timing() {
-    crate::economy::with_test_player("380", || {
-        let mut live = day_world(105);
-        let (mut normal, mut closing): (Vec<f64>, Vec<f64>) = Default::default();
-        for _ in 0..1095 {
-            let (time, month_end) = live
-                .run_system_once(
-                    |mut clock: ResMut<GameClock>,
-                     mut world: WorldResources,
-                     mut economies: Query<(&Nation, &mut NationEconomy)>,
-                     mut news: ResMut<NewsLog>| {
-                        let start = std::time::Instant::now();
-                        advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
-                        let time = start.elapsed().as_secs_f64() * 1000.0;
-                        drop_pending(&mut world);
-                        (time, clock.is_month_end())
-                    },
-                )
-                .expect("day");
-            if month_end {
-                closing.push(time);
-            } else {
-                normal.push(time);
-            }
+    let mut live = day_world(105);
+    let (mut normal, mut closing): (Vec<f64>, Vec<f64>) = Default::default();
+    for _ in 0..1095 {
+        let (time, month_end) = live
+            .run_system_once(
+                |mut clock: ResMut<GameClock>,
+                 mut world: WorldResources,
+                 mut economies: Query<(&Nation, &mut NationEconomy)>,
+                 mut news: ResMut<NewsLog>| {
+                    let start = std::time::Instant::now();
+                    advance_one_day(&mut clock, &mut world, &mut economies, &mut news, true);
+                    let time = start.elapsed().as_secs_f64() * 1000.0;
+                    drop_pending(&mut world);
+                    (time, clock.is_month_end())
+                },
+            )
+            .expect("day");
+        if month_end {
+            closing.push(time);
+        } else {
+            normal.push(time);
         }
-        for (label, times) in [("normal", &mut normal), ("month end", &mut closing)] {
-            times.sort_by(f64::total_cmp);
-            let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
-            println!(
-                "{label}: {} days, p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} ms",
-                times.len(),
-                at(0.50),
-                at(0.95),
-                at(0.99),
-                at(1.0)
-            );
-        }
-        let mut nations: Vec<serde_json::Value> = live
-            .query::<&NationEconomy>()
-            .iter(&live)
-            .map(|nation| serde_json::to_value(nation).unwrap())
-            .collect();
-        nations.sort_by_key(|nation| nation["iso_num"].to_string());
-        // FNV-1a.
-        let hash = serde_json::to_string(&nations)
-            .unwrap()
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-            });
-        println!("final state {hash:016x}");
-    });
+    }
+    for (label, times) in [("normal", &mut normal), ("month end", &mut closing)] {
+        times.sort_by(f64::total_cmp);
+        let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
+        println!(
+            "{label}: {} days, p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} ms",
+            times.len(),
+            at(0.50),
+            at(0.95),
+            at(0.99),
+            at(1.0)
+        );
+    }
+    let mut nations: Vec<serde_json::Value> = live
+        .query::<&NationEconomy>()
+        .iter(&live)
+        .map(|nation| serde_json::to_value(nation).unwrap())
+        .collect();
+    nations.sort_by_key(|nation| nation["iso_num"].to_string());
+    // FNV-1a.
+    let hash = serde_json::to_string(&nations)
+        .unwrap()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        });
+    println!("final state {hash:016x}");
 }
 
 /// `recolor_nations_by_mode` and `sync_annexed_map_borders` wake on this.

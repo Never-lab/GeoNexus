@@ -1,4 +1,4 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -18,7 +18,8 @@ pub struct EconomyPlugin;
 
 impl Plugin for EconomyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GlobalMarket>()
+        app.init_resource::<PlayerNation>()
+            .init_resource::<GlobalMarket>()
             .init_resource::<ClimateState>()
             .init_resource::<ActiveWars>()
             .init_resource::<IntelState>()
@@ -618,6 +619,7 @@ fn off_model_revenue_share(iso_num: &str) -> f64 {
 
 #[allow(clippy::too_many_arguments)]
 pub fn advance_world(
+    player_iso: &str,
     clock: &mut GameClock,
     market: &mut GlobalMarket,
     climate: &mut ClimateState,
@@ -633,15 +635,14 @@ pub fn advance_world(
     clock.advance_day();
     let day = clock.day;
     let month = clock.month_index();
-    let player_iso_value = player_iso();
     let prev_player_energy = nations
         .iter()
-        .find(|nation| nation.iso_num == player_iso_value)
+        .find(|nation| nation.iso_num == player_iso)
         .map(|nation| nation.energy_reserve_ratio);
     if nations.iter().any(|nation| nation.bloc.is_none()) {
         crate::blocs::review(nations, intel, wars);
     }
-    intel::ensure_player_agency(intel, nations);
+    intel::ensure_player_agency(player_iso, intel, nations);
     let shocked = events.solar_storm_days > 0;
     for nation in nations.iter_mut() {
         nation.grid_shock = shocked;
@@ -652,7 +653,14 @@ pub fn advance_world(
         nation.sanction_finance = finance;
         nation.sanction_energy = energy;
     }
-    let mut war_news = advance_wars(wars, nations, intel, campaign.player_government, day);
+    let mut war_news = advance_wars(
+        player_iso,
+        wars,
+        nations,
+        intel,
+        campaign.player_government,
+        day,
+    );
     let war_count = wars.fronts.len() as f64;
     let decayed_oil =
         (market.oil_shock * 0.996 + war_count * 0.004).max(market.scenario_oil_shock_floor);
@@ -668,7 +676,7 @@ pub fn advance_world(
         let (crop_yield, drought) = crop_conditions(nation, climate, month);
         nation.crop_yield = crop_yield;
         nation.drought_severity = drought;
-        let detailed = nation.is_major || nation.iso_num == player_iso();
+        let detailed = nation.is_major || nation.iso_num == player_iso;
         nation.advance_plants(day, detailed);
         nation.tick_energy_effects();
         if nation.intel_grid_sabotage_days > 0 {
@@ -707,17 +715,19 @@ pub fn advance_world(
     }
     if let (Some(prev), Some(next)) = (
         prev_player_energy,
-        nations
-            .iter()
-            .find(|nation| nation.iso_num == player_iso_value),
+        nations.iter().find(|nation| nation.iso_num == player_iso),
     ) {
         if let Some(draft) = player_energy_news(prev, next, day) {
             war_news.push(draft);
         }
     }
-    if let Some(bill_outcome) =
-        crate::laws::tick_active_bill(nations, campaign.player_government, diplomacy, day)
-    {
+    if let Some(bill_outcome) = crate::laws::tick_active_bill(
+        player_iso,
+        nations,
+        campaign.player_government,
+        diplomacy,
+        day,
+    ) {
         war_news.extend(bill_outcome.news);
     }
     // Deactivate any treaties or diplomatic proposals referencing states that
@@ -742,7 +752,7 @@ pub fn advance_world(
     if diplomacy.initiative.agendas.is_empty() {
         crate::initiative::refresh(&mut diplomacy.initiative, nations, wars, intel, day);
     }
-    let mutated = intel::advance_day(intel, nations, wars, day);
+    let mutated = intel::advance_day(player_iso, intel, nations, wars, day);
     if !mutated.is_empty() {
         recalc_nations(nations, market, wars, diplomacy, day, month, &mutated);
     }
@@ -755,10 +765,7 @@ pub fn advance_world(
         }
     }
     if day > 30 {
-        if let Some(player) = nations
-            .iter()
-            .find(|nation| nation.iso_num == player_iso_value)
-        {
+        if let Some(player) = nations.iter().find(|nation| nation.iso_num == player_iso) {
             let alert_news = crate::events::update_crisis_alerts(
                 events,
                 player,
@@ -779,13 +786,13 @@ pub fn advance_world(
                 continue;
             }
             let mods = treaty_mods(&nation.iso_num, &month_grid, wars, diplomacy);
-            let detailed = nation.is_major || nation.iso_num == player_iso();
+            let detailed = nation.is_major || nation.iso_num == player_iso;
             let eu_dividend = federated && nation.has_alliance("UE");
             nation.settle_month(market, day, month, mods, detailed, eu_dividend, rng);
             cabinet_news.extend(crate::cabinet::settle_month(
                 nation,
                 day,
-                nation.iso_num == player_iso(),
+                nation.iso_num == player_iso,
                 campaign.player_government,
             ));
             nation.advance_research(mods.research, nation.intel_cyber_sabotage_days > 0);
@@ -797,16 +804,19 @@ pub fn advance_world(
             &mut diplomacy.initiative,
             nations,
             intel,
-            player_iso(),
+            player_iso,
             day,
         ));
         crate::initiative::refresh(&mut diplomacy.initiative, nations, wars, intel, day);
-        let ai_news = run_major_ai(nations, market, wars, diplomacy, intel, day, month, rng);
+        let ai_news = run_major_ai(
+            player_iso, nations, market, wars, diplomacy, intel, day, month, rng,
+        );
         war_news.extend(ai_news);
-        if let Some(tech_news) = monthly_ai_tech_news(nations, day, month) {
+        if let Some(tech_news) = monthly_ai_tech_news(player_iso, nations, day, month) {
             war_news.push(tech_news);
         }
         diplomacy::settle_month(
+            player_iso,
             diplomacy,
             intel,
             wars,
@@ -814,11 +824,11 @@ pub fn advance_world(
             day,
             campaign.player_government,
         );
-        intel::settle_month(intel, nations, day);
-        intel::run_ai(intel, nations, wars, day);
+        intel::settle_month(player_iso, intel, nations, day);
+        intel::run_ai(player_iso, intel, nations, wars, day);
         if let Some(player) = nations
             .iter_mut()
-            .find(|nation| nation.iso_num == player_iso())
+            .find(|nation| nation.iso_num == player_iso)
         {
             // Issue #137: when the player is in opposition, the AI incumbent
             // reacts to falling approval or unrest so it can recover support.
@@ -843,6 +853,7 @@ pub fn advance_world(
             crate::campaign::settle_month(campaign, player, day);
         }
         crate::politics::run_due_elections(
+            player_iso,
             nations,
             &world().nation_order,
             day,
@@ -850,9 +861,10 @@ pub fn advance_world(
             campaign,
             rng,
         );
-        crate::events::maybe_trigger(events, nations, campaign, day, rng);
+        crate::events::maybe_trigger(player_iso, events, nations, campaign, day, rng);
     } else {
         crate::politics::run_due_elections(
+            player_iso,
             nations,
             &world().nation_order,
             day,
@@ -1854,8 +1866,10 @@ type FreshGlobeNation = (Added<Nation>, With<crate::countries::GlobeSurface>);
 fn attach_world_economies(
     mut commands: Commands,
     nations: Query<(Entity, &Nation), FreshGlobeNation>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
-    let snapshot = crate::economy::opening_snapshot(player_iso(), true);
+    let player_iso = player.iso();
+    let snapshot = crate::economy::opening_snapshot(player_iso, true);
     for (entity, nation) in &nations {
         if let Some(economy) = snapshot
             .nations
@@ -5062,6 +5076,7 @@ pub(crate) fn recalc_nations(
 
 /// Select the active national research program for the player nation (issue #10).
 pub fn set_player_active_research(
+    player_iso: &str,
     nations: &mut [NationEconomy],
     index: usize,
     government: bool,
@@ -5075,8 +5090,7 @@ pub fn set_player_active_research(
     if index >= 3 {
         return Err("Programma di ricerca non valido.".into());
     }
-    let player_iso_val = player_iso();
-    let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_iso_val) else {
+    let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_iso) else {
         return Err("Nazione giocatore assente.".into());
     };
     if player.research_done[index] {
@@ -5094,6 +5108,7 @@ pub fn set_player_active_research(
 
 #[allow(clippy::too_many_arguments)]
 fn run_major_ai(
+    player: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &mut ActiveWars,
@@ -5103,7 +5118,6 @@ fn run_major_ai(
     month: u8,
     rng: &mut impl FnMut() -> f64,
 ) -> Vec<crate::news::NewsDraft> {
-    let player = player_iso().to_string();
     let mut ai_news: Vec<crate::news::NewsDraft> = Vec::new();
     let recent_player_sanctions: Vec<String> = intel.pending_retaliation_targets().to_vec();
     for iso in world().major_order.clone() {
@@ -5117,25 +5131,25 @@ fn run_major_ai(
             continue;
         };
         // Issue #6: deterministic retaliation when the player imposes new sanctions on a major.
-        if intel.take_pending_retaliation(&iso) && intel.sanctions_against(&player, &iso) {
-            let mut ret_instruments = intel.instruments_from(&player, &iso);
+        if intel.take_pending_retaliation(&iso) && intel.sanctions_against(player, &iso) {
+            let mut ret_instruments = intel.instruments_from(player, &iso);
             if ret_instruments.is_empty() {
                 ret_instruments.push(crate::intel::SanctionInstrument::Trade);
             }
-            let already_sanctioning = intel.sanctions_against(&iso, &player);
-            intel.add_sanction(&iso, &player);
-            intel.set_sanction_instruments(&iso, &player, &ret_instruments);
-            intel.shift_relation(&iso, &player, -15.0);
+            let already_sanctioning = intel.sanctions_against(&iso, player);
+            intel.add_sanction(&iso, player);
+            intel.set_sanction_instruments(player, &iso, player, &ret_instruments);
+            intel.shift_relation(&iso, player, -15.0);
             let cut_trade = ret_instruments.contains(&crate::intel::SanctionInstrument::Trade);
             let cut_energy = ret_instruments.contains(&crate::intel::SanctionInstrument::Energy);
             if cut_trade {
-                nations[index].remove_trade_partner(&player);
+                nations[index].remove_trade_partner(player);
             }
             if cut_energy {
-                nations[index].remove_energy_partner(&player);
+                nations[index].remove_energy_partner(player);
             }
             let major_name = nations[index].name.clone();
-            let mut player_name = player.clone();
+            let mut player_name = player.to_string();
             if let Some(p_nation) = nations.iter_mut().find(|n| n.iso_num == player) {
                 if cut_trade {
                     p_nation.remove_trade_partner(&iso);
@@ -5146,7 +5160,7 @@ fn run_major_ai(
                 if !already_sanctioning {
                     p_nation.add_sanctioned_by();
                 }
-                let (t, f, e) = intel.sanction_pressure(&player);
+                let (t, f, e) = intel.sanction_pressure(player);
                 p_nation.set_sanction_pressure(t, f, e);
                 player_name = p_nation.name.clone();
             }
@@ -5272,7 +5286,7 @@ fn run_major_ai(
     // quarter and deterministic parity fixtures stay untouched.
     if day >= AI_GEOPOLITICS_START_DAY {
         ai_news.extend(run_ai_geopolitics_step(
-            nations, wars, diplomacy, intel, &majors, day, rng,
+            player, nations, wars, diplomacy, intel, &majors, day, rng,
         ));
     }
 
@@ -5303,6 +5317,7 @@ pub(crate) fn shares_defensive_bloc(a: &NationEconomy, b: &NationEconomy) -> boo
 /// perpetual total war.
 #[allow(clippy::too_many_arguments)]
 fn run_ai_geopolitics_step(
+    player: &str,
     nations: &mut [NationEconomy],
     wars: &mut ActiveWars,
     diplomacy: &mut DiplomacyState,
@@ -5312,7 +5327,6 @@ fn run_ai_geopolitics_step(
     rng: &mut impl FnMut() -> f64,
 ) -> Vec<crate::news::NewsDraft> {
     let mut drafts = Vec::new();
-    let player = player_iso();
 
     // 1. Gradual geopolitical friction between regional non-allied major rivals
     //    so latent tensions can occasionally escalate into a real diplomatic crisis.
@@ -5895,58 +5909,33 @@ fn corridor_gw(nation: &GridPoint, partner: Option<&GridPoint>, level: u8) -> f6
     round2(demand_share.min(partner_cap) * level_scale)
 }
 
-static PLAYER: Mutex<Option<String>> = Mutex::new(None);
+/// ISO code of a nation of the 2026 world: copying it costs nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IsoCode(&'static str);
 
-#[cfg(test)]
-thread_local! {
-    static TEST_PLAYER: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+impl IsoCode {
+    /// `None` when the world has no such nation.
+    pub fn known(iso: &str) -> Option<Self> {
+        world_isos().find(|known| *known == iso).map(Self)
+    }
 }
 
-/// Play as another nation on the current test thread only: `PLAYER` is shared
-/// by every test running in parallel.
-#[cfg(test)]
-pub(crate) fn with_test_player<T>(iso: &str, run: impl FnOnce() -> T) -> T {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            TEST_PLAYER.with(|cell| cell.set(None));
-        }
+/// The nation in play. A new game, a load and the return to the menu change it;
+/// the simulation never reads it: it receives the code as a parameter.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerNation(pub IsoCode);
+
+impl PlayerNation {
+    pub fn iso(self) -> &'static str {
+        self.0 .0
     }
-    let known = world_isos().find(|known| *known == iso).expect("known iso");
-    TEST_PLAYER.with(|cell| cell.set(Some(known)));
-    let _reset = Reset;
-    run()
 }
 
-pub fn player_iso() -> &'static str {
-    #[cfg(test)]
-    if let Some(iso) = TEST_PLAYER.with(|cell| cell.get()) {
-        return iso;
+/// The nation shown behind the menu before a game starts.
+impl Default for PlayerNation {
+    fn default() -> Self {
+        Self(IsoCode(world().player.as_str()))
     }
-    let chosen = PLAYER
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .clone();
-    if let Some(iso) = chosen {
-        if let Some(nation) = world().nations.iter().find(|nation| nation.iso_num == iso) {
-            return nation.iso_num.as_str();
-        }
-    }
-    world().player.as_str()
-}
-
-pub fn set_player_iso(iso: &str) -> bool {
-    let Some(nation) = world().nations.iter().find(|nation| nation.iso_num == iso) else {
-        return false;
-    };
-    // Tests run in parallel: a change of player must not leak into the others.
-    #[cfg(test)]
-    TEST_PLAYER.with(|cell| cell.set(Some(nation.iso_num.as_str())));
-    #[cfg(not(test))]
-    {
-        *PLAYER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(nation.iso_num.clone());
-    }
-    true
 }
 
 pub fn reseat_player_party(nation: &mut NationEconomy, player: &str) {
@@ -6009,7 +5998,9 @@ pub(crate) fn refresh_nation(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn decommission_player_plant(
+    player: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -6021,7 +6012,6 @@ pub fn decommission_player_plant(
     if !government {
         return Err("Solo il governo dismette le centrali".into());
     }
-    let player = player_iso();
     let Some(nation_index) = nations.iter().position(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
@@ -6085,6 +6075,7 @@ pub fn decommission_player_plant(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build_player_plant(
+    player_iso: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -6095,7 +6086,7 @@ pub fn build_player_plant(
     land_index: Option<&CountryLandIndex>,
 ) -> Result<String, String> {
     build_player_plant_at(
-        nations, market, wars, diplomacy, day, kind, None, None, government, land_index,
+        player_iso, nations, market, wars, diplomacy, day, kind, None, None, government, land_index,
     )
 }
 
@@ -6193,6 +6184,7 @@ impl NationEconomy {
 /// Invest treasury & political capital to unlock +1 regional energy slot
 /// (up to `MAX_REGION_SLOTS = 10`) in a specific admin-1 region.
 pub fn expand_player_region_slot(
+    player: &str,
     nations: &mut [NationEconomy],
     region_name: &str,
     base_slots: u8,
@@ -6201,7 +6193,6 @@ pub fn expand_player_region_slot(
     if !government {
         return Err("Solo il governo può espandere la rete energetica regionale".into());
     }
-    let player = player_iso();
     let Some(nation) = nations.iter_mut().find(|n| n.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
@@ -6236,6 +6227,7 @@ pub fn expand_player_region_slot(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn build_player_plant_at(
+    player_iso: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -6248,12 +6240,14 @@ pub fn build_player_plant_at(
     land_index: Option<&CountryLandIndex>,
 ) -> Result<String, String> {
     build_player_plant_in_region(
-        nations, market, wars, diplomacy, day, kind, None, None, lat, lon, government, land_index,
+        player_iso, nations, market, wars, diplomacy, day, kind, None, None, lat, lon, government,
+        land_index,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_player_plant_in_region(
+    player: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -6279,7 +6273,6 @@ pub fn build_player_plant_in_region(
         "nuclear" => PlantKind::Nuclear,
         _ => return Err("Centrale sconosciuta".into()),
     };
-    let player = player_iso();
     let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
@@ -6359,6 +6352,7 @@ pub fn build_player_plant_in_region(
 /// Periodic 2026 geopolitical & economic Artificial Intelligence news bulletins
 /// emitted every other month during simulation.
 fn monthly_ai_tech_news(
+    player_iso: &str,
     nations: &[NationEconomy],
     day: u32,
     month: u8,
@@ -6368,7 +6362,7 @@ fn monthly_ai_tech_news(
     }
     let player = nations
         .iter()
-        .find(|n| n.iso_num == player_iso())
+        .find(|n| n.iso_num == player_iso)
         .or_else(|| nations.first())?;
     let slot = ((day / 60) as usize) % 6;
     let (severity, title, body, iso) = match slot {
@@ -6428,6 +6422,7 @@ fn monthly_ai_tech_news(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn nudge_player_tax(
+    player: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -6440,7 +6435,6 @@ pub fn nudge_player_tax(
     if !government {
         return Err("Solo il governo tocca le tasse".into());
     }
-    let player = player_iso();
     let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
@@ -6509,6 +6503,7 @@ pub fn nudge_player_tax(
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn nudge_player_budget(
+    player: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -6521,7 +6516,6 @@ pub fn nudge_player_budget(
     if !government {
         return Err("Solo il governo tocca il bilancio".into());
     }
-    let player = player_iso();
     let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
@@ -7075,6 +7069,7 @@ fn apply_fiscal_rate(nation: &mut NationEconomy, field: &str, rate: f64) -> bool
 /// backlash when pushing taxes past Laffer peaks or slashing social spending.
 #[allow(clippy::too_many_arguments)]
 pub fn confirm_tax_maneuver(
+    player: &str,
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
     wars: &ActiveWars,
@@ -7086,7 +7081,6 @@ pub fn confirm_tax_maneuver(
     if !government {
         return Err("Solo il Governo può varare la Manovra economica.".into());
     }
-    let player = player_iso().to_string();
     let Some(index) = nations.iter().position(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
@@ -7128,7 +7122,7 @@ pub fn confirm_tax_maneuver(
         nations[index].shift_polls_against_coalition(forecast.polls_hit_pt);
     }
     let actual_approval_delta = round2(nations[index].approval_pct - approval_before);
-    refresh_nation(nations, &player, market, wars, diplomacy, day);
+    refresh_nation(nations, player, market, wars, diplomacy, day);
     let summary = changes
         .iter()
         .map(|change| format!("{} {:.1}% -> {:.1}%", change.label, change.from, change.to))
@@ -7157,7 +7151,7 @@ pub fn confirm_tax_maneuver(
         },
         title: "Manovra Economica varata in Parlamento".into(),
         body: message.clone(),
-        nation_iso: player,
+        nation_iso: player.to_string(),
     };
     Ok(ManeuverOutcome {
         message,
@@ -7271,6 +7265,7 @@ mod tests {
         let mut campaign = crate::campaign::CampaignState::default();
         for _ in 0..days {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -7514,6 +7509,7 @@ mod tests {
         let wars = ActiveWars::default();
         let diplomacy = DiplomacyState::default();
         let msg = build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -7527,10 +7523,7 @@ mod tests {
         )
         .expect("build solar at Milan");
         assert!(msg.contains("sito selezionato"), "{msg}");
-        let player = nations
-            .iter()
-            .find(|n| n.iso_num == player_iso())
-            .expect("player");
+        let player = nations.iter().find(|n| n.iso_num == "380").expect("player");
         let last = player.plant_infos().pop().expect("last plant");
         assert_eq!(last.kind, PlantKind::Solar);
         assert!((last.lat.unwrap() - 45.46).abs() < 1e-4);
@@ -7547,6 +7540,7 @@ mod tests {
         let diplomacy = DiplomacyState::default();
 
         build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -7560,10 +7554,7 @@ mod tests {
         )
         .expect("build solar at Milan");
 
-        let player = nations
-            .iter()
-            .find(|n| n.iso_num == player_iso())
-            .expect("player");
+        let player = nations.iter().find(|n| n.iso_num == "380").expect("player");
         assert!(
             player.plant_at(45.46, 9.19).is_some(),
             "solar found at Milan"
@@ -7592,6 +7583,7 @@ mod tests {
         let diplomacy = DiplomacyState::default();
 
         build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -7606,6 +7598,7 @@ mod tests {
         .expect("build solar at Milan");
 
         let err = build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -7631,6 +7624,7 @@ mod tests {
         let diplomacy = DiplomacyState::default();
 
         build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -7646,11 +7640,12 @@ mod tests {
 
         let before = nations
             .iter()
-            .find(|n| n.iso_num == player_iso())
+            .find(|n| n.iso_num == "380")
             .expect("player")
             .plant_count();
 
         build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -7664,10 +7659,7 @@ mod tests {
         )
         .expect("build wind at different coords");
 
-        let player = nations
-            .iter()
-            .find(|n| n.iso_num == player_iso())
-            .expect("player");
+        let player = nations.iter().find(|n| n.iso_num == "380").expect("player");
         assert_eq!(
             player.plant_count(),
             before + 1,
@@ -7694,6 +7686,7 @@ mod tests {
         let land_index = CountryLandIndex::default();
 
         let err = build_player_plant_at(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -8008,6 +8001,7 @@ mod tests {
         let mut campaign = crate::campaign::CampaignState::default();
         for _ in 0..days {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -8093,6 +8087,7 @@ mod tests {
             .map(|iso| economy_for(iso).expect(iso))
             .collect();
         build_player_plant(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -8112,6 +8107,7 @@ mod tests {
         assert_eq!(italy.energy_reserve_ratio, 0.93);
         assert_eq!(italy.electricity_price_idx, 141.48);
         assert!(build_player_plant(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -8122,7 +8118,8 @@ mod tests {
             None,
         )
         .is_err());
-        decommission_player_plant(&mut nations, &market, &wars, &diplomacy, 0, 6, true).unwrap();
+        decommission_player_plant("380", &mut nations, &market, &wars, &diplomacy, 0, 6, true)
+            .unwrap();
         let italy = nation(&nations, "380");
         assert_eq!(italy.treasury_b, 17.52);
         assert_eq!(italy.approval_pct, 49.88);
@@ -8136,6 +8133,7 @@ mod tests {
             .map(|iso| economy_for(iso).expect(iso))
             .collect();
         nudge_player_tax(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -8153,6 +8151,7 @@ mod tests {
             .map(|iso| economy_for(iso).expect(iso))
             .collect();
         nudge_player_budget(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -8282,6 +8281,7 @@ mod tests {
             85.3
         );
         assert!(crate::intel::set_budget_level(
+            "380",
             &mut intel,
             &nations,
             false,
@@ -8289,6 +8289,7 @@ mod tests {
         )
         .is_err());
         assert!(crate::intel::set_budget_level(
+            "380",
             &mut intel,
             &nations,
             true,
@@ -8297,6 +8298,7 @@ mod tests {
         .is_err());
 
         crate::intel::set_budget_level(
+            "380",
             &mut intel,
             &nations,
             true,
@@ -8326,8 +8328,14 @@ mod tests {
         );
 
         let mut intel = IntelState::default();
-        crate::intel::set_posture(&mut intel, &nations, true, crate::intel::Posture::Lockdown)
-            .unwrap();
+        crate::intel::set_posture(
+            "380",
+            &mut intel,
+            &nations,
+            true,
+            crate::intel::Posture::Lockdown,
+        )
+        .unwrap();
         assert_eq!(crate::intel::defense_of(&intel, &nations, "380"), 95.0);
         let (nations_lock, intel_lock) = advance_intel(nations.clone(), intel, 30);
         assert_eq!(nation(&nations_lock, "380").treasury_b, 10.99);
@@ -8337,9 +8345,16 @@ mod tests {
         );
 
         let mut intel = IntelState::default();
-        crate::intel::set_posture(&mut intel, &nations, true, crate::intel::Posture::Lockdown)
-            .unwrap();
+        crate::intel::set_posture(
+            "380",
+            &mut intel,
+            &nations,
+            true,
+            crate::intel::Posture::Lockdown,
+        )
+        .unwrap();
         crate::intel::set_budget_level(
+            "380",
             &mut intel,
             &nations,
             true,
@@ -8351,9 +8366,9 @@ mod tests {
         assert_eq!(intel_war.agency("380").expect("Italy").intel_points(), 54.0);
 
         let mut intel = IntelState::default();
-        crate::intel::player_sweep(&mut intel, &mut nations, 0, true).unwrap();
+        crate::intel::player_sweep("380", &mut intel, &mut nations, 0, true).unwrap();
         assert_eq!(intel.agency("380").expect("Italy").intel_points(), 23.0);
-        assert!(crate::intel::player_sweep(&mut intel, &mut nations, 0, true).is_err());
+        assert!(crate::intel::player_sweep("380", &mut intel, &mut nations, 0, true).is_err());
         assert_eq!(nation(&nations, "380").treasury_b, 18.84);
 
         let mut nations: Vec<NationEconomy> = world_isos()
@@ -8361,21 +8376,21 @@ mod tests {
             .collect();
         let mut intel = IntelState::default();
         assert_eq!(intel.agency("380").expect("Italy").agent_count(), 3);
-        crate::intel::recruit_agent(&mut intel, &mut nations, 0, true).unwrap();
+        crate::intel::recruit_agent("380", &mut intel, &mut nations, 0, true).unwrap();
         assert_eq!(intel.agency("380").expect("Italy").intel_points(), 20.0);
         assert_eq!(nation(&nations, "380").treasury_b, 18.44);
         assert_eq!(
             intel.agency("380").expect("Italy").newest_agent(),
             Some(("agent_380_0_4", 68.0, 78.0))
         );
-        crate::intel::recruit_agent(&mut intel, &mut nations, 0, true).unwrap();
+        crate::intel::recruit_agent("380", &mut intel, &mut nations, 0, true).unwrap();
         assert_eq!(intel.agency("380").expect("Italy").intel_points(), 5.0);
         assert_eq!(nation(&nations, "380").treasury_b, 18.04);
         assert_eq!(
             intel.agency("380").expect("Italy").newest_agent(),
             Some(("agent_380_0_5", 79.0, 75.0))
         );
-        assert!(crate::intel::recruit_agent(&mut intel, &mut nations, 0, true).is_err());
+        assert!(crate::intel::recruit_agent("380", &mut intel, &mut nations, 0, true).is_err());
         assert_eq!(intel.agency("380").expect("Italy").agent_count(), 5);
 
         let mut nations: Vec<NationEconomy> = world_isos()
@@ -8390,6 +8405,7 @@ mod tests {
         let mut campaign = crate::campaign::CampaignState::default();
         assert_eq!(nation(&nations, "380").political_capital, 68.0);
         crate::intel::launch_player_op(
+            "380",
             &mut intel,
             &mut nations,
             &wars,
@@ -8404,6 +8420,7 @@ mod tests {
         assert_eq!(intel.agency("380").expect("Italy").intel_points(), 25.0);
         assert_eq!(intel.agency("380").expect("Italy").running_ops(), 1);
         assert!(crate::intel::launch_player_op(
+            "380",
             &mut intel,
             &mut nations,
             &wars,
@@ -8415,6 +8432,7 @@ mod tests {
         .is_err());
         for _ in 0..12 {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -8437,9 +8455,10 @@ mod tests {
         );
         assert_eq!(intel.relation("380", "124"), 71.0);
 
-        crate::intel::assign_agent(&mut intel, &nations, true, "124", "agent_380_0_1").unwrap();
+        crate::intel::assign_agent("380", &mut intel, &nations, true, "124", "agent_380_0_1")
+            .unwrap();
         let mut pulled = intel.clone();
-        crate::intel::exfiltrate_network(&mut pulled, &nations, true, "124").unwrap();
+        crate::intel::exfiltrate_network("380", &mut pulled, &nations, true, "124").unwrap();
         assert_eq!(pulled.agency("380").expect("Italy").network("124"), None);
         assert_eq!(
             pulled
@@ -8449,6 +8468,7 @@ mod tests {
             Some((false, 83.0, 0))
         );
         crate::intel::launch_player_op(
+            "380",
             &mut intel,
             &mut nations,
             &wars,
@@ -8463,6 +8483,7 @@ mod tests {
         assert_eq!(nation(&nations, "380").political_capital, 64.0);
         for _ in 0..15 {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -8505,6 +8526,7 @@ mod tests {
         let mut campaign = crate::campaign::CampaignState::default();
         for _ in 0..days {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -8646,6 +8668,7 @@ mod b3_tests {
             };
             let result = if is_tax {
                 nudge_player_tax(
+                    "380",
                     &mut nations,
                     &market,
                     &wars,
@@ -8657,6 +8680,7 @@ mod b3_tests {
                 )
             } else {
                 nudge_player_budget(
+                    "380",
                     &mut nations,
                     &market,
                     &wars,
@@ -8695,6 +8719,7 @@ mod b3_tests {
             );
             let blocked = if is_tax {
                 nudge_player_tax(
+                    "380",
                     &mut nations,
                     &market,
                     &wars,
@@ -8706,6 +8731,7 @@ mod b3_tests {
                 )
             } else {
                 nudge_player_budget(
+                    "380",
                     &mut nations,
                     &market,
                     &wars,
@@ -8978,6 +9004,7 @@ mod b3_tests {
         let mut campaign = crate::campaign::CampaignState::default();
         let mut events = crate::events::EventState::default();
         let _drafts = advance_world(
+            "380",
             &mut clock,
             &mut market,
             &mut climate,
@@ -9039,6 +9066,7 @@ mod b3_tests {
             ..crate::events::EventState::default()
         };
         let drafts = advance_world(
+            "380",
             &mut clock,
             &mut market,
             &mut climate,
@@ -9294,6 +9322,7 @@ mod b3_soak_tests {
         let mut events = crate::events::EventState::default();
         for _ in 0..120 {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -9402,15 +9431,31 @@ mod issue32_economy_tests {
         );
 
         // Opposition cannot confirm the maneuver.
-        let blocked =
-            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, false)
-                .expect_err("opposition blocked");
+        let blocked = confirm_tax_maneuver(
+            "380",
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            &draft,
+            false,
+        )
+        .expect_err("opposition blocked");
         assert!(blocked.contains("Governo"));
 
         // Confirm as Government: CP cost, tax rates, approval, balance and news.
-        let outcome =
-            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, true)
-                .expect("maneuver confirmed");
+        let outcome = confirm_tax_maneuver(
+            "380",
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            &draft,
+            true,
+        )
+        .expect("maneuver confirmed");
         assert_eq!(outcome.cp_cost, 6.0);
         assert_eq!(outcome.changes.len(), 2);
         assert!(outcome.balance_delta_b > 0.0);
@@ -9474,9 +9519,16 @@ mod issue32_economy_tests {
                 draft.set(field, current + step);
             }
             let forecast = forecast_maneuver(&before, &draft.changes(&before));
-            let outcome = with_test_player("380", || {
-                confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, true)
-            })
+            let outcome = confirm_tax_maneuver(
+                "380",
+                &mut nations,
+                &market,
+                &wars,
+                &diplomacy,
+                0,
+                &draft,
+                true,
+            )
             .expect("confirmed");
             let after = &nations[index];
             let near = |label: &str, real: f64, expected: f64, tolerance: f64| {
@@ -9525,17 +9577,33 @@ mod issue32_economy_tests {
         let wars = ActiveWars::default();
         let diplomacy = DiplomacyState::default();
         let empty = TaxManeuverDraft::default();
-        assert!(
-            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &empty, true)
-                .is_err()
-        );
+        assert!(confirm_tax_maneuver(
+            "380",
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            &empty,
+            true
+        )
+        .is_err());
 
         nations[0].political_capital = 2.0;
         let before_income = nations[0].income_tax;
         let mut draft = TaxManeuverDraft::default();
         draft.set("income", before_income + 1.0);
-        let err = confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, true)
-            .expect_err("insufficient CP");
+        let err = confirm_tax_maneuver(
+            "380",
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            0,
+            &draft,
+            true,
+        )
+        .expect_err("insufficient CP");
         assert!(err.contains("Capitale Politico"));
         assert_eq!(nations[0].income_tax, before_income);
     }
@@ -9559,6 +9627,7 @@ mod issue_42_laffer_tests {
         let mut events = crate::events::EventState::default();
         if income_hike_delta.abs() > 1e-9 {
             nudge_player_tax(
+                "380",
                 &mut nations,
                 &market,
                 &wars,
@@ -9574,6 +9643,7 @@ mod issue_42_laffer_tests {
         for _ in 0..(months * 30) {
             events.pending = None;
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -9635,6 +9705,7 @@ mod issue_42_laffer_tests {
 
         // Immediate backlash when slamming IRPEF from 36% -> 55%
         nudge_player_tax(
+            "380",
             &mut nations,
             &market,
             &wars,
@@ -9735,9 +9806,15 @@ mod issue_42_laffer_tests {
             .collect();
         let mut intel = IntelState::default();
         intel.add_sanction("380", "040");
-        intel.set_sanction_instruments("380", "040", &[crate::intel::SanctionInstrument::Trade]);
+        intel.set_sanction_instruments(
+            "380",
+            "380",
+            "040",
+            &[crate::intel::SanctionInstrument::Trade],
+        );
         assert!(!intel.pending_retaliation_targets().is_empty());
         run_major_ai(
+            "380",
             &mut nations,
             &GlobalMarket::default(),
             &mut ActiveWars::default(),
@@ -9769,6 +9846,7 @@ mod issue_42_laffer_tests {
         intel.add_sanction("380", "156");
         intel.set_sanction_instruments(
             "380",
+            "380",
             "156",
             &[
                 crate::intel::SanctionInstrument::Trade,
@@ -9780,6 +9858,7 @@ mod issue_42_laffer_tests {
         let mut all_news = Vec::new();
         for _ in 0..30 {
             all_news.extend(advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -9817,10 +9896,10 @@ mod issue_42_laffer_tests {
             .map(|iso| economy_for(iso).expect(iso))
             .collect();
         // Opposition cannot switch active research.
-        assert!(set_player_active_research(&mut nations, 1, false).is_err());
+        assert!(set_player_active_research("380", &mut nations, 1, false).is_err());
 
         // Select program 1 ("Semiconduttori & AI") and advance one month.
-        set_player_active_research(&mut nations, 1, true).expect("select program 1");
+        set_player_active_research("380", &mut nations, 1, true).expect("select program 1");
         let italy = nations.iter_mut().find(|n| n.iso_num == "380").unwrap();
         assert_eq!(italy.active_research, 1);
         italy.advance_research(0.0, false);
@@ -9836,7 +9915,7 @@ mod issue_42_laffer_tests {
         assert_eq!(italy.active_research, 0);
 
         // Cannot re-select a completed program.
-        assert!(set_player_active_research(&mut nations, 1, true).is_err());
+        assert!(set_player_active_research("380", &mut nations, 1, true).is_err());
     }
 
     #[test]
@@ -9853,9 +9932,17 @@ mod issue_42_laffer_tests {
         let mut draft = TaxManeuverDraft::default();
         draft.set("healthcare", 2.0);
         draft.set("welfare", 5.0);
-        let outcome =
-            confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 5, &draft, true)
-                .expect("austerity maneuver");
+        let outcome = confirm_tax_maneuver(
+            "380",
+            &mut nations,
+            &market,
+            &wars,
+            &diplomacy,
+            5,
+            &draft,
+            true,
+        )
+        .expect("austerity maneuver");
         let after = nations.iter().find(|n| n.iso_num == "380").unwrap();
         assert!(outcome.cp_cost >= 6.0);
         assert!(after.unrest_pct > before.unrest_pct + 5.0);
@@ -9874,9 +9961,17 @@ mod issue_42_laffer_tests {
             .clone();
         let mut draft2 = TaxManeuverDraft::default();
         draft2.set("income", 55.0);
-        let out2 =
-            confirm_tax_maneuver(&mut nations2, &market, &wars, &diplomacy, 5, &draft2, true)
-                .expect("55% irpef maneuver");
+        let out2 = confirm_tax_maneuver(
+            "380",
+            &mut nations2,
+            &market,
+            &wars,
+            &diplomacy,
+            5,
+            &draft2,
+            true,
+        )
+        .expect("55% irpef maneuver");
         let after2 = nations2.iter().find(|n| n.iso_num == "380").unwrap();
         assert_eq!(out2.news.severity, "warning");
         assert!(after2.unrest_pct > before2.unrest_pct + 8.0);
@@ -9993,6 +10088,7 @@ mod issue_42_laffer_tests {
         let mut roll = || luck.get();
         let mut month = |wars: &mut ActiveWars, intel: &mut IntelState, day| {
             run_major_ai(
+                "380",
                 &mut nations,
                 &market,
                 wars,
@@ -10053,6 +10149,7 @@ mod issue_42_laffer_tests {
             let mut new_ai_wars = 0usize;
             for _ in 0..1800 {
                 let drafts = advance_world(
+                    "380",
                     &mut clock,
                     &mut market,
                     &mut climate,
@@ -10099,6 +10196,7 @@ mod issue_42_laffer_tests {
             // First roll: no alliance shift. Second roll: the crisis breaks out.
             let mut rolls = [0.99, 0.0].into_iter();
             run_ai_geopolitics_step(
+                "380",
                 &mut nations,
                 &mut wars,
                 &mut diplomacy,

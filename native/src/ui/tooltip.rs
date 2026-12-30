@@ -91,6 +91,7 @@ pub(crate) fn map_cursor_icon(
 /// Energia/inspector Diplomacy.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_hover_tooltip(
+    player_iso: &str,
     ctx: &egui::Context,
     nation: Option<&Nation>,
     economy: Option<&NationEconomy>,
@@ -199,8 +200,8 @@ pub(crate) fn draw_hover_tooltip(
                         facts.push(("Blocco", bloc.label().to_string()));
                     }
                 }
-                if nation.iso_num != player_iso() {
-                    let relation = intel.relation(player_iso(), &nation.iso_num);
+                if nation.iso_num != player_iso {
+                    let relation = intel.relation(player_iso, &nation.iso_num);
                     facts.push(("Relazioni", format!("{relation:+.0}")));
                 }
                 ui.spacing_mut().item_spacing.y = 2.0;

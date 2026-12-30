@@ -2253,6 +2253,7 @@ mod tests {
 
         for _ in 0..720 {
             advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -2267,6 +2268,7 @@ mod tests {
             events.pending = None;
             let month_end = clock.is_month_end();
             tick_nexus_daily(
+                "380",
                 &mut nexus,
                 &mut nations,
                 &mut market,
@@ -2460,7 +2462,7 @@ mod tests {
 
     #[test]
     fn full_world_audit_fixes_intel_nexus_decommission_petrostates_and_opposition_cp() {
-        use crate::economy::{decommission_player_plant, opening_snapshot, set_player_iso};
+        use crate::economy::{decommission_player_plant, opening_snapshot};
         use crate::intel::{
             ensure_player_agency, launch_player_op, recruit_agent, set_budget_level, BudgetLevel,
             IntelState, OpKind,
@@ -2468,17 +2470,23 @@ mod tests {
         use crate::nexus::{build_ai_datacenter, can_unlock_doctrine, unlock_doctrine, NexusState};
 
         // Bug #2: Minor nations (e.g. Luxembourg 442, Burundi 108) get a live intel agency
-        set_player_iso("442");
         let mut snap = opening_snapshot("442", true);
         let mut intel = IntelState::default();
         let wars = crate::war::ActiveWars::default();
-        ensure_player_agency(&mut intel, &snap.nations);
+        ensure_player_agency("442", &mut intel, &snap.nations);
         assert!(intel.agency("442").is_some());
-        set_budget_level(&mut intel, &snap.nations, true, BudgetLevel::Standard)
-            .expect("minor nation can adjust intel budget");
-        recruit_agent(&mut intel, &mut snap.nations, 10, true)
+        set_budget_level(
+            "442",
+            &mut intel,
+            &snap.nations,
+            true,
+            BudgetLevel::Standard,
+        )
+        .expect("minor nation can adjust intel budget");
+        recruit_agent("442", &mut intel, &mut snap.nations, 10, true)
             .expect("minor nation can recruit intel agent");
         launch_player_op(
+            "442",
             &mut intel,
             &mut snap.nations,
             &wars,
@@ -2490,7 +2498,6 @@ mod tests {
         .expect("minor nation can launch intel op");
 
         // Bug #7: Giant economy (USA) at -$50B is NOT blocked by legacy -$30B intel wall
-        set_player_iso("840");
         let mut usa_snap = opening_snapshot("840", true);
         let mut usa_intel = IntelState::default();
         let usa_idx = usa_snap
@@ -2499,7 +2506,7 @@ mod tests {
             .position(|n| n.iso_num == "840")
             .unwrap();
         usa_snap.nations[usa_idx].treasury_b = -50.0;
-        recruit_agent(&mut usa_intel, &mut usa_snap.nations, 10, true)
+        recruit_agent("840", &mut usa_intel, &mut usa_snap.nations, 10, true)
             .expect("USA at -$50B must not be blocked by hardcoded -$30B intel floor");
 
         // Bug #3 & #6: Nexus GDP-scaled costs, deficit credit floor, and floored CP error
@@ -2533,11 +2540,11 @@ mod tests {
         .expect("small nation can build GDP-scaled AI data center within credit floor");
 
         // Bug #5: Decommissioning a baseload plant that causes blackout is blocked
-        set_player_iso("380");
         let mut it_snap = opening_snapshot("380", true);
         let market = crate::economy::GlobalMarket::default();
         let diplomacy = crate::diplomacy::DiplomacyState::default();
         let block_err = decommission_player_plant(
+            "380",
             &mut it_snap.nations,
             &market,
             &wars,
@@ -2604,243 +2611,238 @@ mod tests {
             "falling into opposition must keep >=18 CP, got {}",
             it.political_capital
         );
-        set_player_iso("380");
     }
 
     #[test]
     fn issue119_mandate_switches_on_election_no_confidence_and_load_reconcile() {
-        use crate::economy::with_test_player;
         use crate::politics::{perform_opposition, run_due_elections, OppositionAction};
 
-        with_test_player("380", || {
-            // 1. Government -> Opposition via lost scheduled election.
-            let mut nation = italy();
-            let mut camp = CampaignState::default();
-            let mut m = MandateState::default();
-            let news = NewsLog::default();
-            evaluate(&mut m, &nation, &camp, &[], 0, false);
-            assert!(m.objectives.iter().all(|o| !o.metric.starts_with("opp_")));
-            assert_eq!(m.mandate_role_government, Some(true));
+        // 1. Government -> Opposition via lost scheduled election.
+        let mut nation = italy();
+        let mut camp = CampaignState::default();
+        let mut m = MandateState::default();
+        let news = NewsLog::default();
+        evaluate(&mut m, &nation, &camp, &[], 0, false);
+        assert!(m.objectives.iter().all(|o| !o.metric.starts_with("opp_")));
+        assert_eq!(m.mandate_role_government, Some(true));
 
-            let cred_before = camp.credibility;
-            nation.next_election_day = 100;
-            nation.approval_pct = 20.0;
-            nation.unrest_pct = 75.0;
-            nation.gdp_growth_pct = -4.0;
-            for p in &mut nation.parties {
-                if p.in_coalition {
-                    p.support_pct = (p.support_pct * 0.45).max(3.0);
-                } else {
-                    p.support_pct = (p.support_pct * 1.45).min(60.0);
-                }
+        let cred_before = camp.credibility;
+        nation.next_election_day = 100;
+        nation.approval_pct = 20.0;
+        nation.unrest_pct = 75.0;
+        nation.gdp_growth_pct = -4.0;
+        for p in &mut nation.parties {
+            if p.in_coalition {
+                p.support_pct = (p.support_pct * 0.45).max(3.0);
+            } else {
+                p.support_pct = (p.support_pct * 1.45).min(60.0);
             }
-            let mut nations = vec![nation];
-            let mut fixed_rng = || 0.5;
-            run_due_elections(
-                &mut nations,
-                &["380".to_string()],
-                100,
-                false,
-                &mut camp,
-                &mut fixed_rng,
-            );
-            let mut nation = nations.remove(0);
-            assert!(
-                !camp.player_government,
-                "Italy should have lost the election into opposition"
-            );
-            let drafts = evaluate_live(
-                &mut m,
-                &mut nation,
-                &mut camp,
-                &[],
-                &news,
-                101,
-                false,
-                false,
-            );
-            assert!(drafts
-                .iter()
-                .any(|d| d.title.contains("mandato di governo concluso")));
-            assert!(
-                m.objectives.iter().all(|o| o.metric.starts_with("opp_")),
-                "expected opposition objectives after losing election, got {:?}",
-                m.objectives
-            );
-            assert!(m
-                .promises
-                .iter()
-                .all(|p| p.metric.starts_with("promise_opp")));
-            assert_eq!(m.mandate_role_government, Some(false));
-            assert!(
-                m.last_closed_mandate.is_some(),
-                "old mandate summary must be recorded"
-            );
-            assert_eq!(
-                camp.credibility, cred_before,
-                "closing impossible gov promises must not penalize credibility"
-            );
+        }
+        let mut nations = vec![nation];
+        let mut fixed_rng = || 0.5;
+        run_due_elections(
+            "380",
+            &mut nations,
+            &["380".to_string()],
+            100,
+            false,
+            &mut camp,
+            &mut fixed_rng,
+        );
+        let mut nation = nations.remove(0);
+        assert!(
+            !camp.player_government,
+            "Italy should have lost the election into opposition"
+        );
+        let drafts = evaluate_live(
+            &mut m,
+            &mut nation,
+            &mut camp,
+            &[],
+            &news,
+            101,
+            false,
+            false,
+        );
+        assert!(drafts
+            .iter()
+            .any(|d| d.title.contains("mandato di governo concluso")));
+        assert!(
+            m.objectives.iter().all(|o| o.metric.starts_with("opp_")),
+            "expected opposition objectives after losing election, got {:?}",
+            m.objectives
+        );
+        assert!(m
+            .promises
+            .iter()
+            .all(|p| p.metric.starts_with("promise_opp")));
+        assert_eq!(m.mandate_role_government, Some(false));
+        assert!(
+            m.last_closed_mandate.is_some(),
+            "old mandate summary must be recorded"
+        );
+        assert_eq!(
+            camp.credibility, cred_before,
+            "closing impossible gov promises must not penalize credibility"
+        );
 
-            // 2. Opposition -> Government via NoConfidence vote (after player campaigns back).
-            nation.political_capital = 50.0;
-            nation.coalition_cohesion = 15.0;
-            nation.stability_pct = 15.0;
-            nation.approval_pct = 18.0;
-            camp.momentum = 10.0;
-            camp.actions_taken_since_election = 5;
-            for p in &mut nation.parties {
-                if p.is_player_party {
-                    p.support_pct = 38.0;
-                } else if p.in_coalition {
-                    p.support_pct = (p.support_pct * 0.6).max(3.0);
-                }
+        // 2. Opposition -> Government via NoConfidence vote (after player campaigns back).
+        nation.political_capital = 50.0;
+        nation.coalition_cohesion = 15.0;
+        nation.stability_pct = 15.0;
+        nation.approval_pct = 18.0;
+        camp.momentum = 10.0;
+        camp.actions_taken_since_election = 5;
+        for p in &mut nation.parties {
+            if p.is_player_party {
+                p.support_pct = 38.0;
+            } else if p.in_coalition {
+                p.support_pct = (p.support_pct * 0.6).max(3.0);
             }
-            let sum: f64 = nation.parties.iter().map(|p| p.support_pct).sum();
-            for p in &mut nation.parties {
-                p.support_pct = (p.support_pct / sum) * 100.0;
-            }
-            perform_opposition(&mut nation, &mut camp, 120, OppositionAction::NoConfidence)
-                .expect("no-confidence should pass");
-            assert!(
-                camp.player_government,
-                "strong opposition winning NoConfidence should return to government"
-            );
-            let drafts2 = sync_for_role_or_election(&mut m, &mut nation, &mut camp, &[], 120);
-            assert!(drafts2
-                .iter()
-                .any(|d| d.title.contains("mandato di governo")));
-            assert!(
-                m.objectives.iter().all(|o| !o.metric.starts_with("opp_")),
-                "expected government objectives after returning via NoConfidence, got {:?}",
-                m.objectives
-            );
-            assert!(m
-                .promises
-                .iter()
-                .all(|p| !p.metric.starts_with("promise_opp")));
-            assert_eq!(m.mandate_role_government, Some(true));
+        }
+        let sum: f64 = nation.parties.iter().map(|p| p.support_pct).sum();
+        for p in &mut nation.parties {
+            p.support_pct = (p.support_pct / sum) * 100.0;
+        }
+        perform_opposition(&mut nation, &mut camp, 120, OppositionAction::NoConfidence)
+            .expect("no-confidence should pass");
+        assert!(
+            camp.player_government,
+            "strong opposition winning NoConfidence should return to government"
+        );
+        let drafts2 = sync_for_role_or_election(&mut m, &mut nation, &mut camp, &[], 120);
+        assert!(drafts2
+            .iter()
+            .any(|d| d.title.contains("mandato di governo")));
+        assert!(
+            m.objectives.iter().all(|o| !o.metric.starts_with("opp_")),
+            "expected government objectives after returning via NoConfidence, got {:?}",
+            m.objectives
+        );
+        assert!(m
+            .promises
+            .iter()
+            .all(|p| !p.metric.starts_with("promise_opp")));
+        assert_eq!(m.mandate_role_government, Some(true));
 
-            // 3. Re-election (Government -> Government) opens fresh legislature mandate cleanly.
-            m.objectives[0].done = true;
-            nation.next_election_day = 500;
-            nation.approval_pct = 75.0;
-            nation.unrest_pct = 0.0;
-            let mut nations = vec![nation];
-            run_due_elections(
-                &mut nations,
-                &["380".to_string()],
-                500,
-                false,
-                &mut camp,
-                &mut fixed_rng,
-            );
-            let mut nation = nations.remove(0);
-            assert!(camp.player_government);
-            let drafts3 = sync_for_role_or_election(&mut m, &mut nation, &mut camp, &[], 500);
-            assert!(drafts3.iter().any(|d| d.title.contains("rielezione")));
-            assert!(m.objectives.iter().all(|o| !o.done));
-            assert_eq!(m.mandate_role_government, Some(true));
+        // 3. Re-election (Government -> Government) opens fresh legislature mandate cleanly.
+        m.objectives[0].done = true;
+        nation.next_election_day = 500;
+        nation.approval_pct = 75.0;
+        nation.unrest_pct = 0.0;
+        let mut nations = vec![nation];
+        run_due_elections(
+            "380",
+            &mut nations,
+            &["380".to_string()],
+            500,
+            false,
+            &mut camp,
+            &mut fixed_rng,
+        );
+        let mut nation = nations.remove(0);
+        assert!(camp.player_government);
+        let drafts3 = sync_for_role_or_election(&mut m, &mut nation, &mut camp, &[], 500);
+        assert!(drafts3.iter().any(|d| d.title.contains("rielezione")));
+        assert!(m.objectives.iter().all(|o| !o.done));
+        assert_eq!(m.mandate_role_government, Some(true));
 
-            // 4. Loaded save reconciliation fixes mismatched role/mandate without false penalties.
-            let mut mismatch_camp = CampaignState {
-                player_government: false,
-                ..Default::default()
-            };
-            let mut mismatch_mandate = MandateState::default();
-            evaluate(
-                &mut mismatch_mandate,
-                &nation,
-                &CampaignState::default(),
-                &[],
-                0,
-                false,
-            );
-            mismatch_mandate.mandate_role_government = None; // simulate old save
-            assert!(reconcile_loaded_mandate(
-                &mut mismatch_mandate,
-                &nation,
-                &mismatch_camp,
-                &[],
-                200,
-            ));
-            assert!(mismatch_mandate
-                .objectives
-                .iter()
-                .all(|o| o.metric.starts_with("opp_")));
-            assert_eq!(mismatch_mandate.mandate_role_government, Some(false));
-            assert!(!reconcile_loaded_mandate(
-                &mut mismatch_mandate,
-                &nation,
-                &mismatch_camp,
-                &[],
-                200,
-            ));
-            mismatch_camp.active = true;
-        });
+        // 4. Loaded save reconciliation fixes mismatched role/mandate without false penalties.
+        let mut mismatch_camp = CampaignState {
+            player_government: false,
+            ..Default::default()
+        };
+        let mut mismatch_mandate = MandateState::default();
+        evaluate(
+            &mut mismatch_mandate,
+            &nation,
+            &CampaignState::default(),
+            &[],
+            0,
+            false,
+        );
+        mismatch_mandate.mandate_role_government = None; // simulate old save
+        assert!(reconcile_loaded_mandate(
+            &mut mismatch_mandate,
+            &nation,
+            &mismatch_camp,
+            &[],
+            200,
+        ));
+        assert!(mismatch_mandate
+            .objectives
+            .iter()
+            .all(|o| o.metric.starts_with("opp_")));
+        assert_eq!(mismatch_mandate.mandate_role_government, Some(false));
+        assert!(!reconcile_loaded_mandate(
+            &mut mismatch_mandate,
+            &nation,
+            &mismatch_camp,
+            &[],
+            200,
+        ));
+        mismatch_camp.active = true;
     }
 
     #[test]
     fn issue120_transition_preserves_preexisting_strategic_choices() {
         use crate::diplomacy::{DiplomacyState, Treaty, TreatyKind};
-        use crate::economy::with_test_player;
         use crate::nexus::NexusState;
 
-        with_test_player("276", || {
-            let mut germany = economy_for("276").expect("germany");
-            let mut diplomacy = DiplomacyState::default();
-            diplomacy.treaties.push(Treaty {
-                a: "276".into(),
-                b: "578".into(),
-                kind: TreatyKind::EnergyCorridor,
-                level: 1,
-                expires_day: 900,
-                active: true,
-            });
-            let nexus = NexusState::default();
-            let strategic = crate::choices::strategic(&nexus, &diplomacy);
-            assert!(
-                strategic
-                    .iter()
-                    .any(|c| c.key.starts_with("treaty:276:578")),
-                "pre-existing EnergyCorridor treaty must be in strategic snapshot"
-            );
-
-            let mut camp = CampaignState::default();
-            let mut m = MandateState::default();
-            open_mandate(&mut m, &germany, &camp, &strategic, 0);
-            // Transition via "Mandato compiuto" at day 60, passing live strategic choices.
-            m.outcome = Some("Mandato compiuto".into());
-            m.objectives[0].metric = "opp_win_election".into();
-            acknowledge_with_transition(&mut m, &mut germany, &mut camp, &strategic, 60);
-            let opening = m.opening_choices.clone().unwrap_or_default();
-            assert!(
-                opening.iter().any(|k| k.starts_with("treaty:276:578")),
-                "transition must record pre-existing strategic choices: {opening:?}"
-            );
-
-            // Passive Germany for 240 days must NOT keep promise_energy from that pre-existing treaty.
-            germany.energy_reserve_ratio = 1.12;
-            germany.electricity_price_idx = 95.0;
-            let news = NewsLog::default();
-            for d in 61..=300 {
-                evaluate_live(
-                    &mut m,
-                    &mut germany,
-                    &mut camp,
-                    &strategic,
-                    &news,
-                    d,
-                    d % 30 == 0,
-                    false,
-                );
-            }
-            assert!(
-                !m.promises
-                    .iter()
-                    .any(|p| p.metric == "promise_energy" && p.status == PromiseStatus::Kept),
-                "pre-existing treaty must not fulfill energy promise after transition: {:?}",
-                m.promises
-            );
+        let mut germany = economy_for("276").expect("germany");
+        let mut diplomacy = DiplomacyState::default();
+        diplomacy.treaties.push(Treaty {
+            a: "276".into(),
+            b: "578".into(),
+            kind: TreatyKind::EnergyCorridor,
+            level: 1,
+            expires_day: 900,
+            active: true,
         });
+        let nexus = NexusState::default();
+        let strategic = crate::choices::strategic("276", &nexus, &diplomacy);
+        assert!(
+            strategic
+                .iter()
+                .any(|c| c.key.starts_with("treaty:276:578")),
+            "pre-existing EnergyCorridor treaty must be in strategic snapshot"
+        );
+
+        let mut camp = CampaignState::default();
+        let mut m = MandateState::default();
+        open_mandate(&mut m, &germany, &camp, &strategic, 0);
+        // Transition via "Mandato compiuto" at day 60, passing live strategic choices.
+        m.outcome = Some("Mandato compiuto".into());
+        m.objectives[0].metric = "opp_win_election".into();
+        acknowledge_with_transition(&mut m, &mut germany, &mut camp, &strategic, 60);
+        let opening = m.opening_choices.clone().unwrap_or_default();
+        assert!(
+            opening.iter().any(|k| k.starts_with("treaty:276:578")),
+            "transition must record pre-existing strategic choices: {opening:?}"
+        );
+
+        // Passive Germany for 240 days must NOT keep promise_energy from that pre-existing treaty.
+        germany.energy_reserve_ratio = 1.12;
+        germany.electricity_price_idx = 95.0;
+        let news = NewsLog::default();
+        for d in 61..=300 {
+            evaluate_live(
+                &mut m,
+                &mut germany,
+                &mut camp,
+                &strategic,
+                &news,
+                d,
+                d % 30 == 0,
+                false,
+            );
+        }
+        assert!(
+            !m.promises
+                .iter()
+                .any(|p| p.metric == "promise_energy" && p.status == PromiseStatus::Kept),
+            "pre-existing treaty must not fulfill energy promise after transition: {:?}",
+            m.promises
+        );
     }
 }

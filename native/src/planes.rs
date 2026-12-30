@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::{
     countries::{GlobeSurface, Nation},
-    economy::{player_iso, NationEconomy},
+    economy::NationEconomy,
     game::{
         despawn_all, reset_resource, sim_days, ClockSpeed, GameClock, GameSet, IconTempo, PlayPhase,
     },
@@ -76,15 +76,17 @@ pub(crate) fn sync_trade_planes(
     camera: Query<&Transform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let player_iso = player.iso();
     let Some((_, player)) = nations
         .iter()
-        .find(|(nation, _)| nation.iso_num == player_iso())
+        .find(|(nation, _)| nation.iso_num == player_iso)
     else {
         return;
     };
     // Keyed by player too: loading another nation's save must reroute.
-    let key = format!("{}:{}", player_iso(), player.partner_isos().join(","));
+    let key = format!("{}:{}", player_iso, player.partner_isos().join(","));
     if key == routes.key {
         return;
     }
