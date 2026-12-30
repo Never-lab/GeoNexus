@@ -120,6 +120,17 @@ pub(crate) fn next_hud_deadline(
             urgent: left <= 10,
         });
     }
+    if crate::initiative::open_ultimatum(wars, &economy.iso_num).is_some() {
+        let left = crate::initiative::ultimatum_days_left(day);
+        consider(HudDeadline {
+            label: "Prossima scadenza",
+            detail: format!("Ultimatum · {left}g"),
+            days_left: left,
+            tab: UiTab::State,
+            politics_sub_tab: None,
+            urgent: true,
+        });
+    }
     if let Some(alert) = events.alerts.first() {
         let left = alert.deadline.saturating_sub(day);
         consider(HudDeadline {

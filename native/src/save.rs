@@ -1436,6 +1436,7 @@ mod slot_tests {
             summit_cooldowns: Default::default(),
             eu_federation_progress: 88.0,
             eu_federated: true,
+            initiative: Default::default(),
         };
         let mut campaign = CampaignState {
             player_government: false,

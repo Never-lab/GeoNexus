@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::cabinet::Ministry;
 use crate::countries::CountryLandIndex;
 use crate::economy::{player_iso, GlobalMarket, NationEconomy, OIL_SHOCK_MAX, TREASURY_MAX_B};
+use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
 
@@ -575,6 +576,9 @@ pub struct NexusState {
     /// Spread change bought or caused by Red Phone choices; it fades by itself.
     #[serde(default)]
     pub red_phone_spread_bps: f64,
+    /// Day of the last call opened by the player; the game's own calls ignore it.
+    #[serde(default)]
+    pub last_council_call_day: Option<u32>,
     /// Transient queue of 3D tactical animations (cyber arcs, drone raids,
     /// naval escorts, construction bursts) drained by `world3d`.
     #[serde(skip)]
@@ -595,6 +599,7 @@ impl Default for NexusState {
             last_call_day: 0,
             last_war_op_day: 0,
             red_phone_spread_bps: 0.0,
+            last_council_call_day: None,
             pending_vfx: Vec::new(),
         }
     }
@@ -868,8 +873,9 @@ pub fn initialize_for_scenario(
                 "Petroliere e metaniere bloccate nel Golfo Persico: bollette in fiamme e rete elettrica sotto stress.",
             ));
             nexus.pending_call = Some(build_chokepoint_call(
+                &nexus,
                 ChokepointId::Hormuz,
-                player_iso_num,
+                player,
                 "Lo Stretto di Hormuz è fermo e le riserve elettriche stanno cedendo. Dobbiamo scegliere subito la linea del governo!",
             ));
         }
@@ -934,8 +940,9 @@ pub fn initialize_for_scenario(
                 "Crisi multipla sulle rotte tecnologiche ed energetiche globali: difendi alleanze e forniture.",
             ));
             nexus.pending_call = Some(build_chokepoint_call(
+                &nexus,
                 ChokepointId::TaiwanStrait,
-                player_iso_num,
+                player,
                 "Lo Stretto di Taiwan è paralizzato e le forniture tecnologiche globali sono a rischio. Gli alleati chiedono la nostra posizione.",
             ));
         }
@@ -1310,6 +1317,15 @@ pub fn toggle_ai_datacenter(nexus: &mut NexusState, index: usize) -> Result<Stri
     })
 }
 
+/// `(CP, billions)` of a naval escort, the same from the map and the Red Phone.
+fn escort_cost(nexus: &NexusState, player: &NationEconomy) -> (f64, f64) {
+    let mult = nexus.doctrine_modifiers().chokepoint_escort_cost_mult;
+    (
+        (8.0 * mult).round().max(4.0),
+        scaled_nexus_cost_b(1.8 * mult, player.gdp_b),
+    )
+}
+
 pub fn escort_chokepoint(
     nexus: &mut NexusState,
     player: &mut NationEconomy,
@@ -1330,9 +1346,7 @@ pub fn escort_chokepoint(
     if current == ChokepointStatus::Open {
         return Err(format!("{} è già aperto e sicuro.", id.name()));
     }
-    let mods = nexus.doctrine_modifiers();
-    let cp_cost = (8.0 * mods.chokepoint_escort_cost_mult).round().max(4.0);
-    let cash_cost = scaled_nexus_cost_b(1.8 * mods.chokepoint_escort_cost_mult, player.gdp_b);
+    let (cp_cost, cash_cost) = escort_cost(nexus, player);
     if player.political_capital < cp_cost {
         return Err(format!(
             "Servono {cp_cost:.0} CP per la missione navale (hai {:.0} CP).",
@@ -1401,6 +1415,10 @@ pub fn escort_chokepoint(
     );
     Ok((outcome, draft))
 }
+
+/// Days the enemy grid stays degraded after each operation.
+pub const CYBER_GRID_DAYS: u32 = 20;
+pub const DRONE_GRID_DAYS: u32 = 45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TacticalWarOp {
@@ -1497,15 +1515,17 @@ pub fn execute_tactical_war_op(
                 to_lon,
             });
             let reserve_drop = (0.11 * power).clamp(0.08, 0.22);
-            nations[target_idx].energy_reserve_ratio =
-                (nations[target_idx].energy_reserve_ratio - reserve_drop).max(0.65);
+            nations[target_idx].add_energy_effect(
+                op.label(),
+                -reserve_drop,
+                22.0 * power,
+                CYBER_GRID_DAYS,
+            );
             nations[target_idx].stability_pct =
                 (nations[target_idx].stability_pct - 4.5 * power).max(15.0);
-            nations[target_idx].electricity_price_idx =
-                (nations[target_idx].electricity_price_idx + 22.0 * power).min(280.0);
             (
                 format!(
-                    "Cyber-attacco riuscito contro la rete di {target_name}: riserva -{:.0}%, stabilità colpita!",
+                    "Cyber-attacco riuscito contro la rete di {target_name}: riserva -{:.0}% per {CYBER_GRID_DAYS} giorni, stabilità colpita!",
                     reserve_drop * 100.0
                 ),
                 format!(
@@ -1523,12 +1543,11 @@ pub fn execute_tactical_war_op(
             let mil_drop = (5.5 * power).clamp(4.0, 12.0);
             nations[target_idx].military_strength =
                 (nations[target_idx].military_strength - mil_drop).max(10.0);
-            nations[target_idx].energy_reserve_ratio =
-                (nations[target_idx].energy_reserve_ratio - 0.08 * power).max(0.65);
+            nations[target_idx].add_energy_effect(op.label(), -0.08 * power, 0.0, DRONE_GRID_DAYS);
             nations[target_idx].stability_pct = (nations[target_idx].stability_pct - 3.5).max(15.0);
             (
                 format!(
-                    "Raid droni su centrali di {target_name}: capacità militare -{mil_drop:.1} e rete danneggiata!"
+                    "Raid droni su centrali di {target_name}: capacità militare -{mil_drop:.1} e rete danneggiata per {DRONE_GRID_DAYS} giorni!"
                 ),
                 format!(
                     "RAID DRONI: centrali elettriche colpite in {target_name}, produzione industriale in crisi"
@@ -1640,12 +1659,15 @@ pub fn tick_nexus_daily(
             ));
             if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 45
             {
-                nexus.pending_call = Some(build_chokepoint_call(
-                    target_cp,
-                    player_id,
-                    "Le nostre navi e le forniture strategiche sono esposte. Dobbiamo decidere subito come rispondere!",
-                ));
-                nexus.last_call_day = day;
+                if let Some(player) = nations.iter().find(|n| n.iso_num == player_id) {
+                    nexus.pending_call = Some(build_chokepoint_call(
+                        nexus,
+                        target_cp,
+                        player,
+                        "Le nostre navi e le forniture strategiche sono esposte. Dobbiamo decidere subito come rispondere!",
+                    ));
+                    nexus.last_call_day = day;
+                }
             }
         }
     }
@@ -1757,12 +1779,131 @@ pub fn tick_nexus_daily(
 // "Telefono Rosso" Portrait Call Builders & Choice Resolver
 // ---------------------------------------------------------------------------
 
-pub fn build_chokepoint_call(id: ChokepointId, player_iso_num: &str, quote: &str) -> RedPhoneCall {
+/// Days between two calls opened by the player.
+pub const COUNCIL_CALL_COOLDOWN_DAYS: u32 = 30;
+const STOCK_RELEASE_DAYS: u32 = 60;
+const SPOT_IMPORT_DAYS: u32 = 45;
+const COAL_OVERDRIVE_DAYS: u32 = 60;
+const FOREIGN_PACT_DAYS: u32 = 90;
+
+/// `(CP, billions)` asked by a Red Phone choice; `(0, 0)` for the free ones.
+fn red_phone_cost(nexus: &NexusState, player: &NationEconomy, choice_id: &str) -> (f64, f64) {
+    let cash = |base: f64| scaled_nexus_cost_b(base, player.gdp_b);
+    match choice_id {
+        "escort" => escort_cost(nexus, player),
+        "reserves" => (0.0, cash(2.5)),
+        "diplomacy" => (4.0, 0.0),
+        "spot_import" => (0.0, cash(2.4)),
+        "ecb_talks" => (8.0, 0.0),
+        "foreign_energy_pact" => (4.0, cash(1.5)),
+        "foreign_reassure" => (3.0, 0.0),
+        "ultimatum_accept" => (0.0, ultimatum_price_b(player)),
+        "ultimatum_negotiate" => (12.0, 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// Price of giving in to an ultimatum: 0.2% of GDP.
+pub fn ultimatum_price_b(player: &NationEconomy) -> f64 {
+    ((player.gdp_b * 0.002) * 10.0).round().max(1.0) / 10.0
+}
+
+/// Answer the ultimatum on the line, under the same rules as any other choice.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_ultimatum_choice(
+    nexus: &mut NexusState,
+    wars: &mut ActiveWars,
+    diplomacy: &mut crate::diplomacy::DiplomacyState,
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    government: bool,
+    day: u32,
+    choice_id: &str,
+) -> Result<(String, NewsDraft), String> {
+    if !government {
+        return Err("Sei all’opposizione: decide il Governo in carica.".into());
+    }
+    let player = nations
+        .iter_mut()
+        .find(|n| n.iso_num == player_iso())
+        .ok_or("Nazione giocatore assente.")?;
+    if let Some(refusal) = red_phone_refusal(nexus, player, choice_id) {
+        return Err(refusal);
+    }
+    let (cp, cash_b) = red_phone_cost(nexus, player, choice_id);
+    let done = crate::initiative::answer_ultimatum(
+        wars,
+        &mut diplomacy.initiative,
+        intel,
+        player,
+        choice_id,
+        day,
+    )?;
+    player.political_capital -= cp;
+    if cash_b > 0.0 {
+        charge_nexus_investment(player, cash_b);
+    }
+    nexus.pending_call = None;
+    Ok(done)
+}
+
+/// Why a Red Phone choice cannot be taken now. Emergency spending is paid from
+/// the cash at hand, never on credit.
+pub fn red_phone_refusal(
+    nexus: &NexusState,
+    player: &NationEconomy,
+    choice_id: &str,
+) -> Option<String> {
+    let (cp, cash_b) = red_phone_cost(nexus, player, choice_id);
+    if player.political_capital < cp {
+        return Some(format!(
+            "Servono {cp:.0} CP (hai {:.0}).",
+            player.political_capital.floor()
+        ));
+    }
+    if cash_b > 0.0 && player.treasury_b < cash_b {
+        return Some(format!(
+            "Servono ${cash_b:.1}B in cassa (hai ${:.1}B).",
+            player.treasury_b
+        ));
+    }
+    if choice_id == "throttle_ai" && nexus.active_ai_power_gw() <= 0.0 {
+        return Some("Nessun data center attivo da rallentare.".into());
+    }
+    None
+}
+
+/// Why the player cannot open a call now.
+pub fn council_call_refusal(nexus: &NexusState, government: bool, day: u32) -> Option<String> {
+    if !government {
+        return Some("Sei all’opposizione: il Telefono rosso è del Governo in carica.".into());
+    }
+    if nexus.pending_call.is_some() {
+        return Some("Una linea è già aperta.".into());
+    }
+    let left = council_call_days_left(nexus, day);
+    (left > 0).then(|| format!("Linea disponibile tra {left} giorni."))
+}
+
+pub fn council_call_days_left(nexus: &NexusState, day: u32) -> u32 {
+    nexus.last_council_call_day.map_or(0, |last| {
+        (last + COUNCIL_CALL_COOLDOWN_DAYS).saturating_sub(day)
+    })
+}
+
+pub fn build_chokepoint_call(
+    nexus: &NexusState,
+    id: ChokepointId,
+    player: &NationEconomy,
+    quote: &str,
+) -> RedPhoneCall {
+    let (escort_cp, escort_b) = red_phone_cost(nexus, player, "escort");
+    let (_, stock_b) = red_phone_cost(nexus, player, "reserves");
     RedPhoneCall {
         id: format!("call_chokepoint_{:?}", id),
         kicker: "Telefono rosso · Rotte strategiche".into(),
         title: format!("Crisi su {}", id.name()),
-        speaker_iso: player_iso_num.to_string(),
+        speaker_iso: player.iso_num.clone(),
         speaker_ministry: Some(Ministry::Defense),
         quote: quote.to_string(),
         context: format!(
@@ -1776,13 +1917,13 @@ pub fn build_chokepoint_call(id: ChokepointId, player_iso_num: &str, quote: &str
                 id: "escort".into(),
                 label: "Invia Scorta Navale Immediata".into(),
                 description: "Dispiega fregate nazionali con gli alleati per riaprire subito il corridoio marittimo.".into(),
-                preview: "-$1.8B · -6 CP · Riapre/allenta lo stretto · +2% Consenso".into(),
+                preview: format!("-${escort_b:.1}B · -{escort_cp:.0} CP · Riapre/allenta lo stretto · +1.5% Consenso"),
             },
             RedPhoneChoice {
                 id: "reserves".into(),
                 label: "Sblocca Scorte Strategiche & Sussidi".into(),
                 description: "Attutisci subito l'impatto sulle bollette senza esporti militarmente nello stretto.".into(),
-                preview: "-$2.5B · -12 Bollette · +2% Consenso · Lo stretto resta teso".into(),
+                preview: format!("-${stock_b:.1}B · -12 Bollette per {STOCK_RELEASE_DAYS} giorni · +2% Consenso · Lo stretto resta teso"),
             },
             RedPhoneChoice {
                 id: "diplomacy".into(),
@@ -1790,11 +1931,18 @@ pub fn build_chokepoint_call(id: ChokepointId, player_iso_num: &str, quote: &str
                 description: "Mediazione diplomatica rapida: costo basso ma riduce solo parzialmente la durata della crisi.".into(),
                 preview: "-4 CP · Fissa la riapertura, 35g prima del previsto · +5 Fiducia partner".into(),
             },
+            RedPhoneChoice {
+                id: "wait_out".into(),
+                label: "Attendi l'evoluzione".into(),
+                description: "Nessun intervento: il Paese assorbe i rincari finché la crisi non rientra.".into(),
+                preview: "Nessun costo · -1.5% Consenso · Lo stretto resta com'è".into(),
+            },
         ],
     }
 }
 
 pub fn build_grid_blackout_call(player: &NationEconomy, ai_gw: f64) -> RedPhoneCall {
+    let spot_b = scaled_nexus_cost_b(2.4, player.gdp_b);
     let ai_note = if ai_gw > 0.5 {
         format!(" I tuoi Data Center AI stanno assorbendo {ai_gw:.1} GW dalla rete!")
     } else {
@@ -1817,21 +1965,24 @@ pub fn build_grid_blackout_call(player: &NationEconomy, ai_gw: f64) -> RedPhoneC
                 id: "spot_import".into(),
                 label: "Acquisto d'Emergenza Gas & Elettricità Spot".into(),
                 description: "Compra carico base sui mercati internazionali a qualunque prezzo per salvare subito la rete.".into(),
-                preview: "-$2.4B · +7% Riserva elettrica · Evita blackout".into(),
+                preview: format!("-${spot_b:.1}B · +7% Riserva elettrica per {SPOT_IMPORT_DAYS} giorni"),
             },
             RedPhoneChoice {
                 id: "throttle_ai".into(),
                 label: "Sospendi Data Center AI & Razionamento Industriale".into(),
                 description: "Metti in standby i Data Center AI e riduci i picchi industriali per proteggere le famiglie.".into(),
-                preview: "Data Center AI in standby · +5% Riserva · -0.2% PIL temporaneo".into(),
+                preview: format!("Libera {ai_gw:.1} GW finché non li riattivi · -0.2% PIL"),
             },
             RedPhoneChoice {
                 id: "coal_overdrive".into(),
                 label: "Riaccendi Centrali Termiche al Massimo".into(),
                 description: "Spingi gas e carbone oltre soglia per 60 giorni ignorando i limiti CO2.".into(),
-                preview: "+6% Riserva · -5 Ambientalisti · -2% Consenso giovani".into(),
+                preview: format!("+6% Riserva per {COAL_OVERDRIVE_DAYS} giorni · -5 Ambientalisti · -1.5% Consenso"),
             },
-        ],
+        ]
+        .into_iter()
+        .filter(|choice| choice.id != "throttle_ai" || ai_gw > 0.0)
+        .collect(),
     }
 }
 
@@ -1875,9 +2026,16 @@ pub fn open_council_red_phone(
     player: &NationEconomy,
     foreign_iso: Option<&str>,
     foreign_name: Option<&str>,
-) {
+    government: bool,
+    day: u32,
+) -> Result<(), String> {
+    if let Some(refusal) = council_call_refusal(nexus, government, day) {
+        return Err(refusal);
+    }
+    nexus.last_council_call_day = Some(day);
     if let (Some(iso), Some(name)) = (foreign_iso, foreign_name) {
         let mem = nexus.memory_for(iso);
+        let (_, pact_b) = red_phone_cost(nexus, player, "foreign_energy_pact");
         nexus.pending_call = Some(RedPhoneCall {
             id: format!("call_foreign_{iso}"),
             kicker: format!("Telefono rosso · Linea diretta con {name}"),
@@ -1909,23 +2067,23 @@ pub fn open_council_red_phone(
                     id: "foreign_energy_pact".into(),
                     label: "Proponi Corridoio Energetico & AI Congiunto".into(),
                     description: "Investimento bilaterale su forniture sicure e ricerca condivisa.".into(),
-                    preview: "-$1.5B · -4 CP · +14 Fiducia · +3% Riserva elettrica".into(),
+                    preview: format!("-${pact_b:.1}B · -4 CP · +14 Fiducia · +3% Riserva elettrica per {FOREIGN_PACT_DAYS} giorni"),
                 },
                 RedPhoneChoice {
                     id: "foreign_reassure".into(),
                     label: "Garanzie Diplomatiche & Distensione".into(),
                     description: "Rassicura la cancelleria straniera sulla stabilità degli accordi vigenti.".into(),
-                    preview: "-3 CP · +10 Fiducia · Migliora clima bilaterale".into(),
+                    preview: "-3 CP · +10 Fiducia · +6 Relazioni".into(),
                 },
                 RedPhoneChoice {
                     id: "foreign_pressure".into(),
                     label: "Linea Dura: Difendi gli Interessi Nazionali".into(),
                     description: "Alza i toni davanti ai media: guadagni consenso interno ma raffreddi il rapporto.".into(),
-                    preview: "+2.5% Consenso interno · -12 Fiducia estera".into(),
+                    preview: "+2.5% Consenso interno · -12 Fiducia · -10 Relazioni".into(),
                 },
             ],
         });
-        return;
+        return Ok(());
     }
 
     // Default: Urgent Domestic War-Room briefing tailored to the biggest current threat.
@@ -1936,8 +2094,9 @@ pub fn open_council_red_phone(
         .find(|c| c.status != ChokepointStatus::Open)
     {
         nexus.pending_call = Some(build_chokepoint_call(
+            nexus,
             cp.id,
-            &player.iso_num,
+            player,
             "La crisi sullo stretto sta pesando sull'economia nazionale. Il Consiglio di Sicurezza attende il suo ordine.",
         ));
     } else if player.energy_reserve_ratio < 0.99 {
@@ -1945,62 +2104,53 @@ pub fn open_council_red_phone(
     } else {
         nexus.pending_call = Some(build_spread_emergency_call(player));
     }
-}
-
-/// Pay an emergency choice from the cash at hand. A treasury already in the red
-/// stays there: a plain `.max(0.0)` would wipe the deficit.
-fn spend_treasury(player: &mut NationEconomy, amount_b: f64) {
-    let floor = player.treasury_b.min(0.0);
-    player.treasury_b = (player.treasury_b - amount_b).max(floor);
+    Ok(())
 }
 
 pub fn resolve_red_phone_choice(
     nexus: &mut NexusState,
     nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    government: bool,
     day: u32,
     choice_id: &str,
-) -> Option<(String, NewsDraft)> {
-    let call = nexus.pending_call.take()?;
+) -> Result<(String, NewsDraft), String> {
+    if !government {
+        return Err("Sei all’opposizione: decide il Governo in carica.".into());
+    }
     let player_id = player_iso();
-    let player = nations.iter_mut().find(|n| n.iso_num == player_id)?;
+    let player = nations
+        .iter_mut()
+        .find(|n| n.iso_num == player_id)
+        .ok_or("Nazione giocatore assente.")?;
+    let call = nexus.pending_call.clone().ok_or("Nessuna linea aperta.")?;
+    if !call.choices.iter().any(|choice| choice.id == choice_id) {
+        return Err("Scelta non disponibile in questa chiamata.".into());
+    }
+    if let Some(refusal) = red_phone_refusal(nexus, player, choice_id) {
+        return Err(refusal);
+    }
+    if choice_id == "escort" {
+        let id = call.chokepoint.ok_or("Nessuno stretto indicato.")?;
+        let done = escort_chokepoint(nexus, player, government, day, id)?;
+        nexus.pending_call = None;
+        return Ok(done);
+    }
+    nexus.pending_call = None;
+    let (cp_cost, cash_b) = red_phone_cost(nexus, player, choice_id);
+    player.political_capital -= cp_cost;
+    if cash_b > 0.0 {
+        charge_nexus_investment(player, cash_b);
+    }
 
     let (msg, headline, cat): (String, String, &'static str) = match choice_id {
-        "escort" => {
-            spend_treasury(player, 1.8);
-            player.political_capital = (player.political_capital - 6.0).max(0.0);
-            player.shift_approval(2.0);
-            if let Some(cp_id) = call.chokepoint {
-                let target_state = if player.military_strength >= 55.0 {
-                    ChokepointStatus::Open
-                } else {
-                    ChokepointStatus::Tension
-                };
-                nexus.set_chokepoint(
-                    cp_id,
-                    target_state,
-                    if target_state == ChokepointStatus::Open {
-                        0
-                    } else {
-                        30
-                    },
-                    format!("Scorta navale {} dispiegata", player.name),
-                );
-            }
-            (
-                "Scorta navale dispiegata: rotte protette e mercati rassicurati!".into(),
-                format!(
-                    "Telefono rosso: {} invia scorta navale per riaprire lo stretto",
-                    player.name
-                ),
-                "war",
-            )
-        }
         "reserves" => {
-            spend_treasury(player, 2.5);
-            player.electricity_price_idx = (player.electricity_price_idx - 12.0).max(60.0);
+            player.add_energy_effect("Scorte strategiche", 0.0, -12.0, STOCK_RELEASE_DAYS);
             player.shift_approval(2.0);
             (
-                "Scorte strategiche sbloccate: bollette calmierate (-12 idx).".into(),
+                format!(
+                    "Scorte strategiche sbloccate: bollette -12 per {STOCK_RELEASE_DAYS} giorni."
+                ),
                 format!(
                     "{}: sbloccate scorte strategiche contro il caro energia",
                     player.name
@@ -2009,7 +2159,6 @@ pub fn resolve_red_phone_choice(
             )
         }
         "diplomacy" => {
-            player.political_capital = (player.political_capital - 4.0).max(0.0);
             if let Some(cp_id) = call.chokepoint {
                 if let Some(cp) = nexus.chokepoints.iter_mut().find(|c| c.id == cp_id) {
                     // Mediation turns a frozen crisis into one with an end date.
@@ -2033,10 +2182,9 @@ pub fn resolve_red_phone_choice(
             )
         }
         "spot_import" => {
-            spend_treasury(player, 2.4);
-            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.07).min(1.45);
+            player.add_energy_effect("Import spot", 0.07, 0.0, SPOT_IMPORT_DAYS);
             (
-                "Acquisto spot completato: riserva elettrica risalita (+7%).".into(),
+                format!("Acquisto spot completato: riserva +7% per {SPOT_IMPORT_DAYS} giorni."),
                 format!(
                     "{}: acquisto straordinario di gas ed elettricità evita il blackout",
                     player.name
@@ -2050,10 +2198,9 @@ pub fn resolve_red_phone_choice(
                     dc.active = false;
                 }
             }
-            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.05).min(1.45);
             player.gdp_growth_pct = (player.gdp_growth_pct - 0.2).max(-9.5);
             (
-                "Data Center AI messi in standby: rete salvata (+5% riserva).".into(),
+                "Data Center AI in standby: il loro consumo torna alla rete finché non li riattivi.".into(),
                 format!(
                     "{}: Data Center AI in standby d'emergenza per salvare la rete",
                     player.name
@@ -2062,11 +2209,16 @@ pub fn resolve_red_phone_choice(
             )
         }
         "coal_overdrive" => {
-            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.06).min(1.45);
+            player.add_energy_effect(
+                "Centrali termiche al massimo",
+                0.06,
+                0.0,
+                COAL_OVERDRIVE_DAYS,
+            );
             nudge_social_group(player, "environmentalists", -5.0);
             player.shift_approval(-1.5);
             (
-                "Centrali termiche al massimo: riserva +6%, proteste ambientaliste.".into(),
+                format!("Centrali termiche al massimo: riserva +6% per {COAL_OVERDRIVE_DAYS} giorni, proteste ambientaliste."),
                 format!(
                     "{}: centrali termiche riattivate a pieno regime per emergenza",
                     player.name
@@ -2091,7 +2243,6 @@ pub fn resolve_red_phone_choice(
         "ecb_talks" => {
             player.spread_bps = (player.spread_bps - 32.0).max(25.0);
             nexus.shift_red_phone_spread(-32.0);
-            player.political_capital = (player.political_capital - 8.0).max(0.0);
             nexus.record_leader_memory("250", 8.0, true, false, "Accordo stabilità UE");
             nexus.record_leader_memory("276", 8.0, true, false, "Accordo stabilità UE");
             (
@@ -2117,9 +2268,8 @@ pub fn resolve_red_phone_choice(
             )
         }
         "foreign_energy_pact" => {
-            spend_treasury(player, 1.5);
-            player.political_capital = (player.political_capital - 4.0).max(0.0);
-            player.energy_reserve_ratio = (player.energy_reserve_ratio + 0.03).min(1.45);
+            player.add_energy_effect("Patto energetico estero", 0.03, 0.0, FOREIGN_PACT_DAYS);
+            intel.shift_relation(player_id, &call.speaker_iso, 6.0);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 14.0,
@@ -2128,8 +2278,7 @@ pub fn resolve_red_phone_choice(
                 "Corridoio energia & AI concordato",
             );
             (
-                "Intesa energetica e AI firmata al Telefono Rosso (+14 fiducia, +3% riserva)."
-                    .into(),
+                format!("Intesa energetica e AI firmata al Telefono Rosso (+14 fiducia, +3% riserva per {FOREIGN_PACT_DAYS} giorni)."),
                 format!(
                     "{}: patto energetico e AI siglato sulla linea diretta",
                     player.name
@@ -2138,7 +2287,7 @@ pub fn resolve_red_phone_choice(
             )
         }
         "foreign_reassure" => {
-            player.political_capital = (player.political_capital - 3.0).max(0.0);
+            intel.shift_relation(player_id, &call.speaker_iso, 6.0);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 10.0,
@@ -2147,7 +2296,7 @@ pub fn resolve_red_phone_choice(
                 "Garanzie diplomatiche mantenute",
             );
             (
-                "Colloquio distensivo riuscito (+10 fiducia nella memoria del leader).".into(),
+                "Colloquio distensivo riuscito (+10 fiducia, +6 relazioni).".into(),
                 format!(
                     "{}: distensione bilaterale dopo colloquio sul Telefono Rosso",
                     player.name
@@ -2155,8 +2304,20 @@ pub fn resolve_red_phone_choice(
                 "diplomacy",
             )
         }
+        "wait_out" => {
+            player.shift_approval(-1.5);
+            (
+                "Nessun intervento: la crisi segue il suo corso (-1.5% consenso).".into(),
+                format!(
+                    "{}: il governo attende l'evoluzione della crisi",
+                    player.name
+                ),
+                "politics",
+            )
+        }
         _ => {
             player.shift_approval(2.5);
+            intel.shift_relation(player_id, &call.speaker_iso, -10.0);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 -12.0,
@@ -2165,7 +2326,8 @@ pub fn resolve_red_phone_choice(
                 "Toni duri al Telefono Rosso",
             );
             (
-                "Linea dura rivendicata (+2.5% consenso interno, -12 fiducia estera).".into(),
+                "Linea dura rivendicata (+2.5% consenso interno, -12 fiducia, -10 relazioni)."
+                    .into(),
                 format!(
                     "{}: scontro diplomatico sulla linea diretta tra governi",
                     player.name
@@ -2177,7 +2339,7 @@ pub fn resolve_red_phone_choice(
 
     nexus.sync_player_factors(player);
 
-    Some((
+    Ok((
         msg.clone(),
         make_news(day, cat, "info", player_id, headline, msg),
     ))
@@ -2239,9 +2401,23 @@ mod tests {
 
         let groups_before = nations[0].approval_pct;
         assert!(nexus.pending_call.is_some());
-        resolve_red_phone_choice(&mut nexus, &mut nations, 30, "escort").expect("resolved");
+        let mut intel = IntelState::default();
+        // An empty treasury pays for nothing: the choice is refused and the line stays open.
+        assert!(resolve_red_phone_choice(
+            &mut nexus,
+            &mut nations,
+            &mut intel,
+            true,
+            30,
+            "reserves"
+        )
+        .is_err());
+        assert!(nexus.pending_call.is_some());
         assert_eq!(nations[0].treasury_b, -60.0);
-        assert!(nations[0].approval_pct > groups_before);
+        resolve_red_phone_choice(&mut nexus, &mut nations, &mut intel, true, 30, "wait_out")
+            .expect("a free choice is always there");
+        assert_eq!(nations[0].treasury_b, -60.0);
+        assert!(nations[0].approval_pct < groups_before);
         // The gain lives in the social groups, so the next recompute keeps it.
         let after = nations[0].approval_pct;
         nations[0].shift_approval(0.0);
@@ -2334,12 +2510,27 @@ mod tests {
         let mut nations = vec![economy_for("380").expect("italy")];
         nations[0].treasury_b = 20.0;
         nations[0].political_capital = 20.0;
-        open_council_red_phone(&mut nexus, &nations[0], Some("250"), Some("Francia"));
+        open_council_red_phone(
+            &mut nexus,
+            &nations[0],
+            Some("250"),
+            Some("Francia"),
+            true,
+            10,
+        )
+        .expect("line open");
+        let mut intel = IntelState::default();
         assert!(nexus.pending_call.is_some());
 
-        let (msg, _) =
-            resolve_red_phone_choice(&mut nexus, &mut nations, 10, "foreign_energy_pact")
-                .expect("resolved");
+        let (msg, _) = resolve_red_phone_choice(
+            &mut nexus,
+            &mut nations,
+            &mut intel,
+            true,
+            10,
+            "foreign_energy_pact",
+        )
+        .expect("resolved");
         assert!(msg.contains("Intesa energetica"));
         assert!(nexus.pending_call.is_none());
         assert!(nexus.memory_for("250").trust >= 14.0);

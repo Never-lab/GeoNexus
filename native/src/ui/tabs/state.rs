@@ -920,17 +920,61 @@ fn draw_nexus_overview_strip(
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::button(
+                let government = world.5.player_government;
+                let refusal = crate::nexus::council_call_refusal(&world.8, government, clock.day);
+                let wait = crate::nexus::council_call_days_left(&world.8, clock.day);
+                let label = if government && wait > 0 {
+                    format!("Telefono rosso · {wait}g")
+                } else {
+                    "Telefono rosso".to_string()
+                };
+                // An ultimatum left unanswered can always be reopened.
+                let ultimatum = crate::initiative::open_ultimatum(&world.2, &economy.iso_num)
+                    .filter(|_| government && world.8.pending_call.is_none())
+                    .cloned();
+                if let Some(crisis) = ultimatum {
+                    if theme::button(
+                        ui,
+                        "Rispondi all’ultimatum",
+                        ButtonVariant::Danger,
+                        ButtonSize::Small,
+                    )
+                    .clicked()
+                    {
+                        sfx.play(SfxKind::Alert);
+                        world.8.pending_call = Some(crate::initiative::build_ultimatum_call(
+                            &crisis,
+                            &world.4.initiative,
+                            economy,
+                            clock.day,
+                        ));
+                    }
+                    return;
+                }
+                let response = theme::button_enabled(
                     ui,
-                    "Telefono rosso",
+                    &label,
                     ButtonVariant::Danger,
                     ButtonSize::Small,
-                )
-                .on_hover_text("Apri subito la Sala Crisi / Consiglio con i tuoi ministri")
-                .clicked()
+                    refusal.is_none(),
+                );
+                let response = match &refusal {
+                    Some(reason) => response.on_disabled_hover_text(reason),
+                    None => response
+                        .on_hover_text("Apri subito la Sala Crisi / Consiglio con i tuoi ministri"),
+                };
+                if response.clicked()
+                    && crate::nexus::open_council_red_phone(
+                        &mut world.8,
+                        economy,
+                        None,
+                        None,
+                        government,
+                        clock.day,
+                    )
+                    .is_ok()
                 {
                     sfx.play(SfxKind::Alert);
-                    crate::nexus::open_council_red_phone(&mut world.8, economy, None, None);
                 }
             });
         });
@@ -1354,16 +1398,21 @@ fn draw_chokepoints_and_memory(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if theme::button_enabled(
+                                    let refusal = crate::nexus::council_call_refusal(
+                                        &world.8, government, clock.day,
+                                    );
+                                    let response = theme::button_enabled(
                                         ui,
                                         "Chiama",
                                         ButtonVariant::Secondary,
                                         ButtonSize::Small,
-                                        government,
-                                    )
-                                    .clicked()
-                                        && government
-                                    {
+                                        refusal.is_none(),
+                                    );
+                                    let response = match &refusal {
+                                        Some(reason) => response.on_disabled_hover_text(reason),
+                                        None => response,
+                                    };
+                                    if response.clicked() && refusal.is_none() {
                                         dial_leader = Some((iso.to_string(), name.to_string()));
                                     }
                                 },
@@ -1375,7 +1424,14 @@ fn draw_chokepoints_and_memory(
         });
     if let Some((iso, name)) = dial_leader {
         sfx.play(SfxKind::UiClick);
-        crate::nexus::open_council_red_phone(&mut world.8, &player, Some(&iso), Some(&name));
+        let _ = crate::nexus::open_council_red_phone(
+            &mut world.8,
+            &player,
+            Some(&iso),
+            Some(&name),
+            government,
+            clock.day,
+        );
     }
 }
 

@@ -192,6 +192,9 @@ impl MissionMinistry {
     }
 }
 
+/// Days the bill relief of an Energy mission lasts.
+const ENERGY_MISSION_DAYS: u32 = 60;
+
 pub fn format_billions(val: f64) -> String {
     let abs = val.abs();
     let sign = if val < 0.0 { "-" } else { "" };
@@ -1717,11 +1720,12 @@ pub fn send_ministerial_mission(
             let energy_detail;
             if has_surplus && !is_sanctioned {
                 let price_relief = round1(clamp(3.0 + synergy * 3.0, 3.0, 6.0));
-                player.electricity_price_idx = round1(clamp(
-                    player.electricity_price_idx - price_relief,
-                    65.0,
-                    420.0,
-                ));
+                player.add_energy_effect(
+                    "Missione Energia",
+                    0.0,
+                    -price_relief,
+                    ENERGY_MISSION_DAYS,
+                );
                 player.infrastructure_quality =
                     round2(clamp(player.infrastructure_quality + 0.8, 0.0, 100.0));
                 if current_rel + rel_gain >= 15.0
@@ -1739,11 +1743,11 @@ pub fn send_ministerial_mission(
                         target.add_energy_partner(&player_iso);
                     }
                     energy_detail = format!(
-                        " Avviato partenariato energetico diretto e alleggerimento prezzi elettrici (-{price_relief} pt)."
+                        " Avviato partenariato energetico diretto e alleggerimento prezzi elettrici (-{price_relief} pt per {ENERGY_MISSION_DAYS} giorni)."
                     );
                 } else {
                     energy_detail = format!(
-                        " Contratti spot di fornitura e interconnessioni riducono le tensioni elettriche (-{price_relief} pt)."
+                        " Contratti spot di fornitura e interconnessioni riducono le tensioni elettriche (-{price_relief} pt per {ENERGY_MISSION_DAYS} giorni)."
                     );
                 }
             } else {

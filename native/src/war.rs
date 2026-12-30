@@ -234,13 +234,31 @@ pub struct AidReport {
 pub struct AiCrisis {
     pub attacker: String,
     pub defender: String,
+    /// Older saves only knew the last step before the war.
+    #[serde(default)]
+    pub stage: CrisisStage,
+    /// The player has been called about this ultimatum.
+    #[serde(default)]
+    pub notified: bool,
+    /// The player has rejected it.
+    #[serde(default)]
+    pub answered: bool,
+}
+
+/// Steps of a dispute, one month each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CrisisStage {
+    Tension,
+    Demand,
+    #[default]
+    Ultimatum,
 }
 
 /// Live fronts.
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveWars {
     pub fronts: Vec<WarFront>,
-    /// AI crisis announced this month: next month it cools down or becomes a war.
+    /// Dispute under way: each month it climbs a step or cools down.
     #[serde(default)]
     pub crisis: Option<AiCrisis>,
 }

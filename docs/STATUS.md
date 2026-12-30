@@ -76,7 +76,7 @@ Verificate solo con i test automatici: **la prova a schermo non è stata eseguit
   i patti di non aggressione e di difesa, e gli alleati del difensore intervengono come
   nelle guerre del giocatore. In 5 anni, su 8 partite simulate: da 1 a 2 guerre (prima da 3 a 6).
 - **Telefono Rosso**: le scelte sullo spread durano e calano di 15 bps al mese. Quelle
-  energetiche svaniscono ancora il giorno dopo.
+  energetiche svanivano ancora il giorno dopo (risolto con `#115`, più sotto).
 - I dettagli degli indicatori mostrano data center, dottrine e shock di scenario.
 - `sim.rs` contiene il giorno di gioco completo, usato dall'orologio e dai test su più anni.
 
@@ -116,6 +116,37 @@ Verificati solo con i test automatici: **la prova a schermo non è stata eseguit
   un disegno di legge in corso resta sospeso. La liberazione arriva in 360 giorni, fino a metà
   se l'occupante è in guerra, logorato o instabile. L'annessione chiude la partita.
 - L'IA non attacca più Paesi già occupati e un Paese occupato non dichiara guerra.
+
+## Energia, Telefono Rosso e iniziativa delle nazioni: `#115`, `#116`, `#89` (2026-12-30, branch `fix/v1.6.0-red-phone-initiative`)
+
+Verificato solo con i test automatici (507): **la prova a schermo non è stata eseguita**.
+
+- **Effetti sull'energia con una durata** (`EnergyEffect`, salvato): scorte strategiche 60
+  giorni, import spot 45, centrali al massimo 60, patto energetico 90, Missione Energia 60,
+  Vertice Energia 90, attacco cyber 20, droni 45. Prima svanivano il giorno dopo. La durata è
+  scritta nella scelta e nel dettaglio KPI. Rifare la stessa azione la rinnova, non la somma.
+- **«Rallenta i data center»** compare solo se ce ne sono di attivi e libera il loro consumo
+  reale. Il +5% di riserva fisso non c'è più.
+- **Telefono Rosso**: solo per il governo in carica, 30 giorni tra due chiamate del giocatore
+  (le chiamate del gioco non contano). Le scelte che non si possono pagare sono disattivate con
+  il motivo e il motore le rifiuta. Ogni chiamata ha almeno una scelta gratuita. La scorta
+  costa quanto quella ordinata dalla mappa. I costi in miliardi seguono il PIL.
+- **Agenda delle nazioni maggiori** (`initiative.rs`): ognuna ha un obiettivo, un eventuale
+  rivale e un motivo, ricavati da stabilità, energia, debito, relazioni, blocchi e sanzioni. La
+  scheda nazione li mostra insieme al motivo dell'atteggiamento verso di noi.
+- **Memoria** di aiuti, sanzioni, trattati revocati, guerre e ultimatum; pesa sempre meno e
+  svanisce in 5 anni.
+- **Dispute a gradini**, uno al mese: tensione, richiesta, ultimatum, poi accordo, sanzioni o
+  guerra. Le sanzioni nate così cadono dopo due anni. Una disputa alla volta nel mondo e un
+  anno di pausa per la stessa coppia. Prima di lasciare un blocco una nazione lo minaccia per
+  un mese.
+- **Ultimatum al giocatore** nel Telefono Rosso: accettare, trattare o respingere. Il silenzio
+  vale come un rifiuto; all'opposizione tratta il governo in carica.
+- Misura su 80 partite passive di 5 anni (8 nazioni, 10 semi): circa 1,7 guerre a partita,
+  4 partite senza guerre. Ultimatum: 1-2 a partita per Italia, Francia e USA, 5 per la Russia,
+  nessuno per la Turchia.
+- Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
+  partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 

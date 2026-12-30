@@ -348,6 +348,12 @@ pub fn act_detailed(
                 .map(|item| item.plural_label())
                 .collect::<Vec<_>>()
                 .join(", ");
+            diplomacy.initiative.remember(
+                target_iso,
+                player,
+                crate::initiative::MemoryKind::Sanctions,
+                day,
+            );
             let message = format!("Sanzioni {labels} imposte contro {target_name}.");
             let news = NewsDraft {
                 day,
@@ -411,6 +417,12 @@ pub fn act_detailed(
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, clamp(relation + 24.0, -100.0, 100.0));
+            diplomacy.initiative.remember(
+                target_iso,
+                player,
+                crate::initiative::MemoryKind::Aid,
+                day,
+            );
             completed("Aiuti inviati".into())
         }
         ForeignAction::DeclareWar => {
@@ -726,6 +738,12 @@ pub(crate) fn open_front(
     nations[attacker_index].war_count += 1.0;
     nations[target_index].war_count += 1.0;
     intel.set_relation_pair(attacker, target_iso, -100.0);
+    diplomacy.initiative.remember(
+        target_iso,
+        attacker,
+        crate::initiative::MemoryKind::Attack,
+        day,
+    );
     // #8: Deterministic co-belligerent ally entry (Option A).
     // Up to 2 strongest nations sharing a pact with the defender, with relation >= 50
     // to the defender, not under foreign control, not already at war with the attacker,
@@ -819,7 +837,7 @@ fn select_defender_allies(
 /// Recompute per-instrument pressure right after sanction/lift actions
 /// (web `withSanctionPressure` normally runs at the next day tick; native
 /// keeps derived fields coherent immediately as well).
-fn apply_sanction_pressure(intel: &IntelState, nations: &mut [NationEconomy]) {
+pub(crate) fn apply_sanction_pressure(intel: &IntelState, nations: &mut [NationEconomy]) {
     for nation in nations.iter_mut() {
         let (trade, finance, energy) = intel.sanction_pressure(&nation.iso_num);
         nation.set_sanction_pressure(trade, finance, energy);

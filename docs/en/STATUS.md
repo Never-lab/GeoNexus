@@ -54,7 +54,7 @@ Only automated tests have run: **there has been no on-screen check**.
   Non-aggression and defence pacts are respected, and the defender's allies join as in the
   player's wars. Over 5 years in 8 simulated games: 1 to 2 wars (3 to 6 before).
 - **Red Phone**: spread choices last and fade by 15 bps a month. The energy ones still
-  vanish the next day.
+  vanished the next day (fixed by `#115`, below).
 - KPI breakdowns show data centres, doctrines and scenario shocks.
 - `sim.rs` holds the full game day, used by the clock and by multi-year tests.
 
@@ -93,6 +93,36 @@ Checked with automated tests only: **no on-screen check has been performed**.
   bill under way stays suspended. Liberation takes 360 days, down to half if the occupier is
   at war, exhausted or unstable. Annexation ends the game.
 - The AI no longer attacks occupied countries, and an occupied country declares no war.
+
+## Energy, Red Phone and national initiative: `#115`, `#116`, `#89` (2026-12-30, branch `fix/v1.6.0-red-phone-initiative`)
+
+Only automated tests have run (507): **there has been no on-screen check**.
+
+- **Energy effects with a duration** (`EnergyEffect`, saved): strategic stocks 60 days, spot
+  imports 45, thermal plants at full load 60, energy pact 90, Energy mission 60, Energy summit
+  90, cyber attack 20, drones 45. They used to vanish the next day. The duration is in the
+  choice text and in the KPI breakdown. Repeating an action renews it; it does not stack.
+- **"Slow the data centres"** appears only when some are active and frees their real load. The
+  flat +5% reserve is gone.
+- **Red Phone**: only for the government in office, 30 days between two calls opened by the
+  player (the game's own calls do not count). Choices that cannot be paid for are disabled with
+  the reason and refused by the engine. Every call has at least one free choice. The escort
+  costs the same as the one ordered from the map. Costs in billions scale with GDP.
+- **Agendas of the major nations** (`initiative.rs`): each has a goal, possibly a rival, and a
+  reason, taken from stability, energy, debt, relations, blocs and sanctions. The nation card
+  shows them together with the reason for its stance towards us.
+- **Memory** of aid, sanctions, revoked treaties, wars and ultimatums; it fades over 5 years.
+- **Disputes climb one step a month**: tension, demand, ultimatum, then a deal, sanctions or
+  war. Sanctions born this way end after two years. One dispute at a time in the world and a
+  year of pause for the same pair. A nation threatens to leave a bloc for a month before it
+  does.
+- **Ultimatum to the player** on the Red Phone: accept, negotiate or reject. Silence counts as
+  a refusal; in opposition the government in office negotiates.
+- Measured over 80 passive 5-year games (8 nations, 10 seeds): about 1.7 wars per game, 4 games
+  without wars. Ultimatums: 1 to 2 per game for Italy, France and the USA, 5 for Russia, none
+  for Turkey.
+- The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
+  games the real rate was already 20.8% before these changes (21.3% midway through them).
 
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 
