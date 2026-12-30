@@ -471,49 +471,41 @@ pub(crate) fn draw_plant_placement_overlay(
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_TOP, [0.0, 68.0])
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgba_unmultiplied(18, 24, 32, 246))
-                .stroke(egui::Stroke::new(1.5, theme::ACCENT_BRASS))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_MD))
-                .shadow(theme::shadow_glass())
-                .inner_margin(egui::Margin::symmetric(14, 9))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        crate::icons::icon(ui, Icon::Zap, 16.0, theme::ACCENT_AMBER);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(
-                                egui::RichText::new(format!("Posiziona: {title}"))
-                                    .size(12.5)
-                                    .strong()
-                                    .color(theme::TEXT_PRIMARY),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{stats_line} — Clicca sulla terraferma nazionale per costruire"
-                                ))
-                                .size(10.5)
-                                .color(theme::TEXT_SECONDARY),
-                            );
-                        });
-                        if theme::button(
-                            ui,
-                            "Posiziona Auto",
-                            ButtonVariant::Secondary,
-                            ButtonSize::Small,
-                        )
-                        .clicked()
-                        {
-                            auto_place = true;
-                        }
-                        if theme::button(ui, "Annulla", ButtonVariant::Ghost, ButtonSize::Small)
-                            .clicked()
-                        {
-                            cancel = true;
-                        }
+            theme::popover_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(
+                            egui::RichText::new(title)
+                                .size(14.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{stats_line} · clicca sul territorio nazionale"
+                            ))
+                            .size(12.0)
+                            .color(theme::TEXT_SECONDARY),
+                        );
                     });
+                    if theme::button(
+                        ui,
+                        "Posizione automatica",
+                        ButtonVariant::Secondary,
+                        ButtonSize::Small,
+                    )
+                    .clicked()
+                    {
+                        auto_place = true;
+                    }
+                    if theme::button(ui, "Annulla", ButtonVariant::Ghost, ButtonSize::Small)
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
                 });
+            });
         });
 
     if cancel {

@@ -145,43 +145,19 @@ pub(crate) fn economy_slider_row(
     // Always keep IDENTICAL padding, corner radius, and 1px stroke width whether
     // below or over the Laffer peak so the slider track width/Y-offset NEVER
     // jumps underneath the pointer while dragging across the threshold.
-    let (fill, stroke) = if metrics.over_laffer {
-        (
-            crate::theme::LAFFER_ROW_OVER_BG,
-            egui::Stroke::new(1.0, crate::theme::LAFFER_ROW_OVER_BORDER),
-        )
-    } else {
-        (
-            egui::Color32::from_rgba_unmultiplied(18, 24, 31, 145),
-            egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
-        )
-    };
-    let frame = egui::Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
-        .inner_margin(egui::Margin::symmetric(10, 8));
-    frame.show(ui, |ui| {
+    crate::theme::row().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(label)
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
+                    .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
                     .color(crate::theme::TEXT_PRIMARY),
             );
             if let Some(peak) = laffer_peak {
-                let (bg, border, text) = if metrics.over_laffer {
-                    (
-                        crate::theme::LAFFER_OVER_BG,
-                        crate::theme::LAFFER_OVER_BORDER,
-                        crate::theme::LAFFER_OVER_TEXT,
-                    )
+                let text = if metrics.over_laffer {
+                    crate::theme::LAFFER_OVER_TEXT
                 } else {
-                    (
-                        crate::theme::LAFFER_OK_BG,
-                        crate::theme::LAFFER_OK_BORDER,
-                        crate::theme::LAFFER_OK_TEXT,
-                    )
+                    crate::theme::TEXT_MUTED
                 };
                 let badge_text = if metrics.over_laffer {
                     format!("Oltre Laffer ({peak:.0}%)")
@@ -198,15 +174,11 @@ pub(crate) fn economy_slider_row(
                         "Soglia curva di Laffer: oltre il {peak:.0}% crescono evasione ed erosione della base imponibile"
                     )
                 };
-                let badge = egui::Frame::new()
-                    .fill(bg)
-                    .stroke(egui::Stroke::new(1.0, border))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(6, 2))
+                let badge = crate::theme::tag_frame()
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(badge_text)
-                                .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
+                                .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
                                 .color(text),
                         );
                     });
@@ -215,7 +187,7 @@ pub(crate) fn economy_slider_row(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(&value_text)
-                        .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
+                        .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
                         .color(value_color),
                 );
             });
@@ -248,20 +220,8 @@ pub(crate) fn economy_slider_row(
             if peak_x < bar_rect.right() {
                 let red_rect =
                     egui::Rect::from_min_max(egui::pos2(peak_x, bar_rect.top()), bar_rect.max);
-                let shape = theme::horizontal_stops_shape(
-                    red_rect,
-                    egui::CornerRadius {
-                        nw: 0,
-                        sw: 0,
-                        ne: 2,
-                        se: 2,
-                    },
-                    &[
-                        (0.0, crate::theme::LAFFER_BAR_OVER_START),
-                        (1.0, crate::theme::LAFFER_BAR_OVER_END),
-                    ],
-                );
-                ui.painter().add(shape);
+                ui.painter()
+                    .rect_filled(red_rect, 2, crate::theme::LAFFER_BAR_OVER_END);
             }
             let tick = egui::Rect::from_center_size(
                 egui::pos2(peak_x, track_rect.center().y),
@@ -293,7 +253,7 @@ pub(crate) fn economy_slider_row(
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(format!(
-                                "Oltre picco Laffer: resa effettiva {:.1}% ({}% eff.) — evasione e contrazione.",
+                                "Oltre il picco di Laffer: resa effettiva {:.1}% ({}% di efficienza)",
                                 metrics.effective, metrics.efficiency_pct
                             ))
                             .size(12.0)
@@ -365,15 +325,6 @@ pub(crate) fn draw_tab_economy(
         return;
     };
     let read_only = !world.5.player_government;
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::EconomyBanner,
-        112.0,
-        "MINISTERO DELL'ECONOMIA",
-        "PIL, debito, entrate, spesa e manovra di bilancio",
-        crate::theme::ACCENT_BRASS,
-    );
-    ui.add_space(6.0);
     if economy_ui.sub_tab != EconomySubTab::Chains {
         // Ministry of Finance strategic overview: Sovereign Credit Rating,
         // Macro Regime, visual Entrate vs Spese+Interessi budget bar.
@@ -385,387 +336,273 @@ pub(crate) fn draw_tab_economy(
         } else {
             0.0
         };
-        egui::Frame::new()
-            .fill(crate::theme::BG_CARD)
-            .stroke(egui::Stroke::new(1.2, crate::theme::BORDER_STRONG))
-            .corner_radius(egui::CornerRadius::same(10))
-            .inner_margin(egui::Margin::symmetric(12, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(crate::theme::BG_INPUT)
-                        .stroke(egui::Stroke::new(1.2, rating_color))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(9, 4))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(format!("RATING {rating}"))
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                                    .color(rating_color),
-                            );
-                        });
-                    egui::Frame::new()
-                        .fill(crate::theme::BG_INPUT)
-                        .stroke(egui::Stroke::new(1.0, regime_color))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(9, 4))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(regime.to_uppercase())
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                                    .color(regime_color),
-                            );
-                        });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Interessi = {interest_share_pct:.0}% uscite"
-                            ))
-                            .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                            .color(if interest_share_pct >= 18.0 {
-                                crate::theme::TEXT_DANGER
-                            } else {
-                                crate::theme::TEXT_SECONDARY
-                            }),
-                        );
+        crate::theme::section().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                crate::theme::section_title(ui, "Conti pubblici");
+                for (text, color) in [
+                    (format!("Rating {rating}"), rating_color),
+                    (regime.to_string(), regime_color),
+                ] {
+                    crate::theme::tag_frame().show(ui, |ui| {
+                        ui.label(egui::RichText::new(text).size(12.0).color(color));
                     });
-                });
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(rating_hint)
-                        .size(12.0)
-                        .color(crate::theme::TEXT_SECONDARY),
-                );
-                ui.add_space(6.0);
-                // Visual Entrate vs Spese+Interessi comparison bar.
-                let bar_w = ui.available_width().max(100.0);
-                let max_b = economy.monthly_revenue_b.max(total_out).max(1.0);
-                let rev_frac = (economy.monthly_revenue_b / max_b).clamp(0.0, 1.0) as f32;
-                let exp_frac = (economy.monthly_expense_b / max_b).clamp(0.0, 1.0) as f32;
-                let int_frac = (economy.monthly_interest_b / max_b).clamp(0.0, 1.0) as f32;
-                let (b1, _) = ui.allocate_exact_size(egui::vec2(bar_w, 7.0), egui::Sense::hover());
-                ui.painter().rect_filled(b1, 3.0, crate::theme::BG_INPUT);
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(b1.min, egui::vec2(bar_w * rev_frac, 7.0)),
-                    3.0,
-                    crate::theme::ACCENT_EMERALD,
-                );
-                ui.add_space(3.0);
-                let (b2, _) = ui.allocate_exact_size(egui::vec2(bar_w, 7.0), egui::Sense::hover());
-                ui.painter().rect_filled(b2, 3.0, crate::theme::BG_INPUT);
-                let exp_w = bar_w * exp_frac;
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(b2.min, egui::vec2(exp_w, 7.0)),
-                    3.0,
-                    crate::theme::ACCENT_AMBER,
-                );
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(
-                        egui::pos2(b2.left() + exp_w, b2.top()),
-                        egui::vec2((bar_w * int_frac).min((bar_w - exp_w).max(0.0)), 7.0),
-                    ),
-                    3.0,
-                    crate::theme::ACCENT_CRIMSON,
-                );
-                ui.add_space(6.0);
-                ui.columns(3, |columns| {
-                    columns[0].label(
-                        egui::RichText::new("ENTRATE / MESE")
-                            .font(crate::theme::font_ui_bold(columns[0].ctx(), 11.0))
-                            .color(crate::theme::TEXT_MUTED),
-                    );
-                    columns[0].label(
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
                         egui::RichText::new(format!(
-                            "+{}",
-                            crate::economy::format_billions(economy.monthly_revenue_b)
+                            "Interessi {interest_share_pct:.0}% delle uscite"
                         ))
-                        .font(crate::theme::font_ui_bold(columns[0].ctx(), 17.5))
-                        .color(crate::theme::ACCENT_EMERALD),
-                    );
-                    columns[1].label(
-                        egui::RichText::new("SPESE + INTERESSI")
-                            .font(crate::theme::font_ui_bold(columns[1].ctx(), 11.0))
-                            .color(crate::theme::TEXT_MUTED),
-                    );
-                    columns[1].label(
-                        egui::RichText::new(format!(
-                            "-{}",
-                            crate::economy::format_billions(total_out)
-                        ))
-                        .font(crate::theme::font_ui_bold(columns[1].ctx(), 17.5))
-                        .color(crate::theme::ACCENT_CRIMSON),
-                    );
-                    columns[1].label(
-                        egui::RichText::new(format!(
-                            "interessi {}",
-                            crate::economy::format_billions(economy.monthly_interest_b)
-                        ))
-                        .size(12.0)
-                        .color(crate::theme::TEXT_SECONDARY),
-                    );
-                    columns[2].label(
-                        egui::RichText::new("SALDO MENSILE")
-                            .font(crate::theme::font_ui_bold(columns[2].ctx(), 11.0))
-                            .color(crate::theme::TEXT_MUTED),
-                    );
-                    columns[2].label(
-                        egui::RichText::new(crate::economy::format_signed_billions(
-                            economy.monthly_balance_b,
-                        ))
-                        .font(crate::theme::font_ui_bold(columns[2].ctx(), 17.5))
-                        .color(if economy.monthly_balance_b >= 0.0 {
-                            crate::theme::ACCENT_EMERALD
+                        .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                        .color(if interest_share_pct >= 18.0 {
+                            crate::theme::TEXT_DANGER
                         } else {
-                            crate::theme::ACCENT_CRIMSON
+                            crate::theme::TEXT_SECONDARY
                         }),
-                    );
-                    columns[2].label(
-                        egui::RichText::new(format!(
-                            "Cassa: {}",
-                            crate::economy::format_billions(economy.treasury_b)
-                        ))
-                        .size(10.5)
-                        .color(crate::theme::TEXT_SECONDARY),
                     );
                 });
             });
-        ui.add_space(4.0);
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(rating_hint)
+                    .size(12.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+            );
+            ui.add_space(4.0);
+            ui.columns(3, |columns| {
+                crate::theme::stat(
+                    &mut columns[0],
+                    "Entrate al mese",
+                    &crate::economy::format_billions(economy.monthly_revenue_b),
+                    crate::theme::TEXT_PRIMARY,
+                    None,
+                );
+                crate::theme::stat(
+                    &mut columns[1],
+                    "Spese e interessi",
+                    &crate::economy::format_billions(total_out),
+                    crate::theme::TEXT_PRIMARY,
+                    Some(&format!(
+                        "di cui interessi {}",
+                        crate::economy::format_billions(economy.monthly_interest_b)
+                    )),
+                );
+                crate::theme::stat(
+                    &mut columns[2],
+                    "Saldo mensile",
+                    &crate::economy::format_signed_billions(economy.monthly_balance_b),
+                    if economy.monthly_balance_b >= 0.0 {
+                        crate::theme::TEXT_PRIMARY
+                    } else {
+                        crate::theme::TEXT_DANGER
+                    },
+                    Some(&format!(
+                        "Cassa {}",
+                        crate::economy::format_billions(economy.treasury_b)
+                    )),
+                );
+            });
+            ui.add_space(4.0);
+            draw_budget_bars(ui, economy, total_out);
+        });
     }
     // -----------------------------------------------------------------------
     // Macro Decision Packages (one-click strategic fiscal maneuvers before the
     // granular 13-slider spreadsheet view).
     // -----------------------------------------------------------------------
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            crate::theme::section_title(ui, "Manovre rapide");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    egui::RichText::new("MANOVRE STRATEGICHE RAPIDE")
-                        .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
-                        .color(crate::theme::ACCENT_BRASS),
+                    egui::RichText::new("Prepara una bozza da confermare")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_MUTED),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new("1 click → bozza pronta")
-                            .size(11.0)
-                            .color(crate::theme::TEXT_MUTED),
-                    );
-                });
             });
-            ui.add_space(5.0);
-            struct MacroPkg {
-                title: &'static str,
-                desc: &'static str,
-                accent: egui::Color32,
-                deltas: &'static [(&'static str, f64, f64, f64)],
-            }
-            let packages = [
-                MacroPkg {
-                    title: "Crescita & Imprese",
-                    desc: "IRPEF -2%, Imprese -2%, Infrastr. +0.5%",
-                    accent: crate::theme::ACCENT_EMERALD,
-                    deltas: &[
-                        ("income", -2.0, 10.0, 55.0),
-                        ("corporate", -2.0, 8.0, 45.0),
-                        ("infrastructure", 0.5, 1.0, 9.0),
-                    ],
-                },
-                MacroPkg {
-                    title: "Scudo Anti-Spread",
-                    desc: "IVA +1%, Imprese +1%, Welfare -0.8%",
-                    accent: crate::theme::ACCENT_STEEL,
-                    deltas: &[
-                        ("vat", 1.0, 5.0, 30.0),
-                        ("corporate", 1.0, 8.0, 45.0),
-                        ("welfare", -0.8, 3.0, 19.0),
-                    ],
-                },
-                MacroPkg {
-                    title: "Scudo Bollette",
-                    desc: "Accise -5%, IVA -1%, Patrim. +1.5%",
-                    accent: crate::theme::ACCENT_AMBER,
-                    deltas: &[
-                        ("excise", -5.0, 0.0, 45.0),
-                        ("vat", -1.0, 5.0, 30.0),
-                        ("wealth", 1.5, 0.0, 15.0),
-                    ],
-                },
-                MacroPkg {
-                    title: "Spinta AI & Difesa",
-                    desc: "Ricerca +1.0%, Difesa +0.8%, Accise +2%",
-                    accent: crate::theme::ACCENT_VIOLET,
-                    deltas: &[
-                        ("research", 1.0, 0.5, 7.0),
-                        ("defense", 0.8, 0.5, 10.0),
-                        ("excise", 2.0, 0.0, 45.0),
-                    ],
-                },
-            ];
-            let current_val = |field: &str| -> f64 {
-                match field {
-                    "income" => economy.income_tax(),
-                    "corporate" => economy.corporate_tax(),
-                    "vat" => economy.vat_tax(),
-                    "excise" => economy.energy_excise(),
-                    "tariffs" => economy.tariffs(),
-                    "wealth" => economy.wealth_tax(),
-                    "healthcare" => economy.budget_healthcare(),
-                    "welfare" => economy.budget_welfare(),
-                    "education" => economy.budget_education(),
-                    "infrastructure" => economy.budget_infrastructure(),
-                    "defense" => economy.budget_defense(),
-                    "research" => economy.budget_research(),
-                    "security" => economy.budget_security_value(),
-                    _ => 0.0,
-                }
-            };
-            for row in packages.chunks(2) {
-                ui.columns(2, |cols| {
-                    for (idx, pkg) in row.iter().enumerate() {
-                        let col = &mut cols[idx];
-                        let resp = egui::Frame::new()
-                            .fill(egui::Color32::from_rgba_unmultiplied(16, 22, 29, 220))
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                egui::Color32::from_rgba_unmultiplied(
-                                    pkg.accent.r(),
-                                    pkg.accent.g(),
-                                    pkg.accent.b(),
-                                    110,
-                                ),
-                            ))
-                            .corner_radius(egui::CornerRadius::same(7))
-                            .inner_margin(egui::Margin::symmetric(9, 7))
-                            .show(col, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(
-                                    egui::RichText::new(pkg.title)
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                                        .color(pkg.accent),
-                                );
-                                ui.label(
-                                    egui::RichText::new(pkg.desc)
-                                        .size(11.0)
-                                        .color(crate::theme::TEXT_SECONDARY),
-                                );
-                            })
-                            .response
-                            .interact(egui::Sense::click());
-                        if !read_only
-                            && resp
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                        {
-                            economy_ui.draft.clear();
-                            for &(field, delta, min, max) in pkg.deltas {
-                                let target = ((current_val(field) + delta) * 2.0).round() * 0.5;
-                                economy_ui.draft.set(field, target.clamp(min, max));
-                            }
-                            notice.message = format!(
-                                "Pacchetto '{}' caricato in bozza: controlla l'impatto e conferma.",
-                                pkg.title
-                            );
-                        }
-                    }
-                });
-                ui.add_space(4.0);
-            }
         });
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
-        let adv_label = if economy_ui.show_advanced_sliders {
-            "Nascondi Ragioneria Avanzata (13 leve)"
-        } else {
-            "Apri Ragioneria Avanzata (Tasse, Spesa, Filiere)"
-        };
-        if theme::segmented_button(ui, adv_label, economy_ui.show_advanced_sliders, true).clicked()
-        {
-            economy_ui.show_advanced_sliders = !economy_ui.show_advanced_sliders;
+        ui.add_space(5.0);
+        struct MacroPkg {
+            title: &'static str,
+            desc: &'static str,
+            deltas: &'static [(&'static str, f64, f64, f64)],
         }
-        if economy_ui.show_advanced_sliders {
-            for (tab, label) in [
-                (EconomySubTab::Taxes, "Tasse"),
-                (EconomySubTab::Spend, "Spesa"),
-                (EconomySubTab::Chains, "Filiere"),
-            ] {
-                if theme::segmented_button(ui, label, economy_ui.sub_tab == tab, true).clicked() {
-                    economy_ui.sub_tab = tab;
-                }
+        let packages = [
+            MacroPkg {
+                title: "Crescita e imprese",
+                desc: "IRPEF -2%, Imprese -2%, Infrastr. +0.5%",
+                deltas: &[
+                    ("income", -2.0, 10.0, 55.0),
+                    ("corporate", -2.0, 8.0, 45.0),
+                    ("infrastructure", 0.5, 1.0, 9.0),
+                ],
+            },
+            MacroPkg {
+                title: "Scudo anti-spread",
+                desc: "IVA +1%, Imprese +1%, Welfare -0.8%",
+                deltas: &[
+                    ("vat", 1.0, 5.0, 30.0),
+                    ("corporate", 1.0, 8.0, 45.0),
+                    ("welfare", -0.8, 3.0, 19.0),
+                ],
+            },
+            MacroPkg {
+                title: "Scudo bollette",
+                desc: "Accise -5%, IVA -1%, Patrim. +1.5%",
+                deltas: &[
+                    ("excise", -5.0, 0.0, 45.0),
+                    ("vat", -1.0, 5.0, 30.0),
+                    ("wealth", 1.5, 0.0, 15.0),
+                ],
+            },
+            MacroPkg {
+                title: "Spinta AI e difesa",
+                desc: "Ricerca +1.0%, Difesa +0.8%, Accise +2%",
+                deltas: &[
+                    ("research", 1.0, 0.5, 7.0),
+                    ("defense", 0.8, 0.5, 10.0),
+                    ("excise", 2.0, 0.0, 45.0),
+                ],
+            },
+        ];
+        let current_val = |field: &str| -> f64 {
+            match field {
+                "income" => economy.income_tax(),
+                "corporate" => economy.corporate_tax(),
+                "vat" => economy.vat_tax(),
+                "excise" => economy.energy_excise(),
+                "tariffs" => economy.tariffs(),
+                "wealth" => economy.wealth_tax(),
+                "healthcare" => economy.budget_healthcare(),
+                "welfare" => economy.budget_welfare(),
+                "education" => economy.budget_education(),
+                "infrastructure" => economy.budget_infrastructure(),
+                "defense" => economy.budget_defense(),
+                "research" => economy.budget_research(),
+                "security" => economy.budget_security_value(),
+                _ => 0.0,
             }
+        };
+        for row in packages.chunks(2) {
+            ui.columns(2, |cols| {
+                for (idx, pkg) in row.iter().enumerate() {
+                    let col = &mut cols[idx];
+                    let width = col.available_width();
+                    let (rect, resp) = crate::theme::tile(col, egui::vec2(width, 52.0));
+                    let font = |size| crate::theme::font_ui_regular(col.ctx(), size);
+                    col.painter().text(
+                        rect.left_top() + egui::vec2(12.0, 8.0),
+                        egui::Align2::LEFT_TOP,
+                        pkg.title,
+                        font(14.0),
+                        crate::theme::TEXT_PRIMARY,
+                    );
+                    col.painter().text(
+                        rect.left_bottom() + egui::vec2(12.0, -8.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        pkg.desc,
+                        font(12.0),
+                        crate::theme::TEXT_SECONDARY,
+                    );
+                    if !read_only && resp.clicked() {
+                        economy_ui.draft.clear();
+                        for &(field, delta, min, max) in pkg.deltas {
+                            let target = ((current_val(field) + delta) * 2.0).round() * 0.5;
+                            economy_ui.draft.set(field, target.clamp(min, max));
+                        }
+                        notice.message = format!(
+                            "Pacchetto '{}' caricato in bozza: controlla l'impatto e conferma.",
+                            pkg.title
+                        );
+                    }
+                }
+            });
+            ui.add_space(4.0);
         }
     });
+    ui.add_space(4.0);
+    let adv_label = if economy_ui.show_advanced_sliders {
+        "Chiudi tasse, spesa e filiere"
+    } else {
+        "Apri tasse, spesa e filiere"
+    };
+    if theme::button(ui, adv_label, ButtonVariant::Secondary, ButtonSize::Medium).clicked() {
+        economy_ui.show_advanced_sliders = !economy_ui.show_advanced_sliders;
+    }
+    if economy_ui.show_advanced_sliders {
+        ui.add_space(8.0);
+        const LEDGERS: [EconomySubTab; 3] = [
+            EconomySubTab::Taxes,
+            EconomySubTab::Spend,
+            EconomySubTab::Chains,
+        ];
+        let active = LEDGERS
+            .iter()
+            .position(|tab| *tab == economy_ui.sub_tab)
+            .unwrap_or(0);
+        if let Some(index) = theme::tab_bar(ui, &["Tasse", "Spesa", "Filiere"], active) {
+            economy_ui.sub_tab = LEDGERS[index];
+        }
+    }
     if read_only && economy_ui.sub_tab != EconomySubTab::Chains {
         ui.label(
             egui::RichText::new(
                 "Sei all’Opposizione: puoi monitorare i conti pubblici, ma solo il Governo può modificare tasse e spesa.",
             )
-            .size(11.5)
+            .size(12.0)
             .color(crate::theme::ACCENT_AMBER),
         );
     }
     if economy_ui.show_advanced_sliders && economy_ui.sub_tab != EconomySubTab::Chains {
-        egui::Frame::new()
-            .fill(crate::theme::BG_CARD)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-            .corner_radius(egui::CornerRadius::same(8))
-            .inner_margin(egui::Margin::symmetric(10, 8))
-            .show(ui, |ui| {
-                ui.columns(3, |columns| {
-                    columns[0].label(
-                        egui::RichText::new("Debito Pubblico / PIL")
-                            .size(11.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    );
-                    columns[0].label(
-                        egui::RichText::new(format!("{:.1}%", economy.debt_to_gdp_pct))
-                            .size(16.0)
-                            .strong()
-                            .color(if economy.debt_to_gdp_pct > 130.0 {
-                                crate::theme::ACCENT_AMBER
-                            } else {
-                                crate::theme::TEXT_PRIMARY
-                            }),
-                    );
-                    columns[1].label(
-                        egui::RichText::new("Spread Titoli di Stato")
-                            .size(11.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    );
-                    columns[1].label(
-                        egui::RichText::new(format!("{:.0} bps", economy.spread_bps))
-                            .size(16.0)
-                            .strong()
-                            .color(if economy.spread_bps > 200.0 {
-                                crate::theme::ACCENT_CRIMSON
-                            } else {
-                                crate::theme::ACCENT_STEEL
-                            }),
-                    );
-                    columns[2].label(
-                        egui::RichText::new("Bilancia Comm./mese")
-                            .size(11.0)
-                            .color(crate::theme::TEXT_SECONDARY),
-                    );
-                    columns[2].label(
-                        egui::RichText::new(crate::economy::format_signed_billions(
-                            economy.trade_balance_b,
-                        ))
-                        .size(15.0)
-                        .strong()
-                        .color(if economy.trade_balance_b >= 0.0 {
-                            crate::theme::ACCENT_EMERALD
+        crate::theme::section().show(ui, |ui| {
+            ui.columns(3, |columns| {
+                columns[0].label(
+                    egui::RichText::new("Debito Pubblico / PIL")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                );
+                columns[0].label(
+                    egui::RichText::new(format!("{:.1}%", economy.debt_to_gdp_pct))
+                        .size(16.0)
+                        .color(if economy.debt_to_gdp_pct > 130.0 {
+                            crate::theme::ACCENT_AMBER
                         } else {
-                            crate::theme::ACCENT_CRIMSON
+                            crate::theme::TEXT_PRIMARY
                         }),
-                    );
-                });
+                );
+                columns[1].label(
+                    egui::RichText::new("Spread Titoli di Stato")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                );
+                columns[1].label(
+                    egui::RichText::new(format!("{:.0} bps", economy.spread_bps))
+                        .size(16.0)
+                        .color(if economy.spread_bps > 200.0 {
+                            crate::theme::ACCENT_CRIMSON
+                        } else {
+                            crate::theme::ACCENT_STEEL
+                        }),
+                );
+                columns[2].label(
+                    egui::RichText::new("Bilancia Comm./mese")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                );
+                columns[2].label(
+                    egui::RichText::new(crate::economy::format_signed_billions(
+                        economy.trade_balance_b,
+                    ))
+                    .size(15.0)
+                    .color(if economy.trade_balance_b >= 0.0 {
+                        crate::theme::ACCENT_EMERALD
+                    } else {
+                        crate::theme::ACCENT_CRIMSON
+                    }),
+                );
             });
+        });
         ui.add_space(4.0);
     }
     if economy_ui.show_advanced_sliders {
@@ -1019,23 +856,17 @@ pub(crate) fn draw_tab_economy(
                 }
                 // Issue #10: selectable active national research program card.
                 ui.add_space(6.0);
-                egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_LG))
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
+                crate::theme::section().show(ui, |ui| {
                     ui.label(
-                        egui::RichText::new("PROGRAMMA DI RICERCA ATTIVO")
-                            .size(10.5)
-                            .strong()
+                        egui::RichText::new("Programma di ricerca")
+                            .size(12.0)
                             .color(crate::theme::ACCENT_BRASS),
                     );
                     ui.label(
                         egui::RichText::new(
                             "Solo il programma selezionato accumula punti ricerca ogni mese.",
                         )
-                        .size(10.5)
+                        .size(12.0)
                         .color(crate::theme::TEXT_SECONDARY),
                     );
                     ui.add_space(4.0);
@@ -1047,99 +878,81 @@ pub(crate) fn draw_tab_economy(
                         let progress = economy.research[idx];
                         let thresh = crate::economy::RESEARCH_THRESHOLDS[idx];
                         let frac = (progress / thresh).clamp(0.0, 1.0) as f32;
-                        egui::Frame::new()
-                            .fill(if is_active {
-                                crate::theme::SELECTED_BG
-                            } else {
-                                crate::theme::BG_INPUT_DARK
-                            })
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                if is_active {
-                                    crate::theme::SELECTED_BORDER
-                                } else {
-                                    crate::theme::BORDER_SUBTLE
-                                },
-                            ))
-                            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM))
-                            .inner_margin(egui::Margin::symmetric(8, 6))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(
-                                                crate::economy::RESEARCH_PROGRAM_NAMES[idx],
-                                            )
-                                            .size(11.5)
-                                            .strong()
-                                            .color(if is_active {
+                        crate::theme::row().selected(is_active).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            crate::economy::RESEARCH_PROGRAM_NAMES[idx],
+                                        )
+                                        .size(12.0)
+                                        .color(
+                                            if is_active {
                                                 crate::theme::SELECTED_TEXT
                                             } else {
                                                 crate::theme::TEXT_PRIMARY
-                                            }),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(
-                                                crate::economy::RESEARCH_PROGRAM_EFFECTS[idx],
-                                            )
-                                            .size(10.0)
-                                            .color(crate::theme::TEXT_MUTED),
-                                        );
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if done {
-                                                ui.label(
-                                                    egui::RichText::new("Completato")
-                                                        .size(10.5)
-                                                        .strong()
-                                                        .color(crate::theme::ACCENT_EMERALD),
-                                                );
-                                            } else if is_active {
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "Attivo · {:.0}/{:.0}",
-                                                        progress, thresh
-                                                    ))
-                                                    .size(10.5)
-                                                    .strong()
-                                                    .color(crate::theme::ACCENT_BRASS),
-                                                );
-                                            } else {
-                                                let btn = ui
-                                                    .add_enabled(
-                                                        !read_only,
-                                                        egui::Button::new(format!(
-                                                            "Attiva ({:.0}/{:.0})",
-                                                            progress, thresh
-                                                        )),
-                                                    )
-                                                    .on_disabled_hover_text(
-                                                        "Solo il Governo può cambiare programma di ricerca",
-                                                    );
-                                                if btn.clicked() {
-                                                    chosen_research = Some(idx);
-                                                }
-                                            }
-                                        },
+                                            },
+                                        ),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            crate::economy::RESEARCH_PROGRAM_EFFECTS[idx],
+                                        )
+                                        .size(12.0)
+                                        .color(crate::theme::TEXT_MUTED),
                                     );
                                 });
-                                ui.add_space(3.0);
-                                theme::meter(
-                                    ui,
-                                    frac,
-                                    if done {
-                                        crate::theme::ACCENT_EMERALD
-                                    } else if is_active {
-                                        crate::theme::ACCENT_BRASS
-                                    } else {
-                                        crate::theme::ACCENT_STEEL
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if done {
+                                            ui.label(
+                                                egui::RichText::new("Completato")
+                                                    .size(12.0)
+                                                    .color(crate::theme::ACCENT_EMERALD),
+                                            );
+                                        } else if is_active {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "Attivo · {:.0}/{:.0}",
+                                                    progress, thresh
+                                                ))
+                                                .size(12.0)
+                                                .color(crate::theme::ACCENT_BRASS),
+                                            );
+                                        } else {
+                                            let btn = theme::button_enabled(
+                                                ui,
+                                                &format!("Attiva ({:.0}/{:.0})", progress, thresh),
+                                                ButtonVariant::Secondary,
+                                                ButtonSize::Small,
+                                                !read_only,
+                                            )
+                                            .on_disabled_hover_text(
+                                                "Solo il Governo può cambiare programma di ricerca",
+                                            );
+                                            if btn.clicked() {
+                                                chosen_research = Some(idx);
+                                            }
+                                        }
                                     },
-                                    0.0,
-                                    4.0,
                                 );
                             });
+                            ui.add_space(3.0);
+                            theme::meter(
+                                ui,
+                                frac,
+                                if done {
+                                    crate::theme::ACCENT_EMERALD
+                                } else if is_active {
+                                    crate::theme::ACCENT_BRASS
+                                } else {
+                                    crate::theme::ACCENT_STEEL
+                                },
+                                0.0,
+                                4.0,
+                            );
+                        });
                         ui.add_space(3.0);
                     }
                     if let Some(next_idx) = chosen_research {
@@ -1165,7 +978,7 @@ pub(crate) fn draw_tab_economy(
                 egui::RichText::new(
                     "Le filiere sono interconnesse: la carenza di Energia o Gas & Petrolio riduce la produzione di Manifattura, Chip e Servizi e fa salire i prezzi.",
                 )
-                .size(11.5)
+                .size(12.0)
                 .color(crate::theme::TEXT_SECONDARY),
             );
                 let input_names = |res: usize| -> String {
@@ -1185,25 +998,12 @@ pub(crate) fn draw_tab_economy(
                     } else {
                         1.0
                     };
-                    let frame = egui::Frame::new()
-                        .fill(crate::theme::BG_CARD)
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            if bal.shortage_pct > 8.0 {
-                                crate::theme::ACCENT_CRIMSON
-                            } else {
-                                crate::theme::BORDER_SUBTLE
-                            },
-                        ))
-                        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_LG))
-                        .inner_margin(egui::Margin::symmetric(10, 8));
-                    frame.show(ui, |ui| {
+                    crate::theme::row().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             resource_dot(ui, meta.color);
                             ui.label(
                                 egui::RichText::new(meta.name)
-                                    .size(12.5)
-                                    .strong()
+                                    .size(13.0)
                                     .color(crate::theme::TEXT_PRIMARY),
                             );
                             ui.with_layout(
@@ -1214,7 +1014,7 @@ pub(crate) fn draw_tab_economy(
                                             "Prezzo {:.0}",
                                             bal.local_price_idx.round()
                                         ))
-                                        .size(11.0)
+                                        .size(12.0)
                                         .color(
                                             if bal.local_price_idx > 115.0 {
                                                 crate::theme::ACCENT_CRIMSON
@@ -1226,31 +1026,28 @@ pub(crate) fn draw_tab_economy(
                                     if bal.shortage_pct > 5.0 {
                                         ui.label(
                                             egui::RichText::new(format!(
-                                                "CARENZA -{:.0}%",
+                                                "Carenza {:.0}%",
                                                 bal.shortage_pct
                                             ))
-                                            .size(10.0)
-                                            .strong()
+                                            .size(12.0)
                                             .color(crate::theme::TEXT_CRITICAL),
                                         );
                                     } else if bal.net_export > 0.0 {
                                         ui.label(
                                             egui::RichText::new(format!(
-                                                "EXPORT +{:.0}",
+                                                "Export +{:.0}",
                                                 bal.net_export
                                             ))
-                                            .size(10.0)
-                                            .strong()
+                                            .size(12.0)
                                             .color(crate::theme::TEXT_OK),
                                         );
                                     } else {
                                         ui.label(
                                             egui::RichText::new(format!(
-                                                "IMPORT {:.0}",
+                                                "Import {:.0}",
                                                 bal.net_export
                                             ))
-                                            .size(10.0)
-                                            .strong()
+                                            .size(12.0)
                                             .color(crate::theme::TEXT_SECONDARY),
                                         );
                                     }
@@ -1263,8 +1060,7 @@ pub(crate) fn draw_tab_economy(
                                     "Prod: {:.0} / Dom: {:.0} {}",
                                     bal.production, bal.demand, meta.unit
                                 ))
-                                .size(11.0)
-                                .strong()
+                                .size(12.0)
                                 .color(crate::theme::TEXT_PRIMARY),
                             );
                             ui.with_layout(
@@ -1275,7 +1071,7 @@ pub(crate) fn draw_tab_economy(
                                             "Mercato globale: {:.0}",
                                             global
                                         ))
-                                        .size(11.0)
+                                        .size(12.0)
                                         .color(crate::theme::TEXT_SECONDARY),
                                     );
                                 },
@@ -1295,7 +1091,7 @@ pub(crate) fn draw_tab_economy(
                         let fill_color = if bal.shortage_pct > 8.0 {
                             crate::theme::ACCENT_CRIMSON
                         } else {
-                            parse_hex_color(meta.color, crate::theme::ACCENT_BRASS)
+                            crate::theme::METER_NEUTRAL
                         };
                         ui.painter()
                             .rect_filled(fill, egui::CornerRadius::same(2), fill_color);
@@ -1307,7 +1103,7 @@ pub(crate) fn draw_tab_economy(
                         };
                         ui.label(
                             egui::RichText::new(text)
-                                .size(11.0)
+                                .size(12.0)
                                 .color(crate::theme::TEXT_MUTED),
                         );
                     });
@@ -1339,22 +1135,17 @@ pub(crate) fn draw_tab_economy(
                 .map(|change| change.preview.inflation_delta_pt)
                 .sum();
             ui.add_space(6.0);
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::symmetric(10, 8))
+            crate::theme::section()
                 .show(ui, |ui| {
                     ui.label(
-                        egui::RichText::new("Bozza Manovra di Bilancio (Tasse & Spesa)")
+                        egui::RichText::new("Bozza della manovra")
                             .size(12.0)
-                            .strong()
                             .color(crate::theme::ACCENT_BRASS),
                     );
                     for change in &changes {
                         ui.label(
                             egui::RichText::new(format!(
-                                "{}: {:.1}% -> {:.1}% · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt{}",
+                                "{}: {:.1}% → {:.1}% · Saldo {:+.2} mld $/mese · Consenso {:+.1} pt{}",
                                 change.label,
                                 change.from,
                                 change.to,
@@ -1366,7 +1157,7 @@ pub(crate) fn draw_tab_economy(
                                     String::new()
                                 }
                             ))
-                            .size(10.5)
+                            .size(12.0)
                             .color(crate::theme::TEXT_SECONDARY),
                         );
                     }
@@ -1375,14 +1166,14 @@ pub(crate) fn draw_tab_economy(
                             "Totale: Saldo {:+.2} mld $/mese · Consenso {:+.1} pt · Inflazione {:+.2} pt · Costo {:.0} CP",
                             total_balance, total_approval, total_inflation, cp_cost
                         ))
-                        .size(11.0)
+                        .size(12.0)
                         .color(crate::theme::TEXT_PRIMARY),
                     );
                     let can_confirm = !read_only && economy.political_capital >= cp_cost;
                     ui.horizontal(|ui| {
                         if theme::button_enabled(
                             ui,
-                            "Conferma Manovra",
+                            "Conferma manovra",
                             ButtonVariant::Primary,
                             ButtonSize::Small,
                             can_confirm,
@@ -1423,6 +1214,40 @@ pub(crate) fn draw_tab_economy(
                         }
                     });
                 });
+        }
+    }
+}
+
+/// Revenue against spending on one scale; interest is the darker tail.
+fn draw_budget_bars(ui: &mut egui::Ui, economy: &NationEconomy, total_out: f64) {
+    const HEIGHT: f32 = 6.0;
+    let max_b = economy.monthly_revenue_b.max(total_out).max(1.0);
+    let width = ui.available_width().max(100.0);
+    let bars = [
+        [
+            (economy.monthly_revenue_b, crate::theme::ACCENT_STEEL),
+            (0.0, crate::theme::ACCENT_STEEL),
+        ],
+        [
+            (economy.monthly_expense_b, crate::theme::METER_NEUTRAL),
+            (economy.monthly_interest_b, crate::theme::ACCENT_AMBER),
+        ],
+    ];
+    for parts in bars {
+        let (track, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
+        ui.painter().rect_filled(track, 2.0, crate::theme::BG_INPUT);
+        let mut left = track.left();
+        for (value, color) in parts {
+            let part = track.width() * (value / max_b).clamp(0.0, 1.0) as f32;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(left, track.top()),
+                    egui::vec2(part.min(track.right() - left), HEIGHT),
+                ),
+                2.0,
+                color,
+            );
+            left += part;
         }
     }
 }

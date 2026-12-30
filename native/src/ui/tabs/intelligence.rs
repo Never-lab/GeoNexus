@@ -1,39 +1,5 @@
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn intel_kpi_card(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &str,
-    detail: &str,
-    color: egui::Color32,
-) {
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(label)
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.0))
-                    .color(crate::theme::TEXT_MUTED),
-            );
-            ui.label(
-                egui::RichText::new(value)
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 18.0))
-                    .color(color),
-            );
-            if !detail.is_empty() {
-                ui.label(
-                    egui::RichText::new(detail)
-                        .size(11.5)
-                        .color(crate::theme::TEXT_SECONDARY),
-                );
-            }
-        });
-}
-
 pub(crate) fn draw_tab_intelligence(
     ui: &mut egui::Ui,
     selected: Option<&Nation>,
@@ -44,24 +10,19 @@ pub(crate) fn draw_tab_intelligence(
 ) {
     let is_gov = world.5.player_government;
     let Some(agency) = world.3.agency(player_iso()).cloned() else {
-        egui::Frame::new()
-            .fill(crate::theme::BG_CARD)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-            .corner_radius(egui::CornerRadius::same(10))
-            .inner_margin(egui::Margin::symmetric(12, 10))
+        crate::theme::section()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
                     egui::RichText::new("Nessuna agenzia di intelligence attiva")
-                        .size(12.5)
-                        .strong()
+                        .size(13.0)
                         .color(crate::theme::TEXT_PRIMARY),
                 );
                 ui.label(
                     egui::RichText::new(
                         "I servizi di sicurezza non sono ancora stati inizializzati per questa nazione.",
                     )
-                    .size(11.0)
+                    .size(12.0)
                     .color(crate::theme::TEXT_MUTED),
                 );
             });
@@ -69,20 +30,6 @@ pub(crate) fn draw_tab_intelligence(
     };
 
     // AI-generated National Intelligence Operations Center header illustration.
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::IntelBanner,
-        118.0,
-        "SERVIZI SEGRETI & CONTROSPIONAGGIO",
-        &format!(
-            "{} · Postura {} · {:.0}/100 IP operativi",
-            agency.budget_level.label(),
-            agency.posture.label(),
-            agency.intel_points().floor()
-        ),
-        crate::theme::ACCENT_STEEL,
-    );
-    ui.add_space(6.0);
 
     // Foreign target dossier card (#55): always populated whenever any foreign
     // nation is selected so selecting a foreign country never leaves Intelligence
@@ -98,11 +45,7 @@ pub(crate) fn draw_tab_intelligence(
         let (capital, treasury) = player_nation(economies)
             .map(|p| (p.political_capital, p.treasury_b))
             .unwrap_or((0.0, -30.0));
-        egui::Frame::new()
-            .fill(crate::theme::BG_CARD)
-            .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
-            .corner_radius(egui::CornerRadius::same(10))
-            .inner_margin(egui::Margin::symmetric(12, 10))
+        crate::theme::section()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -110,7 +53,7 @@ pub(crate) fn draw_tab_intelligence(
                     crate::flags::draw_flag(ui, &target_nation.iso_num, 18.0);
                     ui.label(
                         egui::RichText::new(format!("Dossier Estero · {}", target_nation.name))
-                            .font(crate::theme::font_ui_bold(ui.ctx(), 15.0))
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 15.0))
                             .color(crate::theme::ACCENT_BRASS),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -130,17 +73,16 @@ pub(crate) fn draw_tab_intelligence(
                         };
                         ui.label(
                             egui::RichText::new(status_text)
-                                .size(10.0)
-                                .strong()
+                                .size(12.0)
                                 .color(status_color),
                         );
                     });
                 });
                 ui.add_space(5.0);
                 ui.columns(3, |cols| {
-                    intel_kpi_card(
+                    crate::theme::stat_note(
                         &mut cols[0],
-                        "INFILTRAZIONE",
+                        "Infiltrazione",
                         &format!("{:.0}%", summary.infiltration_pct.round()),
                         if summary.has_network {
                             "Cellula presente"
@@ -153,9 +95,9 @@ pub(crate) fn draw_tab_intelligence(
                             crate::theme::ACCENT_STEEL
                         },
                     );
-                    intel_kpi_card(
+                    crate::theme::stat_note(
                         &mut cols[1],
-                        "DOSSIER",
+                        "Dossier",
                         &format!("{:.0}%", summary.dossier_pct.round()),
                         if summary.dossier_pct > 0.0 {
                             "Dati raccolti"
@@ -164,9 +106,9 @@ pub(crate) fn draw_tab_intelligence(
                         },
                         crate::theme::ACCENT_BRASS,
                     );
-                    intel_kpi_card(
+                    crate::theme::stat_note(
                         &mut cols[2],
-                        "COPERTURA",
+                        "Copertura",
                         &format!("{:.0}%", summary.cover_pct.round()),
                         &format!("Rel. {:+.0}", relation),
                         if summary.compromised {
@@ -183,7 +125,7 @@ pub(crate) fn draw_tab_intelligence(
                             "Nessuna informazione raccolta su {}. Avvia un'infiltrazione o assegna un agente per aprire il dossier.",
                             target_nation.name
                         ))
-                        .size(10.5)
+                        .size(12.0)
                         .color(crate::theme::TEXT_MUTED),
                     );
                 } else if sanctioned {
@@ -192,7 +134,7 @@ pub(crate) fn draw_tab_intelligence(
                             "Sanzioni attive verso {} · {} operazioni coperte in corso.",
                             target_nation.name, summary.active_ops
                         ))
-                        .size(10.5)
+                        .size(12.0)
                         .color(crate::theme::ACCENT_AMBER),
                     );
                 }
@@ -226,8 +168,8 @@ pub(crate) fn draw_tab_intelligence(
                         {
                             if theme::button(
                                 ui,
-                                "Schiera Agente",
-                                ButtonVariant::Primary,
+                                "Schiera agente",
+                                ButtonVariant::Secondary,
                                 ButtonSize::Small,
                             )
                             .on_hover_text(format!(
@@ -247,53 +189,50 @@ pub(crate) fn draw_tab_intelligence(
     }
 
     if !is_gov {
-        egui::Frame::new()
-            .fill(crate::theme::AMBER_SOFT)
-            .stroke(egui::Stroke::new(1.0, crate::theme::ACCENT_AMBER))
-            .corner_radius(egui::CornerRadius::same(8))
-            .inner_margin(egui::Margin::symmetric(10, 8))
+        crate::theme::notice(crate::theme::ACCENT_AMBER)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
                     egui::RichText::new(
                         "Ruolo Opposizione: puoi consultare lo stato dei servizi e i dossier esistenti, ma budget, reclutamento e operazioni coperte sono riservati al Governo.",
                     )
-                    .size(10.5)
+                    .size(12.0)
                     .color(crate::theme::ACCENT_AMBER),
                 );
             });
         ui.add_space(6.0);
     }
 
+    ui.add_space(14.0);
     ui.columns(4, |columns| {
-        intel_kpi_card(
+        crate::theme::stat_note(
             &mut columns[0],
-            "IP DISPONIBILI",
+            "IP disponibili",
             &format!("{:.0}/100", agency.intel_points().floor()),
             "",
-            crate::theme::ACCENT_BRASS,
+            crate::theme::TEXT_PRIMARY,
         );
-        intel_kpi_card(
+        crate::theme::stat_note(
             &mut columns[1],
-            "AGENTI",
+            "Agenti",
             &format!("{}/6", agency.agent_count()),
             "",
             crate::theme::TEXT_PRIMARY,
         );
-        intel_kpi_card(
+        crate::theme::stat_note(
             &mut columns[2],
-            "BUDGET",
+            "Budget",
             agency.budget_level.label(),
             &format!(
-                "{:.1} mld/mese · +{:.0} IP/m",
+                "${:.1}B e +{:.0} IP al mese",
                 agency.budget_level.monthly_cost(),
                 agency.budget_level.monthly_points()
             ),
-            crate::theme::ACCENT_STEEL,
+            crate::theme::TEXT_PRIMARY,
         );
-        intel_kpi_card(
+        crate::theme::stat_note(
             &mut columns[3],
-            "POSTURA",
+            "Postura",
             agency.posture.label(),
             "Controspionaggio",
             crate::theme::TEXT_PRIMARY,
@@ -304,24 +243,16 @@ pub(crate) fn draw_tab_intelligence(
     let mut pending_posture: Option<crate::intel::Posture> = None;
     let mut pending_sweep = false;
     let mut pending_recruit = false;
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+    crate::theme::section()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(
-                egui::RichText::new("BUDGET OPERATIVO DEI SERVIZI")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
-                    .color(crate::theme::ACCENT_BRASS),
-            );
+            crate::theme::section_title(ui, "Budget dei servizi");
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
-                        "Finanzia la raccolta di Punti Intelligence (IP) ogni mese dal Tesoro: più alto è il budget, più IP accumuli per infiltrare reti estere, estrarre dossier riservati e reclutare nuovi agenti.",
+                        "Ogni mese il Tesoro finanzia i punti intelligence (IP), che servono per infiltrare reti, estrarre dossier e reclutare agenti.",
                     )
-                    .size(12.5)
+                    .size(13.0)
                     .color(crate::theme::TEXT_SECONDARY),
                 )
                 .wrap(),
@@ -350,26 +281,22 @@ pub(crate) fn draw_tab_intelligence(
                 }
             });
             ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("POSTURA DI CONTROSPIONAGGIO")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
-                    .color(crate::theme::ACCENT_BRASS),
-            );
+            crate::theme::section_title(ui, "Controspionaggio");
             let posture_explain = match agency.posture {
                 crate::intel::Posture::Passive => {
-                    "Attuale — Passiva: controlli minimi. Nessun attrito diplomatico, ma reti estere e sabotaggi passano più facilmente."
+                    "Controlli minimi. Nessun attrito diplomatico, ma reti estere e sabotaggi passano più facilmente."
                 }
                 crate::intel::Posture::Vigilant => {
-                    "Attuale — Vigilante: equilibrio tra sicurezza interna (protegge rete elettrica e dossier) e normali relazioni diplomatiche."
+                    "Equilibrio tra sicurezza interna (protegge rete elettrica e dossier) e normali relazioni diplomatiche."
                 }
                 crate::intel::Posture::Lockdown => {
-                    "Attuale — Allerta: controlli serrati che smantellano le cellule straniere e abbattono il rischio di sabotaggi cyber ed energetici."
+                    "Controlli serrati che smantellano le cellule straniere e abbattono il rischio di sabotaggi cyber ed energetici."
                 }
             };
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(posture_explain)
-                        .size(12.5)
+                        .size(13.0)
                         .color(crate::theme::TEXT_SECONDARY),
                 )
                 .wrap(),
@@ -387,17 +314,13 @@ pub(crate) fn draw_tab_intelligence(
                 }
             });
             ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("AZIONI DIRETTE CONTROSPIONAGGIO & RECLUTAMENTO")
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
-                    .color(crate::theme::TEXT_SECONDARY),
-            );
+            crate::theme::section_title(ui, "Azioni dirette");
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
-                        "• Rastrella (12 IP): operazione interna immediata per scoprire ed espellere spie straniere nel tuo Paese.\n• Recluta Agente (15 IP · $0.4B): aggiunge un nuovo agente schierabile all'estero (max 6).",
+                        "Il rastrellamento scopre ed espelle le spie straniere. Un nuovo agente costa anche $0.4B, fino a sei in organico.",
                     )
-                    .size(12.5)
+                    .size(13.0)
                     .color(crate::theme::TEXT_MUTED),
                 )
                 .wrap(),
@@ -407,7 +330,7 @@ pub(crate) fn draw_tab_intelligence(
                 let can_sweep = is_gov && agency.intel_points() >= 12.0;
                 let sweep = theme::button_enabled(
                     ui,
-                    "Rastrella Spie (12 IP)",
+                    "Rastrella spie (12 IP)",
                     ButtonVariant::Secondary,
                     ButtonSize::Medium,
                     can_sweep,
@@ -426,8 +349,8 @@ pub(crate) fn draw_tab_intelligence(
                     is_gov && agency.intel_points() >= 15.0 && agency.agent_count() < 6;
                 let recruit = theme::button_enabled(
                     ui,
-                    "Recluta Agente (15 IP)",
-                    ButtonVariant::Emerald,
+                    "Recluta agente (15 IP)",
+                    ButtonVariant::Secondary,
                     ButtonSize::Medium,
                     can_recruit,
                 )
@@ -447,34 +370,27 @@ pub(crate) fn draw_tab_intelligence(
         });
     ui.add_space(6.0);
     // Active covert operations & networks summary
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 10))
+    crate::theme::section()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                crate::icons::icon(ui, Icon::Eye, 16.0, crate::theme::ACCENT_BRASS);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Operazioni Coperte & Reti Estere ({} op. · {} reti)",
-                        agency.operations.len(),
-                        agency.active_network_targets().len()
-                    ))
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                    .color(crate::theme::TEXT_PRIMARY),
-                );
-            });
+            crate::theme::section_title_with(
+                ui,
+                "Operazioni e reti estere",
+                format!(
+                    "{} operazioni · {} reti",
+                    agency.operations.len(),
+                    agency.active_network_targets().len()
+                ),
+            );
             ui.add_space(4.0);
             let networks = agency.active_network_targets();
             if agency.operations.is_empty() && networks.is_empty() {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(
-                            "Nessuna operazione coperta o rete estera attiva. Clicca su una nazione straniera sulla mappa per aprire il suo Dossier Estero e avviare infiltrazioni o estrazioni di dati.",
+                            "Nessuna operazione o rete attiva. Seleziona una nazione sulla mappa per avviarne una dalla sua scheda.",
                         )
-                        .size(13.5)
+                        .size(14.0)
                         .color(crate::theme::TEXT_SECONDARY),
                     )
                     .wrap(),
@@ -492,7 +408,7 @@ pub(crate) fn draw_tab_intelligence(
                                 target_name,
                                 op.days_left
                             ))
-                            .font(crate::theme::font_ui_bold(ui.ctx(), 13.5))
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
                             .color(crate::theme::TEXT_PRIMARY),
                         );
                     });
@@ -506,7 +422,7 @@ pub(crate) fn draw_tab_intelligence(
                                 "{name}: infiltrazione {:.0}% · dossier {:.0}%",
                                 summary.infiltration_pct, summary.dossier_pct
                             ))
-                            .size(13.5)
+                            .size(14.0)
                             .color(crate::theme::TEXT_SECONDARY),
                         );
                     });
@@ -514,67 +430,39 @@ pub(crate) fn draw_tab_intelligence(
             }
         });
     ui.add_space(6.0);
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                crate::icons::icon(ui, Icon::Users, 16.0, crate::theme::ACCENT_BRASS);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Organico Agenti Operativi ({}/6)",
-                        agency.agent_count()
-                    ))
-                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                    .color(crate::theme::TEXT_PRIMARY),
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        crate::theme::section_title_with(ui, "Agenti", format!("{} di 6", agency.agent_count()));
+        ui.add_space(4.0);
+        let cards = agency.agent_cards();
+        if cards.is_empty() {
+            ui.label(
+                egui::RichText::new("Nessun agente operativo. Reclutane uno dalle azioni dirette.")
+                    .size(14.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+            );
+        }
+        for card in &cards {
+            crate::theme::row().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let status = match &card.assigned {
+                    Some(iso) => format!(
+                        "{} · {}",
+                        card.status,
+                        crate::economy::nation_name(iso).unwrap_or(iso.as_str())
+                    ),
+                    None => card.status.to_string(),
+                };
+                crate::theme::title_with_status(
+                    ui,
+                    &card.label,
+                    14.0,
+                    &status,
+                    intel_status_color(card.status),
                 );
             });
-            ui.add_space(4.0);
-            let cards = agency.agent_cards();
-            if cards.is_empty() {
-                ui.label(
-                    egui::RichText::new(
-                        "Nessun agente operativo. Clicca \"Recluta Agente\" qui sopra (15 IP · $0.4B).",
-                    )
-                    .size(13.5)
-                    .color(crate::theme::TEXT_SECONDARY),
-                );
-            }
-            for card in &cards {
-                egui::Frame::new()
-                    .fill(crate::theme::ROW_DARK_BG)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::ROW_DARK_BORDER))
-                    .corner_radius(egui::CornerRadius::same(6))
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                egui::RichText::new(&card.label)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
-                                    .color(crate::theme::ACCENT_BRASS),
-                            );
-                            ui.label(
-                                egui::RichText::new(card.status)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 13.0))
-                                    .color(intel_status_color(card.status)),
-                            );
-                            if let Some(assigned) = &card.assigned {
-                                let name = crate::economy::nation_name(assigned)
-                                    .unwrap_or(assigned.as_str());
-                                ui.label(
-                                    egui::RichText::new(format!("→ schierato in {name}"))
-                                        .size(13.0)
-                                        .color(crate::theme::TEXT_SECONDARY),
-                                );
-                            }
-                        });
-                    });
-            }
-        });
+        }
+    });
     if let Some((target, kind)) = pending_target_op {
         notice.message = run_intel_op(
             &mut world.3,

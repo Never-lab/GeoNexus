@@ -96,14 +96,11 @@ fn hud_kpi_content_and_tabs_match_web() {
     );
     assert_eq!(
         growth_color,
-        parse_hex_color(
-            if italy.gdp_growth_pct >= 0.0 {
-                "#74a882"
-            } else {
-                "#c76868"
-            },
-            crate::theme::ACCENT_EMERALD
-        )
+        if italy.gdp_growth_pct >= 0.0 {
+            crate::theme::TEXT_OK
+        } else {
+            crate::theme::TEXT_DANGER
+        }
     );
     let (debt, spread) = hud_kpi_content(HudKpi::DebtSpread, &italy);
     assert_eq!(debt, format!("{:.0}%", italy.debt_to_gdp_pct));
@@ -262,7 +259,8 @@ fn overview_kpi_cards_thresholds_and_titles() {
     };
     let bad = parse_hex_color("#e07b7b", crate::theme::TEXT_DANGER);
     let warn = parse_hex_color("#dec084", crate::theme::TEXT_WARN);
-    let good = parse_hex_color("#98c4a3", crate::theme::TEXT_OK);
+    // Healthy values stay neutral: colour only flags a problem.
+    let good = crate::theme::TEXT_PRIMARY;
 
     economy.inflation_pct = 5.0;
     assert_eq!(card(&overview_kpi_cards(&economy), "Inflazione").color, bad);
@@ -490,16 +488,16 @@ fn floating_shell_geometry_matches_web_clamps_and_offsets() {
     assert_eq!(inspector_width(900.0), 348.0);
     assert_eq!(inspector_width(1000.0), 400.0);
     assert_eq!(inspector_width(1920.0), 400.0);
-    assert_eq!(rail_area_offset(), [12.0, 78.0]);
-    assert_eq!(drawer_area_offset(), [118.0, 78.0]);
-    assert_eq!(dock_area_offset(), [-14.0, -48.0]);
-    assert_eq!(inspector_area_offset(), [-14.0, 78.0]);
-    assert_eq!(rail_max_height(660.0), 518.0);
-    assert_eq!(rail_max_height(900.0), 758.0);
-    assert_eq!(drawer_height(900.0), 774.0);
-    assert_eq!(inspector_max_height(900.0), 674.0);
-    assert_eq!(drawer_footer_height(0.0), 51.0);
-    assert_eq!(drawer_footer_height(14.0), 71.0);
+    assert_eq!(rail_area_offset(), [12.0, 72.0]);
+    assert_eq!(drawer_area_offset(), [108.0, 72.0]);
+    assert_eq!(dock_area_offset(), [-12.0, -48.0]);
+    assert_eq!(inspector_area_offset(), [-12.0, 72.0]);
+    assert_eq!(rail_max_height(660.0), 524.0);
+    assert_eq!(rail_max_height(900.0), 764.0);
+    assert_eq!(drawer_height(900.0), 780.0);
+    assert_eq!(inspector_max_height(900.0), 680.0);
+    assert_eq!(drawer_footer_height(0.0), 57.0);
+    assert_eq!(drawer_footer_height(14.0), 77.0);
 }
 
 #[test]
@@ -513,8 +511,6 @@ fn rail_icons_and_alerts_match_web_items() {
     assert_eq!(rail_icon(UiTab::War), Icon::Swords);
     assert_eq!(rail_icon(UiTab::Intelligence), Icon::Eye);
     assert_eq!(rail_icon(UiTab::News), Icon::Newspaper);
-    assert_eq!(drawer_icon(UiTab::Government), Icon::Briefcase);
-    assert_eq!(drawer_icon(UiTab::State), Icon::Activity);
     let alerts = RailAlerts {
         government: true,
         energy: true,
@@ -569,7 +565,7 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
                 let mut mode = MapMode::Politica;
                 assert!(!map_mode_combo(ui, &mut mode));
                 let rail = rail_button(ui, UiTab::World, true, true, "Mondo");
-                assert_eq!(rail.rect.size(), egui::vec2(76.0, 54.0));
+                assert_eq!(rail.rect.size(), egui::vec2(76.0, 52.0));
             });
         assert!(area.response.rect.is_positive());
     });
@@ -840,7 +836,7 @@ fn summit_availability_tooltip_and_error_mapping() {
     let ready = summit_availability(foreign, 0, true, true, true, 50.0, 10.0);
     assert!(ready.enabled);
     assert!(!ready.host_missing && !ready.guest_missing);
-    assert_eq!(ready.cost_label, "6CP");
+    assert_eq!(ready.cost_label, "6 CP");
 
     let cooling = summit_availability(foreign, 12, true, true, true, 50.0, 10.0);
     assert!(!cooling.enabled);
@@ -903,10 +899,10 @@ fn summit_availability_tooltip_and_error_mapping() {
 
 #[test]
 fn treaty_probability_outcome_and_history_helpers() {
-    assert_eq!(treaty_probability_colors(70).0, theme::TEXT_OK);
-    assert_eq!(treaty_probability_colors(69).0, theme::TEXT_WARN);
-    assert_eq!(treaty_probability_colors(40).0, theme::TEXT_WARN);
-    assert_eq!(treaty_probability_colors(39).0, theme::TEXT_DANGER);
+    assert_eq!(treaty_probability_color(70), theme::TEXT_OK);
+    assert_eq!(treaty_probability_color(69), theme::TEXT_WARN);
+    assert_eq!(treaty_probability_color(40), theme::TEXT_WARN);
+    assert_eq!(treaty_probability_color(39), theme::TEXT_DANGER);
 
     assert_eq!(exchange_outcome_style("breakthrough").0, "Svolta");
     assert_eq!(exchange_outcome_style("positive").0, "Intesa");
@@ -1148,7 +1144,7 @@ fn map_legend_chips_paint_compactly_in_every_mode() {
                     draw_map_legend(ui, mode, Some("Italia"));
                 });
             assert!(
-                area.response.rect.width() <= 360.0,
+                area.response.rect.width() <= 400.0,
                 "{mode:?} legend chip too wide: {}",
                 area.response.rect.width()
             );

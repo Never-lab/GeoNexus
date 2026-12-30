@@ -31,61 +31,46 @@ pub(crate) fn draw_inspector_intel(
         .map(|player| (player.political_capital, player.treasury_b))
         .unwrap_or((0.0, -30.0));
     let summary = agency.target_summary(&target);
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SM))
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Inf. {:.0}% · Dossier {:.0}% · Cop. {:.0}%",
-                        summary.infiltration_pct.round(),
-                        summary.dossier_pct.round(),
-                        summary.cover_pct.round()
-                    ))
-                    .size(10.5)
-                    .strong()
-                    .color(crate::theme::TEXT_PRIMARY),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let status = if summary.compromised {
-                        ("Compromessa", crate::theme::TEXT_DANGER)
-                    } else if summary.has_network {
-                        ("Rete attiva", crate::theme::TEXT_OK)
-                    } else {
-                        ("Nessuna cellula", crate::theme::TEXT_MUTED)
-                    };
-                    ui.label(
-                        egui::RichText::new(status.0)
-                            .size(9.5)
-                            .strong()
-                            .color(status.1),
-                    );
-                });
-            });
-            if !summary.has_network && summary.dossier_pct <= 0.0 {
-                ui.label(
-                    egui::RichText::new(
-                        "Nessun dato intelligence raccolto: avvia Infiltrazione o assegna un agente.",
-                    )
-                    .size(9.5)
-                    .color(crate::theme::TEXT_MUTED),
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let (status, status_color) = if summary.compromised {
+            ("Compromessa", crate::theme::TEXT_DANGER)
+        } else if summary.has_network {
+            ("Rete attiva", crate::theme::TEXT_OK)
+        } else {
+            ("Nessuna cellula", crate::theme::TEXT_MUTED)
+        };
+        crate::theme::title_with_status(ui, "Rete locale", 14.0, status, status_color);
+        ui.columns(3, |columns| {
+            for (column, (label, value)) in columns.iter_mut().zip([
+                ("Infiltrazione", summary.infiltration_pct),
+                ("Dossier", summary.dossier_pct),
+                ("Copertura", summary.cover_pct),
+            ]) {
+                crate::theme::stat(
+                    column,
+                    label,
+                    &format!("{value:.0}%"),
+                    crate::theme::TEXT_PRIMARY,
+                    None,
                 );
             }
         });
+        if !summary.has_network && summary.dossier_pct <= 0.0 {
+            ui.label(
+                egui::RichText::new(
+                    "Nessun dato raccolto: avvia un’infiltrazione o assegna un agente.",
+                )
+                .size(12.0)
+                .color(crate::theme::TEXT_MUTED),
+            );
+        }
+    });
     ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new(format!(
-            "Operazioni coperte contro {} · {:.0} IP disponibili",
-            nation.name,
-            agency.intel_points().floor()
-        ))
-        .size(11.0)
-        .strong()
-        .color(crate::theme::TEXT_SECONDARY),
+    crate::theme::section_title_with(
+        ui,
+        "Operazioni coperte",
+        format!("{:.0} IP disponibili", agency.intel_points().floor()),
     );
     let col_w = ((ui.available_width() - 7.0) / 2.0).max(90.0);
     let mut launch: Option<crate::intel::OpKind> = None;
@@ -113,7 +98,6 @@ pub(crate) fn draw_inspector_intel(
                     ButtonVariant::Secondary,
                     ButtonSize::Small,
                     egui::vec2(col_w, 24.0),
-                    ButtonSurface::Standard,
                     enabled,
                 )
                 .on_hover_text(tooltip);
@@ -136,54 +120,61 @@ pub(crate) fn draw_inspector_intel(
             kind,
         );
     }
-    ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new("Agenti")
-            .size(11.0)
-            .strong()
-            .color(crate::theme::TEXT_SECONDARY),
-    );
+    ui.add_space(12.0);
+    crate::theme::section_title(ui, "Agenti");
     let cards = agency.agent_cards();
     let mut assign_id: Option<String> = None;
     let mut exfil = false;
     if cards.is_empty() {
         ui.label(
             egui::RichText::new("Nessun agente operativo.")
-                .size(11.0)
+                .size(12.0)
                 .color(crate::theme::TEXT_MUTED),
         );
     }
     for card in &cards {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new(&card.label)
-                    .size(11.0)
-                    .color(crate::theme::TEXT_PRIMARY),
-            );
-            ui.label(
-                egui::RichText::new(format!("· {}", card.status))
-                    .size(10.0)
-                    .strong()
-                    .color(intel_status_color(card.status)),
-            );
-            if let Some(assigned) = &card.assigned {
+        crate::theme::row().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_height(24.0);
                 ui.label(
-                    egui::RichText::new(format!("→ {assigned}"))
-                        .size(10.0)
-                        .color(crate::theme::TEXT_MUTED),
+                    egui::RichText::new(&card.label)
+                        .size(13.0)
+                        .color(crate::theme::TEXT_PRIMARY),
                 );
-            }
-            if card.ready
-                && theme::button(ui, "Assegna", ButtonVariant::Secondary, ButtonSize::Small)
-                    .clicked()
-            {
-                assign_id = Some(card.id.clone());
-            }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if card.ready {
+                        if theme::button(ui, "Assegna", ButtonVariant::Secondary, ButtonSize::Small)
+                            .clicked()
+                        {
+                            assign_id = Some(card.id.clone());
+                        }
+                    } else {
+                        let place = card
+                            .assigned
+                            .as_deref()
+                            .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso));
+                        let status = match place {
+                            Some(place) => format!("{} · {place}", card.status),
+                            None => card.status.to_string(),
+                        };
+                        ui.label(
+                            egui::RichText::new(status)
+                                .size(12.0)
+                                .color(intel_status_color(card.status)),
+                        );
+                    }
+                });
+            });
         });
     }
-    if theme::button(ui, "Ripiega rete", ButtonVariant::Ghost, ButtonSize::Small)
-        .on_hover_text(format!("Ritira la rete e libera l'agente da {target}"))
-        .clicked()
+    if theme::button(
+        ui,
+        "Ripiega rete",
+        ButtonVariant::Secondary,
+        ButtonSize::Small,
+    )
+    .on_hover_text(format!("Ritira la rete e libera l'agente da {target}"))
+    .clicked()
     {
         exfil = true;
     }

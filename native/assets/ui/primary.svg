@@ -1,0 +1,8 @@
+<!-- Nine-slice, drawn at 2x: 16 px corners, stretched centre. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs><linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dcc48c"/><stop offset="1" stop-color="#c2a666"/></linearGradient></defs>
+  <rect width="64" height="64" rx="8" fill="#2a2110"/>
+  <rect x="2" y="2" width="60" height="60" rx="6" fill="#96793f"/>
+  <rect x="2" y="2" width="60" height="58" rx="6" fill="#f0dfb4"/>
+  <rect x="2" y="4" width="60" height="56" rx="5" fill="url(#face)"/>
+</svg>

@@ -8,7 +8,7 @@ pub(crate) fn ticker_severity_dot_color(severity: &str) -> egui::Color32 {
     }
 }
 
-/// Full-width bottom news ticker strip (web `App.tsx:2084-2110`): LIVE label,
+/// Full-width bottom news ticker strip (web `App.tsx:2084-2110`): label,
 /// up to 5 newest structured items with severity dot, date, truncated title,
 /// separators, hover wash and click to the News tab. Clipped horizontally.
 pub(crate) fn draw_news_ticker(
@@ -24,21 +24,20 @@ pub(crate) fn draw_news_ticker(
     painter.hline(
         full_rect.x_range(),
         full_rect.top() + 0.5,
-        egui::Stroke::new(1.0, crate::theme::TICKER_BORDER),
+        egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
     );
     let label_galley = painter.layout_no_wrap(
-        "LIVE".to_string(),
-        crate::theme::font_ui_regular(ui.ctx(), 10.5),
-        crate::theme::ACCENT_BRASS,
+        "Notizie".to_string(),
+        crate::theme::font_ui_regular(ui.ctx(), 12.0),
+        crate::theme::TEXT_MUTED,
     );
     let label_w = 13.0 * 2.0 + label_galley.size().x;
     let label_rect =
         egui::Rect::from_min_size(full_rect.min, egui::vec2(label_w, full_rect.height()));
-    painter.rect_filled(label_rect, 0.0, crate::theme::TICKER_LABEL_BG);
     painter.vline(
         label_rect.right(),
         full_rect.y_range(),
-        egui::Stroke::new(1.0, crate::theme::TICKER_LABEL_BORDER),
+        egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE),
     );
     painter.galley(
         egui::pos2(
@@ -46,7 +45,7 @@ pub(crate) fn draw_news_ticker(
             label_rect.center().y - label_galley.size().y * 0.5,
         ),
         label_galley,
-        crate::theme::ACCENT_BRASS,
+        crate::theme::TEXT_MUTED,
     );
     let viewport = egui::Rect::from_min_max(
         egui::pos2(label_rect.right() + 12.0, full_rect.top()),
@@ -65,13 +64,13 @@ pub(crate) fn draw_news_ticker(
             egui::pos2(viewport.left(), viewport.center().y),
             egui::Align2::LEFT_CENTER,
             "Nessuna notizia",
-            crate::theme::font_ui_regular(ui.ctx(), 11.5),
+            crate::theme::font_ui_regular(ui.ctx(), 12.0),
             crate::theme::TEXT_MUTED,
         );
         return;
     }
     let sep_galley = painter.layout_no_wrap(
-        "•".to_string(),
+        " ".to_string(),
         crate::theme::font_ui_regular(ui.ctx(), 12.0),
         egui::Color32::from_rgba_unmultiplied(200, 174, 116, 102),
     );
@@ -79,10 +78,10 @@ pub(crate) fn draw_news_ticker(
     let fixed: Vec<f32> = items
         .iter()
         .map(|item| {
-            let date = format!("[{}]", format_sim_date(item.day));
+            let date = format_sim_date(item.day);
             let date_galley = painter.layout_no_wrap(
                 date,
-                crate::theme::font_ui_regular(ui.ctx(), 10.5),
+                crate::theme::font_ui_regular(ui.ctx(), 12.0),
                 crate::theme::TEXT_MUTED,
             );
             16.0 + 6.0 + 6.0 + date_galley.size().x + 6.0
@@ -93,7 +92,7 @@ pub(crate) fn draw_news_ticker(
         .map(|item| {
             let galley = painter.layout_no_wrap(
                 item.title.clone(),
-                crate::theme::font_ui_regular(ui.ctx(), 11.5),
+                crate::theme::font_ui_regular(ui.ctx(), 12.0),
                 crate::theme::TEXT_SECONDARY,
             );
             galley.size().x.min(350.0)
@@ -111,26 +110,17 @@ pub(crate) fn draw_news_ticker(
     };
     let mut x = viewport.left();
     for (index, item) in items.iter().enumerate() {
-        let date_text = format!("[{}]", format_sim_date(item.day));
+        let date_text = format_sim_date(item.day);
         let date_galley = painter.layout_no_wrap(
             date_text,
-            crate::theme::font_ui_regular(ui.ctx(), 10.5),
+            crate::theme::font_ui_regular(ui.ctx(), 12.0),
             crate::theme::TEXT_MUTED,
         );
-        let severity_color = match item.severity.as_str() {
-            "warning" => parse_hex_color("#fde68a", crate::theme::TEXT_WARNING_SOFT),
-            "critical" => parse_hex_color("#fda4af", crate::theme::TEXT_CRITICAL),
-            _ => crate::theme::TEXT_SECONDARY,
-        };
         let title_galley = truncate_galley(
             ui,
             &item.title,
-            if item.severity == "critical" {
-                11.8
-            } else {
-                11.5
-            },
-            severity_color,
+            12.0,
+            crate::theme::TEXT_SECONDARY,
             title_cap,
         );
         let item_w = fixed[index] + title_galley.size().x;
@@ -170,7 +160,7 @@ pub(crate) fn draw_news_ticker(
         let title_color = if hovered {
             crate::theme::TEXT_PRIMARY
         } else {
-            severity_color
+            crate::theme::TEXT_SECONDARY
         };
         clip_painter.galley(
             egui::pos2(title_x, viewport.center().y - title_galley.size().y * 0.5),

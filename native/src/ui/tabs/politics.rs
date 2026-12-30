@@ -64,523 +64,415 @@ pub(crate) fn draw_hemicycle(
     forecast: Option<&crate::laws::VoteForecast>,
     inspected: &mut Option<String>,
 ) {
-    egui::Frame::new()
-        .fill(crate::theme::BG_CARD)
-        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(if forecast.is_some() {
-                        "Proiezione Voto Parlamentare"
-                    } else {
-                        "Emiciclo Parlamentare"
-                    })
-                    .size(12.0)
-                    .strong()
-                    .color(crate::theme::TEXT_PRIMARY),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(forecast) = forecast {
-                        ui.label(
-                            egui::RichText::new(format!("{} Ast.", forecast.abstain_seats))
-                                .size(11.0)
-                                .color(crate::theme::TEXT_SECONDARY),
-                        );
-                        ui.label(
-                            egui::RichText::new(format!("{} No", forecast.no_seats))
-                                .size(11.0)
-                                .strong()
-                                .color(crate::theme::VOTE_NO_TEXT),
-                        );
-                        ui.label(
-                            egui::RichText::new(format!("{} Sì", forecast.yes_seats))
-                                .size(11.0)
-                                .strong()
-                                .color(crate::theme::VOTE_YES_TEXT),
-                        );
-                    } else {
-                        let coalition: u32 = parties
-                            .iter()
-                            .filter(|party| party.in_coalition)
-                            .map(|party| party.seats)
-                            .sum();
-                        let threshold = total_seats / 2 + 1;
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Maggioranza: {coalition} / {total_seats} (soglia {threshold})"
-                            ))
-                            .size(11.0)
+    crate::theme::section().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            crate::theme::section_title(
+                ui,
+                if forecast.is_some() {
+                    "Proiezione del voto"
+                } else {
+                    "Emiciclo"
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(forecast) = forecast {
+                    ui.label(
+                        egui::RichText::new(format!("{} Ast.", forecast.abstain_seats))
+                            .size(12.0)
                             .color(crate::theme::TEXT_SECONDARY),
-                        );
-                    }
-                });
-            });
-            let stance_for = |party_id: &str| -> Option<crate::laws::VoteStance> {
-                forecast.and_then(|forecast| {
-                    forecast
-                        .party_votes
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("{} No", forecast.no_seats))
+                            .size(12.0)
+                            .color(crate::theme::VOTE_NO_TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("{} Sì", forecast.yes_seats))
+                            .size(12.0)
+                            .color(crate::theme::VOTE_YES_TEXT),
+                    );
+                } else {
+                    let coalition: u32 = parties
                         .iter()
-                        .find(|vote| vote.party_id == party_id)
-                        .map(|vote| vote.stance)
-                })
-            };
-            struct Dot {
-                x: f32,
-                y: f32,
-                color: egui::Color32,
-                party_id: String,
-                party_name: String,
-                seats: u32,
-            }
-            let mut sorted: Vec<&crate::cabinet::Party> = parties.iter().collect();
-            sorted.sort_by(|a, b| {
-                let key_a = a.econ_axis * 0.72 + a.social_axis * 0.28;
-                let key_b = b.econ_axis * 0.72 + b.social_axis * 0.28;
-                key_a.total_cmp(&key_b)
+                        .filter(|party| party.in_coalition)
+                        .map(|party| party.seats)
+                        .sum();
+                    let threshold = total_seats / 2 + 1;
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Maggioranza: {coalition} / {total_seats} (soglia {threshold})"
+                        ))
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                    );
+                }
             });
-            let visual_total = total_seats.clamp(60, 150);
-            struct SeatAssignment {
-                color: egui::Color32,
-                party_id: String,
-                party_name: String,
-                seats: u32,
-            }
-            let mut seat_assignments: Vec<SeatAssignment> = Vec::new();
-            let mut assigned = 0i64;
-            let party_count = sorted.len();
-            for (idx, party) in sorted.iter().enumerate() {
-                let count = if idx + 1 == party_count {
-                    (i64::from(visual_total) - assigned).max(0) as usize
-                } else {
-                    ((f64::from(party.seats) / f64::from(total_seats.max(1)))
-                        * f64::from(visual_total))
+        });
+        let stance_for = |party_id: &str| -> Option<crate::laws::VoteStance> {
+            forecast.and_then(|forecast| {
+                forecast
+                    .party_votes
+                    .iter()
+                    .find(|vote| vote.party_id == party_id)
+                    .map(|vote| vote.stance)
+            })
+        };
+        struct Dot {
+            x: f32,
+            y: f32,
+            color: egui::Color32,
+            party_id: String,
+            party_name: String,
+            seats: u32,
+        }
+        let mut sorted: Vec<&crate::cabinet::Party> = parties.iter().collect();
+        sorted.sort_by(|a, b| {
+            let key_a = a.econ_axis * 0.72 + a.social_axis * 0.28;
+            let key_b = b.econ_axis * 0.72 + b.social_axis * 0.28;
+            key_a.total_cmp(&key_b)
+        });
+        let visual_total = total_seats.clamp(60, 150);
+        struct SeatAssignment {
+            color: egui::Color32,
+            party_id: String,
+            party_name: String,
+            seats: u32,
+        }
+        let mut seat_assignments: Vec<SeatAssignment> = Vec::new();
+        let mut assigned = 0i64;
+        let party_count = sorted.len();
+        for (idx, party) in sorted.iter().enumerate() {
+            let count = if idx + 1 == party_count {
+                (i64::from(visual_total) - assigned).max(0) as usize
+            } else {
+                ((f64::from(party.seats) / f64::from(total_seats.max(1))) * f64::from(visual_total))
                     .round() as usize
-                };
-                assigned += count as i64;
-                let stance = stance_for(&party.id);
-                let color = if forecast.is_some() {
-                    match stance {
-                        Some(crate::laws::VoteStance::Yes) => {
-                            parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD)
-                        }
-                        Some(crate::laws::VoteStance::No) => {
-                            parse_hex_color("#cf6464", crate::theme::ACCENT_CRIMSON)
-                        }
-                        _ => parse_hex_color("#7c8896", crate::theme::TEXT_SECONDARY),
+            };
+            assigned += count as i64;
+            let stance = stance_for(&party.id);
+            let color = if forecast.is_some() {
+                match stance {
+                    Some(crate::laws::VoteStance::Yes) => {
+                        parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD)
                     }
+                    Some(crate::laws::VoteStance::No) => {
+                        parse_hex_color("#cf6464", crate::theme::ACCENT_CRIMSON)
+                    }
+                    _ => parse_hex_color("#7c8896", crate::theme::TEXT_SECONDARY),
+                }
+            } else {
+                parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS)
+            };
+            for _ in 0..count {
+                seat_assignments.push(SeatAssignment {
+                    color,
+                    party_id: party.id.clone(),
+                    party_name: party.name.clone(),
+                    seats: party.seats,
+                });
+            }
+        }
+        let rows = 6usize;
+        let cx = 180.0f32;
+        let cy = 160.0f32;
+        let r_min = 70.0f32;
+        let r_max = 144.0f32;
+        let radii: Vec<f32> = (0..rows)
+            .map(|i| r_min + (i as f32 / (rows - 1) as f32) * (r_max - r_min))
+            .collect();
+        let total_radius: f32 = radii.iter().sum();
+        let mut row_counts: Vec<i64> = radii
+            .iter()
+            .map(|r| (((r / total_radius) * seat_assignments.len() as f32).round() as i64).max(6))
+            .collect();
+        let diff = seat_assignments.len() as i64 - row_counts.iter().sum::<i64>();
+        if let Some(last) = row_counts.last_mut() {
+            *last += diff;
+        }
+        let mut positions: Vec<(f32, f32, f32, f32)> = Vec::new();
+        for row in 0..rows {
+            let count = row_counts[row].max(1) as usize;
+            let radius = radii[row];
+            for i in 0..count {
+                let t = if count == 1 {
+                    0.5
                 } else {
-                    parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS)
+                    i as f32 / (count - 1) as f32
                 };
-                for _ in 0..count {
-                    seat_assignments.push(SeatAssignment {
-                        color,
-                        party_id: party.id.clone(),
-                        party_name: party.name.clone(),
-                        seats: party.seats,
-                    });
-                }
+                let angle = std::f32::consts::PI * (1.0 - t);
+                positions.push((
+                    angle,
+                    radius,
+                    cx + radius * angle.cos(),
+                    cy - radius * angle.sin(),
+                ));
             }
-            let rows = 6usize;
-            let cx = 180.0f32;
-            let cy = 160.0f32;
-            let r_min = 70.0f32;
-            let r_max = 144.0f32;
-            let radii: Vec<f32> = (0..rows)
-                .map(|i| r_min + (i as f32 / (rows - 1) as f32) * (r_max - r_min))
-                .collect();
-            let total_radius: f32 = radii.iter().sum();
-            let mut row_counts: Vec<i64> = radii
-                .iter()
-                .map(|r| {
-                    (((r / total_radius) * seat_assignments.len() as f32).round() as i64).max(6)
-                })
-                .collect();
-            let diff = seat_assignments.len() as i64 - row_counts.iter().sum::<i64>();
-            if let Some(last) = row_counts.last_mut() {
-                *last += diff;
-            }
-            let mut positions: Vec<(f32, f32, f32, f32)> = Vec::new();
-            for row in 0..rows {
-                let count = row_counts[row].max(1) as usize;
-                let radius = radii[row];
-                for i in 0..count {
-                    let t = if count == 1 {
-                        0.5
-                    } else {
-                        i as f32 / (count - 1) as f32
-                    };
-                    let angle = std::f32::consts::PI * (1.0 - t);
-                    positions.push((
-                        angle,
-                        radius,
-                        cx + radius * angle.cos(),
-                        cy - radius * angle.sin(),
-                    ));
-                }
-            }
-            positions.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)));
-            positions.truncate(seat_assignments.len());
-            let dots: Vec<Dot> = positions
-                .iter()
-                .zip(seat_assignments.iter())
-                .map(|(pos, assignment)| Dot {
-                    x: pos.2,
-                    y: pos.3,
-                    color: assignment.color,
-                    party_id: assignment.party_id.clone(),
-                    party_name: assignment.party_name.clone(),
-                    seats: assignment.seats,
-                })
-                .collect();
-            let width = ui.available_width().max(120.0);
-            let logical_h = 174.0f32;
-            let scale = (width / 360.0).min(162.0 / logical_h);
-            let draw_size = egui::vec2(360.0 * scale, logical_h * scale);
-            let (rect, response) = ui.allocate_exact_size(draw_size, egui::Sense::hover());
-            let painter = ui.painter_at(rect);
-            let to_screen =
-                |x: f32, y: f32| egui::pos2(rect.left() + x * scale, rect.top() + y * scale);
-            // Background dashed semicircle (web: M 30 160 A 150 150 0 0 1 330 160).
-            let arc_color = egui::Color32::from_rgba_unmultiplied(154, 165, 177, 36);
-            let mut angle = std::f32::consts::PI;
-            while angle > 0.0 {
-                let end = (angle - 0.035).max(0.0);
-                let p1 = to_screen(180.0 + 150.0 * angle.cos(), 160.0 - 150.0 * angle.sin());
-                let p2 = to_screen(180.0 + 150.0 * end.cos(), 160.0 - 150.0 * end.sin());
-                painter.line_segment([p1, p2], egui::Stroke::new(1.0 * scale, arc_color));
-                angle -= 0.085;
-            }
-            let mut hover_text: Option<String> = None;
-            if let Some(pointer) = response.hover_pos() {
-                for dot in &dots {
-                    let center = to_screen(dot.x, dot.y);
-                    if center.distance(pointer) <= 5.0 * scale {
-                        let vote = forecast.and_then(|forecast| {
-                            forecast
-                                .party_votes
-                                .iter()
-                                .find(|vote| vote.party_id == dot.party_id)
-                        });
-                        hover_text = Some(match vote {
-                            Some(vote) => format!(
-                                "{} · {}",
-                                vote.stance.name_it(),
-                                vote_tooltip(&dot.party_name, dot.seats, Some(vote))
-                            ),
-                            None => vote_tooltip(&dot.party_name, dot.seats, None),
-                        });
-                        break;
-                    }
-                }
-            }
+        }
+        positions.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)));
+        positions.truncate(seat_assignments.len());
+        let dots: Vec<Dot> = positions
+            .iter()
+            .zip(seat_assignments.iter())
+            .map(|(pos, assignment)| Dot {
+                x: pos.2,
+                y: pos.3,
+                color: assignment.color,
+                party_id: assignment.party_id.clone(),
+                party_name: assignment.party_name.clone(),
+                seats: assignment.seats,
+            })
+            .collect();
+        let width = ui.available_width().max(120.0);
+        let logical_h = 174.0f32;
+        let scale = (width / 360.0).min(162.0 / logical_h);
+        let draw_size = egui::vec2(360.0 * scale, logical_h * scale);
+        let (strip, response) =
+            ui.allocate_exact_size(egui::vec2(width, draw_size.y), egui::Sense::hover());
+        let rect = egui::Rect::from_center_size(strip.center(), draw_size);
+        let painter = ui.painter_at(rect);
+        let to_screen =
+            |x: f32, y: f32| egui::pos2(rect.left() + x * scale, rect.top() + y * scale);
+        // Background dashed semicircle (web: M 30 160 A 150 150 0 0 1 330 160).
+        let arc_color = egui::Color32::from_rgba_unmultiplied(154, 165, 177, 36);
+        let mut angle = std::f32::consts::PI;
+        while angle > 0.0 {
+            let end = (angle - 0.035).max(0.0);
+            let p1 = to_screen(180.0 + 150.0 * angle.cos(), 160.0 - 150.0 * angle.sin());
+            let p2 = to_screen(180.0 + 150.0 * end.cos(), 160.0 - 150.0 * end.sin());
+            painter.line_segment([p1, p2], egui::Stroke::new(1.0 * scale, arc_color));
+            angle -= 0.085;
+        }
+        let mut hover_text: Option<String> = None;
+        if let Some(pointer) = response.hover_pos() {
             for dot in &dots {
                 let center = to_screen(dot.x, dot.y);
-                let color = egui::Color32::from_rgba_unmultiplied(
-                    dot.color.r(),
-                    dot.color.g(),
-                    dot.color.b(),
-                    237,
-                );
-                painter.circle_filled(center, (3.9 * scale).max(1.4), color);
-            }
-            let verdict = match forecast {
-                Some(forecast) => {
-                    if forecast.will_pass {
-                        "APPROVATA"
-                    } else {
-                        "RESPINTA"
-                    }
-                }
-                None => "",
-            };
-            if forecast.is_some() {
-                let color = if forecast.is_some_and(|forecast| forecast.will_pass) {
-                    crate::theme::ACCENT_EMERALD
-                } else {
-                    crate::theme::ACCENT_CRIMSON
-                };
-                painter.text(
-                    to_screen(180.0, 141.0),
-                    egui::Align2::CENTER_CENTER,
-                    verdict,
-                    crate::theme::font_ui_regular(ui.ctx(), (15.5 * scale).max(7.0)),
-                    color,
-                );
-                painter.text(
-                    to_screen(180.0, 157.0),
-                    egui::Align2::CENTER_CENTER,
-                    "STIMA ESITO AULA",
-                    crate::theme::font_ui_regular(ui.ctx(), (9.2 * scale).max(5.0)),
-                    color,
-                );
-            } else {
-                painter.text(
-                    to_screen(180.0, 141.0),
-                    egui::Align2::CENTER_CENTER,
-                    total_seats.to_string(),
-                    crate::theme::font_ui_regular(ui.ctx(), (20.0 * scale).max(8.0)),
-                    crate::theme::TEXT_PRIMARY,
-                );
-                painter.text(
-                    to_screen(180.0, 157.0),
-                    egui::Align2::CENTER_CENTER,
-                    "SEGGI TOTALI",
-                    crate::theme::font_ui_regular(ui.ctx(), (9.2 * scale).max(5.0)),
-                    crate::theme::TEXT_MUTED,
-                );
-            }
-            if let Some(text) = hover_text {
-                response.on_hover_text(text);
-            }
-            // Party chips sorted by seats descending (hover/click inspects).
-            let mut sorted_parties: Vec<&crate::cabinet::Party> = parties.iter().collect();
-            sorted_parties.sort_by_key(|party| std::cmp::Reverse(party.seats));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                for party in sorted_parties {
-                    let party_color =
-                        parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS);
+                if center.distance(pointer) <= 5.0 * scale {
                     let vote = forecast.and_then(|forecast| {
                         forecast
                             .party_votes
                             .iter()
-                            .find(|vote| vote.party_id == party.id)
+                            .find(|vote| vote.party_id == dot.party_id)
                     });
-                    let stance = vote.map(|vote| vote.stance);
-                    let is_inspected =
-                        forecast.is_some() && inspected.as_deref() == Some(party.id.as_str());
-                    let (bg, border) = if is_inspected {
-                        (
-                            crate::theme::PARTY_INSPECTED_BG,
-                            crate::theme::PARTY_INSPECTED_BORDER,
-                        )
-                    } else {
-                        match stance {
-                            Some(crate::laws::VoteStance::Yes) => (
-                                egui::Color32::from_rgba_unmultiplied(110, 168, 125, 41),
-                                egui::Color32::from_rgba_unmultiplied(110, 168, 125, 122),
-                            ),
-                            Some(crate::laws::VoteStance::No) => (
-                                egui::Color32::from_rgba_unmultiplied(194, 93, 93, 41),
-                                egui::Color32::from_rgba_unmultiplied(194, 93, 93, 122),
-                            ),
-                            Some(crate::laws::VoteStance::Abstain) => (
-                                egui::Color32::from_rgba_unmultiplied(148, 163, 184, 36),
-                                egui::Color32::from_rgba_unmultiplied(148, 163, 184, 87),
-                            ),
-                            None if party.is_player_party => (
-                                egui::Color32::from_rgba_unmultiplied(200, 174, 116, 41),
-                                egui::Color32::from_rgba_unmultiplied(200, 174, 116, 128),
-                            ),
-                            None => (
-                                egui::Color32::from_rgba_unmultiplied(154, 165, 177, 20),
-                                egui::Color32::from_rgba_unmultiplied(154, 165, 177, 41),
-                            ),
-                        }
-                    };
-                    let chip = egui::Frame::new()
-                        .fill(bg)
-                        .stroke(egui::Stroke::new(1.0, border))
-                        .corner_radius(egui::CornerRadius::same(5))
-                        .inner_margin(egui::Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (dot_rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(8.0, 8.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter()
-                                    .circle_filled(dot_rect.center(), 4.0, party_color);
-                                ui.label(
-                                    egui::RichText::new(party.short_label())
-                                        .size(11.0)
-                                        .strong()
-                                        .color(crate::theme::TEXT_PRIMARY),
-                                );
-                                ui.label(
-                                    egui::RichText::new(party.seats.to_string())
-                                        .size(11.0)
-                                        .color(crate::theme::TEXT_SECONDARY),
-                                );
-                                if let Some(stance) = stance {
-                                    ui.label(
-                                        egui::RichText::new(stance.label())
-                                            .size(9.5)
-                                            .strong()
-                                            .color(stance_color(stance)),
-                                    );
-                                } else if party.in_coalition {
-                                    ui.label(
-                                        egui::RichText::new("GOV")
-                                            .size(9.5)
-                                            .strong()
-                                            .color(crate::theme::SLIDER_HANDLE_HOVER),
-                                    );
-                                }
-                            });
-                        });
-                    if forecast.is_some() {
-                        let response = ui.interact(
-                            chip.response.rect,
-                            ui.id().with(("party-chip", party.id.as_str())),
-                            egui::Sense::click(),
-                        );
-                        let response = response
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(vote_tooltip(&party.name, party.seats, vote));
-                        if response.clicked() {
-                            if inspected.as_deref() == Some(party.id.as_str()) {
-                                *inspected = None;
-                            } else {
-                                *inspected = Some(party.id.clone());
-                            }
-                        } else if response.hovered() {
+                    hover_text = Some(match vote {
+                        Some(vote) => format!(
+                            "{} · {}",
+                            vote.stance.name_it(),
+                            vote_tooltip(&dot.party_name, dot.seats, Some(vote))
+                        ),
+                        None => vote_tooltip(&dot.party_name, dot.seats, None),
+                    });
+                    break;
+                }
+            }
+        }
+        for dot in &dots {
+            let center = to_screen(dot.x, dot.y);
+            let color = egui::Color32::from_rgba_unmultiplied(
+                dot.color.r(),
+                dot.color.g(),
+                dot.color.b(),
+                237,
+            );
+            painter.circle_filled(center, (3.9 * scale).max(1.4), color);
+        }
+        let verdict = match forecast {
+            Some(forecast) => {
+                if forecast.will_pass {
+                    "Approvata"
+                } else {
+                    "Respinta"
+                }
+            }
+            None => "",
+        };
+        if forecast.is_some() {
+            let color = if forecast.is_some_and(|forecast| forecast.will_pass) {
+                crate::theme::ACCENT_EMERALD
+            } else {
+                crate::theme::ACCENT_CRIMSON
+            };
+            painter.text(
+                to_screen(180.0, 140.0),
+                egui::Align2::CENTER_CENTER,
+                verdict,
+                crate::theme::font_ui_regular(ui.ctx(), (15.5 * scale).max(7.0)),
+                color,
+            );
+            painter.text(
+                to_screen(180.0, 159.0),
+                egui::Align2::CENTER_CENTER,
+                "Stima del voto",
+                crate::theme::font_ui_regular(ui.ctx(), (13.0 * scale).max(12.0)),
+                color,
+            );
+        } else {
+            painter.text(
+                to_screen(180.0, 140.0),
+                egui::Align2::CENTER_CENTER,
+                total_seats.to_string(),
+                crate::theme::font_ui_regular(ui.ctx(), (20.0 * scale).max(8.0)),
+                crate::theme::TEXT_PRIMARY,
+            );
+            painter.text(
+                to_screen(180.0, 159.0),
+                egui::Align2::CENTER_CENTER,
+                "Seggi",
+                crate::theme::font_ui_regular(ui.ctx(), (13.0 * scale).max(12.0)),
+                crate::theme::TEXT_MUTED,
+            );
+        }
+        if let Some(text) = hover_text {
+            response.on_hover_text(text);
+        }
+        // Party chips sorted by seats descending (hover/click inspects).
+        let mut sorted_parties: Vec<&crate::cabinet::Party> = parties.iter().collect();
+        sorted_parties.sort_by_key(|party| std::cmp::Reverse(party.seats));
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for party in sorted_parties {
+                let party_color =
+                    parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS);
+                let vote = forecast.and_then(|forecast| {
+                    forecast
+                        .party_votes
+                        .iter()
+                        .find(|vote| vote.party_id == party.id)
+                });
+                let stance = vote.map(|vote| vote.stance);
+                let seats = party.seats.to_string();
+                let mut parts = vec![
+                    (party.short_label(), crate::theme::TEXT_PRIMARY),
+                    (seats.as_str(), crate::theme::TEXT_SECONDARY),
+                ];
+                if let Some(stance) = stance {
+                    parts.push((stance.label(), stance_color(stance)));
+                } else if party.in_coalition {
+                    parts.push(("governo", crate::theme::TEXT_MUTED));
+                }
+                let response = crate::theme::legend_chip(ui, party_color, &parts);
+                if forecast.is_some() {
+                    let response = response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(vote_tooltip(&party.name, party.seats, vote));
+                    if response.clicked() {
+                        if inspected.as_deref() == Some(party.id.as_str()) {
+                            *inspected = None;
+                        } else {
                             *inspected = Some(party.id.clone());
                         }
-                    }
-                }
-            });
-            if let Some(forecast) = forecast {
-                if !forecast.party_votes.is_empty() {
-                    ui.add_space(6.0);
-                    let active_vote = inspected.as_deref().and_then(|party_id| {
-                        forecast
-                            .party_votes
-                            .iter()
-                            .find(|vote| vote.party_id == party_id)
-                    });
-                    if let Some(vote) = active_vote {
-                        egui::Frame::new()
-                            .fill(crate::theme::VOTE_PANEL_BG)
-                            .stroke(egui::Stroke::new(1.0, crate::theme::VOTE_PANEL_BORDER))
-                            .corner_radius(egui::CornerRadius::same(6))
-                            .inner_margin(egui::Margin::symmetric(9, 7))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} ({} seggi)",
-                                            vote.party_name, vote.seats
-                                        ))
-                                        .size(11.5)
-                                        .strong()
-                                        .color(crate::theme::TEXT_PRIMARY),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "{} · {}",
-                                                    vote.stance.label(),
-                                                    signed_score(vote.score)
-                                                ))
-                                                .size(11.5)
-                                                .strong()
-                                                .color(stance_color(vote.stance)),
-                                            );
-                                        },
-                                    );
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    for factor in &vote.factors {
-                                        let (bg, fg) = if factor.delta > 0.0 {
-                                            (
-                                                crate::theme::VOTE_FACTOR_POS_BG,
-                                                crate::theme::VOTE_YES_TEXT,
-                                            )
-                                        } else if factor.delta < 0.0 {
-                                            (
-                                                crate::theme::VOTE_FACTOR_NEG_BG,
-                                                crate::theme::VOTE_NO_TEXT,
-                                            )
-                                        } else {
-                                            (
-                                                crate::theme::VOTE_FACTOR_ZERO_BG,
-                                                crate::theme::VOTE_ABSTAIN_TEXT,
-                                            )
-                                        };
-                                        egui::Frame::new()
-                                            .fill(bg)
-                                            .corner_radius(egui::CornerRadius::same(4))
-                                            .inner_margin(egui::Margin::symmetric(6, 2))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "{}: {}{:.2}",
-                                                        factor.label,
-                                                        if factor.delta >= 0.0 { "+" } else { "" },
-                                                        factor.delta
-                                                    ))
-                                                    .size(10.5)
-                                                    .color(fg),
-                                                );
-                                            });
-                                    }
-                                });
-                            });
-                    } else {
-                        egui::Frame::new()
-                            .fill(crate::theme::VOTE_PANEL_BG_SOFT)
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                crate::theme::VOTE_PANEL_BORDER_SOFT,
-                            ))
-                            .corner_radius(egui::CornerRadius::same(6))
-                            .inner_margin(egui::Margin::symmetric(8, 6))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Motivo principale di voto (passa su un partito per i fattori)",
-                                    )
-                                    .size(9.5)
-                                    .strong()
-                                    .color(crate::theme::LAFFER_OK_TEXT),
-                                );
-                                let votes = sorted_party_votes(forecast);
-                                let col_w = ((ui.available_width() - 10.0) / 2.0).max(60.0);
-                                for chunk in votes.chunks(2) {
-                                    ui.horizontal(|ui| {
-                                        for (position, vote) in chunk.iter().enumerate() {
-                                            if position == 1 {
-                                                ui.add_space(10.0);
-                                            }
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(col_w, 16.0),
-                                                egui::Layout::left_to_right(egui::Align::Center),
-                                                |ui| {
-                                                    ui.set_width(col_w);
-                                                    ui.label(
-                                                        egui::RichText::new(&vote.short_name)
-                                                            .size(10.5)
-                                                            .strong()
-                                                            .color(stance_color(vote.stance)),
-                                                    );
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(
-                                                                &vote.primary_reason,
-                                                            )
-                                                            .size(10.5)
-                                                            .color(crate::theme::TEXT_REASON),
-                                                        )
-                                                        .truncate(),
-                                                    )
-                                                    .on_hover_text(&vote.primary_reason);
-                                                },
-                                            );
-                                        }
-                                    });
-                                }
-                            });
+                    } else if response.hovered() {
+                        *inspected = Some(party.id.clone());
                     }
                 }
             }
         });
+        if let Some(forecast) = forecast {
+            if !forecast.party_votes.is_empty() {
+                ui.add_space(6.0);
+                let active_vote = inspected.as_deref().and_then(|party_id| {
+                    forecast
+                        .party_votes
+                        .iter()
+                        .find(|vote| vote.party_id == party_id)
+                });
+                if let Some(vote) = active_vote {
+                    egui::Frame::new().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} ({} seggi)",
+                                    vote.party_name, vote.seats
+                                ))
+                                .size(12.0)
+                                .color(crate::theme::TEXT_PRIMARY),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} · {}",
+                                            vote.stance.label(),
+                                            signed_score(vote.score)
+                                        ))
+                                        .size(12.0)
+                                        .color(stance_color(vote.stance)),
+                                    );
+                                },
+                            );
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            for factor in &vote.factors {
+                                let fg = if factor.delta > 0.0 {
+                                    crate::theme::VOTE_YES_TEXT
+                                } else if factor.delta < 0.0 {
+                                    crate::theme::VOTE_NO_TEXT
+                                } else {
+                                    crate::theme::VOTE_ABSTAIN_TEXT
+                                };
+                                crate::theme::tag_frame().show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}: {}{:.2}",
+                                            factor.label,
+                                            if factor.delta >= 0.0 { "+" } else { "" },
+                                            factor.delta
+                                        ))
+                                        .size(12.0)
+                                        .color(fg),
+                                    );
+                                });
+                            }
+                        });
+                    });
+                } else {
+                    egui::Frame::new().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new("Motivo principale del voto")
+                                .size(12.0)
+                                .color(crate::theme::LAFFER_OK_TEXT),
+                        );
+                        let votes = sorted_party_votes(forecast);
+                        // Gap between the columns: 10px spacer plus the item spacing.
+                        let gap = 10.0 + ui.spacing().item_spacing.x;
+                        let col_w = ((ui.available_width() - gap) / 2.0).max(60.0);
+                        for chunk in votes.chunks(2) {
+                            ui.horizontal(|ui| {
+                                for (position, vote) in chunk.iter().enumerate() {
+                                    if position == 1 {
+                                        ui.add_space(10.0);
+                                    }
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, 16.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(col_w);
+                                            ui.label(
+                                                egui::RichText::new(&vote.short_name)
+                                                    .size(12.0)
+                                                    .color(stance_color(vote.stance)),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&vote.primary_reason)
+                                                        .size(12.0)
+                                                        .color(crate::theme::TEXT_REASON),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&vote.primary_reason);
+                                        },
+                                    );
+                                }
+                            });
+                        }
+                    });
+                }
+            }
+        }
+    });
 }
 
 pub(crate) struct CampaignActionUi {
@@ -599,7 +491,7 @@ pub(crate) fn campaign_action_ui(action: crate::campaign::CampaignAction) -> Cam
     use crate::campaign::CampaignAction as Action;
     match action {
         Action::PiazzaRally => CampaignActionUi {
-            title: "Comizio Nazionale in Piazza",
+            title: "Comizio nazionale",
             description:
                 "Riempi la piazza principale presentando le tue 3 idee di programma: spinge subito i sondaggi del partito e l’entusiasmo degli elettori.",
             summary: "+2.4% / +4.8% sondaggi · +6 Slancio · +35 XP Carriera",
@@ -608,16 +500,16 @@ pub(crate) fn campaign_action_ui(action: crate::campaign::CampaignAction) -> Cam
             cooldown_days: 20,
         },
         Action::TvDebate => CampaignActionUi {
-            title: "Dibattito Televisivo in Prima Serata",
+            title: "Dibattito televisivo",
             description:
-                "Confronto live in TV nazionale: scala con Carisma, Competenza e Coerenza delle tue idee. Una grande prova sposta milioni di indecisi!",
+                "Confronto live in TV nazionale: scala con Carisma, Competenza e Coerenza delle tue idee. Una grande prova sposta milioni di indecisi.",
             summary: "Alto impatto (-1% / +6.2% sondaggi) · +8 Slancio · +50 XP",
             political_cost: 10.0,
             funds_cost_m: 0.8,
             cooldown_days: 30,
         },
         Action::SocialBlitz => CampaignActionUi {
-            title: "Campagna Social & Video Virali",
+            title: "Campagna social",
             description:
                 "Lancia clip brevi, infografiche e sponsorizzazioni sulle tue idee chiave per conquistare Giovani, Ceto Medio e astensionisti.",
             summary: "+1.6% / +3.2% sondaggi · +4 Slancio · +25 XP",
@@ -626,7 +518,7 @@ pub(crate) fn campaign_action_ui(action: crate::campaign::CampaignAction) -> Cam
             cooldown_days: 14,
         },
         Action::RegionalTour => CampaignActionUi {
-            title: "Tour Territoriale nelle Province",
+            title: "Tour nelle province",
             description:
                 "Incontra lavoratori, agricoltori, pensionati e imprese locali su tutto il territorio nazionale consolidando la base e l’affluenza.",
             summary: "+2.0% / +3.8% sondaggi · +2.5% Affluenza · +32 XP",
@@ -635,18 +527,18 @@ pub(crate) fn campaign_action_ui(action: crate::campaign::CampaignAction) -> Cam
             cooldown_days: 22,
         },
         Action::OpponentDossier => CampaignActionUi {
-            title: "Dossier Mediatico contro gli Avversari",
+            title: "Dossier sugli avversari",
             description:
-                "Smaschera i punti deboli della coalizione rivale davanti alla stampa: più forte se economia o energia sono in difficoltà, ma attenzione al contraccolpo!",
+                "Smaschera i punti deboli della coalizione rivale davanti alla stampa: più forte se economia o energia sono in difficoltà, ma attenzione al contraccolpo.",
             summary: "-3.5% rivale · +1.8% / +4.2% tuo partito · Rischio credibilità",
             political_cost: 9.0,
             funds_cost_m: 1.1,
             cooldown_days: 28,
         },
         Action::FundraiserConvention => CampaignActionUi {
-            title: "Convention & Raccolta Fondi",
+            title: "Convention e raccolta fondi",
             description:
-                "Organizza la convention programmatica del tuo partito: ricarica Fondi Campagna, Capitale Politico e consolida la credibilità del leader.",
+                "Organizza la convention programmatica del tuo partito: ricarica Fondi Campagna, Capitale politico e consolida la credibilità del leader.",
             summary: "+$2.8M–$4.2M Fondi · +12 CP · +3 Credibilità · +40 XP",
             political_cost: 0.0,
             funds_cost_m: 0.0,
@@ -685,62 +577,37 @@ pub(crate) fn opposition_action_row(
     disabled_hint: &str,
 ) -> bool {
     let mut clicked = false;
-    let (bg, border, title_color, desc_color) = if danger {
-        (
-            crate::theme::DANGER_ROW_BG,
-            crate::theme::DANGER_ROW_BORDER,
-            crate::theme::TEXT_DANGER_PALE,
-            crate::theme::TEXT_DANGER_MUTED,
-        )
+    let title_color = if danger {
+        crate::theme::TEXT_DANGER
     } else {
-        (
-            crate::theme::ROW_DARK_BG,
-            crate::theme::ROW_DARK_BORDER,
-            crate::theme::TEXT_PRIMARY,
-            crate::theme::TEXT_MUTED_COOL,
-        )
+        crate::theme::TEXT_PRIMARY
     };
-    egui::Frame::new()
-        .fill(bg)
-        .stroke(egui::Stroke::new(1.0, border))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(title)
-                        .size(12.0)
-                        .strong()
-                        .color(title_color),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let response = theme::button_enabled(
-                        ui,
-                        button_label,
-                        variant,
-                        ButtonSize::Small,
-                        enabled,
-                    );
-                    let response = if !enabled && !disabled_hint.is_empty() {
-                        response.on_hover_text(disabled_hint)
-                    } else {
-                        response
-                    };
-                    if response.clicked() && enabled {
-                        clicked = true;
-                    }
-                });
+    crate::theme::row().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(title).size(14.0).color(title_color));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let response =
+                    theme::button_enabled(ui, button_label, variant, ButtonSize::Small, enabled);
+                let response = if !enabled && !disabled_hint.is_empty() {
+                    response.on_hover_text(disabled_hint)
+                } else {
+                    response
+                };
+                if response.clicked() && enabled {
+                    clicked = true;
+                }
             });
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(description)
-                        .size(10.5)
-                        .color(desc_color),
-                )
-                .wrap(),
-            );
         });
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(description)
+                    .size(12.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+            )
+            .wrap(),
+        );
+    });
     clicked
 }
 
@@ -762,24 +629,14 @@ pub(crate) fn draw_tab_politics(
         opposition_notice(ui, world.5.player_government);
         return;
     }
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::PolBanner,
-        112.0,
-        "PARLAMENTO, LEGGI & CAMPAGNA",
-        "Maggioranze, gruppi sociali e consenso nazionale",
-        crate::theme::ACCENT_BRASS,
-    );
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 5.0);
-        for tab in PoliticsSubTab::ALL {
-            if theme::segmented_button(ui, tab.label(), politics_ui.tab == tab, true).clicked() {
-                politics_ui.tab = tab;
-            }
-        }
-    });
-    ui.separator();
+    let active = PoliticsSubTab::ALL
+        .iter()
+        .position(|tab| *tab == politics_ui.tab)
+        .unwrap_or(0);
+    if let Some(index) = theme::tab_bar(ui, &PoliticsSubTab::ALL.map(PoliticsSubTab::label), active)
+    {
+        politics_ui.tab = PoliticsSubTab::ALL[index];
+    }
     let Some(nation) = player_nation(economies) else {
         ui.label("Nazione non trovata");
         return;
@@ -838,81 +695,47 @@ pub(crate) fn draw_tab_politics(
     }
     match politics_ui.tab {
         PoliticsSubTab::Situation => {
-            ui.columns(3, |columns| {
-                for (index, (label, value, color)) in [
-                    (
-                        "CAPITALE POLITICO",
-                        format!("{:.0}/100", nation.political_capital.round()),
-                        crate::theme::ACCENT_BRASS,
-                    ),
-                    (
-                        "CONSENSO",
-                        format!("{:.0}%", nation.approval_pct),
+            let days = nation.next_election_day.saturating_sub(clock.day);
+            crate::theme::section().show(ui, |ui| {
+                ui.columns(3, |columns| {
+                    crate::theme::stat(
+                        &mut columns[0],
+                        "Capitale politico",
+                        &format!("{:.0}/100", nation.political_capital.round()),
+                        crate::theme::TEXT_PRIMARY,
+                        None,
+                    );
+                    crate::theme::stat(
+                        &mut columns[1],
+                        "Consenso",
+                        &format!("{:.0}%", nation.approval_pct),
                         if nation.approval_pct >= 45.0 {
-                            crate::theme::TEXT_OK
+                            crate::theme::TEXT_PRIMARY
                         } else {
                             crate::theme::TEXT_DANGER
                         },
-                    ),
-                    (
-                        "PROSSIME ELEZIONI",
-                        String::new(),
+                        None,
+                    );
+                    crate::theme::stat(
+                        &mut columns[2],
+                        "Prossime elezioni",
+                        &format_sim_date(nation.next_election_day),
                         crate::theme::TEXT_PRIMARY,
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    egui::Frame::new()
-                        .fill(crate::theme::BG_CARD)
-                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(&mut columns[index], |ui| {
-                            ui.label(
-                                egui::RichText::new(label)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
-                                    .color(crate::theme::TEXT_MUTED),
-                            );
-                            if label == "PROSSIME ELEZIONI" {
-                                let days = nation.next_election_day.saturating_sub(clock.day);
-                                ui.label(
-                                    egui::RichText::new(format!("{days}g"))
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 17.5))
-                                        .color(crate::theme::TEXT_PRIMARY),
-                                );
-                                ui.label(
-                                    egui::RichText::new(format_sim_date(nation.next_election_day))
-                                        .size(11.5)
-                                        .color(crate::theme::TEXT_MUTED),
-                                );
-                            } else {
-                                ui.label(
-                                    egui::RichText::new(value)
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 20.0))
-                                        .color(color),
-                                );
-                            }
-                        });
-                }
+                        Some(&format!("tra {days} giorni")),
+                    );
+                });
             });
-            ui.add_space(6.0);
             if !government {
                 let capital = nation.political_capital;
                 let can_topple = can_topple_government(nation.approval_pct, nation.stability_pct);
                 let mut action: Option<crate::politics::OppositionAction> = None;
-                egui::Frame::new()
-                    .fill(crate::theme::BG_CARD)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::OPPOSITION_BORDER))
-                    .corner_radius(egui::CornerRadius::same(12))
-                    .inner_margin(egui::Margin::symmetric(14, 12))
+                crate::theme::section()
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
-                                egui::RichText::new("Azioni Parlamentari di Opposizione")
+                                egui::RichText::new("Azioni di opposizione")
                                     .size(12.0)
-                                    .strong()
                                     .color(crate::theme::TEXT_SOFT_BRASS),
                             )
                             .on_hover_text(format!(
@@ -921,7 +744,7 @@ pub(crate) fn draw_tab_politics(
                             ));
                             if theme::button(
                                 ui,
-                                "Comizi & Propaganda in Campagna →",
+                                "Apri campagna",
                                 ButtonVariant::Ghost,
                                 ButtonSize::Small,
                             )
@@ -935,7 +758,7 @@ pub(crate) fn draw_tab_politics(
                                 egui::RichText::new(
                                     "Strumenti d’Aula per logorare la maggioranza e forzare la crisi di governo. Per comizi, dibattiti TV e blitz social usa la scheda Campagna.",
                                 )
-                                .size(11.0)
+                                .size(12.0)
                                 .color(crate::theme::TEXT_SECONDARY),
                             )
                             .wrap(),
@@ -954,11 +777,11 @@ pub(crate) fn draw_tab_politics(
                         }
                         if opposition_action_row(
                             ui,
-                            "Contro-Manovra Ombra",
+                            "Contro-manovra ombra",
                             "Presenta un bilancio alternativo in Parlamento: forte balzo nei sondaggi (+4.4%) e pressione su ceto medio/imprese (14 CP).",
                             false,
                             "14 CP",
-                            ButtonVariant::Primary,
+                            ButtonVariant::Secondary,
                             capital >= 14.0,
                             "Servono 14 CP",
                         ) {
@@ -970,7 +793,7 @@ pub(crate) fn draw_tab_politics(
                         );
                         if opposition_action_row(
                             ui,
-                            "Mozione di Sfiducia in Aula",
+                            "Mozione di sfiducia in Aula",
                             &confidence_desc,
                             true,
                             "Sfiducia",
@@ -991,31 +814,27 @@ pub(crate) fn draw_tab_politics(
             {
                 let cohesion = nation.coalition_cohesion;
                 let coh_color = if cohesion >= 60.0 {
-                    crate::theme::ACCENT_EMERALD
+                    crate::theme::METER_NEUTRAL
                 } else if cohesion >= 35.0 {
                     crate::theme::ACCENT_AMBER
                 } else {
                     crate::theme::ACCENT_CRIMSON
                 };
-                egui::Frame::new()
-                    .fill(crate::theme::BG_CARD)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(10, 7))
+                crate::theme::section()
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("COESIONE DI COALIZIONE")
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                                    .color(crate::theme::TEXT_SECONDARY),
-                            );
+                            crate::theme::section_title(ui, "Coesione di coalizione");
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
                                         egui::RichText::new(format!("{cohesion:.0}%"))
-                                            .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                                            .color(coh_color),
+                                            .size(14.0)
+                                            .color(if cohesion >= 60.0 {
+                                                crate::theme::TEXT_PRIMARY
+                                            } else {
+                                                coh_color
+                                            }),
                                     );
                                 },
                             );
@@ -1030,97 +849,68 @@ pub(crate) fn draw_tab_politics(
                         if cohesion < 35.0 {
                             ui.label(
                                 egui::RichText::new(
-                                    "Allerta tenuta coalizione: leggi ostili agli alleati possono provocare dimissioni di ministri e crisi di governo!",
+                                    "Allerta tenuta coalizione: leggi ostili agli alleati possono provocare dimissioni di ministri e crisi di governo.",
                                 )
-                                .size(10.0)
+                                .size(12.0)
                                 .color(crate::theme::ACCENT_CRIMSON),
                             );
                         }
                     });
                 ui.add_space(6.0);
             }
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("Partiti in Parlamento")
-                            .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                            .color(crate::theme::TEXT_PRIMARY),
-                    );
-                    let mut parties: Vec<&crate::cabinet::Party> = nation.parties.iter().collect();
-                    parties.sort_by_key(|party| std::cmp::Reverse(party.seats));
-                    for party in parties {
-                        egui::Frame::new()
-                            .fill(egui::Color32::from_rgba_unmultiplied(14, 18, 23, 158))
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                if party.is_player_party {
-                                    egui::Color32::from_rgba_unmultiplied(200, 174, 116, 128)
+            crate::theme::section().show(ui, |ui| {
+                crate::theme::section_title(ui, "Partiti in Parlamento");
+                let mut parties: Vec<&crate::cabinet::Party> = nation.parties.iter().collect();
+                parties.sort_by_key(|party| std::cmp::Reverse(party.seats));
+                for party in parties {
+                    crate::theme::row().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (dot_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                            ui.painter().circle_filled(
+                                dot_rect.center(),
+                                4.0,
+                                parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS),
+                            );
+                            ui.vertical(|ui| {
+                                let name = if party.is_player_party {
+                                    format!("{} · tuo partito", party.name)
                                 } else {
-                                    egui::Color32::from_rgba_unmultiplied(154, 165, 177, 36)
-                                },
-                            ))
-                            .corner_radius(egui::CornerRadius::same(7))
-                            .inner_margin(egui::Margin::symmetric(10, 8))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    let (dot_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(12.0, 12.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().circle_filled(
-                                        dot_rect.center(),
-                                        5.5,
-                                        parse_hex_color(
-                                            &party.display_color(),
-                                            crate::theme::ACCENT_BRASS,
-                                        ),
-                                    );
-                                    ui.vertical(|ui| {
-                                        let name = if party.is_player_party {
-                                            format!("{} (TU)", party.name)
+                                    party.name.clone()
+                                };
+                                ui.label(
+                                    egui::RichText::new(name)
+                                        .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                                        .color(crate::theme::TEXT_PRIMARY),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} · sondaggi {:.1}%",
+                                        if party.in_coalition {
+                                            "Maggioranza"
                                         } else {
-                                            party.name.clone()
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(name)
-                                                .font(crate::theme::font_ui_bold(ui.ctx(), 14.5))
-                                                .color(crate::theme::TEXT_PRIMARY),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{} · Sondaggi: {:.1}%",
-                                                if party.in_coalition {
-                                                    "Coalizione di Governo"
-                                                } else {
-                                                    "Opposizione"
-                                                },
-                                                party.support_pct
-                                            ))
-                                            .size(12.5)
-                                            .color(crate::theme::TEXT_SECONDARY),
-                                        );
-                                    });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "{} seggi",
-                                                    party.seats
-                                                ))
-                                                .font(crate::theme::font_ui_bold(ui.ctx(), 15.0))
-                                                .color(crate::theme::TEXT_PRIMARY),
-                                            );
+                                            "Opposizione"
                                         },
-                                    );
-                                });
+                                        party.support_pct
+                                    ))
+                                    .size(13.0)
+                                    .color(crate::theme::TEXT_SECONDARY),
+                                );
                             });
-                    }
-                });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!("{} seggi", party.seats))
+                                            .font(crate::theme::font_ui_regular(ui.ctx(), 15.0))
+                                            .color(crate::theme::TEXT_PRIMARY),
+                                    );
+                                },
+                            );
+                        });
+                    });
+                }
+            });
         }
         PoliticsSubTab::Laws => {
             // Active parliamentary bill iter + per-party negotiation card (Issue #37)
@@ -1139,115 +929,101 @@ pub(crate) fn draw_tab_politics(
                     &bill.negotiated_parties,
                 );
                 let mut negotiate_party: Option<String> = None;
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgba_unmultiplied(30, 36, 46, 240))
-                    .stroke(egui::Stroke::new(1.5, crate::theme::ACCENT_BRASS))
-                    .corner_radius(egui::CornerRadius::same(10))
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                crate::theme::notice(crate::theme::ACCENT_BRASS).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("In aula: {}", bill_law.title))
+                                .size(13.0)
+                                .color(crate::theme::ACCENT_BRASS),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
-                                egui::RichText::new(format!("ITER IN AULA: {}", bill_law.title))
-                                    .size(12.5)
-                                    .strong()
-                                    .color(crate::theme::ACCENT_BRASS),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "Voto tra {}g",
-                                            bill.days_left
-                                        ))
-                                        .size(11.5)
-                                        .strong()
-                                        .color(crate::theme::TEXT_PRIMARY),
-                                    );
-                                },
+                                egui::RichText::new(format!("Voto tra {}g", bill.days_left))
+                                    .size(12.0)
+                                    .color(crate::theme::TEXT_PRIMARY),
                             );
                         });
-                        crate::theme::meter(
-                            ui,
-                            progress,
-                            crate::theme::ACCENT_BRASS,
-                            ui.available_width().max(60.0),
-                            5.0,
-                        );
-                        let margin =
-                            (forecast_ref.yes_seats as i32 - forecast_ref.no_seats as i32).abs();
-                        let tight = margin <= (f64::from(nation.total_seats) * 0.14).ceil() as i32;
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Proiezione attuale: {} Sì · {} No · {} Ast.{}",
-                                forecast_ref.yes_seats,
-                                forecast_ref.no_seats,
-                                forecast_ref.abstain_seats,
-                                if tight {
-                                    " · Margine stretto: rischio franchi tiratori!"
-                                } else {
-                                    ""
-                                }
-                            ))
-                            .size(11.0)
-                            .color(if tight {
-                                crate::theme::ACCENT_AMBER
-                            } else if forecast_ref.will_pass {
-                                crate::theme::VOTE_YES_TEXT
-                            } else {
-                                crate::theme::VOTE_NO_TEXT
-                            }),
-                        );
-                        if !offers.is_empty() {
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new("Negoziazione con singoli partiti:")
-                                    .size(10.5)
-                                    .strong()
-                                    .color(crate::theme::TEXT_SECONDARY),
-                            );
-                            for offer in &offers {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} ({} seggi) — {}",
-                                            offer.short_name, offer.seats, offer.demand_label
-                                        ))
-                                        .size(10.5)
-                                        .color(crate::theme::TEXT_PRIMARY),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let can_deal = government
-                                                && !offer.already_negotiated
-                                                && nation.political_capital >= offer.cp_cost;
-                                            let btn_text = if offer.already_negotiated {
-                                                "Accordo chiuso".to_string()
-                                            } else {
-                                                format!(
-                                                    "Tratta (-{:.0} CP, -${:.1}B)",
-                                                    offer.cp_cost, offer.treasury_cost_b
-                                                )
-                                            };
-                                            if theme::button_enabled(
-                                                ui,
-                                                &btn_text,
-                                                ButtonVariant::Secondary,
-                                                ButtonSize::Small,
-                                                can_deal,
-                                            )
-                                            .clicked()
-                                                && can_deal
-                                            {
-                                                negotiate_party = Some(offer.party_id.clone());
-                                            }
-                                        },
-                                    );
-                                });
-                            }
-                        }
                     });
+                    crate::theme::meter(
+                        ui,
+                        progress,
+                        crate::theme::ACCENT_BRASS,
+                        ui.available_width().max(60.0),
+                        5.0,
+                    );
+                    let margin =
+                        (forecast_ref.yes_seats as i32 - forecast_ref.no_seats as i32).abs();
+                    let tight = margin <= (f64::from(nation.total_seats) * 0.14).ceil() as i32;
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Proiezione attuale: {} Sì · {} No · {} Ast.{}",
+                            forecast_ref.yes_seats,
+                            forecast_ref.no_seats,
+                            forecast_ref.abstain_seats,
+                            if tight {
+                                " · Margine stretto: rischio franchi tiratori"
+                            } else {
+                                ""
+                            }
+                        ))
+                        .size(12.0)
+                        .color(if tight {
+                            crate::theme::ACCENT_AMBER
+                        } else if forecast_ref.will_pass {
+                            crate::theme::VOTE_YES_TEXT
+                        } else {
+                            crate::theme::VOTE_NO_TEXT
+                        }),
+                    );
+                    if !offers.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Negoziazione con singoli partiti:")
+                                .size(12.0)
+                                .color(crate::theme::TEXT_SECONDARY),
+                        );
+                        for offer in &offers {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} ({} seggi) — {}",
+                                        offer.short_name, offer.seats, offer.demand_label
+                                    ))
+                                    .size(12.0)
+                                    .color(crate::theme::TEXT_PRIMARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let can_deal = government
+                                            && !offer.already_negotiated
+                                            && nation.political_capital >= offer.cp_cost;
+                                        let btn_text = if offer.already_negotiated {
+                                            "Accordo chiuso".to_string()
+                                        } else {
+                                            format!(
+                                                "Tratta (-{:.0} CP, -${:.1}B)",
+                                                offer.cp_cost, offer.treasury_cost_b
+                                            )
+                                        };
+                                        if theme::button_enabled(
+                                            ui,
+                                            &btn_text,
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Small,
+                                            can_deal,
+                                        )
+                                        .clicked()
+                                            && can_deal
+                                        {
+                                            negotiate_party = Some(offer.party_id.clone());
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    }
+                });
                 if let Some(party_id) = negotiate_party {
                     let mut nations = player_nations(economies);
                     if let Some(player_n) = nations.iter_mut().find(|n| n.iso_num == player_iso()) {
@@ -1288,60 +1064,47 @@ pub(crate) fn draw_tab_politics(
                 } else {
                     0.0
                 };
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    if forecast_ref.will_pass {
-                        egui::Color32::from_rgba_unmultiplied(110, 168, 125, 117)
-                    } else {
-                        egui::Color32::from_rgba_unmultiplied(194, 93, 93, 122)
-                    },
-                ))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(12, 10))
+            crate::theme::section()
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        crate::icons::icon(ui, Icon::FileText, 14.0, crate::theme::ACCENT_BRASS);
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new(selected_law.title)
-                                    .size(13.5)
-                                    .strong()
-                                    .color(crate::theme::TEXT_PRIMARY),
-                            );
-                        });
+                        crate::theme::section_title(ui, selected_law.title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                             ui.label(
-                                egui::RichText::new(format!("CP: {cost:.0}"))
-                                    .size(11.0)
-                                    .strong()
+                                egui::RichText::new(format!("{cost:.0} CP"))
+                                    .size(12.0)
                                     .color(crate::theme::ACCENT_BRASS),
                             );
                         });
                     });
                     ui.label(
                         egui::RichText::new(selected_law.description)
-                            .size(11.5)
+                            .size(13.0)
                             .color(crate::theme::TEXT_SECONDARY),
                     );
                     for effect in selected_law.effects_summary.iter() {
                         ui.label(
                             egui::RichText::new(format!("• {effect}"))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(crate::theme::TEXT_PRIMARY),
                         );
                     }
-                    ui.checkbox(
-                        &mut politics_ui.use_concessions,
-                        "Mediazione e concessioni (+10 CP)",
-                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if theme::switch(ui, politics_ui.use_concessions).clicked() {
+                            politics_ui.use_concessions = !politics_ui.use_concessions;
+                        }
+                        ui.label(
+                            egui::RichText::new("Mediazione e concessioni (+10 CP)")
+                                .size(13.0)
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                    });
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(
-                                "Negozia emendamenti e concessioni in aula: -$3B di cassa per spingere i partiti indecisi verso il SÌ.",
+                                "Negozia emendamenti e concessioni in aula: -$3B di cassa per spingere i partiti indecisi verso il sì.",
                             )
-                            .size(10.5)
+                            .size(12.0)
                             .color(crate::theme::TEXT_MUTED),
                         )
                         .wrap(),
@@ -1352,7 +1115,7 @@ pub(crate) fn draw_tab_politics(
                                 egui::RichText::new(format!(
                                     "Richiede l’appartenenza all’alleanza {alliance}."
                                 ))
-                                .size(11.0)
+                                .size(12.0)
                                 .color(crate::theme::ACCENT_AMBER),
                             );
                         }
@@ -1362,7 +1125,7 @@ pub(crate) fn draw_tab_politics(
                             egui::RichText::new(
                                 "Incompatibile con una legge già in vigore.",
                             )
-                            .size(11.0)
+                            .size(12.0)
                             .color(crate::theme::ACCENT_AMBER),
                         );
                     }
@@ -1370,17 +1133,16 @@ pub(crate) fn draw_tab_politics(
                         ui.label(
                             egui::RichText::new(if forecast_ref.will_pass {
                                 format!(
-                                    "Prevista approvazione ({} Sì vs {} No)",
+                                    "Approvazione prevista: {} sì, {} no",
                                     forecast_ref.yes_seats, forecast_ref.no_seats
                                 )
                             } else {
                                 format!(
-                                    "Rischio bocciatura ({} Sì vs {} No)",
+                                    "Rischio bocciatura: {} sì, {} no",
                                     forecast_ref.yes_seats, forecast_ref.no_seats
                                 )
                             })
                             .size(12.0)
-                            .strong()
                             .color(if forecast_ref.will_pass {
                                 crate::theme::VOTE_YES_TEXT
                             } else {
@@ -1430,7 +1192,7 @@ pub(crate) fn draw_tab_politics(
                                 let label = if bill_in_progress {
                                     "Iter in corso".to_string()
                                 } else {
-                                    format!("Avvia Iter ({days}g)")
+                                    format!("Avvia iter ({days}g)")
                                 };
                                 let propose = theme::button_enabled(
                                     ui,
@@ -1447,7 +1209,7 @@ pub(crate) fn draw_tab_politics(
                                     } else if exclusive_blocked || alliance_blocked {
                                         "Prerequisiti della legge non soddisfatti"
                                     } else {
-                                        "Capitale Politico insufficiente"
+                                        "Capitale politico insufficiente"
                                     })
                                 } else {
                                     propose
@@ -1482,8 +1244,7 @@ pub(crate) fn draw_tab_politics(
             if let Some(last_vote) = &politics_ui.last_vote {
                 ui.label(
                     egui::RichText::new(last_vote)
-                        .size(11.5)
-                        .strong()
+                        .size(12.0)
                         .color(crate::theme::ACCENT_BRASS),
                 );
             }
@@ -1522,71 +1283,48 @@ pub(crate) fn draw_tab_politics(
                     || law
                         .required_alliance()
                         .is_some_and(|alliance| !nation.has_alliance(alliance));
-                let fill = if is_selected {
-                    egui::Color32::from_rgba_unmultiplied(200, 174, 116, 36)
-                } else {
-                    egui::Color32::from_rgba_unmultiplied(14, 18, 23, 153)
-                };
-                let stroke = if is_selected {
-                    egui::Color32::from_rgba_unmultiplied(200, 174, 116, 133)
-                } else if is_active {
-                    egui::Color32::from_rgba_unmultiplied(110, 168, 125, 97)
-                } else {
-                    egui::Color32::from_rgba_unmultiplied(148, 163, 184, 36)
-                };
-                egui::Frame::new()
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(1.0, stroke))
-                    .corner_radius(egui::CornerRadius::same(7))
-                    .inner_margin(egui::Margin::symmetric(9, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let text_color = if blocked {
-                                crate::theme::TEXT_MUTED
-                            } else {
-                                crate::theme::TEXT_PRIMARY
-                            };
-                            let title = ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(law.title)
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
-                                        .color(if is_selected {
-                                            crate::theme::SELECTED_TEXT
-                                        } else {
-                                            text_color
-                                        }),
-                                )
-                                .sense(egui::Sense::click()),
-                            );
-                            if title
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                politics_ui.selected_law = law.id.to_string();
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if is_active {
-                                        ui.label(
-                                            egui::RichText::new("ATTIVA")
-                                                .font(crate::theme::font_ui_bold(ui.ctx(), 12.0))
-                                                .color(crate::theme::ACCENT_EMERALD),
-                                        );
+                crate::theme::row().selected(is_selected).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let text_color = if blocked {
+                            crate::theme::TEXT_MUTED
+                        } else {
+                            crate::theme::TEXT_PRIMARY
+                        };
+                        let title = ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(law.title)
+                                    .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                                    .color(if is_selected {
+                                        crate::theme::SELECTED_TEXT
                                     } else {
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{:.0} CP",
-                                                law.political_cost()
-                                            ))
-                                            .size(12.5)
-                                            .color(crate::theme::TEXT_MUTED),
-                                        );
-                                    }
-                                },
-                            );
+                                        text_color
+                                    }),
+                            )
+                            .sense(egui::Sense::click()),
+                        );
+                        if title
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            politics_ui.selected_law = law.id.to_string();
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if is_active {
+                                ui.label(
+                                    egui::RichText::new("Attiva")
+                                        .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                                        .color(crate::theme::ACCENT_EMERALD),
+                                );
+                            } else {
+                                ui.label(
+                                    egui::RichText::new(format!("{:.0} CP", law.political_cost()))
+                                        .size(13.0)
+                                        .color(crate::theme::TEXT_MUTED),
+                                );
+                            }
                         });
                     });
+                });
             }
         }
         PoliticsSubTab::Groups => {
@@ -1601,22 +1339,14 @@ pub(crate) fn draw_tab_politics(
                 })
                 .collect();
             if !strikes.is_empty() {
-                egui::Frame::new()
-                    .fill(crate::theme::DANGER_ROW_BG)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        crate::theme::DANGER_ROW_BORDER,
-                    ))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(10, 8))
+                crate::theme::notice(crate::theme::ACCENT_CRIMSON)
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(format!(
-                                "Scioperi Attivi ({})",
+                                "Scioperi attivi ({})",
                                 strikes.len()
                             ))
                             .size(12.0)
-                            .strong()
                             .color(crate::theme::TEXT_CRITICAL),
                         );
                         for (sector, days_left) in strikes {
@@ -1624,7 +1354,7 @@ pub(crate) fn draw_tab_politics(
                                 egui::RichText::new(format!(
                                     "• Settore {sector} — ancora {days_left} giorni (riduce produzione e gettito)"
                                 ))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(crate::theme::TEXT_PRIMARY),
                             );
                         }
@@ -1632,92 +1362,72 @@ pub(crate) fn draw_tab_politics(
             }
             for group in &nation.social_groups {
                 let meta = crate::economy::social_group_meta(group.id);
-                let approval_color = if group.approval >= 55.0 {
-                    crate::theme::TEXT_OK
+                let approval_color = if group.approval >= 52.0 {
+                    crate::theme::TEXT_PRIMARY
                 } else if group.approval >= 38.0 {
                     crate::theme::TEXT_WARN
                 } else {
                     crate::theme::TEXT_DANGER
                 };
-                egui::Frame::new()
-                    .fill(crate::theme::BG_CARD)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                    .corner_radius(egui::CornerRadius::same(10))
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(meta.name)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 15.0))
-                                    .color(crate::theme::TEXT_PRIMARY),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("({}% elettorato)", group.share_pct))
-                                    .size(12.5)
-                                    .color(crate::theme::TEXT_MUTED),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!("{:.0}%", group.approval))
-                                            .font(crate::theme::font_ui_bold(ui.ctx(), 16.0))
-                                            .color(approval_color),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "Rischio sciopero: {:.0}%",
-                                            group.strike_risk.round()
-                                        ))
-                                        .size(12.5)
-                                        .color(
-                                            if group.strike_risk > 50.0 {
-                                                crate::theme::VOTE_NO_TEXT
-                                            } else {
-                                                crate::theme::TEXT_SECONDARY
-                                            },
-                                        ),
-                                    );
-                                },
-                            );
-                        });
-                        let width = (ui.available_width() - 2.0).max(1.0);
-                        let (bar_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(width, 6.0), egui::Sense::hover());
-                        ui.painter().rect_filled(
-                            bar_rect,
-                            egui::CornerRadius::same(3),
-                            egui::Color32::from_rgba_unmultiplied(148, 163, 184, 40),
+                crate::theme::row().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(meta.name)
+                                .size(14.0)
+                                .color(crate::theme::TEXT_PRIMARY),
                         );
-                        let fraction = group.approval.clamp(2.0, 100.0) / 100.0;
-                        let mut fill = bar_rect;
-                        fill.set_width(bar_rect.width() * fraction as f32);
-                        ui.painter().rect_filled(
-                            fill,
-                            egui::CornerRadius::same(3),
-                            parse_hex_color(meta.color, crate::theme::ACCENT_BRASS),
+                        ui.label(
+                            egui::RichText::new(format!("{}% degli elettori", group.share_pct))
+                                .size(13.0)
+                                .color(crate::theme::TEXT_MUTED),
                         );
-                        ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
-                                egui::RichText::new(format!("Priorità: {}", meta.priority_label))
-                                    .size(12.5)
-                                    .color(crate::theme::TEXT_MUTED),
+                                egui::RichText::new(format!("{:.0}%", group.approval))
+                                    .font(crate::theme::font_ui_regular(ui.ctx(), 16.0))
+                                    .color(approval_color),
                             );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "Potere d’acquisto: {:.0}",
-                                            group.disposable_income_idx.round()
-                                        ))
-                                        .size(12.5)
-                                        .color(crate::theme::TEXT_MUTED),
-                                    );
-                                },
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Rischio sciopero {:.0}%",
+                                    group.strike_risk.round()
+                                ))
+                                .size(13.0)
+                                .color(
+                                    if group.strike_risk > 50.0 {
+                                        crate::theme::VOTE_NO_TEXT
+                                    } else {
+                                        crate::theme::TEXT_SECONDARY
+                                    },
+                                ),
                             );
                         });
                     });
+                    crate::theme::meter(
+                        ui,
+                        (group.approval / 100.0) as f32,
+                        crate::theme::quality_color(group.approval),
+                        0.0,
+                        crate::theme::METER_HEIGHT,
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Priorità: {}", meta.priority_label))
+                                .size(13.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Potere d’acquisto: {:.0}",
+                                    group.disposable_income_idx.round()
+                                ))
+                                .size(13.0)
+                                .color(crate::theme::TEXT_MUTED),
+                            );
+                        });
+                    });
+                });
             }
         }
         PoliticsSubTab::Elections => {
@@ -1725,49 +1435,34 @@ pub(crate) fn draw_tab_politics(
             let day = clock.day;
             let capital = nation.political_capital;
             // Campaign KPI row (web CampaignPanel: resources).
+            ui.add_space(14.0);
             ui.columns(3, |columns| {
                 let kpis = [
                     (
-                        "SLANCIO",
+                        "Slancio",
                         format!("{:+.1}", campaign.momentum),
                         if campaign.momentum >= 0.0 {
-                            crate::theme::TEXT_OK
+                            crate::theme::TEXT_PRIMARY
                         } else {
                             crate::theme::TEXT_DANGER
                         },
                     ),
                     (
-                        "FONDI",
+                        "Fondi",
                         format!("${:.1}M", campaign.funds_m),
-                        crate::theme::ACCENT_BRASS,
+                        crate::theme::TEXT_PRIMARY,
                     ),
                     (
-                        "CREDIBILITÀ",
+                        "Credibilità",
                         format!("{:.0}", campaign.credibility),
                         crate::theme::TEXT_PRIMARY,
                     ),
                 ];
-                for (index, (label, value, color)) in kpis.into_iter().enumerate() {
-                    egui::Frame::new()
-                        .fill(crate::theme::BG_CARD)
-                        .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_SUBTLE))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(&mut columns[index], |ui| {
-                            ui.label(
-                                egui::RichText::new(label)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 11.5))
-                                    .color(crate::theme::TEXT_MUTED),
-                            );
-                            ui.label(
-                                egui::RichText::new(value)
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 19.0))
-                                    .color(color),
-                            );
-                        });
+                for (column, (label, value, color)) in columns.iter_mut().zip(kpis) {
+                    crate::theme::stat(column, label, &value, color, None);
                 }
             });
-            ui.add_space(7.0);
+            ui.add_space(4.0);
             let mut pending_campaign: Option<crate::campaign::CampaignAction> = None;
             let mut pending_snap = false;
             for action in crate::campaign::CampaignAction::ALL {
@@ -1806,11 +1501,6 @@ pub(crate) fn draw_tab_politics(
                 } else {
                     "Lancia".to_string()
                 };
-                let variant = if is_fundraiser {
-                    ButtonVariant::Emerald
-                } else {
-                    ButtonVariant::Primary
-                };
                 let disabled_hint = if cd_left > 0 {
                     format!("Disponibile tra {cd_left} giorni")
                 } else if lack_cp {
@@ -1827,96 +1517,80 @@ pub(crate) fn draw_tab_politics(
                         String::new()
                     };
                     format!(
-                        "Costo: {:.0} CP{funds} · Cooldown {}g",
+                        "{:.0} CP{funds} · ogni {}g",
                         meta.political_cost, meta.cooldown_days
                     )
                 } else {
-                    format!("Ricompensa fondi/CP · Cooldown {}g", meta.cooldown_days)
+                    format!("Nessun costo · ogni {}g", meta.cooldown_days)
                 };
-                egui::Frame::new()
-                    .fill(crate::theme::ROW_DARK_BG_DEEP)
-                    .stroke(egui::Stroke::new(1.1, crate::theme::BORDER_MEDIUM))
-                    .corner_radius(egui::CornerRadius::same(9))
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 12.0;
-                            crate::artwork::draw_art_thumbnail(
-                                ui,
-                                art_key,
-                                126.0,
-                                74.0,
-                                crate::theme::ACCENT_BRASS,
-                            );
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 3.0;
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(meta.title)
-                                            .font(crate::theme::font_ui_bold(ui.ctx(), 15.5))
-                                            .color(crate::theme::TEXT_PRIMARY),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let button = theme::button_enabled(
-                                                ui,
-                                                &button_label,
-                                                variant,
-                                                ButtonSize::Medium,
-                                                enabled,
-                                            );
-                                            let button = if enabled {
-                                                button.on_hover_text(cost_line.clone())
-                                            } else {
-                                                button.on_hover_text(disabled_hint.clone())
-                                            };
-                                            if button.clicked() && enabled {
-                                                pending_campaign = Some(action);
-                                            }
-                                        },
-                                    );
-                                });
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(meta.description)
-                                            .size(13.0)
-                                            .color(crate::theme::TEXT_SECONDARY),
-                                    )
-                                    .wrap(),
-                                );
+                crate::theme::row().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        crate::artwork::draw_art_thumbnail(ui, art_key, 112.0, 66.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new(meta.summary)
-                                        .font(crate::theme::font_ui_bold(ui.ctx(), 12.5))
-                                        .color(crate::theme::ACCENT_BRASS),
+                                    egui::RichText::new(meta.title)
+                                        .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                                        .color(crate::theme::TEXT_PRIMARY),
                                 );
-                                ui.label(
-                                    egui::RichText::new(cost_line)
-                                        .size(12.0)
-                                        .color(crate::theme::TEXT_MUTED),
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let button = theme::button_enabled(
+                                            ui,
+                                            &button_label,
+                                            ButtonVariant::Secondary,
+                                            ButtonSize::Small,
+                                            enabled,
+                                        );
+                                        let button = if enabled {
+                                            button.on_hover_text(cost_line.clone())
+                                        } else {
+                                            button.on_hover_text(disabled_hint.clone())
+                                        };
+                                        if button.clicked() && enabled {
+                                            pending_campaign = Some(action);
+                                        }
+                                    },
                                 );
                             });
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(meta.description)
+                                        .size(13.0)
+                                        .color(crate::theme::TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                            ui.label(
+                                egui::RichText::new(meta.summary)
+                                    .size(13.0)
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                            ui.label(
+                                egui::RichText::new(cost_line)
+                                    .size(12.0)
+                                    .color(crate::theme::TEXT_MUTED),
+                            );
                         });
                     });
+                });
                 ui.add_space(6.0);
             }
             ui.add_space(2.0);
             if government {
                 let days_to_election = nation.next_election_day.saturating_sub(day);
                 let can_snap = days_to_election > 95 && capital >= 15.0;
-                egui::Frame::new()
-                    .fill(egui::Color32::from_rgba_unmultiplied(200, 174, 116, 20))
-                    .stroke(egui::Stroke::new(1.0, crate::theme::OPPOSITION_BORDER))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(11, 9))
+                crate::theme::notice(crate::theme::ACCENT_AMBER)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            crate::icons::icon(ui, Icon::Vote, 14.0, crate::theme::ACCENT_BRASS);
                             ui.label(
-                                egui::RichText::new("Sciogli le Camere (Elezioni Anticipate)")
-                                    .font(crate::theme::font_ui_bold(ui.ctx(), 14.0))
+                                egui::RichText::new("Elezioni anticipate")
+                                    .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
                                     .color(crate::theme::TEXT_PRIMARY),
                             );
                             ui.with_layout(
@@ -1947,28 +1621,22 @@ pub(crate) fn draw_tab_politics(
                                 egui::RichText::new(
                                     "Sfrutta i sondaggi favorevoli e convoca il voto tra 90 giorni per consolidare la maggioranza (Costo: 15 CP).",
                                 )
-                                .size(12.5)
+                                .size(13.0)
                                 .color(crate::theme::TEXT_MUTED_COOL),
                             )
                             .wrap(),
                         );
                     });
             } else {
-                egui::Frame::new()
-                    .fill(crate::theme::DANGER_ROW_BG)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::OPPOSITION_BORDER))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(11, 9))
+                crate::theme::notice(crate::theme::ACCENT_CRIMSON)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            crate::icons::icon(ui, Icon::Vote, 14.0, crate::theme::ACCENT_BRASS);
                             ui.label(
                                 egui::RichText::new(
-                                    "Azione Parlamentare: Ostruzionismo, Contro-Manovra & Sfiducia",
+                                    "Azioni in Aula",
                                 )
                                 .size(12.0)
-                                .strong()
                                 .color(crate::theme::TEXT_PRIMARY),
                             );
                             ui.with_layout(
@@ -1976,7 +1644,7 @@ pub(crate) fn draw_tab_politics(
                                 |ui| {
                                     if theme::button(
                                         ui,
-                                        "Apri Aula →",
+                                        "Apri Aula",
                                         ButtonVariant::Secondary,
                                         ButtonSize::Small,
                                     )
@@ -1993,7 +1661,7 @@ pub(crate) fn draw_tab_politics(
                                     "Tutte le mosse d'Aula sono riunite nella scheda Aula. Stato sfiducia: Consenso Gov {:.0}% (<42%), Stabilità {:.0}% (<45%).",
                                     nation.approval_pct, nation.stability_pct
                                 ))
-                                .size(10.5)
+                                .size(12.0)
                                 .color(crate::theme::TEXT_MUTED_COOL),
                             )
                             .wrap(),

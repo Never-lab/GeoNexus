@@ -46,7 +46,7 @@ use crate::{
         NativeSave, SaveNotice,
     },
     settings::{FpsMeter, GameSettings},
-    theme::{self, ButtonSize, ButtonSurface, ButtonVariant, CommandButton},
+    theme::{self, ButtonSize, ButtonVariant, CommandButton},
     war::{
         self, ActiveWars, AidKind, CampaignDirective, DefensePosture, DefensePriority,
         ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
@@ -182,8 +182,8 @@ impl StateSubTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Overview => "Panoramica",
-            Self::Doctrine => "Dottrina Nazionale",
-            Self::Chokepoints => "Scenari & Stretti",
+            Self::Doctrine => "Dottrina",
+            Self::Chokepoints => "Scenari e stretti",
         }
     }
 }
@@ -291,10 +291,10 @@ impl WorldFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Major => "Potenze (45+)",
-            Self::Allies => "Partner & Alleati",
+            Self::Major => "Potenze",
+            Self::Allies => "Partner e alleati",
             Self::Rivals => "Tensioni",
-            Self::All => "Tutte (~175)",
+            Self::All => "Tutte",
         }
     }
 }
@@ -321,10 +321,10 @@ impl HudKpi {
     pub fn label(self) -> &'static str {
         match self {
             Self::Gdp => "PIL",
-            Self::Treasury => "CASSA",
-            Self::DebtSpread => "DEBITO / SPREAD",
-            Self::Energy => "ENERGIA",
-            Self::Approval => "CONSENSO",
+            Self::Treasury => "Cassa",
+            Self::DebtSpread => "Debito e spread",
+            Self::Energy => "Energia",
+            Self::Approval => "Consenso",
         }
     }
 
@@ -800,22 +800,6 @@ impl CausalLevel {
     fn color(self) -> egui::Color32 {
         match self {
             Self::Ok => parse_hex_color("#6ea87d", crate::theme::ACCENT_EMERALD),
-            Self::Warn => parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER),
-            Self::Critical => parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
-        }
-    }
-
-    fn bg(self) -> egui::Color32 {
-        match self {
-            Self::Ok => egui::Color32::from_rgba_unmultiplied(110, 168, 125, 28),
-            Self::Warn => egui::Color32::from_rgba_unmultiplied(201, 157, 80, 33),
-            Self::Critical => egui::Color32::from_rgba_unmultiplied(194, 93, 93, 36),
-        }
-    }
-
-    fn arrow_color(self) -> egui::Color32 {
-        match self {
-            Self::Ok => egui::Color32::from_rgb(100, 112, 124),
             Self::Warn => parse_hex_color("#c99d50", crate::theme::ACCENT_AMBER),
             Self::Critical => parse_hex_color("#c25d5d", crate::theme::ACCENT_CRIMSON),
         }

@@ -108,41 +108,32 @@ pub(crate) fn draw_hover_tooltip(
             .constrain_to(screen)
             .default_width(240.0)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(crate::theme::BG_CARD)
-                    .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
-                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(220.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            let (rect, _) =
-                                ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
-                            ui.painter().circle_filled(rect.center(), 4.0, swatch);
-                            ui.label(
-                                egui::RichText::new(plant_marker_tooltip(plant))
-                                    .size(12.5)
-                                    .strong()
-                                    .color(crate::theme::TEXT_PRIMARY),
-                            );
-                        });
+                crate::theme::popover_frame().show(ui, |ui| {
+                    ui.set_width(208.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 4.0, swatch);
                         ui.label(
-                            egui::RichText::new(format!(
-                                "{} ({})",
-                                plant.nation_name, plant.iso_num
-                            ))
-                            .size(10.5)
-                            .color(crate::theme::TEXT_SECONDARY),
+                            egui::RichText::new(plant_marker_tooltip(plant))
+                                .size(13.0)
+                                .color(crate::theme::TEXT_PRIMARY),
                         );
-                        if plant.build_days_left > 0 {
-                            ui.label(
-                                egui::RichText::new("In costruzione")
-                                    .size(10.0)
-                                    .color(crate::theme::TEXT_WARN),
-                            );
-                        }
                     });
+                    ui.label(
+                        egui::RichText::new(&plant.nation_name)
+                            .size(12.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                    );
+                    if plant.build_days_left > 0 {
+                        ui.label(
+                            egui::RichText::new("In costruzione")
+                                .size(12.0)
+                                .color(crate::theme::TEXT_WARN),
+                        );
+                    }
+                });
             });
         return;
     }
@@ -158,84 +149,61 @@ pub(crate) fn draw_hover_tooltip(
         .constrain_to(screen)
         .default_width(240.0)
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(crate::theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, crate::theme::BORDER_STRONG))
-                .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_MD))
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.set_width(220.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 7.0;
-                        crate::flags::draw_flag(ui, &nation.iso_num, 14.0);
-                        ui.label(
-                            egui::RichText::new(format!("{} ({})", nation.name, nation.iso_num))
-                                .size(13.0)
-                                .strong()
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                    });
-                    if let Some(province) = hovered_province {
-                        ui.label(
-                            egui::RichText::new(format!("Provincia: {province}"))
-                                .size(11.0)
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                    }
-                    let secondary = crate::theme::TEXT_SECONDARY;
-                    match economy {
-                        Some(economy) => {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Popolazione {:.1} mln",
-                                    economy.population_m
-                                ))
-                                .color(secondary),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("PIL {:.2} mld $", economy.gdp_b))
-                                    .color(secondary),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Energia {:.0}%",
-                                    economy.energy_reserve_ratio * 100.0
-                                ))
-                                .color(secondary),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Debito/PIL {:.2}%",
-                                    economy.debt_to_gdp_pct
-                                ))
-                                .color(secondary),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("Spread {:.2} pb", economy.spread_bps))
-                                    .color(secondary),
-                            );
-                            if let Some(bloc) = economy.bloc {
-                                ui.label(
-                                    egui::RichText::new(format!("Blocco {}", bloc.label()))
-                                        .color(secondary),
-                                );
-                            }
-                        }
-                        None => {
-                            ui.label(
-                                egui::RichText::new("Economia non ancora portata").color(secondary),
-                            );
-                        }
-                    }
-                    if nation.iso_num != player_iso() {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Relazioni {:.0}",
-                                intel.relation(player_iso(), &nation.iso_num)
-                            ))
-                            .color(secondary),
-                        );
-                    }
+            crate::theme::popover_frame().show(ui, |ui| {
+                ui.set_width(208.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    crate::flags::draw_flag(ui, &nation.iso_num, 14.0);
+                    ui.label(
+                        egui::RichText::new(
+                            economy.map_or(nation.name.as_str(), |e| e.name.as_str()),
+                        )
+                        .size(13.0)
+                        .color(crate::theme::TEXT_PRIMARY),
+                    );
                 });
+                if let Some(province) = hovered_province {
+                    ui.label(
+                        egui::RichText::new(province)
+                            .size(12.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                }
+                let mut facts: Vec<(&str, String)> = Vec::new();
+                if let Some(economy) = economy {
+                    facts.push(("PIL", format_billions(economy.gdp_b)));
+                    facts.push(("Popolazione", format!("{:.1}M", economy.population_m)));
+                    facts.push((
+                        "Energia",
+                        format!("{:.0}%", economy.energy_reserve_ratio * 100.0),
+                    ));
+                    facts.push(("Debito/PIL", format!("{:.0}%", economy.debt_to_gdp_pct)));
+                    facts.push(("Spread", format!("{:.0} pb", economy.spread_bps)));
+                    if let Some(bloc) = economy.bloc {
+                        facts.push(("Blocco", bloc.label().to_string()));
+                    }
+                }
+                if nation.iso_num != player_iso() {
+                    let relation = intel.relation(player_iso(), &nation.iso_num);
+                    facts.push(("Relazioni", format!("{relation:+.0}")));
+                }
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (label, value) in facts {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(label)
+                                .size(12.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(value)
+                                    .size(13.0)
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                        });
+                    });
+                }
+            });
         });
 }

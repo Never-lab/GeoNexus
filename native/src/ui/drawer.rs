@@ -44,7 +44,7 @@ pub(crate) fn draw_drawer_footer(
         "Completa l'evento o l'esito in corso"
     };
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
         let day_size = crate::theme::button_auto_size(
             ui,
             "Avanza giorno",
@@ -57,8 +57,7 @@ pub(crate) fn draw_drawer_footer(
             Icon::Play,
             crate::theme::ButtonVariant::Primary,
             crate::theme::ButtonSize::Small,
-            egui::vec2(day_size.x, 30.0),
-            crate::theme::ButtonSurface::Standard,
+            egui::vec2(day_size.x, 32.0),
             !blocked,
         );
         let day_response = if blocked {
@@ -81,8 +80,7 @@ pub(crate) fn draw_drawer_footer(
             Icon::ArrowRight,
             crate::theme::ButtonVariant::Secondary,
             crate::theme::ButtonSize::Small,
-            egui::vec2(month_size.x, 30.0),
-            crate::theme::ButtonSurface::Standard,
+            egui::vec2(month_size.x, 32.0),
             !blocked,
         );
         let month_response = if blocked {
@@ -104,21 +102,23 @@ pub(crate) fn draw_drawer_footer(
         }
         let save_size = crate::theme::button_auto_size(
             ui,
-            "Salva / Carica",
+            "Salva o carica",
             Some(Icon::Save),
             crate::theme::ButtonSize::Small,
         );
         let save_response = crate::theme::button_with_icon_sized(
             ui,
-            "Salva / Carica",
+            "Salva o carica",
             Icon::Save,
             crate::theme::ButtonVariant::Ghost,
             crate::theme::ButtonSize::Small,
-            egui::vec2(save_size.x, 30.0),
-            crate::theme::ButtonSurface::Standard,
+            egui::vec2(save_size.x, 32.0),
             !blocked,
         );
-        let save_hint = format!("Salva / Carica Partita · {} slot", overlay.save_slots.len());
+        let save_hint = format!(
+            "Salva o carica la partita · {} slot",
+            overlay.save_slots.len()
+        );
         let save_response = if blocked {
             save_response.on_hover_text(blocked_hint)
         } else {

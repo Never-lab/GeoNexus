@@ -14,79 +14,47 @@ pub(crate) fn draw_inspector_diplomacy(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
-    crate::artwork::draw_header_banner(
-        ui,
-        crate::artwork::ArtKey::DiplomacyBanner,
-        112.0,
-        "DIPLOMAZIA & TRATTATI",
-        "Alleanze, vertici, sanzioni e relazioni bilaterali",
-        crate::theme::ACCENT_STEEL,
-    );
-    ui.add_space(6.0);
     let player_econ = player_nation(economies);
-    if let Some(economy) = selected_economy {
-        if let Some(bloc) = economy.bloc {
-            ui.label(
-                egui::RichText::new(format!("Blocco {}", bloc.label()))
-                    .size(11.0)
-                    .color(theme::TEXT_SECONDARY),
-            );
-        }
-    }
-    ui.label(
-        egui::RichText::new(format!(
-            "Relazioni {:.0}",
-            world.3.relation(player_iso(), &nation.iso_num)
-        ))
-        .size(11.5)
-        .strong()
-        .color(theme::TEXT_PRIMARY),
-    );
     if let Some(economy) = selected_economy {
         let labels = economy.sanction_labels();
         if !labels.is_empty() {
             ui.label(
                 egui::RichText::new(format!("Sanzionata: {}", labels.join(", ")))
-                    .size(10.5)
+                    .size(12.0)
                     .color(theme::ACCENT_CRIMSON),
             );
         }
         if let Some(head) = cabinet::head_of_government(&economy.politicians) {
-            egui::Frame::new()
-                .fill(theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER_STRONG))
-                .corner_radius(egui::CornerRadius::same(7))
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        draw_politician_portrait_in_roster(
-                            ui,
-                            head,
-                            &economy.politicians,
-                            Some(&economy.iso_num),
-                            78.0,
+            crate::theme::section().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    draw_politician_portrait_in_roster(
+                        ui,
+                        head,
+                        &economy.politicians,
+                        Some(&economy.iso_num),
+                        78.0,
+                    );
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(
+                            egui::RichText::new(&economy.leader_title)
+                                .font(theme::font_ui_regular(ui.ctx(), 12.0))
+                                .color(theme::TEXT_MUTED),
                         );
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(
-                                egui::RichText::new(economy.leader_title.to_uppercase())
-                                    .font(theme::font_ui_bold(ui.ctx(), 11.5))
-                                    .color(theme::ACCENT_BRASS),
-                            );
-                            ui.label(
-                                egui::RichText::new(head.full_name())
-                                    .font(theme::font_ui_bold(ui.ctx(), 16.5))
-                                    .color(theme::TEXT_PRIMARY),
-                            );
-                            ui.label(
-                                egui::RichText::new(&head.ideology_label)
-                                    .size(12.5)
-                                    .color(theme::TEXT_SECONDARY),
-                            );
-                        });
+                        ui.label(
+                            egui::RichText::new(head.full_name())
+                                .font(theme::font_ui_regular(ui.ctx(), 16.0))
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(&head.ideology_label)
+                                .size(13.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                     });
                 });
+            });
             ui.add_space(4.0);
         }
         let map = cabinet::cabinet_map(&economy.politicians);
@@ -106,8 +74,8 @@ pub(crate) fn draw_inspector_diplomacy(
         }
         if !counterparts.is_empty() {
             ui.label(
-                egui::RichText::new(format!("Controparti: {}", counterparts.join(" · ")))
-                    .size(12.5)
+                egui::RichText::new(counterparts.join(" · "))
+                    .size(13.0)
                     .color(theme::TEXT_SECONDARY),
             );
         }
@@ -125,40 +93,34 @@ pub(crate) fn draw_inspector_diplomacy(
         .collect();
     if !incoming.is_empty() {
         ui.add_space(6.0);
-        inspector_section_heading(ui, Icon::Globe, "PROPOSTE DIPLOMATICHE IN ARRIVO");
+        theme::section_title(ui, "Proposte in arrivo");
         ui.add_space(3.0);
         for proposal in incoming {
             let mut answer: Option<bool> = None;
-            egui::Frame::new()
-                .fill(theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER_SUBTLE))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_MD))
-                .inner_margin(egui::Margin::symmetric(8, 6))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&proposal.title)
-                                .size(11.0)
-                                .strong()
-                                .color(theme::TEXT_PRIMARY),
-                        )
-                        .wrap(),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)
-                            .clicked()
-                        {
-                            answer = Some(true);
-                        }
-                        if theme::button(ui, "Rifiuta", ButtonVariant::Secondary, ButtonSize::Small)
-                            .clicked()
-                        {
-                            answer = Some(false);
-                        }
-                    });
+            crate::theme::row().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&proposal.title)
+                            .size(12.0)
+                            .color(theme::TEXT_PRIMARY),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if theme::button(ui, "Accetta", ButtonVariant::Primary, ButtonSize::Small)
+                        .clicked()
+                    {
+                        answer = Some(true);
+                    }
+                    if theme::button(ui, "Rifiuta", ButtonVariant::Secondary, ButtonSize::Small)
+                        .clicked()
+                    {
+                        answer = Some(false);
+                    }
                 });
+            });
             if let Some(accept) = answer {
                 sfx.play(SfxKind::UiClick);
                 answer_proposal(
@@ -201,7 +163,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 progress,
                 war.intensity
             ))
-            .size(10.5)
+            .size(12.0)
             .color(theme::ACCENT_CRIMSON_TEXT),
         );
     }
@@ -212,8 +174,7 @@ pub(crate) fn draw_inspector_diplomacy(
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            crate::icons::icon(ui, Icon::Users, 12.0, theme::TEXT_MUTED);
-            section_heading(ui, "VERTICI TRA FUNZIONARI");
+            theme::section_title(ui, "Vertici");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::button(ui, "Storico", ButtonVariant::Ghost, ButtonSize::Small)
                     .on_hover_text("Apri lo storico dei vertici con questa nazione")
@@ -290,7 +251,7 @@ pub(crate) fn draw_inspector_diplomacy(
 
     // Trattati Bilaterali (web ForeignNationCard:581-669).
     ui.add_space(6.0);
-    inspector_section_heading(ui, Icon::FileText, "TRATTATI BILATERALI");
+    theme::section_title(ui, "Trattati bilaterali");
     ui.add_space(3.0);
     draw_active_treaties_list(
         ui, world, clock, economies, notice, news, sfx, world_ui, &target, government,
@@ -299,11 +260,10 @@ pub(crate) fn draw_inspector_diplomacy(
     let negotiator = themed_tooltip(
         theme::button_sized_surface(
             ui,
-            "Negozia Trattato Bilaterale",
+            "Negozia un trattato",
             ButtonVariant::Primary,
             ButtonSize::Small,
             egui::vec2(ui.available_width().max(120.0), 30.0),
-            ButtonSurface::Standard,
             !at_war,
         ),
         !at_war,
@@ -317,11 +277,11 @@ pub(crate) fn draw_inspector_diplomacy(
     // Relazioni, Sanzioni & Guerra (web ForeignNationCard:761-838).
     ui.add_space(8.0);
     let section_title = if government {
-        "RELAZIONI, SANZIONI & GUERRA".to_string()
+        "Relazioni, sanzioni e guerra".to_string()
     } else {
-        "RELAZIONI, SANZIONI & GUERRA (SOLO GOVERNO)".to_string()
+        "Relazioni, sanzioni e guerra (solo governo)".to_string()
     };
-    inspector_section_heading(ui, Icon::Scale, &section_title);
+    theme::section_title(ui, section_title);
     ui.add_space(3.0);
     let is_sanctioned = world.3.sanctions_against(player_iso_value, &target);
     let active_instruments = world.3.instruments_from(player_iso_value, &target);
@@ -333,8 +293,7 @@ pub(crate) fn draw_inspector_diplomacy(
             .join(", ");
         ui.label(
             egui::RichText::new(format!("Sanzioni attive: {labels}"))
-                .size(10.5)
-                .strong()
+                .size(12.0)
                 .color(theme::ACCENT_CRIMSON),
         );
     }
@@ -347,7 +306,7 @@ pub(crate) fn draw_inspector_diplomacy(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
         for instrument in open_instruments {
-            let label = format!("Sanz. {}", instrument.label());
+            let label = format!("Sanzioni {}", instrument.plural_label());
             let tooltip = format!(
                 "Impone sanzioni {} contro {} ({} CP)",
                 instrument.plural_label(),
@@ -382,7 +341,7 @@ pub(crate) fn draw_inspector_diplomacy(
         if is_sanctioned {
             let response = theme::button_enabled(
                 ui,
-                "Revoca Sanzioni",
+                "Revoca sanzioni",
                 ButtonVariant::Secondary,
                 ButtonSize::Small,
                 government,
@@ -415,11 +374,10 @@ pub(crate) fn draw_inspector_diplomacy(
         ui.add_space(4.0);
         let response = theme::button_sized_surface(
             ui,
-            "Vertice Federazione Europea",
+            "Vertice per la federazione europea",
             ButtonVariant::Secondary,
             ButtonSize::Small,
             egui::vec2(ui.available_width(), 30.0),
-            ButtonSurface::Standard,
             government,
         );
         let response = themed_tooltip(
@@ -462,7 +420,7 @@ pub(crate) fn draw_inspector_diplomacy(
         {
             let (label, enabled, tooltip) = match action {
                 crate::foreign::ForeignAction::DeclareWar => {
-                    let mut label = format!("Dichiara Guerra · {:.0} CP", war::WAR_DECLARE_COST);
+                    let mut label = format!("Dichiara guerra · {:.0} CP", war::WAR_DECLARE_COST);
                     if player_cp < war::WAR_DECLARE_COST {
                         label.push_str(&format!(" (ne hai {:.0})", player_cp));
                     }
@@ -478,7 +436,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 }
                 crate::foreign::ForeignAction::ProposePeace => {
                     let label = if war_capitulated {
-                        "Trattato dalla sezione Guerra".to_string()
+                        "Trattato dal pannello Guerra".to_string()
                     } else {
                         format!("Chiedi cessate il fuoco · {:.0} CP", war::PEACE_COST)
                     };

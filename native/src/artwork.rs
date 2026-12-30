@@ -204,7 +204,7 @@ impl ArtKey {
     }
 }
 
-fn decode_hd_png(png: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
+pub(crate) fn decode_hd_png(png: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
     let image = bevy::image::Image::from_buffer(
         png,
         ImageType::Format(ImageFormat::Png),
@@ -285,127 +285,83 @@ pub fn paint_art_cover(
     if let Some(tex) = texture_for(ctx, key) {
         let sz = tex.size_vec2();
         let uv = cover_uv(sz.x, sz.y, rect.width(), rect.height());
-        let mut mesh = egui::epaint::Mesh::with_texture(tex.id());
-        mesh.add_rect_with_uv(rect, uv, egui::Color32::WHITE);
-        // Clip cleanly using painter.image when corners are small or direct image with uv.
-        painter.image(tex.id(), rect, uv, egui::Color32::WHITE);
-        let _ = (mesh, radius);
+        painter.add(
+            egui::epaint::RectShape::filled(rect, radius, egui::Color32::WHITE)
+                .with_texture(tex.id(), uv),
+        );
     } else {
         painter.rect_filled(rect, radius, crate::theme::BG_CARD);
     }
 }
 
-/// Draw a full-width HD framed header banner with aspect-ratio-preserving crop
-/// (zero stretching) and overlaid bold title & subtitle over a smooth vignette.
-pub fn draw_header_banner(
+/// Panel header: the illustration runs edge to edge and fades into the panel
+/// surface, the title sits on it in the serif of the map. Without artwork it
+/// is a plain title bar. Returns `true` when the close button is clicked.
+pub fn panel_header(
     ui: &mut egui::Ui,
-    key: ArtKey,
-    height: f32,
+    rect: egui::Rect,
+    art: Option<ArtKey>,
     title: &str,
-    subtitle: &str,
-    accent: egui::Color32,
-) {
-    let width = ui.available_width().max(120.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    let painter = ui.painter();
-    let radius = egui::CornerRadius::same(crate::theme::RADIUS_LG);
-
-    paint_art_cover(ui.ctx(), painter, key, rect, radius);
-
-    // Smooth dark bottom vignette so title & subtitle stay ultra-legible
-    // while preserving full clarity of the crisp artwork above.
-    let grad_rect = egui::Rect::from_min_max(
-        egui::pos2(rect.left(), rect.top() + rect.height() * 0.20),
-        rect.max,
-    );
-    painter.add(crate::theme::vertical_gradient_shape(
-        grad_rect,
-        egui::CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: crate::theme::RADIUS_LG,
-            se: crate::theme::RADIUS_LG,
-        },
-        egui::Color32::from_rgba_unmultiplied(10, 14, 20, 22),
-        egui::Color32::from_rgba_unmultiplied(8, 11, 17, 232),
-    ));
-    // Subtle top accent sheen hairline uniting all tab banners.
-    painter.hline(
-        (rect.left() + 8.0)..=(rect.right() - 8.0),
-        rect.top() + 1.5,
-        egui::Stroke::new(
-            1.2,
-            egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150),
-        ),
-    );
-    let tr = egui::pos2(rect.right() - 10.0, rect.top() + 10.0);
-    let tick = egui::Stroke::new(
-        1.0,
-        egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 120),
-    );
-    painter.line_segment([tr, egui::pos2(tr.x - 10.0, tr.y)], tick);
-    painter.line_segment([tr, egui::pos2(tr.x, tr.y + 10.0)], tick);
-
-    // Left brass/accent bar and crisp editorial typography.
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 10.0, rect.bottom() - 46.0),
-            egui::pos2(rect.left() + 13.5, rect.bottom() - 10.0),
-        ),
-        egui::CornerRadius::same(2),
-        accent,
-    );
-    painter.text(
-        egui::pos2(rect.left() + 21.0, rect.bottom() - 44.0),
-        egui::Align2::LEFT_TOP,
-        title,
-        crate::theme::font_ui_bold(ui.ctx(), 16.5),
+    close_tooltip: &str,
+) -> bool {
+    let top = egui::CornerRadius {
+        nw: crate::theme::RADIUS_LG,
+        ne: crate::theme::RADIUS_LG,
+        sw: 0,
+        se: 0,
+    };
+    if let Some(key) = art {
+        paint_art_cover(ui.ctx(), ui.painter(), key, rect, top);
+        crate::skin::panel_fade(ui.painter(), rect);
+    }
+    let baseline = if art.is_some() {
+        rect.bottom() - 26.0
+    } else {
+        rect.center().y
+    };
+    // Long country names shrink instead of running out of the panel.
+    let layout = |size: f32| {
+        ui.painter().layout_no_wrap(
+            title.to_string(),
+            crate::theme::font_title(ui.ctx(), size),
+            crate::theme::TEXT_PRIMARY,
+        )
+    };
+    let room = rect.width() - 40.0;
+    let mut galley = layout(26.0);
+    if galley.size().x > room {
+        galley = layout((26.0 * room / galley.size().x).max(14.0));
+    }
+    ui.painter().galley(
+        egui::pos2(rect.left() + 20.0, baseline - galley.size().y * 0.5),
+        galley,
         crate::theme::TEXT_PRIMARY,
     );
-    painter.text(
-        egui::pos2(rect.left() + 21.0, rect.bottom() - 24.0),
-        egui::Align2::LEFT_TOP,
-        subtitle,
-        crate::theme::font_ui_regular(ui.ctx(), 12.5),
-        crate::theme::TEXT_SECONDARY,
+    let close_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 28.0, rect.top() + 28.0),
+        egui::vec2(32.0, 32.0),
     );
-    painter.rect_stroke(
-        rect,
-        radius,
-        egui::Stroke::new(1.2, crate::theme::BORDER_STRONG),
-        egui::StrokeKind::Inside,
-    );
+    let mut close_ui = ui.new_child(egui::UiBuilder::new().max_rect(close_rect));
+    crate::theme::icon_button(
+        &mut close_ui,
+        crate::icons::Icon::Close,
+        crate::theme::ButtonVariant::Ghost,
+        crate::theme::ButtonSize::Medium,
+        Some(close_tooltip),
+    )
+    .clicked()
 }
 
 /// Draw a crisp framed 16:9 editorial thumbnail for any embedded artwork key.
-pub fn draw_art_thumbnail(
-    ui: &mut egui::Ui,
-    key: ArtKey,
-    width: f32,
-    height: f32,
-    border: egui::Color32,
-) {
+pub fn draw_art_thumbnail(ui: &mut egui::Ui, key: ArtKey, width: f32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    let painter = ui.painter();
-    let radius = egui::CornerRadius::same(6);
-    paint_art_cover(ui.ctx(), painter, key, rect, radius);
-    painter.rect_stroke(
-        rect,
-        radius,
-        egui::Stroke::new(1.1, border),
-        egui::StrokeKind::Inside,
-    );
+    let radius = egui::CornerRadius::same(crate::theme::RADIUS_SM);
+    paint_art_cover(ui.ctx(), ui.painter(), key, rect, radius);
 }
 
 /// Draw a crisp framed 16:9 editorial thumbnail for a News card.
 pub fn draw_news_thumbnail(ui: &mut egui::Ui, category: &str, width: f32, height: f32) {
-    draw_art_thumbnail(
-        ui,
-        ArtKey::news_for_category(category),
-        width,
-        height,
-        crate::theme::BORDER_MEDIUM,
-    );
+    draw_art_thumbnail(ui, ArtKey::news_for_category(category), width, height);
 }
 
 #[cfg(test)]
