@@ -17,6 +17,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) province_index: Option<Res<'w, crate::map::ProvinceIndex>>,
     pub(crate) province_labels: Option<Res<'w, crate::map::ProvinceLabels>>,
     pub(crate) land_borders: Option<Res<'w, crate::map::MapLandBorders>>,
+    pub(crate) player_plants: Res<'w, crate::globe::PlayerPlants>,
     pub(crate) placement: ResMut<'w, PlantPlacementState>,
     pub(crate) start_menu: ResMut<'w, StartMenuState>,
     pub(crate) world_ui: ResMut<'w, WorldUiState>,
@@ -1293,8 +1294,7 @@ ui.set_height(28.0);
                 &cameras,
                 &economies,
                 selected_iso.as_deref(),
-                shell.cities.as_deref(),
-                shell.land_index.as_deref(),
+                &shell.player_plants,
                 &block,
             )
         } else {
@@ -1326,6 +1326,7 @@ ui.set_height(28.0);
             shell.land_index.as_deref(),
             shell.province_index.as_deref(),
             shell.land_borders.as_deref(),
+            &shell.player_plants,
             &block,
         ) {
             sfx.play(SfxKind::UiClick);

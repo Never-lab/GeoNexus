@@ -1,4 +1,5 @@
 use std::f32::consts::PI;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 
@@ -176,7 +177,7 @@ fn lat_lon_dir(lat: f32, lon: f32) -> Vec3 {
 /// created once and reused by every route, never per frame.
 #[derive(Resource, Default)]
 pub(crate) struct RouteSync {
-    key: String,
+    key: Option<u64>,
     line_materials: [Option<Handle<StandardMaterial>>; 3],
 }
 
@@ -262,12 +263,12 @@ fn arc_line_mesh(
 
 /// The line materials are kept: they do not depend on the game.
 fn clear_route_key(mut sync: ResMut<RouteSync>) {
-    sync.key.clear();
+    sync.key = None;
 }
 
 // Bevy system: the 8 parameters are ECS-injected, not a callable API.
 #[allow(clippy::too_many_arguments)]
-fn sync_routes(
+pub(crate) fn sync_routes(
     mut commands: Commands,
     wars: Res<ActiveWars>,
     mut sync: ResMut<RouteSync>,
@@ -286,21 +287,15 @@ fn sync_routes(
         return;
     };
     let from_player = lat_lon_dir(player.lat as f32, player.lon as f32);
-    let trade_partners = player.partner_isos().to_vec();
-    let energy_partners = player.energy_partner_isos().to_vec();
+    let trade_partners = player.partner_isos();
+    let energy_partners = player.energy_partner_isos();
 
-    let war_key = wars
-        .fronts
-        .iter()
-        .map(|front| format!("{}>{}", front.attacker, front.defender))
-        .collect::<Vec<_>>()
-        .join(",");
-    let key = format!(
-        "P:{player_iso}|T:{}|E:{}|W:{}",
-        trade_partners.join(","),
-        energy_partners.join(","),
-        war_key
-    );
+    let mut hasher = DefaultHasher::new();
+    (player_iso, trade_partners, energy_partners).hash(&mut hasher);
+    for front in &wars.fronts {
+        (&front.attacker, &front.defender).hash(&mut hasher);
+    }
+    let key = Some(hasher.finish());
     if key == sync.key {
         return;
     }

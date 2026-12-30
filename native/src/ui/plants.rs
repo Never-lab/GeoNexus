@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use super::*;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex};
 use crate::economy::PlantKind;
-use crate::globe::{resolve_nation_plant_coords, PlantMarkerInfo, GLOBE_RADIUS};
+use crate::globe::{PlantMarkerInfo, PlayerPlant, PlayerPlants, GLOBE_RADIUS};
 use crate::picking::cursor_world_to_lon_lat;
 use crate::world3d::infra::separate_sites;
 
@@ -252,8 +252,7 @@ pub(crate) fn draw_plant_badges_overlay(
     cameras: &Query<(&Camera, &GlobalTransform)>,
     economies: &Query<(&Nation, &mut NationEconomy)>,
     selected_iso: Option<&str>,
-    cities: Option<&crate::cities::WorldCities>,
-    land_index: Option<&CountryLandIndex>,
+    player_plants: &PlayerPlants,
     block: &ShellPointerBlock,
 ) -> (Option<PlantMarkerInfo>, Option<Option<String>>) {
     if !visible || block.modal_open {
@@ -286,28 +285,15 @@ pub(crate) fn draw_plant_badges_overlay(
         let Some((nation, economy)) = economies.iter().find(|(n, _)| n.iso_num == iso) else {
             continue;
         };
-        let plants = crate::globe::select_representative_plants(resolve_nation_plant_coords(
-            &nation.iso_num,
-            economy,
-            land_index,
-        ));
-        let mut sites: Vec<_> = plants.iter().map(|&(_, lat, lon)| (lat, lon)).collect();
-        if view == MapView::Map {
-            sites = separate_sites(&nation.iso_num, sites, cities, land_index);
-        }
-        for ((plant, _, _), (lat, lon)) in plants.into_iter().zip(sites) {
+        for shown in &player_plants.shown {
+            let plant = shown.plant;
             let world = match view {
-                MapView::Map => {
-                    let p = crate::map::flat_project(lon as f64, lat as f64);
-                    let gz = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, 0.28);
-                    Vec3::new(p.x, p.y, gz + 0.04)
-                }
+                MapView::Map => shown.on_map,
                 MapView::Globe => {
-                    let w = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
-                    if !globe_badge_visible(w, cam_pos) {
+                    if !globe_badge_visible(shown.on_globe, cam_pos) {
                         continue;
                     }
-                    w
+                    shown.on_globe
                 }
             };
             let Ok(vp) = camera.world_to_viewport(cam_transform, world) else {
@@ -844,6 +830,7 @@ pub(crate) fn draw_nexus_map_overlay(
     land_index: Option<&CountryLandIndex>,
     province_index: Option<&crate::map::ProvinceIndex>,
     land_borders: Option<&crate::map::MapLandBorders>,
+    player_plants: &PlayerPlants,
     block: &ShellPointerBlock,
 ) -> Option<LivingMapClick> {
     if block.modal_open {
@@ -917,11 +904,8 @@ pub(crate) fn draw_nexus_map_overlay(
     let mut clicked_target: Option<LivingMapClick> = None;
 
     // Player's plants, then data centers: same order as the 3D models.
-    let plants = player.map_or_else(Vec::new, |econ| {
-        let coords = resolve_nation_plant_coords(&econ.iso_num, econ, land_index);
-        crate::globe::select_representative_plants(coords)
-    });
-    let mut sites: Vec<_> = plants.iter().map(|&(_, lat, lon)| (lat, lon)).collect();
+    let plants = &player_plants.shown;
+    let mut sites: Vec<_> = plants.iter().map(|p| (p.lat, p.lon)).collect();
     sites.extend(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon)));
     if view == MapView::Map {
         sites = separate_sites(player_iso, sites, cities, land_index);
@@ -948,7 +932,7 @@ pub(crate) fn draw_nexus_map_overlay(
                 egui::Color32::from_rgba_unmultiplied(200, 174, 116, 128)
             };
             if let Some(cap_screen) = project_geo(cap_pos.0, cap_pos.1, 0.024) {
-                for (idx, (plant, _, _)) in plants.iter().enumerate() {
+                for (idx, PlayerPlant { plant, .. }) in plants.iter().enumerate() {
                     let (lat, lon) = plant_sites[idx];
                     let Some(p_screen) = project_geo(lat, lon, 0.024) else {
                         continue;

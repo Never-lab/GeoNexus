@@ -11,6 +11,7 @@ use crate::{
     globe::GLOBE_RADIUS,
     icon_mesh::prism_mesh,
     sea::{sea_path, SeaPath},
+    world3d::fingerprint,
 };
 
 /// Constant skim height above the ocean along the whole sea path: a ship
@@ -54,7 +55,7 @@ impl Plugin for ShipsPlugin {
 
 #[derive(Resource, Default)]
 pub(crate) struct ShipRoutes {
-    key: String,
+    key: Option<u64>,
 }
 
 #[derive(Component)]
@@ -104,7 +105,7 @@ pub(crate) fn sync_trade_ships(
         return;
     };
     // Keyed by player too: loading another nation's save must reroute.
-    let key = format!("{}:{}", player_iso, player.partner_isos().join(","));
+    let key = Some(fingerprint(&(player_iso, player.partner_isos())));
     if key == routes.key {
         return;
     }

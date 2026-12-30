@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bevy::prelude::*;
 
@@ -33,9 +34,9 @@ use crate::world3d::{
 
 #[derive(Resource, Default)]
 pub(crate) struct Military3dSync {
-    chokepoint_key: String,
-    occupation_key: String,
-    war_key: String,
+    chokepoint_key: Option<u64>,
+    occupation_key: Option<u64>,
+    war_key: Option<u64>,
 }
 
 /// Caches the live curved frontline points computed for each active war's 3D
@@ -666,13 +667,14 @@ pub(crate) fn sync_war_occupation_overlays(
         return;
     };
 
-    let mut key = String::with_capacity(96);
+    let mut hasher = DefaultHasher::new();
     for f in &wars.fronts {
         if f.phase == WarPhase::Fighting {
             let bucket = (f.attacker_progress / 2.0).round() as i32;
-            key.push_str(&format!("{}>{}:{};", f.attacker, f.defender, bucket));
+            (&f.attacker, &f.defender, bucket).hash(&mut hasher);
         }
     }
+    let key = Some(hasher.finish());
     if key == sync.occupation_key {
         return;
     }
@@ -803,13 +805,11 @@ pub(crate) fn sync_chokepoint_fleets(
     existing: Query<Entity, With<ChokepointFleet>>,
     mut sync: ResMut<Military3dSync>,
 ) {
-    let mut key = String::with_capacity(96);
+    let mut hasher = DefaultHasher::new();
     for cp in &nexus.chokepoints {
-        key.push_str(cp.id.short_label());
-        key.push(':');
-        key.push_str(cp.status.label_it());
-        key.push(';');
+        (cp.id, cp.status as u8).hash(&mut hasher);
     }
+    let key = Some(hasher.finish());
     if key == sync.chokepoint_key {
         return;
     }
@@ -933,24 +933,21 @@ pub(crate) fn sync_war_front_units(
 
     // The player is part of the key: loading another nation's save flips the
     // friend/foe liveries and moves the domestic unrest markers.
-    let mut key = format!(
-        "P:{p_iso}U:{}G:{}|",
-        u8::from(player_unrest),
-        u8::from(player_grid_stress)
-    );
+    let mut hasher = DefaultHasher::new();
+    (p_iso, player_unrest, player_grid_stress).hash(&mut hasher);
     for f in &wars.fronts {
         if f.phase == WarPhase::Fighting {
             let bucket = (f.attacker_progress / 2.0).round() as i32;
+            // Not `get`: its key would need two new strings per front.
             let cache_len = front_cache
                 .frontline_points
-                .get(&(f.attacker.clone(), f.defender.clone()))
-                .map_or(0, Vec::len);
-            key.push_str(&format!(
-                "{}>{}:{}:{};",
-                f.attacker, f.defender, bucket, cache_len
-            ));
+                .iter()
+                .find(|((att, def), _)| *att == f.attacker && *def == f.defender)
+                .map_or(0, |(_, points)| points.len());
+            (&f.attacker, &f.defender, bucket, cache_len).hash(&mut hasher);
         }
     }
+    let key = Some(hasher.finish());
     if key == sync.war_key {
         return;
     }
