@@ -1238,7 +1238,9 @@ fn draw_chokepoints_and_memory(
                             .color(crate::theme::TEXT_PRIMARY),
                     );
                     ui.label(
-                        egui::RichText::new(if cp.days_left > 0 {
+                        egui::RichText::new(if cp.persistent {
+                            format!("{} · finché non intervieni", cp.status.label_it())
+                        } else if cp.days_left > 0 {
                             format!("{} · {}g", cp.status.label_it(), cp.days_left)
                         } else {
                             cp.status.label_it().to_string()
@@ -1555,7 +1557,17 @@ pub(crate) fn draw_tab_state(
                     Some(&promise.summary),
                     promise.progress as f32 / 100.0,
                     bar,
-                    &format!("{}%", promise.progress),
+                    &if promise.hold_days > 0
+                        && promise.status == crate::mandate::PromiseStatus::Active
+                    {
+                        format!(
+                            "Regge da {}/{} g",
+                            promise.hold_days,
+                            crate::mandate::PROMISE_HOLD_DAYS
+                        )
+                    } else {
+                        format!("{}%", promise.progress)
+                    },
                 );
             }
         });

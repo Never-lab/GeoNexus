@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::campaign::{CampaignState, CareerRank};
+use crate::choices::{self, Area, Choice};
 use crate::economy::{NationEconomy, SocialGroupId};
 use crate::news::{NewsDraft, NewsLog};
 
@@ -165,6 +166,53 @@ pub struct MandateState {
     /// Opening monthly fiscal balance captured when the mandate opens.
     #[serde(default)]
     pub baseline_balance: f64,
+    /// Keys of the decisions already in force when the mandate opened.
+    #[serde(default)]
+    pub opening_choices: Option<Vec<String>>,
+}
+
+/// Days in a row a condition must hold before the promise counts as kept.
+pub const PROMISE_HOLD_DAYS: u32 = 30;
+
+/// Decisions taken since the mandate opened that concern `area`, as text.
+fn decisive(mandate_opening: &[String], current: &[Choice], area: Area) -> Option<String> {
+    let mut labels: Vec<&str> = Vec::new();
+    for choice in current {
+        if choice.concerns(area)
+            && !mandate_opening.contains(&choice.key)
+            && !labels.contains(&choice.label.as_str())
+        {
+            labels.push(&choice.label);
+        }
+    }
+    labels.truncate(2);
+    (!labels.is_empty()).then(|| labels.join(" e "))
+}
+
+/// Open objectives and promises on day 0, before the player can act, so that
+/// every later decision is recognised as one.
+pub fn open_mandate(
+    mandate: &mut MandateState,
+    nation: &NationEconomy,
+    campaign: &CampaignState,
+    strategic: &[Choice],
+    day: u32,
+) {
+    if mandate.objectives.is_empty() {
+        open(mandate, nation, campaign, day);
+    }
+    if mandate.promises.is_empty() {
+        open_promises(mandate, nation, campaign, day);
+    }
+    if mandate.opening_choices.is_none() {
+        mandate.opening_choices = Some(
+            choices::domestic(nation, campaign)
+                .iter()
+                .chain(strategic)
+                .map(|choice| choice.key.clone())
+                .collect(),
+        );
+    }
 }
 
 /// GDP-proportional sovereign default thresholds `(hard_floor, spread_floor, debt_floor)`
@@ -211,27 +259,26 @@ pub fn evaluate(
     mandate: &mut MandateState,
     nation: &NationEconomy,
     campaign: &CampaignState,
+    strategic: &[Choice],
     day: u32,
     month_end: bool,
 ) {
     if mandate.outcome.is_some() {
         return;
     }
-    if mandate.objectives.is_empty() {
-        open(mandate, nation, campaign, day);
-    }
-    if mandate.promises.is_empty() {
-        open_promises(mandate, nation, campaign, day);
-    }
+    open_mandate(mandate, nation, campaign, strategic, day);
     if mandate.quarterly_baseline.is_none() {
         mandate.quarterly_baseline = Some(snapshot_baseline(nation, day));
     }
     let laws = law_count(nation);
     let new_laws = laws.saturating_sub(mandate.baseline_laws);
-    let energy_action = nation.plant_count() > mandate.baseline_plants
-        || nation.has_law("green_grid_act")
-        || nation.has_law("nuclear_revival")
-        || nation.has_law("energy_price_cap");
+    let mut current = choices::domestic(nation, campaign);
+    current.extend_from_slice(strategic);
+    let opening = mandate.opening_choices.clone().unwrap_or_default();
+    let chosen = |area| decisive(&opening, &current, area);
+    let energy_action = chosen(Area::Energy).is_some();
+    let governed = chosen(Area::Economy).is_some();
+    let campaigned = chosen(Area::Campaign).is_some();
     let support = player_party_support(nation).unwrap_or(mandate.baseline_support);
     let mut newly_done = false;
     for objective in &mut mandate.objectives {
@@ -241,7 +288,9 @@ pub fn evaluate(
         let fulfilled = match objective.metric.as_str() {
             "energy_security" => {
                 let pct = js_round(nation.energy_reserve_ratio * 100.0);
-                let new_plants = nation.plant_count().saturating_sub(mandate.baseline_plants);
+                let new_plants = nation
+                    .operational_plant_count()
+                    .saturating_sub(mandate.baseline_plants);
                 objective.current = pct;
                 if objective.target >= 116.0 && pct >= 114.0 {
                     // Surplus nations (e.g. France 125%, USA 114%) must expand real
@@ -280,7 +329,7 @@ pub fn evaluate(
                 );
                 objective.progress =
                     js_round((bal * 65.0 + spread * 35.0).max(debt * 100.0)) as u32;
-                balanced || debt_cut
+                (balanced || debt_cut) && governed
             }
             "consensus_stability" => {
                 objective.current = round1(nation.approval_pct);
@@ -295,13 +344,14 @@ pub fn evaluate(
                 nation.approval_pct >= approval_target
                     && nation.stability_pct >= 76.0
                     && nation.treasury_b >= 0.0
+                    && governed
             }
             "opp_poll_surge" => {
                 objective.current = round1(support);
                 let gained = support - mandate.baseline_support;
                 let needed = (objective.target - mandate.baseline_support).max(1.0);
                 objective.progress = js_round(gained / needed * 100.0).clamp(0.0, 100.0) as u32;
-                support >= objective.target
+                support >= objective.target && campaigned
             }
             "opp_weaken_incumbent" => {
                 objective.current = round1(nation.approval_pct);
@@ -311,7 +361,8 @@ pub fn evaluate(
                         * 100.0,
                 )
                 .clamp(0.0, 100.0) as u32;
-                nation.approval_pct <= objective.target || campaign.player_government
+                (nation.approval_pct <= objective.target && campaigned)
+                    || campaign.player_government
             }
             "opp_win_election" => {
                 objective.current = if campaign.player_government { 1.0 } else { 0.0 };
@@ -337,7 +388,7 @@ pub fn evaluate(
             }
         }
     }
-    update_promises(mandate, nation, campaign, day, new_laws, support);
+    update_promises(mandate, nation, campaign, day, new_laws, support, &chosen);
 
     // Only the evaluation that closes the last objective is a victory: once the
     // player acknowledges it the game goes on and defeats stay possible.
@@ -352,9 +403,15 @@ pub fn evaluate(
         return;
     }
     let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
-    let default = (nation.treasury_b <= spread_floor && nation.spread_bps >= 360.0)
+    // A default always follows a warning given at an earlier month end.
+    if nation.treasury_b >= 0.0 {
+        mandate.last_default_warning_day = 0;
+    }
+    let warned = (1..day).contains(&mandate.last_default_warning_day);
+    let insolvent = (nation.treasury_b <= spread_floor && nation.spread_bps >= 360.0)
         || (nation.debt_to_gdp_pct >= 180.0 && nation.treasury_b <= debt_floor)
         || nation.treasury_b <= hard_floor;
+    let default = insolvent && warned;
     let collapse = nation.unrest_pct >= 88.0 && nation.stability_pct <= 20.0;
     let red = nation.approval_pct <= 26.0
         || nation.stability_pct <= 24.0
@@ -387,12 +444,13 @@ pub fn evaluate_live(
     mandate: &mut MandateState,
     nation: &mut NationEconomy,
     campaign: &mut CampaignState,
+    strategic: &[Choice],
     news: &NewsLog,
     day: u32,
     month_end: bool,
     show_quarterly_briefing: bool,
 ) -> Vec<NewsDraft> {
-    evaluate(mandate, nation, campaign, day, month_end);
+    evaluate(mandate, nation, campaign, strategic, day, month_end);
     let mut drafts = Vec::new();
     // Issue #84: warn the player before sovereign default triggers so they can react!
     if campaign.player_government && month_end && mandate.outcome.is_none() {
@@ -552,9 +610,12 @@ fn update_promises(
     day: u32,
     new_laws: u32,
     support: f64,
+    chosen: &dyn Fn(Area) -> Option<String>,
 ) {
     let services = services_avg(nation);
-    let new_plants = nation.plant_count().saturating_sub(mandate.baseline_plants);
+    let new_plants = nation
+        .operational_plant_count()
+        .saturating_sub(mandate.baseline_plants);
     for promise in &mut mandate.promises {
         if promise.status != PromiseStatus::Active {
             continue;
@@ -698,39 +759,37 @@ fn update_promises(
             }
             _ => (false, String::new()),
         };
-        let needs_hold = matches!(
-            promise.metric.as_str(),
-            "promise_energy"
-                | "promise_fiscal"
-                | "promise_growth"
-                | "promise_opp_polls"
-                | "promise_opp_pressure"
-        );
-        let kept = if condition_met {
-            if !needs_hold {
-                true
-            } else if day == 0 {
-                promise.hold_days = 0;
-                promise.last_eval_day = 0;
-                false
-            } else {
-                let step = day.saturating_sub(promise.last_eval_day).clamp(1, 30);
-                promise.hold_days = promise.hold_days.saturating_add(step);
-                promise.last_eval_day = day;
-                promise.hold_days >= 30
+        let choice = match promise.metric.as_str() {
+            // Winning the election is itself the decisive act.
+            metric if metric.starts_with("promise_opp") && campaign.player_government => {
+                Some("la vittoria elettorale".into())
             }
-        } else {
-            promise.hold_days = 0;
-            promise.last_eval_day = day;
-            false
+            "promise_opp_polls" | "promise_opp_pressure" | "promise_opp_win" => {
+                chosen(Area::Campaign)
+            }
+            "promise_energy" | "promise_energy_invest" => chosen(Area::Energy),
+            _ => chosen(Area::Economy),
         };
+        // Reaching the goal is not enough: it takes a decision, and time. Extra
+        // evaluations on the same day, after UI actions, add nothing.
+        promise.hold_days = if condition_met && choice.is_some() {
+            promise.hold_days + day.saturating_sub(promise.last_eval_day).min(30)
+        } else {
+            0
+        };
+        promise.last_eval_day = day;
+        let kept = choice.is_some()
+            && condition_met
+            && (promise.metric == "promise_opp_win" || promise.hold_days >= PROMISE_HOLD_DAYS);
         if kept {
             promise.status = PromiseStatus::Kept;
             promise.progress = 100;
-            promise.completion_reason = reason;
+            promise.completion_reason =
+                format!("{reason} Scelta decisiva: {}", choice.unwrap_or_default());
         } else {
             promise.progress = promise.progress.min(99);
-            if day > promise.deadline_day {
+            // A condition already holding may run its month past the deadline.
+            if day > promise.deadline_day && promise.hold_days == 0 {
                 promise.status = PromiseStatus::Broken;
             }
         }
@@ -1085,8 +1144,8 @@ pub fn acknowledge_with_transition(
             mandate.streak = 0;
             mandate.objectives.clear();
             mandate.promises.clear();
-            open(mandate, nation, campaign, day);
-            open_promises(mandate, nation, campaign, day);
+            mandate.opening_choices = None;
+            open_mandate(mandate, nation, campaign, &[], day);
             news.push(NewsDraft {
                 day,
                 category: "politics",
@@ -1122,8 +1181,8 @@ pub fn acknowledge_with_transition(
                 mandate.streak = 0;
                 mandate.objectives.clear();
                 mandate.promises.clear();
-                open(mandate, nation, campaign, day);
-                open_promises(mandate, nation, campaign, day);
+                mandate.opening_choices = None;
+                open_mandate(mandate, nation, campaign, &[], day);
             }
         }
         _ => {}
@@ -1279,7 +1338,7 @@ mod tests {
         let nation = italy();
         let campaign = CampaignState::default();
         let mut mandate = MandateState::default();
-        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
         assert_eq!(mandate.objectives.len(), 3);
         assert_eq!(mandate.promises.len(), 3);
         assert_eq!(mandate.objectives[0].metric, "energy_security");
@@ -1299,19 +1358,23 @@ mod tests {
         let mut nation = italy();
         let mut campaign = CampaignState::default();
         let mut mandate = MandateState::default();
-        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
         mandate.objectives[0].done = true;
         mandate.objectives[1].done = true;
         nation.monthly_balance_b = 1.0;
         nation.spread_bps = 100.0;
-        evaluate(&mut mandate, &nation, &campaign, 1, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 1, false);
+        assert!(mandate.outcome.is_none(), "luck alone is not a victory");
+        nation.nudge_tariffs_by(1.0);
+        evaluate(&mut mandate, &nation, &campaign, &[], 1, false);
         assert_eq!(mandate.outcome.as_deref(), Some("Mandato compiuto"));
         acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, 1);
-        evaluate(&mut mandate, &nation, &campaign, 2, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 2, false);
         assert!(mandate.outcome.is_none(), "victory modal must not loop");
         // The game goes on, defeats included.
         nation.treasury_b = -130.0;
-        evaluate(&mut mandate, &nation, &campaign, 30, true);
+        mandate.last_default_warning_day = 1;
+        evaluate(&mut mandate, &nation, &campaign, &[], 30, true);
         assert_eq!(mandate.outcome.as_deref(), Some("Default sovrano"));
     }
 
@@ -1320,11 +1383,14 @@ mod tests {
         let mut nation = italy();
         let campaign = CampaignState::default();
         let mut mandate = MandateState::default();
-        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
         nation.treasury_b = -85.0;
         nation.spread_bps = 380.0;
         nation.debt_to_gdp_pct = 165.0;
-        evaluate(&mut mandate, &nation, &campaign, 90, true);
+        evaluate(&mut mandate, &nation, &campaign, &[], 60, true);
+        assert!(mandate.outcome.is_none(), "no default without a warning");
+        mandate.last_default_warning_day = 60;
+        evaluate(&mut mandate, &nation, &campaign, &[], 90, true);
         assert_eq!(mandate.outcome.as_deref(), Some("Default sovrano"));
         acknowledge(&mut mandate, &mut nation);
         assert!(mandate.outcome.is_none());
@@ -1339,13 +1405,13 @@ mod tests {
         let mut nation = italy();
         let campaign = CampaignState::default();
         let mut mandate = MandateState::default();
-        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
         nation.approval_pct = 22.0;
         nation.stability_pct = 23.0;
-        evaluate(&mut mandate, &nation, &campaign, 60, true);
+        evaluate(&mut mandate, &nation, &campaign, &[], 60, true);
         assert_eq!(mandate.streak, 1);
         assert!(mandate.outcome.is_none());
-        evaluate(&mut mandate, &nation, &campaign, 90, true);
+        evaluate(&mut mandate, &nation, &campaign, &[], 90, true);
         assert_eq!(mandate.streak, 2);
         assert_eq!(mandate.outcome.as_deref(), Some("Caduta del governo"));
     }
@@ -1355,9 +1421,9 @@ mod tests {
         let mut nation = italy();
         let mut campaign = CampaignState::default();
         let mut mandate = MandateState::default();
-        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
         nation.approval_pct = 14.0;
-        evaluate(&mut mandate, &nation, &campaign, 60, true);
+        evaluate(&mut mandate, &nation, &campaign, &[], 60, true);
         assert_eq!(mandate.outcome.as_deref(), Some("Caduta del governo"));
 
         let drafts = acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, 60);
@@ -1392,13 +1458,15 @@ mod tests {
         let mut campaign = CampaignState::default();
         let mut mandate = MandateState::default();
         let mut news = NewsLog::default();
-        evaluate(&mut mandate, &nation, &campaign, 0, false);
+        evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
         let cred_before = campaign.credibility;
         nation.monthly_balance_b = 2.0;
+        nation.nudge_tariffs_by(1.0);
         let drafts = evaluate_live(
             &mut mandate,
             &mut nation,
             &mut campaign,
+            &[],
             &news,
             30,
             true,
@@ -1420,6 +1488,7 @@ mod tests {
             &mut mandate,
             &mut nation,
             &mut campaign,
+            &[],
             &news,
             90,
             true,
@@ -1477,17 +1546,18 @@ mod tests {
         // Small nation defaults at -$15B (previously impossible until -$120B)
         let campaign = CampaignState::default();
         let mut small_m = MandateState::default();
-        evaluate(&mut small_m, &small, &campaign, 0, false);
+        evaluate(&mut small_m, &small, &campaign, &[], 0, false);
         small.treasury_b = s_hard - 1.0;
-        evaluate(&mut small_m, &small, &campaign, 30, true);
+        small_m.last_default_warning_day = 1;
+        evaluate(&mut small_m, &small, &campaign, &[], 30, true);
         assert_eq!(small_m.outcome.as_deref(), Some("Default sovrano"));
 
         // Large nation (USA) does NOT default at -$130B (would have failed in 2 months before)
         let mut large_m = MandateState::default();
-        evaluate(&mut large_m, &large, &campaign, 0, false);
+        evaluate(&mut large_m, &large, &campaign, &[], 0, false);
         large.treasury_b = -130.0;
         large.spread_bps = 120.0;
-        evaluate(&mut large_m, &large, &campaign, 60, true);
+        evaluate(&mut large_m, &large, &campaign, &[], 60, true);
         assert!(
             large_m.outcome.is_none(),
             "USA must not default on -$130B: {:?}",
@@ -1498,12 +1568,13 @@ mod tests {
         let mut med_m = MandateState::default();
         let mut med_camp = CampaignState::default();
         let news = NewsLog::default();
-        evaluate(&mut med_m, &medium, &med_camp, 0, false);
+        evaluate(&mut med_m, &medium, &med_camp, &[], 0, false);
         medium.treasury_b = m_hard * 0.72;
         let drafts = evaluate_live(
             &mut med_m,
             &mut medium,
             &mut med_camp,
+            &[],
             &news,
             30,
             true,
@@ -1592,6 +1663,7 @@ mod tests {
                     &mut mandate,
                     it,
                     &mut campaign,
+                    &[],
                     &news,
                     clock.day,
                     month_end,
@@ -1630,8 +1702,8 @@ mod tests {
         for nation in &majors {
             let campaign = CampaignState::default();
             let mut mandate = MandateState::default();
-            evaluate(&mut mandate, nation, &campaign, 0, false);
-            evaluate(&mut mandate, nation, &campaign, 1, false);
+            evaluate(&mut mandate, nation, &campaign, &[], 0, false);
+            evaluate(&mut mandate, nation, &campaign, &[], 1, false);
             let kept_day1: Vec<&str> = mandate
                 .promises
                 .iter()
@@ -1667,6 +1739,7 @@ mod tests {
             &mut fr_mandate,
             &france,
             &CampaignState::default(),
+            &[],
             0,
             false,
         );
@@ -1677,25 +1750,30 @@ mod tests {
         let mut camp = CampaignState::default();
         let mut m = MandateState::default();
         let news = NewsLog::default();
-        evaluate(&mut m, &it, &camp, 0, false);
+        evaluate(&mut m, &it, &camp, &[], 0, false);
         it.monthly_balance_b = 1.5;
+        it.nudge_tariffs_by(1.0);
         for d in 1..30 {
-            let drafts = evaluate_live(&mut m, &mut it, &mut camp, &news, d, false, false);
+            // Extra evaluations after UI actions on the same day add nothing.
+            for _ in 0..3 {
+                evaluate(&mut m, &it, &camp, &[], d, false);
+            }
+            let drafts = evaluate_live(&mut m, &mut it, &mut camp, &[], &news, d, false, false);
             assert!(
                 m.promises.iter().all(|p| p.status == PromiseStatus::Active),
                 "must not keep promise before 30 consecutive days (day {d})"
             );
             assert!(drafts.is_empty());
         }
-        let drafts = evaluate_live(&mut m, &mut it, &mut camp, &news, 30, true, false);
+        let drafts = evaluate_live(&mut m, &mut it, &mut camp, &[], &news, 30, true, false);
         assert!(m
             .promises
             .iter()
             .any(|p| p.id == "promise_fiscal" && p.status == PromiseStatus::Kept));
         assert!(
-            drafts
-                .iter()
-                .any(|d| d.title.contains("Promessa mantenuta") && d.body.contains("Saldo mensile")),
+            drafts.iter().any(|d| d.title.contains("Promessa mantenuta")
+                && d.body.contains("Saldo mensile")
+                && d.body.contains("Dazi Doganali")),
             "kept promise news must explain what triggered it: {drafts:?}"
         );
     }

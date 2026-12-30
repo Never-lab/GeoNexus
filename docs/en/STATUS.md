@@ -37,6 +37,30 @@ Every screen uses one component set (`theme.rs`, `modals.rs`). Its look lives in
 cooked PNG files. Game rules and dependencies are unchanged. Nicholas approved the look
 on 2026-12-30.
 
+## Simulation: additions to PR #99 (2026-12-30, branch `fix/simulation-follow-up`)
+
+They complete the fixes of PR #99 and leave its thresholds and economic balance alone.
+Only automated tests have run: **there has been no on-screen check**.
+
+- **Promises and objectives** also need a player decision taken after the mandate starts
+  (`choices.rs`), named in the news. The 30 days count once per day. In a year without
+  actions, over 51 major nations, goals reached drop from 44 to 0. In old saves only
+  decisions taken after loading count.
+- **Sovereign default** only follows a warning given at an earlier month end. Japan and
+  Hungary could default without notice before.
+- **Scenarios**: the straits of Energy Crisis and Global Storm stay in crisis until the
+  player steps in. They used to reopen by themselves on days 360 and 320.
+- **AI wars**: a crisis is announced one month before the war and can cool down.
+  Non-aggression and defence pacts are respected, and the defender's allies join as in the
+  player's wars. Over 5 years in 8 simulated games: 1 to 2 wars (3 to 6 before).
+- **Red Phone**: spread choices last and fade by 15 bps a month. The energy ones still
+  vanish the next day.
+- KPI breakdowns show data centres, doctrines and scenario shocks.
+- `sim.rs` holds the full game day, used by the clock and by multi-year tests.
+
+Known limit: with no action the United States defaults on day 120, because of the deficit
+in the opening data.
+
 ## Awaiting checks
 
 Green Rust gates do not replace manual checks. Still open:

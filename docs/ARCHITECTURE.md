@@ -48,6 +48,8 @@ testati restano raggiungibili da `crate::ui`.
 | `politics.rs` | Gruppi sociali, approvazione, scioperi, elezioni, transizione a governo rivale su caduta esecutivo (`form_caretaker_opposition_government`, #38) |
 | `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, 4 direttive con trade-off reali (#36), Rapporto Intelligence estero (`intelligence_report`, #9), scandali, missioni bilaterali |
 | `mandate.rs` | Mandato di governo, 3 Promesse di Legislatura live (`LegislaturePromise`), transizione giocabile all'Opposizione (`acknowledge_with_transition`), Crisi del Debito a 3 scelte (`DebtCrisisChoice`/`resolve_debt_crisis`), Rapporto Trimestrale ogni 90 gg (`QuarterlyReport`) (#38) |
+| `sim.rs` | Giorno di gioco completo (`advance_day`), usato dall'orologio e dai test su più anni |
+| `choices.rs` | Scelte del giocatore ricavate dallo stato, per promesse e obiettivi |
 | `campaign.rs` | Campagna elettorale, carriera, elezioni |
 | `politicians.rs`, `politician_pools.rs` | Identità e roster deterministico dei politici su 17 culture (incluso pool `ROMANIA` dedicato, #22) |
 | `diplomacy.rs` | Trattati e proposte, negoziazione (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), vertici a 6 track (`SummitTrack`, `hold_summit`/`hold_summit_roll`), storico (`ExchangeRecord`/`exchange_log`), Federazione Europea, azioni diplomatiche |

@@ -696,6 +696,7 @@ pub(crate) fn run_pending_choice(
             &mut world.7,
             &nation,
             &world.5,
+            &crate::choices::strategic(&world.8, &world.4),
             clock.day,
             // Month-end defeat checks belong to the daily tick: repeating them
             // here would count the same month twice in the crisis streak.

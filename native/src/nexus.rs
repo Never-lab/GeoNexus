@@ -324,6 +324,7 @@ pub struct DoctrineModifiers {
     pub gdp_growth_bonus: f64,
     pub spread_bps_delta: f64,
     pub energy_reserve_bonus: f64,
+    pub electricity_price_delta: f64,
     pub monthly_treasury_bonus_b: f64,
     pub monthly_cp_bonus: f64,
     pub ai_dc_cost_mult: f64,
@@ -447,6 +448,10 @@ pub struct ChokepointState {
     pub status: ChokepointStatus,
     pub days_left: u32,
     pub cause: String,
+    /// Opening scenario crisis: the countdown stays frozen until the player
+    /// deals with this strait.
+    #[serde(default)]
+    pub persistent: bool,
 }
 
 pub fn default_chokepoints() -> Vec<ChokepointState> {
@@ -457,6 +462,7 @@ pub fn default_chokepoints() -> Vec<ChokepointState> {
             status: ChokepointStatus::Open,
             days_left: 0,
             cause: "Transito marittimo ed energetico regolare".into(),
+            persistent: false,
         })
         .collect()
 }
@@ -566,6 +572,9 @@ pub struct NexusState {
     pub last_call_day: u32,
     #[serde(default)]
     pub last_war_op_day: u32,
+    /// Spread change bought or caused by Red Phone choices; it fades by itself.
+    #[serde(default)]
+    pub red_phone_spread_bps: f64,
     /// Transient queue of 3D tactical animations (cyber arcs, drone raids,
     /// naval escorts, construction bursts) drained by `world3d`.
     #[serde(skip)]
@@ -585,6 +594,7 @@ impl Default for NexusState {
             pending_call: None,
             last_call_day: 0,
             last_war_op_day: 0,
+            red_phone_spread_bps: 0.0,
             pending_vfx: Vec::new(),
         }
     }
@@ -606,6 +616,7 @@ impl NexusState {
                             status: ChokepointStatus::Open,
                             days_left: 0,
                             cause: "Transito marittimo ed energetico regolare".into(),
+                            persistent: false,
                         })
                 })
                 .collect();
@@ -627,6 +638,7 @@ impl NexusState {
         };
         if self.has_doctrine("nuc_t1") {
             m.energy_reserve_bonus += 0.03;
+            m.electricity_price_delta -= 12.0;
         }
         if self.has_doctrine("nuc_t2") {
             m.energy_reserve_bonus += 0.05;
@@ -754,7 +766,40 @@ impl NexusState {
             cp.status = status;
             cp.days_left = days;
             cp.cause = cause.into();
+            cp.persistent = false;
         }
+    }
+
+    /// Scenario crises wait for the player instead of expiring.
+    fn freeze_open_crises(&mut self) {
+        for cp in &mut self.chokepoints {
+            cp.persistent = cp.status != ChokepointStatus::Open;
+        }
+    }
+
+    fn shift_red_phone_spread(&mut self, delta_bps: f64) {
+        self.red_phone_spread_bps = (self.red_phone_spread_bps + delta_bps).clamp(-120.0, 120.0);
+    }
+
+    fn count_straits(&self, status: ChokepointStatus) -> f64 {
+        self.chokepoints
+            .iter()
+            .filter(|cp| cp.status == status)
+            .count() as f64
+    }
+
+    /// Lasting factors read by the player's daily recalculation. Called every
+    /// day and after each choice, so nothing is lost overnight.
+    fn sync_player_factors(&self, player: &mut NationEconomy) {
+        let mods = self.doctrine_modifiers();
+        let stress = (self.count_straits(ChokepointStatus::Blockaded)
+            + self.count_straits(ChokepointStatus::Tension) * 0.4)
+            * mods.chokepoint_damage_mult;
+        player.ai_datacenter_load_gw = self.active_ai_power_gw();
+        player.nexus_reserve_bonus = mods.energy_reserve_bonus;
+        player.nexus_spread_bps_delta = mods.spread_bps_delta + self.red_phone_spread_bps;
+        player.nexus_elec_price_surcharge =
+            mods.electricity_price_delta + if stress > 0.1 { stress * 4.5 } else { 0.0 };
     }
 }
 
@@ -804,6 +849,7 @@ pub fn initialize_for_scenario(
                 "Attacchi droni nel Mar Rosso: dirottamenti dal Canale di Suez",
             );
             market.oil_shock = OIL_SHOCK_MAX;
+            nexus.freeze_open_crises();
             market.scenario_oil_shock_floor = 3.5;
             // Scale energy shock to the chosen nation (Bug #7) so even high-surplus
             // countries like USA (114%) drop clearly below the 104% scenario goal!
@@ -877,6 +923,7 @@ pub fn initialize_for_scenario(
                 "Sabotaggi sospetti ai cavi sottomarini nel Mar Baltico",
             );
             market.oil_shock = OIL_SHOCK_MAX;
+            nexus.freeze_open_crises();
             market.scenario_oil_shock_floor = 3.2;
             drafts.push(make_news(
                 0,
@@ -894,6 +941,7 @@ pub fn initialize_for_scenario(
         }
     }
 
+    nexus.sync_player_factors(player);
     (nexus, drafts)
 }
 
@@ -1146,6 +1194,7 @@ pub fn unlock_doctrine(
         }
         _ => {}
     }
+    nexus.sync_player_factors(player);
 
     let msg = format!("Dottrina adottata: {} ({})!", node.title, node.path.title());
     let draft = make_news(
@@ -1326,6 +1375,7 @@ pub fn escort_chokepoint(
         ),
     };
     nexus.set_chokepoint(id, new_status, days, cause);
+    nexus.sync_player_factors(player);
     let (to_lat, to_lon) = id.lat_lon();
     nexus.pending_vfx.push(TacticalVfxEvent::NavalEscort {
         from_lat: player.lat as f32,
@@ -1534,7 +1584,7 @@ pub fn tick_nexus_daily(
 
     // 2. Advance Chokepoint timers & organic crisis triggers.
     for cp in &mut nexus.chokepoints {
-        if cp.days_left > 0 {
+        if cp.days_left > 0 && !cp.persistent {
             cp.days_left -= 1;
             if cp.days_left == 0 && cp.status != ChokepointStatus::Open {
                 cp.status = ChokepointStatus::Open;
@@ -1602,19 +1652,8 @@ pub fn tick_nexus_daily(
     // reserve/spread bonuses, and chokepoint electricity surcharges continuously
     // instead of losing them on Day 31 (Issue #86).
     let mods = nexus.doctrine_modifiers();
-    let blockaded_count = nexus
-        .chokepoints
-        .iter()
-        .filter(|c| c.status == ChokepointStatus::Blockaded)
-        .count() as f64;
-    let tension_count = nexus
-        .chokepoints
-        .iter()
-        .filter(|c| c.status == ChokepointStatus::Tension)
-        .count() as f64;
-    let chokepoint_stress =
-        (blockaded_count * 1.0 + tension_count * 0.4) * mods.chokepoint_damage_mult;
-    let ai_gw = nexus.active_ai_power_gw();
+    let blockaded_count = nexus.count_straits(ChokepointStatus::Blockaded);
+    let tension_count = nexus.count_straits(ChokepointStatus::Tension);
     let energy_straits_open = nexus
         .chokepoints
         .iter()
@@ -1632,14 +1671,7 @@ pub fn tick_nexus_daily(
         market.scenario_oil_shock_floor = 0.0;
     }
     if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
-        player.ai_datacenter_load_gw = ai_gw;
-        player.nexus_reserve_bonus = mods.energy_reserve_bonus;
-        player.nexus_spread_bps_delta = mods.spread_bps_delta;
-        player.nexus_elec_price_surcharge = if chokepoint_stress > 0.1 {
-            chokepoint_stress * 4.5
-        } else {
-            0.0
-        };
+        nexus.sync_player_factors(player);
         if nexus.scenario == ScenarioId::EnergyCrisis2026 && energy_straits_open {
             player.scenario_reserve_shock = 0.0;
             player.scenario_elec_price_shock = 0.0;
@@ -1650,6 +1682,7 @@ pub fn tick_nexus_daily(
     if month_end {
         let oil_stress =
             (blockaded_count * 0.40 + tension_count * 0.12) * mods.chokepoint_damage_mult;
+        nexus.red_phone_spread_bps -= nexus.red_phone_spread_bps.clamp(-15.0, 15.0);
         if oil_stress > 0.05 {
             market.oil_shock = (market.oil_shock + oil_stress).min(OIL_SHOCK_MAX);
         }
@@ -1701,7 +1734,10 @@ pub fn tick_nexus_daily(
             if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 50
             {
                 if player.energy_reserve_ratio < 0.94 {
-                    nexus.pending_call = Some(build_grid_blackout_call(player, ai_gw));
+                    nexus.pending_call = Some(build_grid_blackout_call(
+                        player,
+                        player.ai_datacenter_load_gw,
+                    ));
                     nexus.last_call_day = day;
                 } else if player.spread_bps > 270.0 {
                     nexus.pending_call = Some(build_spread_emergency_call(player));
@@ -1749,7 +1785,7 @@ pub fn build_chokepoint_call(id: ChokepointId, player_iso_num: &str, quote: &str
                 id: "diplomacy".into(),
                 label: "Vertice d'Emergenza con le Cancellerie".into(),
                 description: "Mediazione diplomatica rapida: costo basso ma riduce solo parzialmente la durata della crisi.".into(),
-                preview: "-4 CP · Riduce durata blocco di 35g · +5 Fiducia partner".into(),
+                preview: "-4 CP · Fissa la riapertura, 35g prima del previsto · +5 Fiducia partner".into(),
             },
         ],
     }
@@ -1973,6 +2009,8 @@ pub fn resolve_red_phone_choice(
             player.political_capital = (player.political_capital - 4.0).max(0.0);
             if let Some(cp_id) = call.chokepoint {
                 if let Some(cp) = nexus.chokepoints.iter_mut().find(|c| c.id == cp_id) {
+                    // Mediation turns a frozen crisis into one with an end date.
+                    cp.persistent = false;
                     cp.days_left = cp.days_left.saturating_sub(35);
                     if cp.days_left == 0 {
                         cp.status = ChokepointStatus::Open;
@@ -2035,6 +2073,7 @@ pub fn resolve_red_phone_choice(
         }
         "fiscal_shield" => {
             player.spread_bps = (player.spread_bps - 45.0).max(25.0);
+            nexus.shift_red_phone_spread(-45.0);
             player.treasury_b = (player.treasury_b + 1.2).min(TREASURY_MAX_B);
             player.shift_approval(-3.5);
             (
@@ -2048,6 +2087,7 @@ pub fn resolve_red_phone_choice(
         }
         "ecb_talks" => {
             player.spread_bps = (player.spread_bps - 32.0).max(25.0);
+            nexus.shift_red_phone_spread(-32.0);
             player.political_capital = (player.political_capital - 8.0).max(0.0);
             nexus.record_leader_memory("250", 8.0, true, false, "Accordo stabilità UE");
             nexus.record_leader_memory("276", 8.0, true, false, "Accordo stabilità UE");
@@ -2063,6 +2103,7 @@ pub fn resolve_red_phone_choice(
         "defy_markets" => {
             player.shift_approval(3.5);
             player.spread_bps = (player.spread_bps + 20.0).min(650.0);
+            nexus.shift_red_phone_spread(20.0);
             (
                 "Linea sovranista: consenso +3.5%, ma lo Spread sale di +20 bps.".into(),
                 format!(
@@ -2130,6 +2171,8 @@ pub fn resolve_red_phone_choice(
             )
         }
     };
+
+    nexus.sync_player_factors(player);
 
     Some((
         msg.clone(),
