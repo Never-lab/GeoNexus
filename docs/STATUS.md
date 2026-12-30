@@ -344,6 +344,20 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
 - Test dedicati aggiunti (312 totali, 0 falliti). **Non dichiarata "fatta"**:
   verifica runtime a schermo e audio su device reale resta.
 
+Completata il 2026-12-30 sul branch `feat/v1.7.0-defence-budget-audio`: il controllo dei
+criteri sul codice aveva trovato effetti solo dichiarati.
+
+- **Postura**: prima cambiava solo due indicatori. Ora Prontezza dà +8% di potenza sui
+  fronti, ma l'IA ti valuta 6 punti di forza in meno quando decide se attaccare.
+  Deterrenza, la postura di tutte le nazioni IA, è il riferimento neutro.
+- **Modernizzazione**: prima contava solo per i pacchetti di aiuti. Ora Aria e Mare
+  spostano l'obiettivo mensile delle forze (+8 e -5 Esercito); Terra è l'assetto di base.
+- **Manovra**: bozza e conferma usano la stessa stima (`forecast_maneuver`), che include
+  protesta, tensioni e stabilità in caso di stangata. Prima la bozza le taceva.
+- **Stinger**: legge approvata e respinta suonano al voto finale (la seconda non suonava
+  mai); lo scandalo suona quando scoppia, non all'apertura del pannello Governo; la firma
+  vale anche per i trattati proposti da altri e per la pace.
+
 ## Build, release e dipendenze
 
 - Dipendenze Cargo dirette: tutte già alla latest stable al 2026-12-24

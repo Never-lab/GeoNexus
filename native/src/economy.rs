@@ -1305,7 +1305,7 @@ impl NationEconomy {
         let law_co2 = clamp(1.0 + self.law_effects().co2, 0.55, 1.2);
         self.co2_emissions_mt = round2(((plant_co2 + non_power_co2) * green * law_co2).max(0.5));
 
-        let compliance = 0.88 + (self.stability_pct / 100.0) * 0.16;
+        let compliance = tax_compliance(self.stability_pct);
         // Bug #4: Sovereign hydrocarbon royalties for major peacetime oil exporters
         // (UAE, Qatar, Saudi Arabia, Norway, Kuwait, Algeria, Iran, Oman) and sovereign
         // financial/cantonal non-tax revenue for ultra-high-income hubs (Switzerland).
@@ -1361,8 +1361,7 @@ impl NationEconomy {
             + (self.debt_to_gdp_pct - 120.0).max(0.0) * 1.28
             + (primary_deficit - 0.5).max(0.0) * 14.0
             + overdraft
-            + (68.0 - self.stability_pct).max(0.0) * 1.65
-            + (self.unrest_pct - 25.0).max(0.0) * 1.2
+            + social_spread_bps(self.stability_pct, self.unrest_pct)
             + self.war_count * 90.0
             + self.sanction_finance * 32.0
             + deficit * 180.0
@@ -5513,7 +5512,7 @@ fn run_ai_geopolitics_step(
             if dist > 3000.0 || (!def.is_major && dist > 1400.0) {
                 continue;
             }
-            if att.military_strength < def.military_strength * 0.78 {
+            if att.military_strength < crate::war::deterrent_strength(def) * 0.78 {
                 continue;
             }
             let rel = intel.relation(att_iso, &def.iso_num);
@@ -6743,7 +6742,7 @@ fn tax_component(field: &str, rate: f64) -> f64 {
 
 fn tax_revenue_at(nation: &NationEconomy, field: &str, rate: f64) -> f64 {
     let monthly_gdp = (nation.gdp_b / 12.0).max(0.1);
-    let compliance = 0.88 + (nation.stability_pct / 100.0) * 0.16;
+    let compliance = tax_compliance(nation.stability_pct);
     let cab_mult = clamp(nation.cab_revenue_mult, 0.9, 1.12);
     let law_mult = if nation.has_law("anti_corruption_digital") {
         1.045
@@ -6933,6 +6932,102 @@ pub fn maneuver_cp_cost(change_count: usize) -> f64 {
     }
 }
 
+fn tax_compliance(stability_pct: f64) -> f64 {
+    0.88 + (stability_pct / 100.0) * 0.16
+}
+
+/// Extra spread investors ask of an unstable country.
+fn social_spread_bps(stability_pct: f64, unrest_pct: f64) -> f64 {
+    (68.0 - stability_pct).max(0.0) * 1.65 + (unrest_pct - 25.0).max(0.0) * 1.2
+}
+
+/// Everything a maneuver does the day it is confirmed. The draft dock shows it
+/// and `confirm_tax_maneuver` applies it, so the two can never disagree.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ManeuverForecast {
+    pub balance_delta_b: f64,
+    /// Reached once prices settle: taxes move the monthly inflation target.
+    pub inflation_delta_pt: f64,
+    pub approval_delta_pt: f64,
+    pub unrest_delta_pt: f64,
+    pub stability_delta_pt: f64,
+    polls_hit_pt: f64,
+}
+
+impl ManeuverForecast {
+    pub fn is_shock(&self) -> bool {
+        self.unrest_delta_pt > 0.0
+    }
+}
+
+pub fn forecast_maneuver(
+    nation: &NationEconomy,
+    changes: &[TaxManeuverChange],
+) -> ManeuverForecast {
+    let total = |value: fn(&TaxChangePreview) -> f64| -> f64 {
+        changes.iter().map(|change| value(&change.preview)).sum()
+    };
+    let mut over_laffer_gain = 0.0;
+    let mut steep_tax_hike = 0.0;
+    let mut social_spend_cut = 0.0;
+    for change in changes {
+        if let Some(peak) = LAFFER_PEAKS.for_key(change.field) {
+            let over = ((change.to - peak).max(0.0) - (change.from - peak).max(0.0)).max(0.0);
+            over_laffer_gain += over;
+        }
+        if tax_field_index(change.field).is_some() {
+            let hike = (change.to - change.from).max(0.0);
+            if hike >= 4.0 {
+                steep_tax_hike += hike;
+            }
+        }
+        if matches!(change.field, "healthcare" | "welfare" | "education") && change.to < change.from
+        {
+            social_spend_cut += change.from - change.to;
+        }
+    }
+    let shock = over_laffer_gain * 0.55
+        + steep_tax_hike * 0.20
+        + if social_spend_cut >= 2.0 {
+            social_spend_cut * 0.85
+        } else {
+            0.0
+        };
+    let mut forecast = ManeuverForecast {
+        balance_delta_b: round2(total(|preview| preview.balance_delta_b)),
+        inflation_delta_pt: round2(total(|preview| preview.inflation_delta_pt)),
+        approval_delta_pt: round2(total(|preview| preview.approval_delta_pt).clamp(-5.0, 5.0)),
+        ..Default::default()
+    };
+    if shock > 0.0 {
+        forecast.approval_delta_pt =
+            round2(forecast.approval_delta_pt - round2(clamp(shock, 0.5, 7.5)));
+        forecast.unrest_delta_pt = clamp(shock * 1.25, 0.8, 15.0);
+        forecast.stability_delta_pt = -clamp(shock * 0.65, 0.4, 8.5);
+        forecast.polls_hit_pt = clamp(shock * 0.45, 0.3, 5.5);
+        // Protests also cost money: weaker tax compliance and dearer debt.
+        let stability = clamp(
+            nation.stability_pct + forecast.stability_delta_pt,
+            0.0,
+            100.0,
+        );
+        let unrest = clamp(nation.unrest_pct + forecast.unrest_delta_pt, 0.0, 100.0);
+        let new_taxes: f64 = changes
+            .iter()
+            .filter(|change| tax_field_index(change.field).is_some())
+            .map(|change| change.preview.balance_delta_b)
+            .sum();
+        let revenue_loss = (nation.monthly_revenue_b + new_taxes)
+            * (1.0 - tax_compliance(stability) / tax_compliance(nation.stability_pct));
+        let spread_bps = social_spread_bps(stability, unrest)
+            - social_spread_bps(nation.stability_pct, nation.unrest_pct);
+        let debt_b = nation.gdp_b * nation.debt_to_gdp_pct / 100.0;
+        let interest = debt_b * (spread_bps / 10_000.0) * 0.88 / 12.0;
+        forecast.balance_delta_b = round2(forecast.balance_delta_b - revenue_loss - interest);
+    }
+    forecast
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ManeuverOutcome {
     pub message: String,
@@ -7015,72 +7110,32 @@ pub fn confirm_tax_maneuver(
             "Capitale Politico insufficiente: la Manovra costa {cp_cost:.0} CP."
         ));
     }
-    let balance_delta_b = round2(
-        changes
-            .iter()
-            .map(|change| change.preview.balance_delta_b)
-            .sum(),
-    );
-    let inflation_delta_pt = round2(
-        changes
-            .iter()
-            .map(|change| change.preview.inflation_delta_pt)
-            .sum(),
-    );
-    let raw_approval: f64 = changes
-        .iter()
-        .map(|change| change.preview.approval_delta_pt)
-        .sum();
-    let mut over_laffer_gain = 0.0;
-    let mut steep_tax_hike = 0.0;
-    let mut social_spend_cut = 0.0;
+    let forecast = forecast_maneuver(&nations[index], &changes);
+    let ManeuverForecast {
+        balance_delta_b,
+        inflation_delta_pt,
+        ..
+    } = forecast;
     for change in &changes {
-        if let Some(peak) = LAFFER_PEAKS.for_key(change.field) {
-            let over = ((change.to - peak).max(0.0) - (change.from - peak).max(0.0)).max(0.0);
-            over_laffer_gain += over;
-        }
-        if tax_field_index(change.field).is_some() {
-            let hike = (change.to - change.from).max(0.0);
-            if hike >= 4.0 {
-                steep_tax_hike += hike;
-            }
-        }
-        if matches!(change.field, "healthcare" | "welfare" | "education") && change.to < change.from
-        {
-            social_spend_cut += change.from - change.to;
-        }
         apply_fiscal_rate(&mut nations[index], change.field, change.to);
     }
-    let shock_severity = over_laffer_gain * 0.55
-        + steep_tax_hike * 0.20
-        + if social_spend_cut >= 2.0 {
-            social_spend_cut * 0.85
-        } else {
-            0.0
-        };
-    let base_approval = round2(raw_approval.clamp(-5.0, 5.0));
-    let extra_shock_approval = if shock_severity > 0.0 {
-        -round2(clamp(shock_severity, 0.5, 7.5))
-    } else {
-        0.0
-    };
-    let approval_delta_pt = round2(base_approval + extra_shock_approval);
     let approval_before = nations[index].approval_pct;
     nations[index].political_capital =
         round2((nations[index].political_capital - cp_cost).max(0.0));
     // Persist approval change through social_groups so settle_month keeps it.
-    nations[index].shift_all_groups(approval_delta_pt, &[]);
-    if shock_severity > 0.0 {
-        let unrest_hit = clamp(shock_severity * 1.25, 0.8, 15.0);
-        let stability_hit = clamp(shock_severity * 0.65, 0.4, 8.5);
-        nations[index].unrest_pct =
-            round2(clamp(nations[index].unrest_pct + unrest_hit, 0.0, 100.0));
-        nations[index].stability_pct = round2(clamp(
-            nations[index].stability_pct - stability_hit,
+    nations[index].shift_all_groups(forecast.approval_delta_pt, &[]);
+    if forecast.is_shock() {
+        nations[index].unrest_pct = round2(clamp(
+            nations[index].unrest_pct + forecast.unrest_delta_pt,
             0.0,
             100.0,
         ));
-        nations[index].shift_polls_against_coalition(clamp(shock_severity * 0.45, 0.3, 5.5));
+        nations[index].stability_pct = round2(clamp(
+            nations[index].stability_pct + forecast.stability_delta_pt,
+            0.0,
+            100.0,
+        ));
+        nations[index].shift_polls_against_coalition(forecast.polls_hit_pt);
     }
     let actual_approval_delta = round2(nations[index].approval_pct - approval_before);
     refresh_nation(nations, &player, market, wars, diplomacy, day);
@@ -7091,7 +7146,7 @@ pub fn confirm_tax_maneuver(
         .join(", ");
     let reaction = if actual_approval_delta >= 0.0 {
         format!("Reazione favorevole: consenso {actual_approval_delta:+.1} pt.")
-    } else if shock_severity > 0.0 {
+    } else if forecast.is_shock() {
         format!(
             "Forte protesta sociale per stangata fiscale o tagli: consenso {actual_approval_delta:+.1} pt, tensioni in aumento."
         )
@@ -7105,7 +7160,7 @@ pub fn confirm_tax_maneuver(
     let news = crate::news::NewsDraft {
         day,
         category: "politics",
-        severity: if shock_severity > 0.0 {
+        severity: if forecast.is_shock() {
             "warning"
         } else {
             "info"
@@ -9398,6 +9453,82 @@ mod issue32_economy_tests {
         assert_eq!(maneuver_cp_cost(1), 4.0);
         assert_eq!(maneuver_cp_cost(2), 6.0);
         assert_eq!(maneuver_cp_cost(6), 14.0);
+    }
+
+    /// What the dock promises is what the confirmation does, shock included.
+    #[test]
+    fn maneuver_forecast_matches_what_confirmation_applies() {
+        let market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        let mut opening = player_nations();
+        // Settle the derived figures first, so only the maneuver moves them.
+        refresh_nation(&mut opening, "380", &market, &wars, &diplomacy, 0);
+        let drafts: [&[(&str, f64)]; 9] = [
+            &[("income", 2.0)],
+            &[("corporate", -3.0)],
+            &[("vat", 1.0), ("income", -1.0)],
+            &[("excise", 3.0)],
+            &[("tariffs", 2.0)],
+            &[("wealth", 1.0)],
+            &[("healthcare", 1.0), ("defense", -0.5)],
+            &[("income", 20.0)],
+            &[("welfare", -5.0), ("healthcare", -3.0)],
+        ];
+        for steps in drafts {
+            let mut nations = opening.clone();
+            let index = nations.iter().position(|n| n.iso_num == "380").unwrap();
+            let before = nations[index].clone();
+            let mut draft = TaxManeuverDraft::default();
+            for (field, step) in steps {
+                let current = tax_rate_of(&before, field)
+                    .or_else(|| budget_rate_of(&before, field))
+                    .unwrap();
+                draft.set(field, current + step);
+            }
+            let forecast = forecast_maneuver(&before, &draft.changes(&before));
+            let outcome = with_test_player("380", || {
+                confirm_tax_maneuver(&mut nations, &market, &wars, &diplomacy, 0, &draft, true)
+            })
+            .expect("confirmed");
+            let after = &nations[index];
+            let near = |label: &str, real: f64, expected: f64, tolerance: f64| {
+                assert!(
+                    (real - expected).abs() <= tolerance,
+                    "{steps:?} {label}: real {real}, forecast {expected}"
+                );
+            };
+            assert_eq!(outcome.balance_delta_b, forecast.balance_delta_b);
+            assert_eq!(outcome.inflation_delta_pt, forecast.inflation_delta_pt);
+            near(
+                "approval",
+                after.approval_pct - before.approval_pct,
+                forecast.approval_delta_pt,
+                0.02,
+            );
+            near(
+                "unrest",
+                after.unrest_pct - before.unrest_pct,
+                forecast.unrest_delta_pt,
+                0.02,
+            );
+            near(
+                "stability",
+                after.stability_pct - before.stability_pct,
+                forecast.stability_delta_pt,
+                0.02,
+            );
+            near(
+                "balance",
+                after.monthly_balance_b - before.monthly_balance_b,
+                forecast.balance_delta_b,
+                if forecast.is_shock() { 0.2 } else { 0.02 },
+            );
+            assert_eq!(
+                after.political_capital,
+                round2(before.political_capital - maneuver_cp_cost(steps.len()))
+            );
+        }
     }
 
     #[test]
