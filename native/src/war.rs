@@ -229,10 +229,20 @@ pub struct AidReport {
     pub target_treasury_gain_b: f64,
 }
 
+/// Nation massing troops against another one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiCrisis {
+    pub attacker: String,
+    pub defender: String,
+}
+
 /// Live fronts.
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveWars {
     pub fronts: Vec<WarFront>,
+    /// AI crisis announced this month: next month it cools down or becomes a war.
+    #[serde(default)]
+    pub crisis: Option<AiCrisis>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,13 +332,18 @@ pub struct FrontBrief {
 
 impl Default for ActiveWars {
     fn default() -> Self {
-        Self {
-            fronts: crate::economy::opening_fronts(),
-        }
+        Self::with_fronts(crate::economy::opening_fronts())
     }
 }
 
 impl ActiveWars {
+    pub fn with_fronts(fronts: Vec<WarFront>) -> Self {
+        Self {
+            fronts,
+            crisis: None,
+        }
+    }
+
     #[allow(dead_code)]
     pub fn involves(&self, iso: &str) -> Option<&WarFront> {
         self.fronts
@@ -1299,7 +1314,7 @@ pub fn advance_wars(
     let player = player_iso();
     allocate_player_fronts(wars, player);
     let all_fronts = wars.fronts.clone();
-    let snapshot = ActiveWars { fronts: all_fronts };
+    let snapshot = ActiveWars::with_fronts(all_fronts);
     let mut news = Vec::new();
     let mut next = Vec::new();
     for raw in wars.fronts.drain(..) {
@@ -1478,7 +1493,7 @@ mod tests {
     }
 
     fn wars_with(fronts: Vec<WarFront>) -> ActiveWars {
-        ActiveWars { fronts }
+        ActiveWars::with_fronts(fronts)
     }
 
     #[test]
@@ -2370,7 +2385,7 @@ mod tests {
             .iter()
             .any(|target| target.iso_num == "643" && target.role == "Aggressore"));
         assert!(targets.iter().all(|target| target.iso_num != "380"));
-        let empty = ActiveWars { fronts: vec![] };
+        let empty = ActiveWars::with_fronts(Vec::new());
         assert!(aid_targets(&empty, &nations, "380").is_empty());
         // A belligerent player cannot send aid to its current enemy.
         let at_war_targets = aid_targets(&wars, &nations, "643");

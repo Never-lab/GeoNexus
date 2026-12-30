@@ -30,49 +30,31 @@ pub(crate) fn advance_one_day(
     news: &mut NewsLog,
     show_quarterly_briefing: bool,
 ) {
-    advance_live(
-        clock,
-        &mut world.0,
-        &mut world.1,
-        &mut world.2,
-        &mut world.3,
-        &mut world.4,
-        &mut world.5,
-        &mut world.6,
-        economies,
-        news,
-    );
     let had_outcome = world.7.outcome.is_some();
-    // GeoNexus daily/monthly tick (AI Data Centers, Chokepoints, Doctrine dividends, Red Phone).
-    let mut nexus_nations: Vec<NationEconomy> =
-        economies.iter().map(|(_, econ)| econ.clone()).collect();
-    let nexus_news = crate::nexus::tick_nexus_daily(
-        &mut world.8,
-        &mut nexus_nations,
-        &mut world.0,
-        &world.2,
-        clock.day,
-        clock.is_month_end(),
-        world.5.player_government,
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+    crate::sim::advance_day(
+        &mut crate::sim::WorldDay {
+            clock,
+            market: &mut world.0,
+            climate: &mut world.1,
+            wars: &mut world.2,
+            intel: &mut world.3,
+            diplomacy: &mut world.4,
+            campaign: &mut world.5,
+            events: &mut world.6,
+            mandate: &mut world.7,
+            nexus: &mut world.8,
+            nations: &mut nations,
+            news,
+        },
+        show_quarterly_briefing,
+        &mut live_roll,
     );
-    write_back(economies, &nexus_nations);
-    news.push_drafts(&nexus_news);
-    let mut promise_news = Vec::new();
-    for (nation, mut economy) in economies.iter_mut() {
-        if nation.iso_num == player_iso() {
-            promise_news = mandate::evaluate_live(
-                &mut world.7,
-                &mut economy,
-                &mut world.5,
-                news,
-                clock.day,
-                clock.is_month_end(),
-                show_quarterly_briefing,
-            );
-            break;
-        }
-    }
-    news.push_drafts(&promise_news);
+    write_back(economies, &nations);
     push_outcome_if_new(news, world, had_outcome, clock.day);
 }
 
@@ -118,49 +100,6 @@ pub(crate) fn advance_continuous_time(
             time_speed.hour = 0;
             time_speed.carry_secs = 0.0;
             break;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn advance_live(
-    clock: &mut GameClock,
-    market: &mut GlobalMarket,
-    climate: &mut ClimateState,
-    wars: &mut ActiveWars,
-    intel: &mut IntelState,
-    diplomacy: &mut DiplomacyState,
-    campaign: &mut CampaignState,
-    events: &mut EventState,
-    economies: &mut Query<(&Nation, &mut NationEconomy)>,
-    news: &mut NewsLog,
-) {
-    let mut nations: Vec<NationEconomy> = economies
-        .iter()
-        .map(|(_, economy)| economy.clone())
-        .collect();
-    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
-    let war_news = advance_world(
-        clock,
-        market,
-        climate,
-        wars,
-        &mut nations,
-        intel,
-        diplomacy,
-        campaign,
-        events,
-        &mut live_roll,
-    );
-    for item in war_news {
-        news.push_draft(&item);
-    }
-    for (_, mut economy) in economies.iter_mut() {
-        if let Some(next) = nations
-            .iter()
-            .find(|nation| nation.iso_num == economy.iso_num)
-        {
-            *economy = next.clone();
         }
     }
 }

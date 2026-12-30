@@ -446,73 +446,8 @@ pub fn act_detailed(
             }
             nations[player_index].political_capital =
                 round2(nations[player_index].political_capital - WAR_DECLARE_COST);
-            cut_links(&mut nations[player_index], target_iso);
-            cut_links(&mut nations[target_index], player);
-            nations[player_index].stability_pct = round2(clamp(
-                nations[player_index].stability_pct - 10.0,
-                0.0,
-                100.0,
-            ));
-            nations[player_index].unrest_pct =
-                round2(clamp(nations[player_index].unrest_pct + 8.0, 0.0, 100.0));
-            nations[player_index].shift_groups(&[
-                (SocialGroupId::Greens, -10.0),
-                (SocialGroupId::Youth, -8.0),
-                (SocialGroupId::MiddleClass, -5.0),
-            ]);
-            nations[target_index].stability_pct =
-                round2(clamp(nations[target_index].stability_pct - 8.0, 0.0, 100.0));
-            nations[player_index].war_count += 1.0;
-            nations[target_index].war_count += 1.0;
-            intel.set_relation_pair(player, target_iso, -100.0);
-            // #8: Deterministic co-belligerent ally entry (Option A).
-            // Up to 2 strongest nations sharing a pact with the defender, with relation >= 50
-            // to the defender, not under foreign control, not already at war with the attacker,
-            // and not allied with the attacker join as declared co-belligerents on this front.
-            let joined_allies = select_defender_allies(player, target_iso, nations, wars, intel);
-            for ally_iso in &joined_allies {
-                cut_links(&mut nations[player_index], ally_iso);
-                if let Some(ally_index) = index_of(nations, ally_iso) {
-                    cut_links(&mut nations[ally_index], player);
-                }
-                let prev_rel = intel.relation(player, ally_iso);
-                intel.set_relation_pair(player, ally_iso, clamp(prev_rel - 45.0, -100.0, 100.0));
-                for treaty in &mut diplomacy.treaties {
-                    if treaty.active
-                        && ((treaty.a == player && treaty.b == *ally_iso)
-                            || (treaty.b == player && treaty.a == *ally_iso))
-                    {
-                        treaty.active = false;
-                    }
-                }
-            }
-            wars.fronts.push(WarFront {
-                attacker: player.to_string(),
-                defender: target_iso.to_string(),
-                start_day: day as i32,
-                intensity: 65.0,
-                attacker_progress: 0.0,
-                attacker_commit: default_commit(),
-                defender_commit: default_commit(),
-                attacker_directive: CampaignDirective::Limited,
-                defender_directive: CampaignDirective::Limited,
-                attacker_priority: ReinforcementPriority::Auto,
-                defender_priority: ReinforcementPriority::Auto,
-                phase: WarPhase::Fighting,
-                capitulated: false,
-                winner: String::new(),
-                loser: String::new(),
-                allies: joined_allies.clone(),
-            });
-            for treaty in &mut diplomacy.treaties {
-                if treaty.active
-                    && ((treaty.a == player && treaty.b == target_iso)
-                        || (treaty.b == player && treaty.a == target_iso))
-                {
-                    treaty.active = false;
-                }
-            }
-            allocate_player_fronts(wars, player);
+            let joined_allies =
+                open_front(player, target_iso, nations, wars, intel, diplomacy, day);
             let player_name = nations[player_index].name.clone();
             let target_name = nations[target_index].name.clone();
             let ally_names: Vec<String> = joined_allies
@@ -689,6 +624,93 @@ pub fn act_detailed(
             Ok(ActOutcome { message, news })
         }
     }
+}
+
+/// Effects of a declaration of war, whoever makes it: broken links and
+/// treaties, home front, defender's allies and the new front. Returns the allies
+/// that join the defender.
+pub(crate) fn open_front(
+    attacker: &str,
+    target_iso: &str,
+    nations: &mut [NationEconomy],
+    wars: &mut ActiveWars,
+    intel: &mut IntelState,
+    diplomacy: &mut DiplomacyState,
+    day: u32,
+) -> Vec<String> {
+    let (Some(attacker_index), Some(target_index)) =
+        (index_of(nations, attacker), index_of(nations, target_iso))
+    else {
+        return Vec::new();
+    };
+    cut_links(&mut nations[attacker_index], target_iso);
+    cut_links(&mut nations[target_index], attacker);
+    nations[attacker_index].stability_pct = round2(clamp(
+        nations[attacker_index].stability_pct - 10.0,
+        0.0,
+        100.0,
+    ));
+    nations[attacker_index].unrest_pct =
+        round2(clamp(nations[attacker_index].unrest_pct + 8.0, 0.0, 100.0));
+    nations[attacker_index].shift_groups(&[
+        (SocialGroupId::Greens, -10.0),
+        (SocialGroupId::Youth, -8.0),
+        (SocialGroupId::MiddleClass, -5.0),
+    ]);
+    nations[target_index].stability_pct =
+        round2(clamp(nations[target_index].stability_pct - 8.0, 0.0, 100.0));
+    nations[attacker_index].war_count += 1.0;
+    nations[target_index].war_count += 1.0;
+    intel.set_relation_pair(attacker, target_iso, -100.0);
+    // #8: Deterministic co-belligerent ally entry (Option A).
+    // Up to 2 strongest nations sharing a pact with the defender, with relation >= 50
+    // to the defender, not under foreign control, not already at war with the attacker,
+    // and not allied with the attacker join as declared co-belligerents on this front.
+    let joined_allies = select_defender_allies(attacker, target_iso, nations, wars, intel);
+    for ally_iso in &joined_allies {
+        cut_links(&mut nations[attacker_index], ally_iso);
+        if let Some(ally_index) = index_of(nations, ally_iso) {
+            cut_links(&mut nations[ally_index], attacker);
+        }
+        let prev_rel = intel.relation(attacker, ally_iso);
+        intel.set_relation_pair(attacker, ally_iso, clamp(prev_rel - 45.0, -100.0, 100.0));
+        for treaty in &mut diplomacy.treaties {
+            if treaty.active
+                && ((treaty.a == attacker && treaty.b == *ally_iso)
+                    || (treaty.b == attacker && treaty.a == *ally_iso))
+            {
+                treaty.active = false;
+            }
+        }
+    }
+    wars.fronts.push(WarFront {
+        attacker: attacker.to_string(),
+        defender: target_iso.to_string(),
+        start_day: day as i32,
+        intensity: 65.0,
+        attacker_progress: 0.0,
+        attacker_commit: default_commit(),
+        defender_commit: default_commit(),
+        attacker_directive: CampaignDirective::Limited,
+        defender_directive: CampaignDirective::Limited,
+        attacker_priority: ReinforcementPriority::Auto,
+        defender_priority: ReinforcementPriority::Auto,
+        phase: WarPhase::Fighting,
+        capitulated: false,
+        winner: String::new(),
+        loser: String::new(),
+        allies: joined_allies.clone(),
+    });
+    for treaty in &mut diplomacy.treaties {
+        if treaty.active
+            && ((treaty.a == attacker && treaty.b == target_iso)
+                || (treaty.b == attacker && treaty.a == target_iso))
+        {
+            treaty.active = false;
+        }
+    }
+    allocate_player_fronts(wars, player_iso());
+    joined_allies
 }
 
 /// Deterministic rule for co-belligerent ally entry on `DeclareWar` (#8, Option A):

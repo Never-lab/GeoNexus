@@ -1378,7 +1378,7 @@ mod slot_tests {
             warming_c: 1.8,
             reference_emission_mt: 44.0,
         };
-        let mut wars = ActiveWars { fronts: Vec::new() };
+        let mut wars = ActiveWars::with_fronts(Vec::new());
         let mut intel = IntelState::default();
         intel.add_sanction("380", "840");
         intel.shift_relation("380", "840", -70.0);

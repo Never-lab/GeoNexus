@@ -15,10 +15,9 @@ use crate::{
         TreatyKind, TREATY_ORDER,
     },
     economy::{
-        advance_world, confirm_tax_maneuver, estimated_tax_revenue_b, format_billions,
-        format_signed_billions, laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos,
-        ClimateState, GlobalMarket, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns,
-        TaxManeuverDraft, LAFFER_PEAKS,
+        confirm_tax_maneuver, estimated_tax_revenue_b, format_billions, format_signed_billions,
+        laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos, ClimateState, GlobalMarket,
+        KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns, TaxManeuverDraft, LAFFER_PEAKS,
     },
     economy::{player_iso, set_player_iso},
     events::{resolve_choice, EventState},

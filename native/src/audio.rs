@@ -2353,15 +2353,11 @@ mod tests {
         let both = tension_intensity(PlayPhase::Running, true, true);
         assert!(war > 0.5 && crisis > war && both > crisis && both <= 1.0);
 
-        let peace = ActiveWars { fronts: Vec::new() };
+        let peace = ActiveWars::with_fronts(Vec::new());
         assert!(!active_war(&peace));
-        let ended = ActiveWars {
-            fronts: vec![war_front(true)],
-        };
+        let ended = ActiveWars::with_fronts(vec![war_front(true)]);
         assert!(!active_war(&ended));
-        let fighting = ActiveWars {
-            fronts: vec![war_front(true), war_front(false)],
-        };
+        let fighting = ActiveWars::with_fronts(vec![war_front(true), war_front(false)]);
         assert!(active_war(&fighting));
 
         // Smooth glide: zero/non-finite dt holds, non-finite target ignored.

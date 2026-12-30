@@ -48,6 +48,8 @@ helpers stay reachable from `crate::ui`.
 | `politics.rs` | Social groups, approval, strikes, elections, handover to a rival government when the executive falls (`form_caretaker_opposition_government`, #38) |
 | `cabinet.rs` | Ministries, politicians in office, modifiers, 4 directives with real trade-offs (#36), foreign intelligence report (`intelligence_report`, #9), scandals, bilateral missions |
 | `mandate.rs` | Government mandate, 3 live legislature promises (`LegislaturePromise`), playable move to opposition (`acknowledge_with_transition`), debt crisis with 3 choices (`DebtCrisisChoice`/`resolve_debt_crisis`), quarterly report every 90 days (`QuarterlyReport`) (#38) |
+| `sim.rs` | The full game day (`advance_day`), used by the clock and by multi-year tests |
+| `choices.rs` | Player decisions read back from the state, for promises and objectives |
 | `campaign.rs` | Election campaign, career, elections |
 | `politicians.rs`, `politician_pools.rs` | Identities and deterministic roster of politicians across 17 cultures (including a dedicated `ROMANIA` pool, #22) |
 | `diplomacy.rs` | Treaties and proposals (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), summits on 6 tracks (`SummitTrack`, `hold_summit`/`hold_summit_roll`), history (`ExchangeRecord`/`exchange_log`), European Federation, diplomatic actions |

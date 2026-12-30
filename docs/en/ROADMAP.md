@@ -22,15 +22,12 @@ Read from `andreimariocojocaru/GeoNexus` on 2026-12-30: 15 issues.
 
 | Issue | Priority | Topic |
 |---|---|---|
-| #84 | P1, bug | Negative cash is reset every month, so sovereign default never triggers |
-| #85 | P1, bug | The scenarios' starting effects vanish on day 1 |
-| #86 | P1, bug | AI data centres do not really load the power grid |
-| #87 | P1, bug | Promises and objectives complete without any player action |
-| #88 | P1, bug | No AI nation declares war or changes alliance |
 | #89 | P1 | Objectives, rivalries and ultimatums for AI nations |
 | #90 | P1 | Monthly decision cycle, explained causes, end of the legislature |
 | #91 | P2 | Playable tutorial, autosave, English version of the game |
 | #92 | P2 | Documentation: identity, art direction, origin of the portraits |
+
+**Closed since then:** #84, #85, #86, #87 and #88, with PR #99.
 
 **Implemented, issue still open** (awaiting checks or closing)
 

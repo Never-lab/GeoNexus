@@ -25,15 +25,12 @@ Elenco letto da `andreimariocojocaru/GeoNexus` il 2026-12-30: 15 issue.
 
 | Issue | Priorità | Tema |
 |---|---|---|
-| #84 | P1, bug | La cassa negativa viene azzerata ogni mese: il default sovrano non scatta |
-| #85 | P1, bug | Gli effetti iniziali degli scenari spariscono il giorno 1 |
-| #86 | P1, bug | I data center AI non pesano davvero sulla rete elettrica |
-| #87 | P1, bug | Promesse e obiettivi si completano senza azioni del giocatore |
-| #88 | P1, bug | Nessuna nazione IA dichiara guerra o cambia alleanza |
 | #89 | P1 | Obiettivi, rivalità e ultimatum per le nazioni IA |
 | #90 | P1 | Ciclo mensile di decisioni, spiegazione delle cause, finale di legislatura |
 | #91 | P2 | Tutorial giocabile, salvataggio automatico, gioco in inglese |
 | #92 | P2 | Documentazione: identità, direzione artistica, provenienza dei ritratti |
+
+**Chiuse dopo la lettura:** #84, #85, #86, #87 e #88, con la PR #99.
 
 **Implementate, issue ancora aperte** (in attesa di verifica o chiusura)
 

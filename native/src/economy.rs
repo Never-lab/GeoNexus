@@ -142,7 +142,7 @@ pub struct NationEconomy {
     /// Persistent spread modifier (bps) from active GeoNexus doctrines (Issue #86).
     #[serde(default)]
     pub(crate) nexus_spread_bps_delta: f64,
-    /// Persistent electricity price surcharge from active chokepoint stress (Issue #86).
+    /// Persistent electricity price change from chokepoint stress and doctrines (Issue #86).
     #[serde(default)]
     pub(crate) nexus_elec_price_surcharge: f64,
     /// Persistent scenario spread panic shock (bps) for DebtRescue (Issue #85).
@@ -1038,7 +1038,7 @@ impl NationEconomy {
             + (self.energy_excise - 15.0) * 0.42
             + fossil_share * ((oil_price - 100.0) * 0.35)
             + balancing_surcharge
-            + self.nexus_elec_price_surcharge.max(0.0)
+            + self.nexus_elec_price_surcharge
             + self.scenario_elec_price_shock.max(0.0);
         let raw_price = if self.intel_grid_sabotage_days > 0 {
             raw_price + 12.0
@@ -2909,6 +2909,17 @@ pub fn compute_nation_breakdowns(
             ));
         }
     }
+    for (label, bps) in [
+        (
+            "Shock di mercato (scenario)",
+            nation.scenario_spread_shock_bps,
+        ),
+        ("Dottrina & Telefono Rosso", nation.nexus_spread_bps_delta),
+    ] {
+        if bps.abs() >= 2.0 {
+            spread_factors.push(make_factor(label, bps, format!("{bps:+.0} bps"), true));
+        }
+    }
 
     // 4. Energy Grid Breakdown
     let month = crate::game::GameClock { day }.month_index();
@@ -2971,10 +2982,30 @@ pub fn compute_nation_breakdowns(
     };
     energy_factors.push(make_factor(
         &demand_label,
-        -nation.energy_demand_gw,
-        format!("-{:.1} GW", nation.energy_demand_gw),
+        nation.ai_datacenter_load_gw - nation.energy_demand_gw,
+        format!(
+            "-{:.1} GW",
+            nation.energy_demand_gw - nation.ai_datacenter_load_gw
+        ),
         false,
     ));
+    if nation.ai_datacenter_load_gw > 0.0 {
+        energy_factors.push(make_factor(
+            "Data center AI attivi",
+            -nation.ai_datacenter_load_gw,
+            format!("-{:.1} GW", nation.ai_datacenter_load_gw),
+            false,
+        ));
+    }
+    let strategic_reserve = nation.nexus_reserve_bonus + nation.scenario_reserve_shock;
+    if strategic_reserve.abs() >= 0.005 {
+        energy_factors.push(make_factor(
+            "Dottrina & crisi degli stretti",
+            strategic_reserve * nation.energy_demand_gw,
+            format!("{:+.0}% riserva", strategic_reserve * 100.0),
+            false,
+        ));
+    }
     if nation.intel_grid_sabotage_days > 0 {
         energy_factors.push(make_factor(
             "Sabotaggio rete attivo",
@@ -3863,6 +3894,14 @@ impl NationEconomy {
 
     pub(crate) fn plant_count(&self) -> u32 {
         self.plants.len() as u32
+    }
+
+    /// Plants already producing, construction sites excluded.
+    pub(crate) fn operational_plant_count(&self) -> u32 {
+        self.plants
+            .iter()
+            .filter(|plant| plant.build_days_left == 0)
+            .count() as u32
     }
 
     /// Read-only snapshot of the nation's power plants for map/globe markers.
@@ -5145,7 +5184,8 @@ fn run_ai_geopolitics_step(
         .iter()
         .filter(|f| f.phase == WarPhase::Fighting)
         .count();
-    if day < 120 || active_fronts >= 3 {
+    let crisis = wars.crisis.take();
+    if day < 120 || (active_fronts >= 3 && crisis.is_none()) {
         return drafts;
     }
 
@@ -5171,7 +5211,16 @@ fn run_ai_geopolitics_step(
                 || def.iso_num == *att_iso
                 || def.war_count >= 2.0
                 || wars.at_war(att_iso, &def.iso_num)
-                || shares_defensive_bloc(att, def)
+                || att.shares_alliance(def)
+                || crate::diplomacy::get_treaties_between(diplomacy, att_iso, &def.iso_num)
+                    .iter()
+                    .any(|treaty| {
+                        treaty.active
+                            && matches!(
+                                treaty.kind,
+                                TreatyKind::NonAggression | TreatyKind::DefensePact
+                            )
+                    })
             {
                 continue;
             }
@@ -5193,13 +5242,28 @@ fn run_ai_geopolitics_step(
         }
     }
 
+    if let Some(crisis) = crisis {
+        let grounds = candidates
+            .into_iter()
+            .find(|(att, def, ..)| *att == crisis.attacker && *def == crisis.defender);
+        drafts.push(resolve_ai_crisis(
+            &crisis,
+            grounds.filter(|_| active_fronts < 3),
+            nations,
+            wars,
+            diplomacy,
+            intel,
+            day,
+        ));
+        return drafts;
+    }
     if candidates.is_empty() {
         return drafts;
     }
 
     // Sort deterministically by most severe hostility first
     candidates.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.3.total_cmp(&b.3)));
-    let (att_iso, def_iso, rel, dist, sanctioned) = candidates[0].clone();
+    let (att_iso, def_iso, rel, ..) = candidates.swap_remove(0);
 
     // Keep wars genuinely rare: ~10..24% monthly chance when a severe regional crisis exists
     let severity = ((-rel - 22.0) / 78.0).clamp(0.0, 1.0);
@@ -5212,86 +5276,98 @@ fn run_ai_geopolitics_step(
         return drafts;
     }
 
-    // Execute clean AI war declaration
-    let att_name = nations
-        .iter()
-        .find(|n| n.iso_num == att_iso)
-        .map(|n| n.name.clone())
-        .unwrap_or_else(|| att_iso.clone());
-    let def_name = nations
-        .iter()
-        .find(|n| n.iso_num == def_iso)
-        .map(|n| n.name.clone())
-        .unwrap_or_else(|| def_iso.clone());
-
-    for n in nations.iter_mut() {
-        if n.iso_num == att_iso {
-            n.remove_trade_partner(&def_iso);
-            n.remove_energy_partner(&def_iso);
-            n.war_count += 1.0;
-        } else if n.iso_num == def_iso {
-            n.remove_trade_partner(&att_iso);
-            n.remove_energy_partner(&att_iso);
-            n.war_count += 1.0;
-        }
-    }
-    intel.set_relation_pair(&att_iso, &def_iso, -90.0);
-    for treaty in &mut diplomacy.treaties {
-        if treaty.active
-            && ((treaty.a == att_iso && treaty.b == def_iso)
-                || (treaty.b == att_iso && treaty.a == def_iso))
-        {
-            treaty.active = false;
-        }
-    }
-
-    wars.fronts.push(crate::war::WarFront {
-        attacker: att_iso.clone(),
-        defender: def_iso.clone(),
-        start_day: day as i32,
-        intensity: 62.0,
-        attacker_progress: 0.0,
-        attacker_commit: crate::war::ForceCommit {
-            land: 40.0,
-            air: 35.0,
-            sea: 25.0,
+    // The world, and the player if threatened, get a month to react.
+    let att_name = nation_label(nations, &att_iso);
+    let def_name = nation_label(nations, &def_iso);
+    let hint = if def_iso == player {
+        " Abbiamo un mese per evitarlo: migliorare le relazioni, togliere le sanzioni, firmare un patto di non aggressione o rafforzare la difesa."
+    } else {
+        ""
+    };
+    drafts.push(crate::news::NewsDraft {
+        day,
+        category: "diplomacy",
+        severity: if hint.is_empty() {
+            "warning"
+        } else {
+            "critical"
         },
-        defender_commit: crate::war::ForceCommit {
-            land: 40.0,
-            air: 35.0,
-            sea: 25.0,
-        },
-        attacker_directive: CampaignDirective::Limited,
-        defender_directive: CampaignDirective::Limited,
-        attacker_priority: ReinforcementPriority::Auto,
-        defender_priority: ReinforcementPriority::Auto,
-        phase: WarPhase::Fighting,
-        capitulated: false,
-        winner: String::new(),
-        loser: String::new(),
-        allies: Vec::new(),
+        title: format!("Crisi grave tra {att_name} e {def_name}"),
+        body: format!(
+            "{att_name} ammassa truppe e minaccia {def_name} (relazioni a {rel:.0}): entro un mese la crisi può rientrare o diventare guerra.{hint}"
+        ),
+        nation_iso: def_iso.clone(),
     });
-    if def_iso == player {
-        crate::war::allocate_player_fronts(wars, player);
-    }
+    wars.crisis = Some(crate::war::AiCrisis {
+        attacker: att_iso,
+        defender: def_iso,
+    });
+    drafts
+}
 
-    let cause_detail = if sanctioned {
-        "con sanzioni reciproche già in vigore"
+fn nation_label(nations: &[NationEconomy], iso: &str) -> String {
+    nations
+        .iter()
+        .find(|nation| nation.iso_num == iso)
+        .map_or_else(|| iso.to_string(), |nation| nation.name.clone())
+}
+
+/// Month after the announcement: war if its grounds still hold, else it cools
+/// down. The declaration follows the same rules as the player's.
+fn resolve_ai_crisis(
+    crisis: &crate::war::AiCrisis,
+    grounds: Option<(String, String, f64, f64, bool)>,
+    nations: &mut [NationEconomy],
+    wars: &mut ActiveWars,
+    diplomacy: &mut DiplomacyState,
+    intel: &mut IntelState,
+    day: u32,
+) -> crate::news::NewsDraft {
+    let (attacker, defender) = (crisis.attacker.as_str(), crisis.defender.as_str());
+    let att_name = nation_label(nations, attacker);
+    let def_name = nation_label(nations, defender);
+    let Some((_, _, rel, dist, sanctioned)) = grounds else {
+        intel.shift_relation(attacker, defender, 8.0);
+        return crate::news::NewsDraft {
+            day,
+            category: "diplomacy",
+            severity: "info",
+            title: format!("Rientra la crisi tra {att_name} e {def_name}"),
+            body: format!(
+                "Sono venute meno le condizioni per un attacco: {att_name} ritira le truppe e riapre il dialogo con {def_name}."
+            ),
+            nation_iso: crisis.defender.clone(),
+        };
+    };
+    let allies =
+        crate::foreign::open_front(attacker, defender, nations, wars, intel, diplomacy, day);
+    let cause = if sanctioned {
+        "con sanzioni già in vigore"
     } else {
         "dopo il fallimento dei canali diplomatici regionali"
     };
-    drafts.push(crate::news::NewsDraft {
+    let support = if allies.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<String> = allies
+            .iter()
+            .map(|iso| nation_label(nations, iso))
+            .collect();
+        format!(
+            " In difesa di {def_name} intervengono {}.",
+            names.join(", ")
+        )
+    };
+    crate::news::NewsDraft {
         day,
         category: "war",
         severity: "critical",
         title: format!("{att_name} dichiara guerra a {def_name}"),
         body: format!(
-            "Escalation regionale ({dist:.0} km, relazioni a {rel:.0}) {cause_detail}: {att_name} apre un fronte militare contro {def_name}."
+            "Escalation regionale ({dist:.0} km, relazioni a {rel:.0}) {cause}: {att_name} apre un fronte militare contro {def_name}.{support}"
         ),
-        nation_iso: def_iso,
-    });
-
-    drafts
+        nation_iso: crisis.defender.clone(),
+    }
 }
 
 fn plant_blueprint_maintenance(kind: PlantKind) -> f64 {
@@ -5510,7 +5586,32 @@ fn corridor_gw(nation: &GridPoint, partner: Option<&GridPoint>, level: u8) -> f6
 
 static PLAYER: Mutex<Option<String>> = Mutex::new(None);
 
+#[cfg(test)]
+thread_local! {
+    static TEST_PLAYER: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Play as another nation on the current test thread only: `PLAYER` is shared
+/// by every test running in parallel.
+#[cfg(test)]
+pub(crate) fn with_test_player<T>(iso: &str, run: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_PLAYER.with(|cell| cell.set(None));
+        }
+    }
+    let known = world_isos().find(|known| *known == iso).expect("known iso");
+    TEST_PLAYER.with(|cell| cell.set(Some(known)));
+    let _reset = Reset;
+    run()
+}
+
 pub fn player_iso() -> &'static str {
+    #[cfg(test)]
+    if let Some(iso) = TEST_PLAYER.with(|cell| cell.get()) {
+        return iso;
+    }
     let chosen = PLAYER
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -9429,20 +9530,30 @@ mod issue_42_laffer_tests {
             iran.treasury_b = 20.0;
         }
         let mut roll = || 0.05;
-        let news = run_major_ai(
-            &mut nations,
-            &market,
-            &mut wars,
-            &mut diplomacy,
-            &mut intel,
-            120,
-            4,
-            &mut roll,
-        );
-        assert!(
-            wars.fronts.len() > 1,
-            "hostile regional AI crisis must open a new WarFront"
-        );
+        let mut month = |wars: &mut ActiveWars, intel: &mut IntelState, day| {
+            run_major_ai(
+                &mut nations,
+                &market,
+                wars,
+                &mut diplomacy,
+                intel,
+                day,
+                4,
+                &mut roll,
+            )
+        };
+        let news = month(&mut wars, &mut intel, 120);
+        assert_eq!(wars.fronts.len(), 1, "a crisis is announced first");
+        assert!(news.iter().any(|d| d.title.starts_with("Crisi grave")));
+        // The grounds vanish: no war.
+        let (mut calm_wars, mut calm_intel) = (wars.clone(), intel.clone());
+        let crisis = wars.crisis.clone().expect("announced crisis");
+        calm_intel.set_relation_pair(&crisis.attacker, &crisis.defender, 20.0);
+        let calm = month(&mut calm_wars, &mut calm_intel, 150);
+        assert_eq!(calm_wars.fronts.len(), 1);
+        assert!(calm.iter().any(|d| d.title.starts_with("Rientra")));
+        let news = month(&mut wars, &mut intel, 150);
+        assert_eq!(wars.fronts.len(), 2);
         assert!(
             news.iter()
                 .any(|d| d.category == "war" && d.title.contains("dichiara guerra")),
@@ -9495,5 +9606,42 @@ mod issue_42_laffer_tests {
                 "seed {init_seed:#x}: expected 1..=10 new AI wars over 5 years, got {new_ai_wars}"
             );
         }
+    }
+
+    #[test]
+    fn ai_attacks_respect_pacts_between_the_two_nations() {
+        use crate::diplomacy::Treaty;
+        let crisis_with = |pact: Option<TreatyKind>| {
+            let mut nations = opening_snapshot("380", true).nations;
+            let mut wars = ActiveWars::default();
+            let mut diplomacy = DiplomacyState::default();
+            let mut intel = IntelState::default();
+            intel.set_relation_pair("156", "158", -90.0);
+            if let Some(kind) = pact {
+                diplomacy.treaties.push(Treaty {
+                    kind,
+                    a: "158".into(),
+                    b: "156".into(),
+                    level: 1,
+                    expires_day: 900,
+                    active: true,
+                });
+            }
+            // First roll: no alliance shift. Second roll: the crisis breaks out.
+            let mut rolls = [0.99, 0.0].into_iter();
+            run_ai_geopolitics_step(
+                &mut nations,
+                &mut wars,
+                &mut diplomacy,
+                &mut intel,
+                &["156".to_string()],
+                150,
+                &mut || rolls.next().unwrap_or(0.0),
+            );
+            wars.crisis.is_some()
+        };
+        assert!(crisis_with(None));
+        assert!(!crisis_with(Some(TreatyKind::NonAggression)));
+        assert!(!crisis_with(Some(TreatyKind::DefensePact)));
     }
 }

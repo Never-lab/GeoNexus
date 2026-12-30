@@ -59,6 +59,30 @@ l'orientamento/cucitura Blue Marble, il picking, gli FPS o la memoria. I gate Ru
 non sostituiscono questi controlli manuali; resta in attesa anche la verifica dei
 pannelli, delle modali e dell'audio del porting.
 
+## Simulazione: aggiunte alla PR #99 (2026-12-30, branch `fix/simulation-follow-up`)
+
+Completano le correzioni della PR #99 senza cambiarne soglie e bilanciamento economico.
+Verificate solo con i test automatici: **la prova a schermo non è stata eseguita**.
+
+- **Promesse e obiettivi** richiedono anche una scelta del giocatore fatta dopo l'inizio
+  del mandato (`choices.rs`); la notizia la cita. I 30 giorni contano una volta al giorno.
+  In un anno senza azioni, su 51 nazioni maggiori, si passa da 44 traguardi raggiunti a 0.
+  Nei salvataggi vecchi contano solo le scelte fatte dopo il caricamento.
+- **Default sovrano** solo dopo un avviso dato a una fine mese precedente. Prima
+  Giappone e Ungheria potevano fallire senza preavviso.
+- **Scenari**: gli stretti di Crisi energetica e Tempesta globale restano in crisi finché il
+  giocatore non interviene. Prima si riaprivano da soli ai giorni 360 e 320.
+- **Guerre IA**: una crisi annunciata precede di un mese la guerra e può rientrare. Valgono
+  i patti di non aggressione e di difesa, e gli alleati del difensore intervengono come
+  nelle guerre del giocatore. In 5 anni, su 8 partite simulate: da 1 a 2 guerre (prima da 3 a 6).
+- **Telefono Rosso**: le scelte sullo spread durano e calano di 15 bps al mese. Quelle
+  energetiche svaniscono ancora il giorno dopo.
+- I dettagli degli indicatori mostrano data center, dottrine e shock di scenario.
+- `sim.rs` contiene il giorno di gioco completo, usato dall'orologio e dai test su più anni.
+
+Limite noto: senza agire gli Stati Uniti falliscono al giorno 120, per il deficit nei dati
+iniziali.
+
 ## UI e rifiniture
 
 ### HUD e pannelli rifatti (2026-12-30, branch `feat/ui-hud-panels-refactor`)
