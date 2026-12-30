@@ -186,6 +186,14 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Cassa (`#128`)**: tutte le entrate fuori dalla chiusura mensile passano da
   `NationEconomy::move_treasury`: tetto proporzionale al PIL, mai una perdita.
 
+## Avanzamento del giorno senza copie: `#105` (2026-12-30, branch `feat/v1.8.0-day-without-clones`)
+
+- L'orologio sposta le economie fuori dalle entità e le rimette al loro posto
+  (`take_nations`/`put_nations` in `ui/actions.rs`), senza clonarle. Un giorno normale passa
+  da 7,6 a 0,23 ms (mediana), una fine mese da 11,8 a 3,4 ms.
+- Stesso stato finale dopo 1095 giorni a parità di seme. Misura ripetibile: test
+  `day_cost_timing`. Le azioni della UI clonano ancora, ma solo al clic.
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.

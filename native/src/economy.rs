@@ -35,7 +35,10 @@ impl Plugin for EconomyPlugin {
 
 /// Daily and monthly economy for every nation in the 2026 world.
 /// Daily and monthly books for the 2026 world.
-#[derive(Component, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+///
+/// `Default` is only the empty shell left in an entity while the clock works on
+/// the real value (`ui::actions::take_nations`): it is not a playable nation.
+#[derive(Component, Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NationEconomy {
     pub iso_num: String,
     #[serde(default)]

@@ -380,7 +380,7 @@ pub struct ForceCommit {
     pub sea: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Forces {
     pub land: f64,
     pub air: f64,
