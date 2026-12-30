@@ -6,9 +6,8 @@
 // The shell is rendered with cull Front (only back faces), so the geometric
 // `world_normal` points away from the camera on the visible far side.
 // Flipping it (`-world_normal`) makes dot(N, V) ~ 1 behind the disc centre
-// (occluded by the opaque ocean anyway) and ~ 0 at/outside the limb, so
-// `pow(1 - dot(N, V), 3)` peaks on the limb annulus and fades inward:
-// a rim halo, not a filled disc.
+// (occluded by the opaque ocean anyway) and ~ 0 at the shell silhouette, so
+// the halo peaks on the planet limb and fades out into space.
 
 struct ColorGrading {
     balance: mat3x3<f32>,
@@ -61,6 +60,9 @@ struct AtmosphereUniform {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(-in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
-    let rim = pow(1.0 - saturate(dot(n, v)), 3.0);
+    // Densest at the planet limb, gone at the outer shell: the other way round the
+    // halo ends in a hard grey ring. 2.0 is GLOBE_RADIUS, centred on the origin.
+    let limb = sqrt(max(1.0 - pow(2.0 / length(in.world_position.xyz), 2.0), 1e-4));
+    let rim = pow(saturate(dot(n, v) / limb), 2.6);
     return vec4<f32>(atmosphere.color.rgb, rim * atmosphere.color.a);
 }

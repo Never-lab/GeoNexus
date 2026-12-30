@@ -336,6 +336,18 @@ I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 
 - **Prova a schermo (2026-12-29, Germania, Ucraina, Stati Uniti, Italia, Cina)**: visti in mappa piatta le centrali, il vapore, il fumo, il cantiere, il blackout, il data center attivo, la portaerei e il porto. Corretti: città, data center e portaerei troppo piccoli, blackout poco leggibile (ora si scuriscono anche le facciate), porto al largo. **Non provati**: drone in volo, standby del data center, Globo 3D, FPS; l'aereo di linea si è visto solo da lontano.
 - **Gate del secondo blocco**: `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` → exit 0; `cargo test` → **442 passed, 0 failed** (ribasato su `ba6349b`).
 
+### Dimensioni e standard dei modelli 3D (2026-12-30, ramo `feat/hoi4-models-globe`)
+
+- Tutte le dimensioni sulla mappa 2.5D sono in `world3d::map_size`. Capitali da 0,95 a
+  1,45 e altre città da 0,70 a 1,00; navi, caccia e aerei di linea +0,20. Il drone passa
+  da 0,56 fisso a 1,2 con lo zoom. Centrali, porto, carri, soldati e globo invariati.
+- `tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` erano girati al contrario,
+  assenti dall'`.exe` pubblicato e senza colore amico/nemico: ora sono incorporati,
+  con il fronte su −Z e il materiale `IdPanel`.
+- Verifica: 447 test passati; controllo a schermo di città, carri, caccia, fregata e
+  portaerei. Da guardare: crociera, soldati da vicino, aereo di linea e droni.
+  Approvazione visiva di Nicholas in attesa.
+
 ### Globo 3D faccettato e nuvole stagionali (2026-12-29, ramo `feat/globe-3d-polish`)
 
 - **Nuova mesh originale (`tools/asset_globe.py`, `assets/authoring/globe/`, `src/assets/models/globe.glb`)**: icosfera da **1.280 triangoli / 3.840 vertici**, raggio `2.0`, normali piatte e UV equirettangolari con antimeridiano corretto. Pipeline eseguita: planimetria CADCraft (DXF + PNG), geometria Python letta dal DXF, tre giri fronte/retro/miniatura, TextureCraft con PBR/AO e import. Il GLB embedded sostituisce la sola mesh oceanica; paesi, picking, etichette e materiali WGSL Politica/Satellite restano nel motore. Override drop-in `models/globe.glb` supportato tramite `ModelSlot::Globe`.

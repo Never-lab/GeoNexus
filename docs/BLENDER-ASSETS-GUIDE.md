@@ -57,7 +57,9 @@ Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione
 3. **Orientamento in Blender:**
    - **Alto:** asse `+Z` di Blender (l'esportatore glTF con `+Y Up` attivo lo converte automaticamente in `+Y` per Bevy).
    - **Prua / Fronte** (per navi, aerei, carri armati): punta verso **`+Y` di Blender**. L'esportatore glTF `+Y Up` mappa `(x, y, z) → (x, z, -y)`: `+Y` in Blender diventa **`-Z`** in glTF/Bevy, cioè il fronte di marcia del gioco (stessa convenzione dei modelli procedurali). Verificato su Blender 5.3.1 con export di prova (`-Y` finisce su `+Z`, quindi sarebbe invertito).
-   - Esempio pronto: `native/blender/build_models.py` modella con fronte a `-Y`, ruota 180° attorno a Z prima dell'export e salva i `.glb` in `native/models/` (vedi `native/blender/README.md`).
+   - `tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` erano stati esportati con il fronte su `+Z` e si muovevano all'indietro: `native/tools/standardize_models.py` li gira, li porta a 0,98 unità e li incorpora nell'eseguibile. Dopo un nuovo export, sostituisci `native/assets/authoring/<slot>/<slot>_before.glb` e rilancia lo script.
+   - Le dimensioni sulla mappa stanno tutte in `map_size` (`native/src/world3d/mod.rs`).
+   - Il materiale `IdPanel` prende il colore amico/nemico (carri, caccia, fanteria).
 4. **Budget poligoni (per restare a 100+ FPS):**
    - Stile consigliato: miniature di sfondo **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello. I modelli "hero" smooth in `native/models/` (`tank`, `cargo_ship`, `cruise_ship`, `fighter`) usano invece loft a spline, bevel multi-segmento e shading liscio con ~**8.500–15.600 triangoli**, restando in budget per il rendering real-time.
    - Usa materiali **Principled BSDF** (colore base, roughness, metallic, eventuale emissione per luci finestre/neon AI). Evita texture 4K su miniature piccole (`512×512` o solo colori PBR bastano e pesano pochi KB).

@@ -54,9 +54,8 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Kenney (kenney.nl)",
-                "Watercraft Kit, Space Kit. CC0 1.0.",
+                "Watercraft Kit. CC0 1.0.",
             ),
-            ("Quaternius", "Animated Tanks. CC0 1.0."),
         ],
     ),
     (
@@ -86,7 +85,7 @@ fn license_lines() -> &'static [&'static str] {
             .lines()
             .chain(["", "INTER, NOTO SERIF", ""])
             .chain(OFL.lines())
-            .chain(["", "KENNEY, KAYKIT, QUATERNIUS", ""])
+            .chain(["", "KENNEY, KAYKIT", ""])
             .chain(CC0.lines())
             .collect()
     })

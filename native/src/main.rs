@@ -106,6 +106,8 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/tank.glb");
     bevy::asset::embedded_asset!(app, "assets/models/fighter.glb");
     bevy::asset::embedded_asset!(app, "assets/models/frigate.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/cruise_ship.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/soldier.glb");
     bevy::asset::embedded_asset!(app, "assets/models/carrier.glb");
     bevy::asset::embedded_asset!(app, "assets/models/airliner.glb");
     bevy::asset::embedded_asset!(app, "assets/models/drone.glb");

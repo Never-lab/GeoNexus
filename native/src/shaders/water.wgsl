@@ -237,12 +237,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Broad rolling-swell glossy sheen (catches light across moving wave bands even off-axis)
     let broad_rough = mix(0.18, 0.34, wind_patch);
-    let broad_weight = select(0.145, 0.052, is_globe);
+    let broad_weight = select(0.145, 0.022, is_globe);
     let spec_broad = d_ggx(ndoth, broad_rough) * broad_weight * ndotl;
 
     // Sharp Clearcoat water micro-glints dancing on individual wave facets
     let glint_rough = mix(0.036, 0.072, wind_patch);
-    let glint_weight = select(0.072, 0.034, is_globe);
+    let glint_weight = select(0.072, 0.018, is_globe);
     let spec_glint = d_ggx(ndoth, glint_rough) * glint_weight * ndotl * (0.45 + 0.55 * detail_lod);
 
     color += sun_tint * (spec_broad + spec_glint) * (0.48 + 0.52 * fresnel);

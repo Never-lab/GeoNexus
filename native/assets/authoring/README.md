@@ -51,9 +51,11 @@ Insidie già incontrate:
 
 ## Censimento (2026-12-29)
 
-«Approvazione visiva» = manca il giudizio di Nicholas in partita. I GLB CC0 in
-`src/assets/models/` non elencati come originali (`tank`, `fighter`, `frigate`)
-sono nell'eseguibile ma **nessun codice li carica**.
+«Approvazione visiva» = manca il giudizio di Nicholas in partita.
+
+**Standard di ogni modello:** lato lungo di circa 1 unità, base a Y=0, fronte verso
+−Z per i mezzi, vernici spente. La dimensione in gioco si cambia solo in
+`map_size` (`src/world3d/mod.rs`).
 
 ### Fatti con il processo e inclusi nell'eseguibile
 
@@ -81,8 +83,10 @@ raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
 ### Fatti in Blender dal collaboratore: non rifare
 
-`tank`, `frigate`, `fighter`, `cruise_ship` e `soldier` sono in `native/models/`
-e hanno la precedenza sugli originali. `docs/STATUS.md` cita anche un
+`tank`, `frigate`, `fighter`, `cruise_ship` e `soldier`: il file del collaboratore è
+`<slot>/<slot>_before.glb`, quello in gioco lo genera `tools/standardize_models.py`
+(fronte, misura, colori, pannelli amico/nemico) senza toccare la geometria. Prima
+stavano in `native/models/`, che la release non distribuisce. `docs/STATUS.md` cita anche un
 `cargo_ship` in Blender, ma il file non è nel repository.
 
 ### Restano procedurali

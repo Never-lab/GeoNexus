@@ -216,6 +216,10 @@ def validate_globe(path):
                 assert sum(w * p for w, p in zip(winding, a)) > 0, "inward face found"
                 face_us = [uvs[j][0] for j in face_indices]
                 assert max(face_us) - min(face_us) < 0.75, "antimeridian UV stretch found"
+                for j in face_indices:
+                    x, y, z = (value / GAME_RADIUS for value in positions[j])
+                    off = abs((uvs[j][0] - uv((x, y, z))[0] + 0.5) % 1.0 - 0.5)
+                    assert off < 1e-3 or abs(y) > 0.999, "UVs are not equirectangular"
             triangles += len(indices) // 3
     assert triangles == EXPECTED_TRIANGLES, (triangles, EXPECTED_TRIANGLES)
     assert all(abs(r - GAME_RADIUS) < 1e-3 for r in radii), (min(radii), max(radii))
@@ -250,16 +254,18 @@ def main():
         print(json.dumps(validate_globe(raw)))
         render(SLOT, raw, MATERIALS, args.label, views=((35, 28), (215, 28)))
     elif args.phase == "texture":
-        texture(SLOT, MATERIALS)
-        print(json.dumps(validate_globe(final)))
+        texture(SLOT, MATERIALS)  # look-dev only, see the import phase
     else:
-        print(json.dumps(validate_globe(final)))
+        # The engine takes just the mesh and draws it with water.wgsl. TextureCraft
+        # squeezes U into 0..0.51 because the antimeridian faces go past 1, which
+        # stretched the coast mask over the ocean: ship the mesh with the real UVs.
+        print(json.dumps(validate_globe(raw)))
         target = EMBEDDED / f"{SLOT}.glb"
         backup = out / f"{SLOT}_before.glb"
         if target.is_file() and not backup.exists():
             shutil.copyfile(target, backup)
         os.makedirs(EMBEDDED, exist_ok=True)
-        shutil.copyfile(final, target)
+        shutil.copyfile(raw, target)
         print(f"imported {target}")
 
 

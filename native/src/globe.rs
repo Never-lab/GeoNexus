@@ -1411,6 +1411,24 @@ mod tests {
         assert_eq!(&bytes[..4], b"glTF");
         let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        let floats = |accessor: u64, width: usize| -> Vec<Vec<f32>> {
+            let accessor = &doc["accessors"][accessor as usize];
+            let view = &doc["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+            let start = 28
+                + json_len
+                + view["byteOffset"].as_u64().unwrap_or(0) as usize
+                + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let count = accessor["count"].as_u64().unwrap() as usize;
+            bytes[start..start + count * width * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect::<Vec<_>>()
+                .chunks_exact(width)
+                .map(<[f32]>::to_vec)
+                .collect()
+        };
         let mut triangles = 0;
         let mut vertices = 0;
         for mesh in doc["meshes"].as_array().unwrap() {
@@ -1423,6 +1441,15 @@ mod tests {
                 let position_count = count("POSITION");
                 assert_eq!(count("NORMAL"), position_count);
                 assert_eq!(count("TEXCOORD_0"), position_count);
+                // The coast mask and the ocean are equirectangular: a squeezed U
+                // paints ghost continents over the sea.
+                let positions = floats(attributes["POSITION"].as_u64().unwrap(), 3);
+                let uvs = floats(attributes["TEXCOORD_0"].as_u64().unwrap(), 2);
+                for (p, uv) in positions.iter().zip(&uvs) {
+                    let (lat, lon) = (90.0 - uv[1] * 180.0, uv[0] * 360.0 - 180.0);
+                    let expected = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS);
+                    assert!(expected.distance(Vec3::new(p[0], p[1], p[2])) < 0.01);
+                }
                 vertices += position_count as usize;
                 let indices = primitive["indices"].as_u64().unwrap() as usize;
                 triangles += doc["accessors"][indices]["count"].as_u64().unwrap() as usize / 3;

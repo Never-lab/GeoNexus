@@ -26,7 +26,7 @@ use crate::world3d::models::{
     PulseGlow, RisingPuff, World3dPalette,
 };
 use crate::world3d::{
-    globe_surface_transform, map_ground_transform, map_sea_transform, map_tank_transform,
+    globe_surface_transform, map_ground_transform, map_sea_transform, map_size, map_tank_transform,
     map_unit_scale,
 };
 
@@ -836,7 +836,11 @@ pub(crate) fn sync_chokepoint_fleets(
         for s_idx in 0..ship_count {
             let carrier_here = is_carrier && s_idx == 0;
             let phase_init = ((idx as f32) * 0.29 + (s_idx as f32) * 0.34).rem_euclid(2.0);
-            let base_map_scale = if carrier_here { 0.80 } else { 0.36 };
+            let base_map_scale = if carrier_here {
+                map_size::CARRIER
+            } else {
+                map_size::WARSHIP
+            };
             let m_scale = map_unit_scale(map_h, base_map_scale);
             let ring = if s_idx == 0 { ring_mat.clone() } else { None };
             let patrol_speed = if carrier_here { 0.14 } else { 0.19 };
@@ -979,10 +983,10 @@ pub(crate) fn sync_war_front_units(
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
-    let tank_base_scale = 0.50;
+    let tank_base_scale = map_size::TANK;
     let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
     let tank_footprint = (tank_map_scale * 0.55).clamp(0.18, 0.42);
-    let soldier_base_scale = 0.30;
+    let soldier_base_scale = map_size::SOLDIER;
     let soldier_map_scale = map_unit_scale(map_h, soldier_base_scale);
 
     // 1. Active War Fronts: True Cross-Border Armored Platoons + Tight Frontline
@@ -1279,7 +1283,7 @@ pub(crate) fn sync_war_front_units(
                         Transform::from_scale(Vec3::splat(if on_globe {
                             0.030
                         } else {
-                            map_unit_scale(map_h, 0.78)
+                            map_unit_scale(map_h, map_size::FIGHTER)
                         })),
                         Pickable::IGNORE,
                     ));
@@ -1377,6 +1381,7 @@ pub(crate) fn drain_tactical_vfx(
     view: Res<MapView>,
     palette: Res<World3dPalette>,
     builtins: Res<BuiltinGlbCatalog>,
+    cameras: Query<&MapCamera>,
     overrides: Res<BlenderModelOverrides>,
     mut nexus: ResMut<NexusState>,
 ) {
@@ -1386,6 +1391,7 @@ pub(crate) fn drain_tactical_vfx(
     let m_vis = flat_vis(*phase, *view);
     let g_vis = globe_vis(*phase, *view);
 
+    let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     for event in nexus.pending_vfx.drain(..) {
         match event {
             TacticalVfxEvent::CyberArc {
@@ -1446,7 +1452,11 @@ pub(crate) fn drain_tactical_vfx(
                         let mut entity = commands.spawn((
                             Name::new(format!("StrikeMissileVfx {d}")),
                             if on_globe { g_vis } else { m_vis },
-                            Transform::from_scale(Vec3::splat(if on_globe { 0.028 } else { 0.56 })),
+                            Transform::from_scale(Vec3::splat(if on_globe {
+                                0.028
+                            } else {
+                                map_unit_scale(map_h, map_size::DRONE)
+                            })),
                             TacticalArcProjectile {
                                 kind: TacticalProjectileKind::StrikeDrone,
                                 from_lat: from_lat + spread * 0.3,
@@ -1482,7 +1492,11 @@ pub(crate) fn drain_tactical_vfx(
                     let mut entity = commands.spawn((
                         Name::new("NavalEscortStrikeGroup"),
                         if on_globe { g_vis } else { m_vis },
-                        Transform::from_scale(Vec3::splat(if on_globe { 0.028 } else { 0.52 })),
+                        Transform::from_scale(Vec3::splat(if on_globe {
+                            0.028
+                        } else {
+                            map_unit_scale(map_h, map_size::CARRIER)
+                        })),
                         TacticalArcProjectile {
                             kind: TacticalProjectileKind::EscortWave,
                             from_lat,
@@ -1868,7 +1882,7 @@ pub(crate) fn animate_military_and_vfx(
             let flight_alt = 1.05 + (u * PI).sin() * 0.95;
             let z = ground_z + flight_alt;
             let dir = (next_pos - pos).normalize_or(Vec2::X);
-            let s = (map_unit_scale(map_h, 0.78) * edge_fade).max(1e-4);
+            let s = (map_unit_scale(map_h, map_size::FIGHTER) * edge_fade).max(1e-4);
             let yaw = dir.y.atan2(dir.x) - FRAC_PI_2;
             // Subtle aerodynamic wing bank along curved close-air-support arc!
             let bank = (u - 0.5) * 0.32 * sortie.curve_offset.x.signum();

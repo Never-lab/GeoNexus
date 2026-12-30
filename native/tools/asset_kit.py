@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import colorsys
 import json
 import math
 import os
@@ -22,6 +23,7 @@ import struct
 import subprocess
 import threading
 import time
+import zlib
 from pathlib import Path
 
 TAU = math.tau
@@ -438,12 +440,116 @@ def _compact(doc, binary, path):
     write_glb(path, doc, out)
 
 
+def png_rgba(width, height, pixels):
+    """Minimal RGBA PNG encoder."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\0" + bytes(pixels[y * width * 4:(y + 1) * width * 4]) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
+# Shadow drift per unit of height, along hdri.rs::map_sun_dir() seen in model
+# space (x, -y) and shortened by a fifth, so tall chimneys stay inside the decal.
+SHADOW_SLOPE = (0.95, -0.45)
+GROUND_LEVEL = 0.036  # just above the paved pads (0.030) and their roads
+
+
+def add_ground(path, soil="#5B5344", size=160):
+    """One textured quad under the model: bare soil fading out + baked sun shadow.
+
+    Map lights cast no shadow maps, and a bare pad reads as a toy tray.
+    """
+    doc, binary = read_glb(path)
+    x0, x1, z0, z1 = -0.68, 1.12, -0.90, 0.90
+    step = (x1 - x0) / size
+    foot, shade = [0.0] * (size * size), [0.0] * (size * size)
+
+    def fill(target, points):
+        px = [((x - x0) / step - 0.5, (z - z0) / step - 0.5) for x, z in points]
+        (ax, ay), (bx, by), (cx, cy) = px
+        area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        if abs(area) < 1e-9:
+            return
+        for j in range(max(0, math.ceil(min(ay, by, cy))), min(size - 1, math.floor(max(ay, by, cy))) + 1):
+            for i in range(max(0, math.ceil(min(ax, bx, cx))), min(size - 1, math.floor(max(ax, bx, cx))) + 1):
+                u = ((bx - i) * (cy - j) - (by - j) * (cx - i)) / area
+                v = ((cx - i) * (ay - j) - (cy - j) * (ax - i)) / area
+                if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                    target[j * size + i] = 1.0
+
+    for node in doc["nodes"]:
+        if "mesh" not in node:
+            continue
+        offset = node.get("translation", (0, 0, 0))
+        for prim in doc["meshes"][node["mesh"]]["primitives"]:
+            pos = [add(p, offset) for p in _read_accessor(doc, binary, prim["attributes"]["POSITION"])]
+            idx = [i[0] for i in _read_accessor(doc, binary, prim["indices"])]
+            for t in range(0, len(idx), 3):
+                tri = [pos[i] for i in idx[t:t + 3]]
+                fill(foot, [(p[0], p[2]) for p in tri])
+                if max(p[1] for p in tri) > GROUND_LEVEL + 0.01:
+                    fill(shade, [(p[0] + SHADOW_SLOPE[0] * max(0.0, p[1] - GROUND_LEVEL),
+                                  p[2] + SHADOW_SLOPE[1] * max(0.0, p[1] - GROUND_LEVEL)) for p in tri])
+
+    def blur(src, radius, passes):
+        for _ in range(passes):
+            for stride, line in ((1, size), (size, 1)):
+                out = [0.0] * len(src)
+                for row in range(size):
+                    base = row * line
+                    values = [src[base + k * stride] for k in range(size)]
+                    total = sum(values[:radius])
+                    for k in range(size):
+                        total += values[k + radius] if k + radius < size else 0.0
+                        total -= values[k - radius - 1] if k - radius - 1 >= 0 else 0.0
+                        out[base + k * stride] = total / (2 * radius + 1)
+                src = out
+        return src
+
+    halo, soft = blur(foot, 9, 3), blur(shade, 1, 2)
+    color = [int(soil[i:i + 2], 16) for i in (1, 3, 5)]
+    pixels = bytearray()
+    for j in range(size):
+        for i in range(size):
+            k = j * size + i
+            x, z = x0 + (i + 0.5) * step, z0 + (j + 0.5) * step
+            noise = 0.5 + 0.22 * math.sin(23 * x + 9 * math.sin(7 * z)) + 0.22 * math.sin(29 * z + 7 * math.sin(11 * x + 1))
+            earth = 0.0 if foot[k] else 0.95 * smoothstep(halo[k] * 2.6 - 0.05 - 0.30 * noise)
+            dark = 0.66 * soft[k]
+            alpha = 1 - (1 - earth) * (1 - dark)
+            keep = earth * (1 - dark) / alpha if alpha else 0.0
+            pixels += bytes(min(255, round(c * keep * (0.88 + 0.24 * noise))) for c in color)
+            pixels.append(round(alpha * 255))
+    binary += b"\0" * (-len(binary) % 4)
+    png = png_rgba(size, size, pixels)
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(png)})
+    binary += png
+    doc.setdefault("images", []).append({"bufferView": len(doc["bufferViews"]) - 1, "mimeType": "image/png"})
+    doc.setdefault("samplers", []).append({"magFilter": 9729, "minFilter": 9729, "wrapS": 33071, "wrapT": 33071})
+    doc.setdefault("textures", []).append({"source": len(doc["images"]) - 1, "sampler": len(doc["samplers"]) - 1})
+    corners = [(x0, z0, 0, 0), (x0, z1, 0, 1), (x1, z1, 1, 1), (x1, z0, 1, 0)]
+    doc["meshes"][0]["primitives"].append({
+        "attributes": {
+            "POSITION": _append(doc, binary, [(x, GROUND_LEVEL, z) for x, z, _, _ in corners], "<3f", 34962, "VEC3", 5126, True),
+            "NORMAL": _append(doc, binary, [(0.0, 1.0, 0.0)] * 4, "<3f", 34962, "VEC3", 5126),
+            "TEXCOORD_0": _append(doc, binary, [(u, v) for _, _, u, v in corners], "<2f", 34962, "VEC2", 5126)},
+        "indices": _append(doc, binary, [(i,) for i in (0, 1, 2, 0, 2, 3)], "<I", 34963, "SCALAR", 5125),
+        "material": len(doc["materials"])})
+    doc["materials"].append({"name": "Ground", "alphaMode": "BLEND", "pbrMetallicRoughness": {
+        "baseColorTexture": {"index": len(doc["textures"]) - 1}, "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+    write_glb(path, doc, binary)
+
+
 def validate_glb(path, budget, rotors=0):
     doc, binary = read_glb(path)
     triangles, lo, hi = 0, [9.0] * 3, [-9.0] * 3
     offsets = {n["mesh"]: n.get("translation", [0, 0, 0]) for n in doc["nodes"] if "mesh" in n}
     for m, mesh in enumerate(doc["meshes"]):
         for prim in mesh["primitives"]:
+            if doc["materials"][prim["material"]].get("name") == "Ground":
+                continue  # decal: larger than the site on purpose
             triangles += doc["accessors"][prim["indices"]]["count"] // 3
             points = _read_accessor(doc, binary, prim["attributes"]["POSITION"])
             for p in points:
@@ -557,24 +663,56 @@ def draw_plan(slot, title, layers):
             shutil.move(target, out / target.name)
 
 
+# Look shared by every model: muted paint, grime and worn edges, so that the
+# miniatures read as real installations on the strategic map and not as toys.
+GROUND = {"Pad", "Asphalt", "Grass", "Gravel", "Dirt", "Rock", "Track", "Park", "Quay", "Coal", "Deck"}
+CLEAN = {"Water", "Foam", "Pine", "Blade", "BladeTip", "Propeller"}
+
+
+def muted(color, saturation=0.60, value=0.72):
+    """Weathered version of a paint colour (sRGB hex in, sRGB hex out)."""
+    h, s, v = colorsys.rgb_to_hsv(*(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+    return "#" + "".join(f"{round(c * 255):02X}" for c in colorsys.hsv_to_rgb(h, s * saturation, min(1.0, v * value)))
+
+
+def weathering(name, spec):
+    """Layers above the base: (name, colour, roughness, smart mask, opacity)."""
+    if "emissive" in spec or name in CLEAN:
+        return []
+    dark = muted(spec["color"], 0.8, 0.45)
+    layers = [("Grunge", dark, 0.92, "grunge", 0.40), ("Cavities", "#1C1916", 0.95, "dirt_cavities", 0.80)]
+    if name not in GROUND:
+        layers += [("Streaks", "#2E2923", 0.90, "dirt_streaks", 0.60),
+                   ("Soil", "#54493A", 0.95, "ground_dirt", 0.45),
+                   ("Worn", muted(spec["color"], 0.5, 1.1), 0.55, "edge_wear", 0.22)]
+    return layers
+
+
 def apply_materials(tc, materials, textured):
     for ts in tc.call("command_run", id="textureSet.list"):
-        spec = materials[ts["name"]]
+        name, spec = ts["name"], materials[ts["name"]]
         run = lambda command, **p: tc.call("command_run", id=command, params=p)
         run("textureSet.select", ts=ts["index"])
         if "emissive" in spec:
             run("textureSet.channel.add", ts=ts["index"], channel="emissive")
-        run("layer.add.fill", name="Base", color=spec["color"], roughness=spec["roughness"],
-            metallic=spec["metallic"])
+        paint = muted(spec["color"], 0.80, 0.62) if "emissive" in spec else muted(spec["color"])
+        run("layer.add.fill", name="Base", color=paint, roughness=spec["roughness"],
+            metallic=spec["metallic"] * 0.6)
         if "emissive" in spec:
-            run("layer.fill.set", channel="emissive", color=spec["emissive"])
-        if textured and "variation" in spec:
+            run("layer.fill.set", channel="emissive", color=muted(spec["emissive"], 0.80, 0.50))
+        if not textured:
+            continue
+        if "variation" in spec:
             color, amount, scale = spec["variation"]
-            run("layer.add.fill", name="Variation", color=color,
-                roughness=min(1.0, spec["roughness"] + 0.08), metallic=spec["metallic"])
+            run("layer.add.fill", name="Variation", color=muted(color),
+                roughness=min(1.0, spec["roughness"] + 0.08), metallic=spec["metallic"] * 0.6)
             run("layer.blend", channel="all", opacity=amount)
             run("mask.add.black")
             run("effect.add.fill", target="mask", procedural=spec.get("pattern", "perlin"), scale=scale)
+        for layer, color, roughness, mask, opacity in weathering(name, spec):
+            run("layer.add.fill", name=layer, color=color, roughness=roughness, metallic=0.0)
+            run("layer.blend", channel="all", opacity=opacity)
+            run("mask.smart.apply", name=mask)
 
 
 def render(slot, glb, materials, label, views=((35, 28), (215, 28)), size=900):
@@ -595,12 +733,13 @@ def texture(slot, materials, resolution=512):
     rel = f"assets/authoring/{slot}"
     with Craft("texturecraft") as tc:
         tc.call("mesh_import", path=f"{rel}/{slot}_untextured.glb", resolution=resolution)
-        apply_materials(tc, materials, True)
         # short, antialiased AO: contact shading only, no dirty texels on ridges
         tc.call("command_run", id="bake.settings", params={
             "ts": "all", "antialiasing": 4, "averageNormals": False,
-            "ao": {"rays": 256, "maxDistance": 0.12, "ignoreBackface": "always"}})
-        tc.call("bake", ts="all", maps=["ambientOcclusion"], resolution=resolution)
+            "ao": {"rays": 128, "maxDistance": 0.12, "ignoreBackface": "always"}})
+        tc.call("bake", ts="all", maps=["ambientOcclusion", "curvature", "position", "worldNormal"],
+                resolution=resolution)
+        apply_materials(tc, materials, True)
         for yaw, pitch in ((35, 28), (215, 28)):
             tc.call("viewport_render", png=out / f"{slot}_textured_{yaw}.png",
                     width=1000, height=800, yaw=yaw, pitch=pitch)
@@ -609,7 +748,7 @@ def texture(slot, materials, resolution=512):
     return out / f"{slot}_texturecraft.glb"
 
 
-def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=(), hubs=None):
+def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=(), hubs=None, soil=None):
     """CLI: plan | geometry [--label pass1] | texture | import."""
     parser = argparse.ArgumentParser(description=f"{title} asset pipeline")
     parser.add_argument("phase", choices=["plan", "geometry", "texture", "import"])
@@ -631,6 +770,8 @@ def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=()
         centers = hubs(read_dxf(dxf)) if hubs else []
         if centers:
             split_rotors(final, set(rotor_materials), centers)
+        if soil:
+            add_ground(final, soil)
         print(json.dumps(validate_glb(final, budget, len(centers))))
     else:
         centers = hubs(read_dxf(dxf)) if hubs else []

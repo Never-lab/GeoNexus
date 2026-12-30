@@ -29,7 +29,7 @@ use crate::world3d::models::{
     BlenderModelOverrides, BuiltinGlbCatalog, ModelSlot, PulseGlow, RadarSweep, RisingPuff,
     SpinningRotor, World3dPalette,
 };
-use crate::world3d::{globe_surface_transform, map_building_transform, map_unit_scale};
+use crate::world3d::{globe_surface_transform, map_building_transform, map_size, map_unit_scale};
 
 #[derive(Resource, Default)]
 pub(crate) struct MapInfraSync {
@@ -128,9 +128,6 @@ fn globe_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
     }
 }
 
-/// Plant miniature size: smaller values leave a handful of pixels on the map.
-const PLANT_MAP_BASE_SCALE: f32 = 1.2;
-
 /// Keeps a 3D power plant cleanly separated from any nearby city skyline center
 /// (e.g. so Rome's gas plant never spawns inside Rome's skyscrapers) while staying
 /// strictly on valid national land.
@@ -144,7 +141,7 @@ pub(crate) fn separate_plant_from_cities(
     let Some(cities) = cities else {
         return (lat, lon);
     };
-    const MIN_CITY_SEP_DEG: f32 = 0.72;
+    const MIN_CITY_SEP_DEG: f32 = 0.80;
     let too_close = |la: f32, lo: f32| {
         cities.cities.iter().any(|c| {
             c.iso_num == iso_num
@@ -297,7 +294,7 @@ pub(crate) fn sync_map_infrastructure(
             eco,
             land_index.as_deref(),
         ));
-        let base_scale = PLANT_MAP_BASE_SCALE;
+        let base_scale = map_size::PLANT;
         let s = map_unit_scale(map_h, base_scale);
         for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
             let (lat, lon) = separate_plant_from_cities(
@@ -336,7 +333,7 @@ pub(crate) fn sync_map_infrastructure(
     }
 
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
-    let ai_map_base = PLANT_MAP_BASE_SCALE;
+    let ai_map_base = map_size::PLANT;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
     let ai_foot_r = (ai_map_scale * 0.54).clamp(0.20, 0.70);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
@@ -455,9 +452,13 @@ pub(crate) fn sync_city_skylines(
         let nation_blackout = nation_eco.is_some_and(|e| e.energy_reserve_ratio < 0.96);
         let height_mult = (0.65 + (gdp_b.log10() as f32 - 2.0).max(0.0) * 0.35).clamp(0.65, 1.45)
             * if city.is_capital { 1.12 } else { 0.85 };
-        let base_scale = if city.is_capital { 0.95 } else { 0.70 };
+        let base_scale = if city.is_capital {
+            map_size::CAPITAL
+        } else {
+            map_size::CITY
+        };
         let s = map_unit_scale(map_h, base_scale);
-        let city_foot_r = (s * 0.52).clamp(0.16, 0.56);
+        let city_foot_r = (s * 0.52).clamp(0.16, 0.70);
         commands
             .spawn((
                 Name::new(format!("CitySkyline3D {}", city.name)),
@@ -616,8 +617,8 @@ pub(crate) fn sync_map_traffic(
 
     let vis = flat_view_visible(*phase, *view);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, 0.30);
-    let plane_scale = map_unit_scale(map_h, 0.28);
+    let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
+    let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
     let from_flat = flat_project(player.lon, player.lat);
     let lane_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.46, 0.72, 0.88, 0.30),
@@ -800,8 +801,8 @@ pub(crate) fn animate_map_traffic(
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, 0.30);
-    let plane_scale = map_unit_scale(map_h, 0.28);
+    let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
+    let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
     let now_sim = sim_days(&clock, &time_speed);
     let cur_tempo = if reduced {
         tempo.freeze(now_sim)
@@ -1350,10 +1351,10 @@ pub(crate) fn sync_global_ocean_ships(
         // Spawn 2 staggered vessels on long trans-ocean lanes, 1 on shorter coastal lanes
         let vessel_count = if total > 34.0 { 2usize } else { 1usize };
         let (base_map_scale, globe_scale, base_speed) = match kind {
-            OceanVesselKind::CruiseLiner => (0.40, 0.019, 0.020),
-            OceanVesselKind::SuperTanker => (0.42, 0.019, 0.016),
-            OceanVesselKind::CargoShip => (0.34, 0.017, 0.018),
-            OceanVesselKind::Yacht => (0.28, 0.014, 0.028),
+            OceanVesselKind::CruiseLiner => (map_size::CRUISE_SHIP, 0.019, 0.020),
+            OceanVesselKind::SuperTanker => (map_size::TANKER, 0.019, 0.016),
+            OceanVesselKind::CargoShip => (map_size::CARGO_SHIP, 0.017, 0.018),
+            OceanVesselKind::Yacht => (map_size::YACHT, 0.014, 0.028),
         };
         let lane_speed = (base_speed * (24.0 / total.max(12.0))).clamp(0.008, 0.045);
 

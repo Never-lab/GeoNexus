@@ -175,6 +175,27 @@ pub(crate) fn globe_surface_transform(
     }
 }
 
+/// Standard size of every miniature on the 2.5D map, before the zoom factor of
+/// [`map_unit_scale`]. All models are about 1 unit long, so these numbers
+/// compare directly: change a size here and nowhere else.
+pub(crate) mod map_size {
+    pub const PLANT: f32 = 1.2;
+    pub const CAPITAL: f32 = 1.45;
+    pub const CITY: f32 = 1.0;
+    pub const CARRIER: f32 = 1.0;
+    pub const WARSHIP: f32 = 0.56;
+    pub const TANKER: f32 = 0.62;
+    pub const CRUISE_SHIP: f32 = 0.60;
+    pub const CARGO_SHIP: f32 = 0.54;
+    pub const TRADE_SHIP: f32 = 0.50;
+    pub const YACHT: f32 = 0.48;
+    pub const FIGHTER: f32 = 0.98;
+    pub const DRONE: f32 = 1.2;
+    pub const AIRLINER: f32 = 0.48;
+    pub const TANK: f32 = 0.50;
+    pub const SOLDIER: f32 = 0.30;
+}
+
 /// Refined War Room miniature scale on the 2.5D flat map:
 /// keeps buildings, turbines, tanks, and fleets crisp and well-proportioned
 /// across every zoom level (never oversized or dominating whole countries).
