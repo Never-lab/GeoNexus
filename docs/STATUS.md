@@ -183,7 +183,7 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   Actions mensile); nessun bot npm.
 - Documentazione: versione inglese in `docs/en/` dal 2026-12-30, fa fede l'italiano
   (elenco in [README.md](README.md)). Grafo del progetto rigenerato lo stesso giorno,
-  senza `graph.html`, che non si aggiorna più ([GRAPH.md](GRAPH.md)).
+  senza `graph.html`, tolto dal repository ([GRAPH.md](GRAPH.md)).
 
 ## Storico dettagliato (giro per giro)
 

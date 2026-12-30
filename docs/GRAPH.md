@@ -10,7 +10,6 @@ Il grafo collega codice Rust, script e documentazione. È generato con graphify,
 | `graphify-out/graph.json` | Dati del grafo: è il file da interrogare |
 | `graphify-out/GRAPH_REPORT.md` | Report: nodi centrali, comunità, collegamenti |
 | `graphify-out/manifest.json` | Stato dei file già letti, per gli aggiornamenti |
-| `graphify-out/graph.html` | **Non più aggiornato**: con migliaia di nodi è inutilizzabile |
 
 ## Aggiornare
 
@@ -18,11 +17,10 @@ Dalla radice, dopo modifiche al codice o alla documentazione:
 
 ```powershell
 graphify update .
-git restore graphify-out/graph.html
 ```
 
-Il secondo comando serve perché `graphify update` riscrive l'HTML ogni volta che il
-grafo resta sotto i 5.000 nodi. Se il codice è diminuito, `graphify update` rifiuta di
+Il comando può creare anche `graphify-out/graph.html`: è ignorato da git, perché con
+migliaia di nodi è inutilizzabile. Se il codice è diminuito, `graphify update` rifiuta di
 rimpicciolire il grafo: aggiungere `--force`. La copia di riserva
 `graphify-out/AAAA-MM-GG/` che può comparire non va committata.
 

@@ -14,12 +14,10 @@ Eseguire dalla radice del repository:
 
 ```bash
 graphify update .
-git restore graphify-out/graph.html
 ```
 
-`graph.html` non si aggiorna più: con migliaia di nodi è inutilizzabile. Il secondo
-comando annulla la copia che `graphify update` riscrive da solo. Dettagli e query in
-`docs/GRAPH.md`.
+`graphify-out/graph.html` non è più nel repository ed è ignorato da git: con migliaia
+di nodi è inutilizzabile. Dettagli e query in `docs/GRAPH.md`.
 
 `graphify update` ricalcola il grafo dai file del repo. Non sostituisce `cargo fmt`, `cargo clippy`, i test o la build EXE.
 
