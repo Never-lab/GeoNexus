@@ -83,13 +83,20 @@ pub struct CameraFocus {
 }
 
 #[derive(Component)]
-struct OrbitCamera {
+pub(crate) struct OrbitCamera {
     yaw: f32,
     pitch: f32,
     distance: f32,
     tween: Option<FocusTween>,
     focus_nonce: u64,
     selected_iso: Option<String>,
+}
+
+impl OrbitCamera {
+    /// Frames a point at once, without the glide (benchmark camera path).
+    pub(crate) fn look_at(&mut self, lat: f32, lon: f32, distance: f32) {
+        start_focus_with(self, lat, lon, distance, true);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -299,7 +306,7 @@ fn carry_map_to_orbit(map: &MapCamera, orbit: &mut OrbitCamera, viewport: Vec2) 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sync_camera_mode(
+pub(crate) fn sync_camera_mode(
     phase: Res<PlayPhase>,
     view: Res<MapView>,
     focus: Option<Res<NationFocus>>,
@@ -369,7 +376,7 @@ fn sync_camera_mode(
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct CameraInput<'w> {
+pub(crate) struct CameraInput<'w> {
     mouse_buttons: Res<'w, ButtonInput<MouseButton>>,
     mouse_motion: Res<'w, AccumulatedMouseMotion>,
     mouse_scroll: Res<'w, AccumulatedMouseScroll>,
@@ -377,7 +384,7 @@ struct CameraInput<'w> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn orbit_camera(
+pub(crate) fn orbit_camera(
     time: Res<Time>,
     phase: Res<PlayPhase>,
     view: Res<MapView>,

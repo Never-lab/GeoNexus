@@ -180,7 +180,7 @@ impl Plugin for GlobePlugin {
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct AtmosphereMaterial {
     #[uniform(0)]
-    color: LinearRgba,
+    pub(crate) color: LinearRgba,
 }
 
 impl Material for AtmosphereMaterial {
