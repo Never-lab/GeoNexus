@@ -202,9 +202,7 @@ pub(crate) fn energy_stats(economy: &NationEconomy) -> EnergyStats {
 #[derive(Clone, Debug)]
 struct RegionEnergySlot {
     name: String,
-    #[allow(dead_code)]
     lat: f32,
-    #[allow(dead_code)]
     lon: f32,
     base_slots: u8,
     max_slots: u8,

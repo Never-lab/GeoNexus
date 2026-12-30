@@ -22,7 +22,6 @@ impl NewsDraft {
 /// Structured entry exposed to the ticker/News tab (web `NewsItem` without id
 /// and dateStr; the formatted date is derived from `day`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[allow(dead_code)]
 pub struct NewsItem {
     pub day: u32,
     pub category: String,
@@ -147,20 +146,18 @@ impl NewsLog {
 
     /// Push a structured item (keeps `nation_iso` in memory; the save tuple
     /// keeps category/severity/title/body through the prefixed text).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn push_item(&mut self, item: &NewsItem) {
         let text = item.render_text();
         self.push_entry(text, item.clone());
     }
 
     /// Oldest-first structured entries (same order as `items`).
-    #[allow(dead_code)]
     pub fn structured_items(&self) -> &[NewsItem] {
         &self.structured
     }
 
     /// Newest-first structured items, matching web `world.news.slice(0, limit)`.
-    #[allow(dead_code)]
     pub fn latest_items(&self, limit: usize) -> Vec<NewsItem> {
         self.structured.iter().rev().take(limit).cloned().collect()
     }

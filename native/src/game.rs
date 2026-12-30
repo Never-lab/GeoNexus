@@ -36,20 +36,6 @@ pub enum GlobePresentation {
     Geographic,
 }
 
-impl GlobePresentation {
-    #[allow(dead_code)]
-    pub const ALL: [Self; 2] = [Self::Political, Self::Geographic];
-
-    // No dock toggle consumes this yet (presentation switching is resource-only).
-    #[allow(dead_code)]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Political => "Politica",
-            Self::Geographic => "Geografica",
-        }
-    }
-}
-
 /// Modo di colorazione della mappa (dock in `ui.rs`, recolor in
 /// `countries.rs`). Default `Politica` = colori di spawn invariati.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -494,19 +480,6 @@ pub fn advance_clock_hours(
     (days, next_hour, next_carry)
 }
 
-#[allow(dead_code)]
-pub fn days_due(delta_secs: f32, speed: GameSpeed, carry_secs: f32) -> (u32, f32) {
-    let Some(interval) = speed.secs_per_day() else {
-        return (0, carry_secs);
-    };
-    if !delta_secs.is_finite() || delta_secs <= 0.0 {
-        return (0, carry_secs);
-    }
-    let total = carry_secs.max(0.0) + delta_secs;
-    let days = (total / interval).floor() as u32;
-    (days, total - days as f32 * interval)
-}
-
 impl GameClock {
     pub fn advance_day(&mut self) {
         self.day += 1;
@@ -608,12 +581,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn globe_presentation_defaults_to_political_and_stays_separate() {
+    fn globe_presentation_defaults_to_political() {
         assert_eq!(GlobePresentation::default(), GlobePresentation::Political);
-        assert_eq!(
-            GlobePresentation::ALL,
-            [GlobePresentation::Political, GlobePresentation::Geographic]
-        );
     }
 
     #[test]
@@ -664,25 +633,18 @@ mod tests {
     }
 
     #[test]
-    fn paused_never_accumulates_days() {
-        assert_eq!(days_due(60.0, GameSpeed::Paused, 0.5), (0, 0.5));
-    }
-
-    #[test]
     fn carry_accumulates_across_frames_until_a_full_day() {
-        let (days, carry) = days_due(0.2, GameSpeed::X8, 0.0);
-        assert_eq!(days, 0);
-        assert!((carry - 0.2).abs() < 1e-6);
-        let (days, carry) = days_due(1.6, GameSpeed::X8, carry);
-        assert_eq!(days, 2); // 1.8s / 0.84s = 2 giorni, residuo 0.12s
-        assert!((carry - 0.12).abs() < 1e-4);
+        let (days, hour, carry) = advance_clock_hours(0.02, GameSpeed::X8, 0, 0.0);
+        assert_eq!((days, hour), (0, 0));
+        assert!((carry - 0.02).abs() < 1e-6);
+        // 0.02s + 0.83s = 0.85s: one day at 8x (0.84s) plus 0.01s of carry.
+        let (days, hour, carry) = advance_clock_hours(0.83, GameSpeed::X8, hour, carry);
+        assert_eq!((days, hour), (1, 0));
+        assert!((carry - 0.01).abs() < 1e-4);
     }
 
     #[test]
     fn x1_interval_matches_hourly_speed_table() {
-        let (days, carry) = days_due(15.0, GameSpeed::X1, 0.0);
-        assert_eq!(days, 2); // 15.0s / 7.2s = 2 giorni, residuo 0.6s
-        assert!((carry - 0.6).abs() < 1e-4);
         assert_eq!(GameSpeed::X8.secs_per_day(), Some(SECS_PER_DAY_X8));
         assert_eq!(GameSpeed::Paused.secs_per_day(), None);
         assert_eq!(GameSpeed::X1.secs_per_hour(), Some(SECS_PER_HOUR_X1));
@@ -701,8 +663,8 @@ mod tests {
         // Un mese da 30 giorni a X0.5 = 30 * 14.4s = 432s ~= 7.2 minuti.
         // (432.0 / 14.4 = 30.0 sulla carta; il floating point può dare 29.999...
         // quindi si usa un margine minimo prima del floor.)
-        let (days, carry) = days_due(432.001, GameSpeed::X0_5, 0.0);
-        assert_eq!(days, 30);
+        let (days, hour, carry) = advance_clock_hours(432.001, GameSpeed::X0_5, 0, 0.0);
+        assert_eq!((days, hour), (30, 0));
         assert!((carry - 0.001).abs() < 1e-4);
     }
 

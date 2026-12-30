@@ -134,11 +134,6 @@ impl BlenderModelOverrides {
     pub fn get(&self, slot: ModelSlot) -> Option<&WorldAssetRoot> {
         self.scenes.get(&slot)
     }
-
-    #[allow(dead_code)]
-    pub fn loaded_count(&self) -> usize {
-        self.scenes.len()
-    }
 }
 
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
@@ -214,29 +209,6 @@ struct GlbMaterialSwap {
 /// `windturbine_tall_fan` in KayKit-based user overrides.
 fn is_rotor_node(name: &str) -> bool {
     name.starts_with("rotor_") || name == "windturbine_tall_fan"
-}
-
-/// Legacy resource kept for startup wiring compatibility (realistic PBR
-/// sculpted meshes are now the primary visuals unless user `.glb` overrides exist).
-#[derive(Resource, Default)]
-pub(crate) struct BuiltinGlbCatalog {
-    scenes: HashMap<ModelSlot, WorldAssetRoot>,
-}
-
-impl BuiltinGlbCatalog {
-    #[allow(dead_code)]
-    pub fn get(&self, slot: ModelSlot) -> Option<&WorldAssetRoot> {
-        self.scenes.get(&slot)
-    }
-}
-
-pub(crate) fn load_builtin_glb_models(
-    _asset_server: Res<AssetServer>,
-    _catalog: ResMut<BuiltinGlbCatalog>,
-) {
-    // Realistic sculpted & PBR-textured models render natively without loading
-    // cartoonish space-kit/city-kit `.glb` packs; user Blender overrides still
-    // load via `scan_blender_glb_overrides`.
 }
 
 /// Resolves a user drop-in first, then the embedded original model.
@@ -937,7 +909,6 @@ pub(crate) fn spawn_plant_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
     volumetric: Option<&VolumetricVfxAssets>,
-    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     kind: PlantKind,
     under_construction: bool,
@@ -1177,7 +1148,6 @@ pub(crate) fn spawn_plant_children(
 pub(crate) fn spawn_ai_datacenter_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     active: bool,
     under_construction: bool,
@@ -1256,7 +1226,6 @@ pub(crate) fn spawn_ai_datacenter_children(
 pub(crate) fn spawn_city_skyline_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     height_mult: f32,
     blackout: bool,
@@ -1326,7 +1295,6 @@ pub(crate) fn spawn_city_skyline_children(
 pub(crate) fn spawn_warship_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     is_carrier: bool,
     alert_color: Option<Handle<StandardMaterial>>,
@@ -1443,7 +1411,6 @@ pub(crate) fn spawn_warship_children(
 pub(crate) fn spawn_fighter_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
@@ -1518,7 +1485,6 @@ pub(crate) fn spawn_airliner_children(
 pub(crate) fn spawn_tank_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
-    _builtins: &BuiltinGlbCatalog,
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
@@ -1821,7 +1787,6 @@ pub(crate) fn spawn_flat_cargo_children(
     parent: &mut ChildSpawnerCommands,
     palette: &World3dPalette,
     overrides: &BlenderModelOverrides,
-    _kenney_scene: Option<&WorldAssetRoot>,
 ) {
     spawn_contact_shadow(parent, palette, 1.15);
 

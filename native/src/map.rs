@@ -1678,9 +1678,11 @@ fn flat_borders_mesh_draped(
 /// One admin-1 region from `admin1.json` (web asset): rings already
 /// unwrapped sequentially in longitude, like the country loader.
 pub(crate) struct ProvinceShape {
-    #[allow(dead_code)] // loaded for 1-1 parity with admin1.json and asserted in tests
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "admin1.json field, asserted in tests")
+    )]
     pub(crate) id: String,
-    #[allow(dead_code)] // loaded for 1-1 parity with admin1.json and asserted in tests
     pub(crate) iso2: String,
     pub(crate) name: String,
     /// `[min_lon, min_lat, max_lon, max_lat]` over the unwrapped rings.
@@ -1871,7 +1873,7 @@ pub(crate) fn find_province_with_index(
 }
 
 /// Find the admin-1 province containing `(lon, lat)` (grid + bbox + rings).
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn find_province(index: &ProvinceIndex, lon: f64, lat: f64) -> Option<&ProvinceShape> {
     find_province_with_index(index, lon, lat).map(|(_, province)| province)
 }

@@ -404,7 +404,6 @@ fn animate_ocean_water(
 }
 
 /// Convenience helper for startup resource initialization if needed directly.
-#[allow(dead_code)]
 pub(crate) fn init_water_shared_textures(world: &mut World) {
     if world.contains_resource::<WaterSharedTextures>() {
         return;

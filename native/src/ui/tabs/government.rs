@@ -57,16 +57,6 @@ pub(crate) fn draw_politician_portrait_in_roster(
     draw_politician_portrait_procedural(ui, person, size);
 }
 
-/// Convenience wrapper when no full nation roster is available.
-#[allow(dead_code)]
-pub(crate) fn draw_politician_portrait(
-    ui: &mut egui::Ui,
-    person: &crate::cabinet::Politician,
-    size: f32,
-) {
-    draw_politician_portrait_in_roster(ui, person, &[], None, size);
-}
-
 /// Deterministic procedural portrait painted from `PortraitSpec` (web
 /// `PoliticianPortrait` colors/glasses/beard/hair style/age lines).
 pub(crate) fn draw_politician_portrait_procedural(
@@ -567,42 +557,6 @@ pub(crate) fn run_scandal(
         }
     }
     "Nazione non trovata".into()
-}
-
-/// Legacy engine entry point kept referenced so the cabinet mission API stays
-/// compiled for saves/tests; the UI now uses `Vertici tra Funzionari`.
-#[allow(dead_code)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_mission(
-    intel: &mut IntelState,
-    wars: &ActiveWars,
-    campaign: &CampaignState,
-    day: u32,
-    economies: &mut Query<(&Nation, &mut NationEconomy)>,
-    target_iso: &str,
-    mission: MissionMinistry,
-    news: &mut NewsLog,
-) -> String {
-    // Keep the legacy cabinet mission surface compiled for saves/tests.
-    let _ = MissionMinistry::ALL;
-    let mut nations = nation_slice(economies);
-    let message = match cabinet::send_ministerial_mission_iso(
-        &mut nations,
-        intel,
-        wars,
-        target_iso,
-        mission,
-        campaign.player_government,
-        day,
-    ) {
-        Ok((message, drafts)) => {
-            news.push_drafts(&drafts);
-            message
-        }
-        Err(message) => message,
-    };
-    write_back(economies, &nations);
-    message
 }
 
 #[allow(clippy::too_many_arguments)]

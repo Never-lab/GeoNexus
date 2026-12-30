@@ -229,16 +229,6 @@ impl CampaignState {
     }
 }
 
-/// Web `CAMPAIGN_PLANKS` `europa_forte.checkFulfilled` (`campaign.ts:321-325`):
-/// both UE reform laws satisfy the plank, not just the fiscal union.
-#[allow(dead_code)]
-pub fn europa_forte_fulfilled(nation: &NationEconomy, eu_federation_progress: f64) -> bool {
-    nation.spread_bps <= 115.0
-        || eu_federation_progress >= 35.0
-        || nation.has_law("eu_fiscal_union")
-        || nation.has_law("eu_federal_referendum")
-}
-
 struct Plank {
     econ: f64,
     social: f64,
@@ -944,23 +934,6 @@ mod b3_role_tests {
         assert_eq!(nation.next_election_day, 180);
         assert_eq!(nation.political_capital, 45.0);
         assert_eq!(campaign.announced_election_day, Some(180));
-    }
-
-    #[test]
-    fn europa_forte_plank_accepts_both_ue_laws_and_progress() {
-        let mut nation = economy_for("380").expect("Italy");
-        nation.spread_bps = 180.0;
-        assert!(!europa_forte_fulfilled(&nation, 20.0));
-        assert!(europa_forte_fulfilled(&nation, 35.0));
-        nation.spread_bps = 115.0;
-        assert!(europa_forte_fulfilled(&nation, 20.0));
-        nation.spread_bps = 180.0;
-        nation.law_ids = vec!["eu_fiscal_union".into()];
-        assert!(europa_forte_fulfilled(&nation, 20.0));
-        nation.law_ids = vec!["eu_federal_referendum".into()];
-        assert!(europa_forte_fulfilled(&nation, 20.0));
-        nation.law_ids.clear();
-        assert!(!europa_forte_fulfilled(&nation, 20.0));
     }
 
     #[test]

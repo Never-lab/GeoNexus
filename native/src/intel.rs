@@ -559,15 +559,6 @@ impl Agency {
             .count()
     }
 
-    #[allow(dead_code)]
-    pub fn ready_agent_ids(&self) -> Vec<String> {
-        self.agents
-            .iter()
-            .filter(|agent| agent.status == AgentStatus::Ready)
-            .map(|agent| agent.id.clone())
-            .collect()
-    }
-
     /// Human-readable roster (numbered `Agente N`) for the intelligence UI.
     pub fn agent_cards(&self) -> Vec<AgentCard> {
         self.agents

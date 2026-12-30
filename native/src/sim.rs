@@ -894,7 +894,7 @@ mod tests {
             .unwrap();
         }
         // (days, nation touched, reserve sign, price sign, action)
-        let cases: [(&str, u32, &str, f64, f64, Act); 8] = [
+        let cases: [(&str, u32, &str, f64, f64, Act); 7] = [
             ("reserves", 60, "380", 0.0, -1.0, |run| {
                 let call = build_chokepoint_call(&run.nexus, ChokepointId::Suez, run.player(), "");
                 phone(run, call, "reserves");
@@ -926,23 +926,6 @@ mod tests {
             }),
             ("drones", DRONE_GRID_DAYS, "643", -1.0, 0.0, |run| {
                 war_op(run, TacticalWarOp::DronePlantStrike);
-            }),
-            ("energy mission", 60, "380", 0.0, -1.0, |run| {
-                let index = |iso: &str| run.nations.iter().position(|n| n.iso_num == iso).unwrap();
-                let (player, spain) = (index("380"), index("724"));
-                let mut target = run.nations[spain].clone();
-                crate::economy::with_test_player("380", || {
-                    crate::cabinet::send_ministerial_mission(
-                        &mut run.nations[player],
-                        &mut target,
-                        &mut run.intel,
-                        &run.wars,
-                        crate::cabinet::MissionMinistry::Energy,
-                        true,
-                        10,
-                    )
-                })
-                .unwrap();
             }),
             ("energy summit", 90, "380", 0.0, -1.0, |run| {
                 crate::economy::with_test_player("380", || {

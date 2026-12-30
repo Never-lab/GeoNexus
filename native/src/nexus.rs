@@ -721,7 +721,7 @@ impl NexusState {
             .count()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn building_ai_count(&self) -> usize {
         self.ai_datacenters
             .iter()

@@ -1164,13 +1164,18 @@ pub fn propose(
 }
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub struct LawOutcome {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "vote result, asserted by the engine tests")
+    )]
     pub passed: bool,
-    pub forecast: VoteForecast,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "vote result, asserted by the engine tests")
+    )]
     pub message: String,
     pub news: Vec<NewsDraft>,
-    pub rebel_swing: i32,
 }
 
 /// Deterministic rebel/undecided ("franchi tiratori") seat swing when the
@@ -1742,10 +1747,8 @@ fn resolve_bill(
 
     Some(LawOutcome {
         passed: forecast.will_pass,
-        forecast,
         message,
         news,
-        rebel_swing,
     })
 }
 
@@ -1894,10 +1897,8 @@ pub fn propose_with_state(
     }
     Ok(LawOutcome {
         passed: core.passed,
-        forecast: core.forecast,
         message: core.message,
         news,
-        rebel_swing: 0,
     })
 }
 

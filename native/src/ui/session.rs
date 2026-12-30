@@ -1,7 +1,7 @@
 use super::*;
 
 /// Reset the live world resources + economy entities to the opening 2026
-/// state via the pure `save::reset_opening_world` helper.
+/// state via the pure `save::reset_opening_world_as` helper.
 pub(crate) fn reset_live_world(
     clock: &mut GameClock,
     time_speed: &mut ClockSpeed,

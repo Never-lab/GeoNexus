@@ -913,16 +913,6 @@ pub(crate) fn label_box_angled(
     }
 }
 
-#[allow(dead_code)]
-pub(crate) fn label_box_spaced(
-    pos: egui::Pos2,
-    name: &str,
-    font_size: f32,
-    extra_spacing: f32,
-) -> egui::Rect {
-    label_box_angled(pos, name, font_size, extra_spacing, 0.0)
-}
-
 pub(crate) fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
     label_box_angled(pos, name, font_size, 0.0, 0.0)
 }

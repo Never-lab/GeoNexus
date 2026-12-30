@@ -27,17 +27,11 @@ use crate::skin::{self, Skin};
 
 // --- Backgrounds (theme.css:7-15) -------------------------------------------
 
-/// `--bg-void` #12171d (theme.css:7).
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
-pub const BG_VOID: Color32 = Color32::from_rgb(18, 23, 29);
 /// `--bg-deep` #151b22 (theme.css:8).
 pub const BG_DEEP: Color32 = Color32::from_rgb(21, 27, 34);
 /// Panel surface #12171d, opaque so the map never reads through text.
 pub const BG_PANEL: Color32 = Color32::from_rgb(18, 23, 29);
 /// `--bg-panel-solid` #161b22 (theme.css:10).
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
 pub const BG_PANEL_SOLID: Color32 = Color32::from_rgb(22, 27, 34);
 /// `--bg-card` rgba(25,31,39,0.94) (theme.css:12).
 pub const BG_CARD: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 240);
@@ -45,9 +39,6 @@ pub const BG_CARD: Color32 = Color32::from_rgba_unmultiplied_const(25, 31, 39, 2
 pub const BG_CARD_HOVER: Color32 = Color32::from_rgba_unmultiplied_const(34, 41, 51, 247);
 /// `--bg-input` rgba(15,19,24,0.96) (theme.css:14).
 pub const BG_INPUT: Color32 = Color32::from_rgba_unmultiplied_const(15, 19, 24, 245);
-/// `--bg-glass-subtle` rgba(20,25,32,0.94) (theme.css:15).
-#[allow(dead_code)]
-pub const BG_GLASS_SUBTLE: Color32 = Color32::from_rgba_unmultiplied_const(20, 25, 32, 240);
 
 // --- Borders (theme.css:18-20) ----------------------------------------------
 
@@ -82,16 +73,7 @@ pub const ACCENT_AMBER: Color32 = Color32::from_rgb(201, 157, 80);
 /// `--accent-crimson` #c25d5d (theme.css:32).
 pub const ACCENT_CRIMSON: Color32 = Color32::from_rgb(194, 93, 93);
 /// `--accent-violet` #9588a8 (theme.css:33).
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
 pub const ACCENT_VIOLET: Color32 = Color32::from_rgb(149, 136, 168);
-
-// --- Soft alpha tints (theme.css:36-40) -------------------------------------
-
-/// `--violet-soft` rgba(149,136,168,0.15) (theme.css:40).
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
-pub const VIOLET_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(149, 136, 168, 38);
 
 // --- Buttons (theme.css:245-330) --------------------------------------------
 
@@ -99,9 +81,6 @@ pub const VIOLET_SOFT: Color32 = Color32::from_rgba_unmultiplied_const(149, 136,
 pub const BUTTON_BG: Color32 = Color32::from_rgb(33, 40, 49);
 /// Hovered neutral button surface.
 pub const BUTTON_BG_HOVER: Color32 = Color32::from_rgb(45, 54, 65);
-/// `.button:hover` border rgba(170,180,192,0.50).
-#[allow(dead_code)]
-pub const BUTTON_HOVER_BORDER: Color32 = Color32::from_rgba_unmultiplied_const(170, 180, 192, 128);
 /// Pressed `.btn` fill (CSS only translates 1px; we also darken the surface).
 pub const BUTTON_BG_PRESSED: Color32 = Color32::from_rgba_unmultiplied_const(22, 27, 34, 245);
 /// `.btn-danger` text #dfa0a0 (theme.css:323).
@@ -119,15 +98,6 @@ pub const SELECTED_TEXT: Color32 = Color32::from_rgb(240, 230, 204);
 pub const SLIDER_TRACK: Color32 = Color32::from_rgba_unmultiplied_const(200, 174, 116, 92);
 /// Slider thumb hover #dfd0a6 (theme.css:566).
 pub const SLIDER_HANDLE_HOVER: Color32 = Color32::from_rgb(223, 208, 166);
-/// Scrollbar thumb rgba(148,163,184,0.24) (theme.css:175), for custom scroll areas.
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
-pub const SCROLLBAR_THUMB: Color32 = Color32::from_rgba_unmultiplied_const(148, 163, 184, 61);
-/// Scrollbar thumb hover rgba(200,174,116,0.48) (theme.css:180).
-// Theme token API, consumed progressively by the UI.
-#[allow(dead_code)]
-pub const SCROLLBAR_THUMB_HOVER: Color32 =
-    Color32::from_rgba_unmultiplied_const(200, 174, 116, 122);
 
 // --- Semantic status, HUD chrome and rail/ticker tokens --------------------
 // Sources: layout.css:323-545 (HUD chips, date box, speed controls),
@@ -249,11 +219,6 @@ pub fn font_carto_country(ctx: &egui::Context, size: f32) -> egui::FontId {
 
 pub fn font_carto_sea(ctx: &egui::Context, size: f32) -> egui::FontId {
     egui::FontId::new(size, resolved_carto_family(ctx, FONT_FAMILY_CARTO_SEA))
-}
-
-#[allow(dead_code)]
-pub fn font_carto_city(ctx: &egui::Context, size: f32) -> egui::FontId {
-    egui::FontId::new(size, resolved_carto_family(ctx, FONT_FAMILY_CARTO_CITY))
 }
 
 /// Large panel titles: the serif of the map labels.
@@ -782,8 +747,6 @@ fn paint_button(
 }
 
 /// Standard centered `.btn` variant at the default size.
-// Public button API kept for reuse across panels (covered by theme tests).
-#[allow(dead_code)]
 pub fn button(
     ui: &mut egui::Ui,
     label: &str,
@@ -796,7 +759,6 @@ pub fn button(
 }
 
 /// Centered button with an explicit enabled state (disabled = opacity .45).
-#[allow(dead_code)]
 pub fn button_enabled(
     ui: &mut egui::Ui,
     label: &str,
@@ -831,20 +793,6 @@ pub fn button_sized_surface(
         false,
         Some(min_size),
         enabled,
-    )
-}
-
-/// `.btn-block`: fills the available width.
-// Public button API kept for reuse across panels (covered by theme tests).
-#[allow(dead_code)]
-pub fn button_block(
-    ui: &mut egui::Ui,
-    label: &str,
-    variant: ButtonVariant,
-    size: ButtonSize,
-) -> egui::Response {
-    paint_button(
-        ui, label, variant, size, None, None, None, None, false, true, None, true,
     )
 }
 
@@ -1641,12 +1589,6 @@ mod tests {
     }
 
     #[test]
-    fn bg_void_token_is_12171d() {
-        assert_eq!(BG_VOID, Color32::from_rgb(0x12, 0x17, 0x1d));
-        assert_eq!(BG_VOID.to_srgba_unmultiplied(), [18, 23, 29, 255]);
-    }
-
-    #[test]
     fn text_primary_token_is_ece7da() {
         assert_eq!(TEXT_PRIMARY, Color32::from_rgb(0xec, 0xe7, 0xda));
         assert_eq!(TEXT_PRIMARY.to_srgba_unmultiplied(), [236, 231, 218, 255]);
@@ -1784,7 +1726,6 @@ mod tests {
                     ButtonSize::Medium,
                     Some("Chiudi"),
                 );
-                let _ = button_block(ui, "Blocco", ButtonVariant::Primary, ButtonSize::Medium);
                 let mut value = String::from("partita_1");
                 let _ = text_input(
                     ui,

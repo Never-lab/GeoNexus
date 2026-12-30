@@ -22,7 +22,6 @@ pub struct World3dPlugin;
 impl Plugin for World3dPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<models::BlenderModelOverrides>()
-            .init_resource::<models::BuiltinGlbCatalog>()
             .init_resource::<infra::MapInfraSync>()
             .init_resource::<infra::MapTrafficSync>()
             .init_resource::<infra::GlobalOceanSync>()
@@ -34,7 +33,6 @@ impl Plugin for World3dPlugin {
                 Startup,
                 (
                     models::init_world3d_palette,
-                    models::load_builtin_glb_models,
                     models::scan_blender_glb_overrides,
                 ),
             )

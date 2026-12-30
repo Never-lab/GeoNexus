@@ -119,4 +119,4 @@ stavano in `native/models/`, che la release non distribuisce.
 - `gas/gas_before.glb` — capannone Kenney CC0 originale, mai caricato dal gioco.
 - `wind/wind_before.glb` — KayKit CC0 originale, una sola turbina.
 - `coal/`, `solar/`, `city_skyline/`, `ai_datacenter/` `*_before.glb` — modelli CC0
-  KayKit e Kenney, mai caricati dal gioco.
+  KayKit e Kenney, mai caricati dal gioco. Testo della licenza: `LICENSE-CC0-1.0.txt`.

@@ -24,6 +24,8 @@ docs/apprendimenti/
 # Rust native prototype
 native/target/
 native/saves/
+native/test_check.txt
+native/test_output.txt
 
 # Logs & OS files
 *.log

@@ -1,6 +1,6 @@
 use std::{f32::consts::PI, sync::Arc};
 
-use bevy::{prelude::*, world_serialization::WorldInstanceReady};
+use bevy::prelude::*;
 
 use crate::{
     countries::{GlobeSurface, Nation},
@@ -14,11 +14,6 @@ use crate::{
 /// Constant skim height above the ocean along the whole sea path: a ship
 /// sails flat on the surface, it does not climb on an arc.
 const SHIP_ALTITUDE: f32 = 0.02;
-
-/// Kenney model length is 10.55 local units; this matches the old 0.175-unit hull.
-#[allow(dead_code)]
-const SHIP_MODEL_SCALE: f32 = 0.0166;
-const SHIP_MODEL_URI: &str = "embedded://geonexus_native/assets/ships/ship_cargo_a.glb";
 
 /// Fallback root scale when no camera is reachable.
 const FALLBACK_SCALE: f32 = 0.15;
@@ -38,72 +33,14 @@ pub struct ShipsPlugin;
 
 impl Plugin for ShipsPlugin {
     fn build(&self, app: &mut App) {
-        bevy::asset::embedded_asset!(app, "assets/ships/ship_cargo_a.glb");
         app.init_resource::<ShipRoutes>()
-            .add_systems(Startup, load_cargo_ship_scene)
             .add_systems(Update, (sync_trade_ships, move_ships).chain());
     }
 }
 
-#[derive(Resource)]
-pub(crate) struct CargoShipScene(pub(crate) WorldAssetRoot);
-
 #[derive(Resource, Default)]
 pub(crate) struct ShipRoutes {
     key: String,
-}
-
-#[derive(Component)]
-struct ShipModelFallback;
-
-#[allow(dead_code)]
-#[derive(Component)]
-struct ShipSceneFallback(Entity);
-
-fn load_cargo_ship_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(CargoShipScene(WorldAssetRoot(
-        asset_server.load(GltfAssetLabel::Scene(0).from_asset(SHIP_MODEL_URI)),
-    )));
-}
-
-fn ship_fallback_visibility(scene_ready: bool) -> Visibility {
-    if scene_ready {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    }
-}
-
-#[allow(dead_code)]
-fn mark_scene_mesh_descendants_unpickable(
-    root: Entity,
-    children: &Query<&Children>,
-    meshes: &Query<(), With<Mesh3d>>,
-    commands: &mut Commands,
-) {
-    for descendant in children.iter_descendants(root) {
-        if meshes.get(descendant).is_ok() {
-            commands.entity(descendant).insert(Pickable::IGNORE);
-        }
-    }
-}
-
-#[allow(dead_code)]
-fn hide_ship_fallback_when_scene_ready(
-    ready: On<WorldInstanceReady>,
-    mut commands: Commands,
-    scene_fallbacks: Query<&ShipSceneFallback>,
-    mut fallbacks: Query<&mut Visibility, With<ShipModelFallback>>,
-    children: Query<&Children>,
-    meshes: Query<(), With<Mesh3d>>,
-) {
-    let Ok(ShipSceneFallback(fallback)) = scene_fallbacks.get(ready.entity) else {
-        return;
-    };
-    mark_scene_mesh_descendants_unpickable(ready.entity, &children, &meshes, &mut commands);
-    if let Ok(mut visibility) = fallbacks.get_mut(*fallback) {
-        *visibility = ship_fallback_visibility(true);
-    }
 }
 
 #[derive(Component)]
@@ -133,7 +70,7 @@ fn pose_on_path(path: &SeaPath, reversed: bool, dist: f32) -> (Vec3, Vec3, Vec3)
     (dir * (GLOBE_RADIUS + SHIP_ALTITUDE), ahead, up)
 }
 
-// Bevy system: the 8 parameters are ECS-injected, not a callable API.
+// Bevy system: the parameters are ECS-injected, not a callable API.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_trade_ships(
     mut commands: Commands,
@@ -144,7 +81,6 @@ pub(crate) fn sync_trade_ships(
     camera: Query<&Transform, With<Camera3d>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    scene: Res<CargoShipScene>,
 ) {
     if *phase != PlayPhase::Running {
         if !routes.key.is_empty() {
@@ -202,7 +138,7 @@ pub(crate) fn sync_trade_ships(
     ));
     let tower_mesh = meshes.add(Cuboid::new(0.035, 0.045, 0.035));
     let container_mesh = meshes.add(Cuboid::new(0.052, 0.026, 0.026));
-    // Realistic dark steel + corrugated cargo hull (replaces pastel Kenney toy GLB).
+    // Realistic dark steel + corrugated cargo hull.
     let hull_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.18, 0.24, 0.30),
         perceptual_roughness: 0.48,
@@ -285,14 +221,13 @@ pub(crate) fn sync_trade_ships(
                     transform,
                 ))
                 .with_children(|parent| {
-                    let mut fallback = parent.spawn((
+                    let mut hull = parent.spawn((
                         Name::new("Cargo ship realistic hull"),
-                        ShipModelFallback,
                         Transform::default(),
-                        ship_fallback_visibility(false),
+                        Visibility::Inherited,
                     ));
-                    fallback.with_children(|fallback| {
-                        fallback.spawn((
+                    hull.with_children(|hull| {
+                        hull.spawn((
                             Name::new("Hull"),
                             Mesh3d(hull_mesh.clone()),
                             MeshMaterial3d(hull_mat.clone()),
@@ -300,7 +235,7 @@ pub(crate) fn sync_trade_ships(
                             Transform::default(),
                         ));
                         for (i, mat) in container_mats.iter().enumerate() {
-                            fallback.spawn((
+                            hull.spawn((
                                 Name::new(format!("Container {i}")),
                                 Mesh3d(container_mesh.clone()),
                                 MeshMaterial3d(mat.clone()),
@@ -312,7 +247,7 @@ pub(crate) fn sync_trade_ships(
                                 )),
                             ));
                         }
-                        fallback.spawn((
+                        hull.spawn((
                             Name::new("Tower"),
                             Mesh3d(tower_mesh.clone()),
                             MeshMaterial3d(tower_mat.clone()),
@@ -320,7 +255,6 @@ pub(crate) fn sync_trade_ships(
                             Transform::from_translation(Vec3::new(0.0, 0.042, 0.062)),
                         ));
                     });
-                    let _ = &scene.0;
                 });
         }
     }
@@ -363,16 +297,6 @@ fn move_ships(
     }
 }
 
-#[allow(dead_code)]
-fn unlit(base_color: Color) -> StandardMaterial {
-    StandardMaterial {
-        base_color,
-        perceptual_roughness: 0.9,
-        unlit: true,
-        ..default()
-    }
-}
-
 fn lat_lon_dir(lat: f32, lon: f32) -> Vec3 {
     crate::countries::lat_lon_to_vec3(lat, lon, 1.0)
 }
@@ -380,18 +304,6 @@ fn lat_lon_dir(lat: f32, lon: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[derive(Resource)]
-    struct TestSceneRoot(Entity);
-
-    fn mark_test_scene_meshes_unpickable(
-        root: Res<TestSceneRoot>,
-        children: Query<&Children>,
-        meshes: Query<(), With<Mesh3d>>,
-        mut commands: Commands,
-    ) {
-        mark_scene_mesh_descendants_unpickable(root.0, &children, &meshes, &mut commands);
-    }
 
     #[test]
     fn zoom_scale_hits_min_mid_max_and_clamps() {
@@ -414,39 +326,6 @@ mod tests {
         // the map: ~0.026 world units, not the old ~0.052.
         let hull = 0.175 * zoom_scale(3.65);
         assert!(hull > 0.02 && hull < 0.035, "regional hull: {hull}");
-    }
-
-    #[test]
-    fn scene_mesh_descendants_are_ignored_by_picking() {
-        let mut app = App::new();
-        let root = app.world_mut().spawn_empty().id();
-        let group = app.world_mut().spawn(ChildOf(root)).id();
-        let mesh = app
-            .world_mut()
-            .spawn((ChildOf(group), Mesh3d(Handle::default())))
-            .id();
-        let non_mesh = app.world_mut().spawn(ChildOf(root)).id();
-
-        app.insert_resource(TestSceneRoot(root));
-        app.add_systems(Update, mark_test_scene_meshes_unpickable);
-        app.update();
-
-        assert_eq!(app.world().get::<Pickable>(mesh), Some(&Pickable::IGNORE));
-        assert!(app.world().get::<Pickable>(non_mesh).is_none());
-    }
-
-    #[test]
-    fn ship_fallback_is_inherited_until_the_world_instance_is_ready() {
-        assert_eq!(ship_fallback_visibility(false), Visibility::Inherited);
-        assert_eq!(ship_fallback_visibility(true), Visibility::Hidden);
-    }
-
-    #[test]
-    fn ship_model_uses_a_clean_embedded_asset_path() {
-        assert_eq!(
-            bevy::asset::embedded_path!("assets/ships/ship_cargo_a.glb"),
-            std::path::Path::new("geonexus_native/assets/ships/ship_cargo_a.glb")
-        );
     }
 
     #[test]

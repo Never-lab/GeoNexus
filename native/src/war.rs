@@ -422,7 +422,6 @@ impl ActiveWars {
         }
     }
 
-    #[allow(dead_code)]
     pub fn involves(&self, iso: &str) -> Option<&WarFront> {
         self.fronts
             .iter()
@@ -730,69 +729,6 @@ pub fn set_priority(
     wars.fronts[index] = with_order(war, player, directive, priority);
     allocate_player_fronts(wars, player);
     Ok(format!("Priorità rinforzi: {}.", priority.label()))
-}
-
-#[allow(dead_code)]
-fn committed_elsewhere(fronts: &[WarFront], iso: &str, exclude: usize, branch: usize) -> f64 {
-    let mut used = 0.0;
-    for (index, war) in fronts.iter().enumerate() {
-        if index == exclude {
-            continue;
-        }
-        if war.attacker != iso && war.defender != iso {
-            continue;
-        }
-        let commit = commit_of(war, iso);
-        used += match branch {
-            0 => commit.land,
-            1 => commit.air,
-            _ => commit.sea,
-        };
-    }
-    used
-}
-
-/// Explicit staff commit kept available (tests / future UI controls).
-#[allow(dead_code)]
-pub fn set_commit(
-    wars: &mut ActiveWars,
-    player: &str,
-    government: bool,
-    index: usize,
-    commit: ForceCommit,
-) -> Result<String, String> {
-    if !government {
-        return Err("Sei all’opposizione: solo il Governo schiera le forze.".into());
-    }
-    let Some(war) = wars.fronts.get(index) else {
-        return Err("Questo fronte non accetta più ordini di schieramento.".into());
-    };
-    if war.is_capitulated() {
-        return Err("Questo fronte non accetta più ordini di schieramento.".into());
-    }
-    if war.attacker != player && war.defender != player {
-        return Err("Puoi schierare forze solo sui tuoi fronti.".into());
-    }
-    let next_commit = ForceCommit {
-        land: js_round(clamp(commit.land, 0.0, 100.0)),
-        air: js_round(clamp(commit.air, 0.0, 100.0)),
-        sea: js_round(clamp(commit.sea, 0.0, 100.0)),
-    };
-    for (branch, label, value) in [
-        (0, "di terra", next_commit.land),
-        (1, "aeree", next_commit.air),
-        (2, "navali", next_commit.sea),
-    ] {
-        let free = 100.0 - committed_elsewhere(&wars.fronts, player, index, branch);
-        if value > free {
-            return Err(format!(
-                "Forze {label} insufficienti: restano {free} punti su questo fronte."
-            ));
-        }
-    }
-    let war = wars.fronts[index].clone();
-    wars.fronts[index] = with_commit(war, player, next_commit);
-    Ok("Schieramento aggiornato.".into())
 }
 
 pub fn front_brief(
@@ -1900,84 +1836,6 @@ mod tests {
             set_priority(&mut wars, "380", true, 0, priority).expect("priority");
             assert_eq!(wars.fronts[0].attacker_commit, expected);
         }
-    }
-
-    #[test]
-    fn set_commit_checks_shared_pool_and_gates() {
-        let mut wars = wars_with(vec![front("380", "040", 0), front("380", "250", 0)]);
-        // Default second-front commit is 54/41/27, leaving 46 land points free.
-        let err = set_commit(
-            &mut wars,
-            "380",
-            true,
-            0,
-            ForceCommit {
-                land: 60.0,
-                air: 40.0,
-                sea: 20.0,
-            },
-        )
-        .expect_err("not enough free land");
-        assert_eq!(
-            err,
-            "Forze di terra insufficienti: restano 46 punti su questo fronte."
-        );
-        let ok = set_commit(
-            &mut wars,
-            "380",
-            true,
-            0,
-            ForceCommit {
-                land: 40.0,
-                air: 40.0,
-                sea: 20.0,
-            },
-        )
-        .expect("within pool");
-        assert_eq!(ok, "Schieramento aggiornato.");
-        assert_eq!(wars.fronts[0].attacker_commit.land, 40.0);
-        let err = set_commit(
-            &mut wars,
-            "380",
-            false,
-            0,
-            ForceCommit {
-                land: 10.0,
-                air: 10.0,
-                sea: 10.0,
-            },
-        )
-        .expect_err("opposition");
-        assert_eq!(
-            err,
-            "Sei all’opposizione: solo il Governo schiera le forze."
-        );
-        let err = set_commit(
-            &mut wars,
-            "380",
-            true,
-            0,
-            ForceCommit {
-                land: 10.0,
-                air: 70.0,
-                sea: 10.0,
-            },
-        )
-        .expect_err("air pool");
-        assert!(err.contains("Forze aeree insufficienti: restano 59 punti su questo fronte."));
-        let err = set_commit(
-            &mut wars,
-            "643",
-            true,
-            0,
-            ForceCommit {
-                land: 10.0,
-                air: 10.0,
-                sea: 10.0,
-            },
-        )
-        .expect_err("foreign");
-        assert_eq!(err, "Puoi schierare forze solo sui tuoi fronti.");
     }
 
     #[test]

@@ -323,35 +323,6 @@ pub fn runtime_base_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
 }
 
-#[allow(dead_code)] // legacy single-slot helpers kept for existing tests/format compat
-pub fn save_path() -> PathBuf {
-    runtime_base_dir().join("saves/slot.json")
-}
-
-#[allow(dead_code)]
-pub fn write_save(path: &Path, save: &NativeSave) -> Result<(), String> {
-    save.validate()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
-    let text = serde_json::to_string_pretty(save).map_err(|err| err.to_string())?;
-    std::fs::write(path, text).map_err(|err| err.to_string())
-}
-
-#[allow(dead_code)]
-pub fn read_save(path: &Path) -> Result<NativeSave, String> {
-    let text = std::fs::read_to_string(path).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
-            "nessun salvataggio".into()
-        } else {
-            err.to_string()
-        }
-    })?;
-    let save: NativeSave = serde_json::from_str(&text).map_err(|err| err.to_string())?;
-    save.validate()?;
-    Ok(save)
-}
-
 // ---------------------------------------------------------------------------
 // Multi-slot saves (web `storage.ts` + `electron/main.cjs` parity)
 // ---------------------------------------------------------------------------
@@ -421,49 +392,21 @@ pub struct SaveSlotMeta {
 #[serde(rename_all = "camelCase")]
 struct SaveEnvelope {
     version: String,
-    #[allow(dead_code)] // required by the format; the file name wins in the list
+    #[expect(
+        dead_code,
+        reason = "required by the format; the file name wins in the list"
+    )]
     slot: String,
     saved_at: String,
     #[serde(default)]
     meta: SaveMeta,
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "required by the format, checked but not built")]
     data: serde::de::IgnoredAny,
 }
 
 /// Directory for multi-slot saves (`native/saves`, legacy `slot.json` lives here).
 pub fn save_dir() -> PathBuf {
     runtime_base_dir().join("saves")
-}
-
-/// Reset the live world to the opening 2026 Day-0 synced state
-/// (web `createInitialWorldState('380','government')`): day 0, paused clock,
-/// 5 live initial news, default market/climate/wars/intel/diplomacy/campaign/
-/// events/mandate and Day-0 synced `NationEconomy`s, player back to default ISO
-/// `380` with the day-zero diplomacy proposal re-seated for that player.
-///
-/// Pure over a nation slice so it can be unit-tested without the UI; called by
-/// `ui::return_to_main_menu` (so the start menu shows fresh 2026 values) and by
-/// `ui::begin_run` (so every new game starts from a clean world regardless of path).
-#[allow(clippy::too_many_arguments)]
-#[allow(dead_code)]
-pub fn reset_opening_world(
-    clock: &mut GameClock,
-    time_speed: &mut ClockSpeed,
-    market: &mut GlobalMarket,
-    climate: &mut ClimateState,
-    wars: &mut ActiveWars,
-    intel: &mut IntelState,
-    diplomacy: &mut DiplomacyState,
-    campaign: &mut CampaignState,
-    events: &mut EventState,
-    mandate: &mut MandateState,
-    news: &mut NewsLog,
-    nations: &mut [NationEconomy],
-) {
-    reset_opening_world_as(
-        "380", true, clock, time_speed, market, climate, wars, intel, diplomacy, campaign, events,
-        mandate, news, nations,
-    );
 }
 
 /// Parametric opening reset for `begin_run` (player nation and Government /
@@ -1640,7 +1583,9 @@ mod slot_tests {
             }
         }
 
-        reset_opening_world(
+        reset_opening_world_as(
+            "380",
+            true,
             &mut clock,
             &mut time_speed,
             &mut market,
@@ -1828,13 +1773,6 @@ mod tests {
         let mut save = sample_save();
         save.nations[0].gdp_growth_pct = 12.0;
         assert!(save.validate().is_err());
-    }
-
-    #[test]
-    fn missing_save_file_has_a_short_error() {
-        let path = std::env::temp_dir().join("geonexus-native-missing-slot.json");
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(read_save(&path).unwrap_err(), "nessun salvataggio");
     }
 
     #[test]

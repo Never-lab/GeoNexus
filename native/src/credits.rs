@@ -11,7 +11,6 @@ use crate::theme;
 
 const THIRD_PARTY: &str = include_str!("../assets/licenses/THIRD-PARTY-LICENSES.txt");
 const OFL: &str = include_str!("../assets/licenses/OFL-1.1.txt");
-const CC0: &str = include_str!("assets/models/LICENSE-CC0-1.0.txt");
 
 /// `(section, [(what, who / licence)])`.
 const SECTIONS: &[(&str, &[(&str, &str)])] = &[
@@ -52,10 +51,6 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Centrali, città, data center, porto, cantiere, globo, navi, aerei, droni, carri e fanteria",
                 "Modelli originali GeoNexus.",
             ),
-            (
-                "Kenney (kenney.nl)",
-                "Watercraft Kit. CC0 1.0.",
-            ),
         ],
     ),
     (
@@ -85,8 +80,6 @@ fn license_lines() -> &'static [&'static str] {
             .lines()
             .chain(["", "INTER, NOTO SERIF", ""])
             .chain(OFL.lines())
-            .chain(["", "KENNEY, KAYKIT", ""])
-            .chain(CC0.lines())
             .collect()
     })
 }
@@ -170,7 +163,6 @@ mod tests {
             );
         }
         assert!(OFL.contains("SIL OPEN FONT LICENSE Version 1.1"));
-        assert!(CC0.contains("CC0 1.0 Universal"));
         assert!(license_lines().len() > 1000);
     }
 

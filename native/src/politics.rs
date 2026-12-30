@@ -650,7 +650,8 @@ pub struct OppositionOutcome {
     pub news: Vec<crate::news::NewsDraft>,
 }
 
-#[allow(dead_code)]
+/// Message-only wrapper used by the engine tests.
+#[cfg(test)]
 pub fn perform_opposition(
     nation: &mut NationEconomy,
     campaign: &mut crate::campaign::CampaignState,

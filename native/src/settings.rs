@@ -318,20 +318,6 @@ pub fn graphics_profile(settings: &GraphicsSettings) -> GraphicsProfile {
     }
 }
 
-/// Web `computeMapDpr` parity (documented, used only for the tests/notes):
-/// `capDpr || performance -> 1`, `balanced -> min(dpr, 1.25)`,
-/// `high -> min(dpr, 2)`.
-#[allow(dead_code)] // documented web computeMapDpr parity, covered by tests
-pub fn map_dpr(settings: &GraphicsSettings, native_dpr: f32) -> f32 {
-    if settings.cap_dpr || settings.quality == GraphicsQuality::Performance {
-        1.0
-    } else if settings.quality == GraphicsQuality::Balanced {
-        native_dpr.min(1.25)
-    } else {
-        native_dpr.min(2.0)
-    }
-}
-
 #[derive(Resource, Default)]
 pub struct AppliedDisplayMode(pub Option<DisplayMode>);
 
@@ -682,21 +668,6 @@ mod tests {
         graphics.quality = GraphicsQuality::Performance;
         let capped_perf = graphics_profile(&graphics);
         assert!(!capped_perf.atmosphere && !capped_perf.stars);
-    }
-
-    #[test]
-    fn map_dpr_matches_web_compute_map_dpr() {
-        let mut graphics = GraphicsSettings::default();
-        assert_eq!(map_dpr(&graphics, 2.0), 2.0);
-        assert_eq!(map_dpr(&graphics, 3.0), 2.0);
-        graphics.quality = GraphicsQuality::Balanced;
-        assert_eq!(map_dpr(&graphics, 2.0), 1.25);
-        assert_eq!(map_dpr(&graphics, 1.0), 1.0);
-        graphics.quality = GraphicsQuality::Performance;
-        assert_eq!(map_dpr(&graphics, 2.0), 1.0);
-        graphics.quality = GraphicsQuality::High;
-        graphics.cap_dpr = true;
-        assert_eq!(map_dpr(&graphics, 2.0), 1.0);
     }
 
     #[test]

@@ -1436,7 +1436,7 @@ fn atlas_cartographic_fonts_seas_and_city_labels_render_cleanly() {
                     egui::FontFamily::Name(crate::theme::FONT_FAMILY_CARTO_SEA.into())
                 );
                 assert_eq!(
-                    crate::theme::font_carto_city(ui.ctx(), 12.0).family,
+                    crate::theme::font_title(ui.ctx(), 12.0).family,
                     egui::FontFamily::Name(crate::theme::FONT_FAMILY_CARTO_CITY.into())
                 );
             }
