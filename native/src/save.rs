@@ -2169,6 +2169,36 @@ mod b3_save_tests {
         );
     }
 
+    /// Games where the old alliance action gave a bloc away load as they are, and
+    /// a new bilateral alliance survives a save (#129).
+    #[test]
+    fn blocs_of_old_saves_and_new_alliances_survive_loading() {
+        let mut save = sample_save();
+        for nation in &mut save.nations {
+            if nation.iso_num == "840" {
+                nation.add_alliance("UE");
+            }
+        }
+        save.diplomacy.treaties.push(crate::diplomacy::Treaty {
+            kind: crate::diplomacy::TreatyKind::Alliance,
+            a: "380".into(),
+            b: "840".into(),
+            level: 1,
+            expires_day: 1080,
+            active: true,
+        });
+        let text = serde_json::to_string(&save).expect("encode");
+        let loaded: NativeSave = serde_json::from_str(&text).expect("decode");
+        loaded.validate().expect("valid");
+        let usa = loaded.nations.iter().find(|n| n.iso_num == "840").unwrap();
+        assert!(usa.has_alliance("UE"));
+        assert!(crate::diplomacy::are_allied(
+            &loaded.diplomacy,
+            "840",
+            "380"
+        ));
+    }
+
     #[test]
     fn old_save_without_defense_fields_defaults_posture_and_priority() {
         let mut save = sample_save();

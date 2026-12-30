@@ -340,7 +340,12 @@ pub fn aid_reaction<'a>(
     nations: impl Iterator<Item = &'a NationEconomy> + Clone,
     wars: &ActiveWars,
     intel: &IntelState,
+    diplomacy: &DiplomacyState,
 ) -> AidReaction {
+    let allied = |left: &NationEconomy, right: &NationEconomy| {
+        left.shares_alliance(right)
+            || crate::diplomacy::are_allied(diplomacy, &left.iso_num, &right.iso_num)
+    };
     let find = |iso: &str| nations.clone().find(|nation| nation.iso_num == iso);
     let mut reaction = AidReaction::default();
     let (Some(sender), Some(target)) = (find(player), find(target_iso)) else {
@@ -379,11 +384,11 @@ pub fn aid_reaction<'a>(
             continue;
         }
         let sides_with_enemy = cobelligerents.contains(&iso)
-            || (!other.shares_alliance(target)
+            || (!allied(other, target)
                 && enemies.iter().any(|enemy| {
-                    other.shares_alliance(enemy) && intel.relation(&enemy.iso_num, iso) >= 50.0
+                    allied(other, enemy) && intel.relation(&enemy.iso_num, iso) >= 50.0
                 }));
-        let ours = other.shares_alliance(sender);
+        let ours = allied(other, sender);
         let against_target = intel.relation(iso, target_iso) <= -30.0;
         if ours {
             partners += 1;
@@ -1480,7 +1485,7 @@ pub fn send_aid(
             "Cassa insufficiente: servono {cost:.1} mld $ per gli aiuti."
         ));
     }
-    let reaction = aid_reaction(player, target_iso, nations.iter(), wars, intel);
+    let reaction = aid_reaction(player, target_iso, nations.iter(), wars, intel, diplomacy);
     if nations[player_index].political_capital < reaction.cost_cp {
         return Err(format!(
             "Aiutare un aggressore ostile al nostro blocco costa {:.0} CP: ne hai {:.0}.",
@@ -2916,7 +2921,7 @@ mod tests {
         italy.political_capital = 50.0;
         let approval = italy.approval_pct;
         let before = |iso: &str| IntelState::default().relation("380", iso);
-        let preview = aid_reaction("380", "643", nations.iter(), &wars, &intel);
+        let preview = aid_reaction("380", "643", nations.iter(), &wars, &intel, &diplomacy);
         assert_eq!(preview.enemies, ["804"]);
         assert!(preview.own_allies.contains(&"840".to_string()));
         let sent = (0..20)
@@ -2960,6 +2965,7 @@ mod tests {
             nations.iter(),
             &ActiveWars::default(),
             &IntelState::default(),
+            &DiplomacyState::default(),
         );
         assert_eq!(reaction.enemies, ["643"]);
         assert!(reaction.enemy_allies.contains(&"156".to_string()));

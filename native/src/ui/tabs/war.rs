@@ -261,6 +261,7 @@ pub(crate) fn draw_tab_war(
                     economies.iter().map(|(_, economy)| economy),
                     &wars_snapshot,
                     &world.intel,
+                    &world.diplomacy,
                 );
                 let wait = crate::war::aid_days_left(&world.diplomacy, &target.iso_num, clock.day);
                 crate::theme::row().show(ui, |ui| {

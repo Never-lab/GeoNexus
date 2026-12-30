@@ -203,6 +203,18 @@ Only automated tests have run (507): **there has been no on-screen check**.
   Readiness, disputes against us start 25% more often, on top of the v1.7.0 values (+8% power,
   -6 points of deterrence).
 
+## Bilateral pacts and blocs: `#129` (2026-12-31, branch `fix/v1.9.0-bilateral-pacts`)
+
+- **Alliance**: it is a treaty between two nations (18 CP, 1080 days, relations of at least 60)
+  and no longer changes the blocs of either one. The ally joins the common defence, counts as an
+  ally for the reactions to aid and starts no war against us while the pact is active. If we
+  attack it, the pact breaks.
+- **Joining a bloc**: a separate action in the World tab (25 CP). It needs the right geographic
+  area, stability of at least 50, no war, occupation or sanction with the members, no incompatible
+  bloc and relations of at least +15 with every member. Accession is immediate.
+- **Saves**: old ones load. A bloc obtained through the old defect stays, because it cannot be
+  told apart from a legitimate membership.
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.

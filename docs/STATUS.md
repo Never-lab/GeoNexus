@@ -227,6 +227,18 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
   Con Prontezza le crisi contro di noi nascono il 25% più spesso, oltre alle soglie già
   introdotte con la v1.7.0 (+8% potenza, -6 punti di deterrenza).
 
+## Patti bilaterali e blocchi: `#129` (2026-12-31, branch `fix/v1.9.0-bilateral-pacts`)
+
+- **Alleanza**: è un trattato fra due Paesi (18 CP, 1080 giorni, relazioni almeno a 60) e
+  non cambia più i blocchi di nessuno dei due. L'alleato entra nella difesa comune, conta come
+  alleato per le reazioni agli aiuti e non apre guerre contro di noi finché il patto è attivo.
+  Se siamo noi ad attaccarlo, il patto si rompe.
+- **Adesione ai blocchi**: azione separata nella scheda Mondo (25 CP). Chiede l'area geografica
+  giusta, stabilità almeno a 50, nessuna guerra, occupazione o sanzione con i membri, nessun blocco
+  incompatibile e relazioni almeno a +15 con ogni membro. L'ingresso è immediato.
+- **Salvataggi**: i vecchi si caricano. Un blocco ottenuto con il vecchio difetto resta, perché
+  non si distingue da un'appartenenza legittima.
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.
