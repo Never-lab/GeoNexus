@@ -49,7 +49,13 @@ pub struct DiplomacyState {
     /// Web `WorldState.euFederated` (seed false).
     #[serde(default)]
     pub eu_federated: bool,
+    /// Goals, rivalries and memory of the major nations (#89).
+    #[serde(default)]
+    pub initiative: crate::initiative::InitiativeState,
 }
+
+/// Days the bill relief of an Energy summit lasts.
+const ENERGY_SUMMIT_DAYS: u32 = 90;
 
 pub fn opening_eu_progress() -> f64 {
     22.0
@@ -163,7 +169,7 @@ impl SummitTrack {
                 "Cabina di Regia Energia & Reti",
                 "Energia",
                 "Scambio tecnico-ministeriale su interconnessioni elettriche, approvvigionamento gas, accumulo di rete e contenimento bollette.",
-                "Prezzo elettrico -3/-8 pt · +1.4 Infrastrutture · +4.5 pt Accumulo Rete · Partner Energia",
+                "Prezzo elettrico -3/-8 pt per 90 giorni · +1.4 Infrastrutture · +4.5 pt Accumulo Rete · Partner Energia",
                 "Contropartita partner: -$0.6B co-finanziamento rete e -1.5 Ambientalisti",
             ),
             Self::Defense => (
@@ -770,17 +776,20 @@ fn hold_summit_inner(
             let relief = round1(clamp((3.0 + synergy * 3.5) * outcome, 1.5, 8.5));
             let infra = round2(clamp(1.4 * outcome, 0.5, 2.5));
             nations[player_index].add_research_points(0, round1(4.5 * outcome));
-            nations[player_index].electricity_price_idx = round1(clamp(
-                nations[player_index].electricity_price_idx - relief,
-                65.0,
-                420.0,
-            ));
+            nations[player_index].add_energy_effect(
+                "Vertice Energia",
+                0.0,
+                -relief,
+                ENERGY_SUMMIT_DAYS,
+            );
             nations[player_index].infrastructure_quality = round2(clamp(
                 nations[player_index].infrastructure_quality + infra,
                 0.0,
                 100.0,
             ));
-            effect_parts.push(format!("Prezzi elettrici -{relief:.1}"));
+            effect_parts.push(format!(
+                "Prezzi elettrici -{relief:.1} per {ENERGY_SUMMIT_DAYS} giorni"
+            ));
             effect_parts.push(format!("+{infra:.1} Infrastrutture"));
             effect_parts.push(format!("+{:.1} pt Accumulo Rete", round1(4.5 * outcome)));
             effect_parts.push(format!("+{gain:.0} Relazioni"));
@@ -2222,6 +2231,12 @@ pub fn revoke_treaty(
     }
     intel.shift_relation(player, &partner_iso, rel_penalty);
     diplomacy.treaties[treaty_index].active = false;
+    diplomacy.initiative.remember(
+        &partner_iso,
+        player,
+        crate::initiative::MemoryKind::Betrayal,
+        day,
+    );
     let news = vec![crate::news::NewsDraft {
         day,
         category: "diplomacy",
@@ -2450,6 +2465,7 @@ fn opening() -> &'static DiplomacyState {
             summit_cooldowns: HashMap::new(),
             eu_federation_progress: opening_eu_progress(),
             eu_federated: false,
+            initiative: Default::default(),
         }
     })
 }

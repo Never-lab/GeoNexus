@@ -301,6 +301,7 @@ pub(crate) fn draw_red_phone_modal(
             None => crate::cabinet::head_of_government(&econ.politicians),
         });
     let is_foreign = call.speaker_iso != player_iso();
+    let player_econ = player_nation(economies);
     let accent = if is_foreign {
         crate::theme::ACCENT_BRASS
     } else {
@@ -422,16 +423,31 @@ pub(crate) fn draw_red_phone_modal(
                         ui.add_space(14.0);
                         ui.spacing_mut().item_spacing.y = 9.0;
                         for choice in &call.choices {
+                            let refusal = if world.5.player_government {
+                                player_econ.as_ref().and_then(|economy| {
+                                    crate::nexus::red_phone_refusal(&world.8, economy, &choice.id)
+                                })
+                            } else {
+                                Some("Decide il Governo in carica.".to_string())
+                            };
                             let pending_choice = crate::events::PendingChoice {
                                 id: choice.id.clone(),
                                 label: choice.label.clone(),
                                 description: choice.description.clone(),
-                                preview: choice.preview.clone(),
+                                preview: refusal.as_ref().map_or_else(
+                                    || choice.preview.clone(),
+                                    |refusal| format!("{} — {refusal}", choice.preview),
+                                ),
                                 required_cp: 0.0,
                                 treasury_delta_b: 0.0,
                                 creates_debt: false,
                             };
-                            if crisis_choice_button(ui, &pending_choice) {
+                            let clicked = ui
+                                .add_enabled_ui(refusal.is_none(), |ui| {
+                                    crisis_choice_button(ui, &pending_choice)
+                                })
+                                .inner;
+                            if clicked && refusal.is_none() {
                                 chosen = Some(choice.id.clone());
                             }
                         }
@@ -455,15 +471,35 @@ pub(crate) fn draw_red_phone_modal(
     if let Some(choice_id) = chosen {
         sfx.play(SfxKind::UiClick);
         let mut nations = nation_slice(economies);
-        if let Some((msg, draft)) = crate::nexus::resolve_red_phone_choice(
-            &mut world.8,
-            &mut nations,
-            clock.day,
-            &choice_id,
-        ) {
-            write_back(economies, &nations);
-            notice.message = msg;
-            news.push_draft(&draft);
+        let government = world.5.player_government;
+        let result = if call.id == crate::initiative::ULTIMATUM_CALL {
+            crate::nexus::resolve_ultimatum_choice(
+                &mut world.8,
+                &mut world.2,
+                &mut world.4,
+                &mut nations,
+                &mut world.3,
+                government,
+                clock.day,
+                &choice_id,
+            )
+        } else {
+            crate::nexus::resolve_red_phone_choice(
+                &mut world.8,
+                &mut nations,
+                &mut world.3,
+                government,
+                clock.day,
+                &choice_id,
+            )
+        };
+        match result {
+            Ok((msg, draft)) => {
+                write_back(economies, &nations);
+                notice.message = msg;
+                news.push_draft(&draft);
+            }
+            Err(message) => notice.message = message,
         }
     } else if dismiss {
         sfx.play(SfxKind::UiClick);

@@ -18,6 +18,7 @@ mod globe;
 mod hdri;
 mod icon_mesh;
 mod icons;
+mod initiative;
 mod intel;
 mod laws;
 mod mandate;

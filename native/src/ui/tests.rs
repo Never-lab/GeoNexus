@@ -1009,6 +1009,7 @@ fn active_pair_treaties_filters_pair_and_keeps_real_indices() {
         summit_cooldowns: Default::default(),
         eu_federation_progress: 22.0,
         eu_federated: false,
+        initiative: Default::default(),
     };
     let rows = active_pair_treaties(&diplomacy, "380", "076");
     assert_eq!(rows.len(), 1);

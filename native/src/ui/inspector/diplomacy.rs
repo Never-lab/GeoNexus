@@ -81,6 +81,9 @@ pub(crate) fn draw_inspector_diplomacy(
             );
         }
     }
+    if let (Some(economy), Some(player)) = (selected_economy, player_econ.as_ref()) {
+        draw_agenda(ui, economy, player, world, economies, clock.day);
+    }
     if both_eu {
         if let Some(player_econ) = player_econ.as_ref() {
             ui.add_space(4.0);
@@ -624,4 +627,65 @@ pub(crate) fn draw_inspector_diplomacy(
             }
         }
     }
+}
+
+/// Goal, rival and attitude towards the player of a major nation (#89).
+fn draw_agenda(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    player: &NationEconomy,
+    world: &WorldResources,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    day: u32,
+) {
+    use crate::initiative::{attitude, derive_agenda};
+    if !economy.is_major || economy.annexed || economy.iso_num == player.iso_num {
+        return;
+    }
+    let state = &world.4.initiative;
+    // Agendas are stored from the first day played: before it, work them out here.
+    let agenda = state
+        .agendas
+        .get(&economy.iso_num)
+        .cloned()
+        .unwrap_or_else(|| {
+            derive_agenda(
+                state,
+                economy,
+                economies.iter().map(|(_, other)| other),
+                &world.2,
+                &world.3,
+                day,
+            )
+        });
+    let rival = agenda.rival.as_deref().map_or_else(
+        || "nessuno".to_string(),
+        |iso| {
+            let name = crate::economy::nation_name(iso).unwrap_or(iso);
+            format!("{name}: {}", agenda.rival_reason)
+        },
+    );
+    let mood = attitude(state, economy, player, &world.2, &world.3, day);
+    ui.add_space(4.0);
+    crate::theme::section().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (label, text) in [
+            ("Obiettivo", agenda.goal.label().to_string()),
+            ("Rivale", rival),
+            ("Verso di noi", mood),
+        ] {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(12.0)
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.label(
+                    egui::RichText::new(text)
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
+            });
+        }
+    });
 }
