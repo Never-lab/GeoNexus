@@ -1,5 +1,6 @@
 mod artwork;
 mod audio;
+mod bench;
 mod blocs;
 mod cabinet;
 mod camera;
@@ -55,6 +56,7 @@ mod world3d;
 use audio::WarRoomAudioPlugin;
 use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
 use bevy::prelude::*;
+use bevy::window::PresentMode;
 use bevy_egui::EguiContexts;
 use camera::OrbitCameraPlugin;
 use countries::CountriesPlugin;
@@ -80,7 +82,14 @@ fn apply_egui_theme(mut contexts: EguiContexts) {
 }
 
 fn main() {
-    let settings = settings::load_settings();
+    let bench = bench::scene_from_args(std::env::args()).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
+    let settings = match bench {
+        Some(_) => bench::settings(),
+        None => settings::load_settings(),
+    };
     let window_mode = settings::window_mode_for(settings.graphics.display_mode);
     let blender_dir = world3d::models::blender_models_dir();
     let mut app = App::new();
@@ -95,6 +104,12 @@ fn main() {
                 resolution: (1600, 900).into(),
                 position: WindowPosition::Centered(MonitorSelection::Primary),
                 mode: window_mode,
+                // A measurement must not wait for the display nor take the focus.
+                present_mode: match bench {
+                    Some(_) => PresentMode::AutoNoVsync,
+                    None => PresentMode::default(),
+                },
+                focused: bench.is_none(),
                 ..default()
             }),
             ..default()
@@ -150,6 +165,13 @@ fn main() {
             WarRoomAudioPlugin,
             NationUiPlugin,
         ))
-        .add_systems(Startup, apply_egui_theme)
-        .run();
+        .add_systems(Startup, apply_egui_theme);
+    if let Some(scene) = bench {
+        app.add_plugins(bench::BenchPlugin(scene));
+    }
+    app.run();
+    if bench.is_some() && !bench::reported() {
+        eprintln!("bench interrupted: the window was closed before the end");
+        std::process::exit(1);
+    }
 }
