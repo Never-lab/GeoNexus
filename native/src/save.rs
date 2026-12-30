@@ -1546,6 +1546,7 @@ mod slot_tests {
             exchanges: 0,
             exchange_log: Vec::new(),
             summit_cooldowns: Default::default(),
+            aid_ready: Default::default(),
             eu_federation_progress: 88.0,
             eu_federated: true,
             initiative: Default::default(),
@@ -2188,7 +2189,13 @@ mod b3_save_tests {
             let nation = nation.as_object_mut().expect("nation");
             nation.remove("defense_posture").expect("posture field");
             nation.remove("defense_priority").expect("priority field");
+            nation.remove("pending_posture").expect("pending field");
         }
+        value["diplomacy"]
+            .as_object_mut()
+            .expect("diplomacy")
+            .remove("aid_ready")
+            .expect("aid wait field");
         let loaded: NativeSave = serde_json::from_value(value).expect("decode old save");
         loaded.validate().expect("valid old save");
         let italy = loaded

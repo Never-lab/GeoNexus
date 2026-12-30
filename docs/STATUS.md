@@ -216,6 +216,17 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Stesso stato finale dopo 1095 giorni a parità di seme. Misura ripetibile: test
   `day_cost_timing`. Le azioni della UI clonano ancora, ma solo al clic.
 
+## Aiuti e postura di difesa: `#148`, `#139` (2026-12-30, branch `fix/v1.9.0-aid-and-posture`)
+
+- **Aiuti a un Paese in guerra**: un pacchetto ogni 30 giorni per destinatario, sia dalla
+  sezione Guerra sia dal pulsante Aiuti della diplomazia. Le relazioni calano di 10 con
+  il suo nemico (6 per aiuti finanziari) e di 3 con gli alleati del nemico. Se il destinatario
+  è un aggressore ostile ad almeno un terzo dei nostri alleati, calano di 3 anche con loro e si pagano 6 CP e 1,5% di consenso.
+  L'anteprima usa lo stesso calcolo dell'invio (`war::aid_reaction`).
+- **Postura**: cambiarla costa 5 CP e richiede 30 giorni; fino ad allora vale quella vecchia.
+  Con Prontezza le crisi contro di noi nascono il 25% più spesso, oltre alle soglie già
+  introdotte con la v1.7.0 (+8% potenza, -6 punti di deterrenza).
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.

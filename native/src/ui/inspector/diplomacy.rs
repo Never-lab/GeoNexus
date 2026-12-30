@@ -474,12 +474,45 @@ pub(crate) fn draw_inspector_diplomacy(
                     government,
                     "Condanna pubblica: relazioni -22, stabilità +1 (4 CP)".to_string(),
                 ),
-                crate::foreign::ForeignAction::Aid => (
-                    "Aiuti · 4 CP, $4B (+24 rel., +1 stab.)".to_string(),
-                    government,
-                    "Invia aiuti economici: -$4B cassa, relazioni +24, stabilità +1 (4 CP)"
-                        .to_string(),
-                ),
+                crate::foreign::ForeignAction::Aid => {
+                    let effects =
+                        "Invia aiuti economici: -$4B cassa, relazioni +24, stabilità +1 (4 CP)";
+                    if war::in_active_war(&world.wars, &target) {
+                        // Taking a side: same wait and reactions as the war room.
+                        let reaction = war::aid_reaction(
+                            player_iso,
+                            &target,
+                            economies.iter().map(|(_, economy)| economy),
+                            &world.wars,
+                            &world.intel,
+                        );
+                        let wait = war::aid_days_left(&world.diplomacy, &target, clock.day);
+                        let label = if wait > 0 {
+                            format!("Aiuti · tra {wait} giorni")
+                        } else {
+                            format!(
+                                "Aiuti · {:.0} CP, $4B (+24 rel., il nemico {:.0})",
+                                4.0 + reaction.cost_cp,
+                                war::AidKind::Financial.enemy_relation()
+                            )
+                        };
+                        (
+                            label,
+                            government && !at_war && wait == 0,
+                            format!(
+                                "{effects}\nReazioni: {}. Poi {} giorni di attesa.",
+                                reaction.summary(war::AidKind::Financial),
+                                war::AID_WAIT_DAYS
+                            ),
+                        )
+                    } else {
+                        (
+                            "Aiuti · 4 CP, $4B (+24 rel., +1 stab.)".to_string(),
+                            government,
+                            effects.to_string(),
+                        )
+                    }
+                }
                 crate::foreign::ForeignAction::Alliance => (
                     "Alleanza · 18 CP (rel. ≥ +60)".to_string(),
                     government && !at_war,

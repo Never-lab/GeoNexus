@@ -192,6 +192,17 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - Same final state after 1095 days with the same seed. Repeatable measure: test
   `day_cost_timing`. UI actions still clone, but only on a click.
 
+## Aid and defence posture: `#148`, `#139` (2026-12-30, branch `fix/v1.9.0-aid-and-posture`)
+
+- **Aid to a nation at war**: one package every 30 days per recipient, from both the War
+  section and the Aid button of the diplomacy panel. Relations drop by 10 with its enemy (6 for
+  financial aid) and by 3 with the enemy's allies. If the recipient is an aggressor hostile to at
+  least a third of our allies, relations with them drop by 3 too and we pay 6 CP and 1.5% approval. The preview uses the
+  same calculation as the delivery (`war::aid_reaction`).
+- **Posture**: changing it costs 5 CP and takes 30 days; until then the old one holds. With
+  Readiness, disputes against us start 25% more often, on top of the v1.7.0 values (+8% power,
+  -6 points of deterrence).
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.
