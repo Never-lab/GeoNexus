@@ -136,11 +136,14 @@ impl NativeSave {
         self.validate()?;
         for iso in world_isos() {
             if !nations.iter().any(|(nation, _)| nation.iso_num == iso) {
-                return Err(format!("missing economy for {iso}"));
+                return Err(format!("manca l'economia di {}", nation_label(iso)));
             }
         }
         if !crate::economy::set_player_iso(&self.player_iso) {
-            return Err(format!("unknown player {}", self.player_iso));
+            return Err(format!(
+                "nazione del giocatore sconosciuta ({})",
+                self.player_iso
+            ));
         }
         clock.day = self.day;
         *market = self.market.clone();
@@ -167,7 +170,10 @@ impl NativeSave {
                 .iter()
                 .find(|entry| entry.iso_num == nation.iso_num)
             else {
-                return Err(format!("missing economy for {}", nation.iso_num));
+                return Err(format!(
+                    "manca l'economia di {}",
+                    nation_label(&nation.iso_num)
+                ));
             };
             *economy = saved.clone();
             if !economy.is_annexed() {
@@ -205,10 +211,16 @@ impl NativeSave {
 
     fn validate(&self) -> Result<(), String> {
         if self.day > 200_000 {
-            return Err(format!("day {} is outside the supported clock", self.day));
+            return Err(format!(
+                "giorno {} oltre il limite del calendario",
+                self.day
+            ));
         }
         if crate::economy::nation_name(&self.player_iso).is_none() {
-            return Err(format!("unknown player {}", self.player_iso));
+            return Err(format!(
+                "nazione del giocatore sconosciuta ({})",
+                self.player_iso
+            ));
         }
         if !self.market.oil_shock.is_finite()
             || !(0.0..=8.0).contains(&self.market.oil_shock)
@@ -218,21 +230,24 @@ impl NativeSave {
                 .iter()
                 .any(|price| !price.is_finite() || *price <= 0.0)
         {
-            return Err("market is out of range".into());
+            return Err("mercato con valori fuori scala".into());
         }
         if !self.climate.co2_ppm.is_finite()
             || !self.climate.warming_c.is_finite()
             || !self.climate.reference_emission_mt.is_finite()
         {
-            return Err("climate is out of range".into());
+            return Err("clima con valori non validi".into());
         }
         let mut seen = Vec::new();
         for nation in &self.nations {
             if world_isos().all(|iso| iso != nation.iso_num) {
-                return Err(format!("unknown nation {}", nation.iso_num));
+                return Err(format!("nazione sconosciuta ({})", nation.iso_num));
             }
             if seen.iter().any(|iso| iso == &nation.iso_num) {
-                return Err(format!("duplicate nation {}", nation.iso_num));
+                return Err(format!(
+                    "nazione duplicata: {}",
+                    nation_label(&nation.iso_num)
+                ));
             }
             if !nation.population_m.is_finite()
                 || !nation.gdp_b.is_finite()
@@ -244,7 +259,10 @@ impl NativeSave {
                 || !nation.treasury_b.is_finite()
                 || !nation.monthly_balance_b.is_finite()
             {
-                return Err(format!("non-finite economy for {}", nation.iso_num));
+                return Err(format!(
+                    "economia con valori non numerici: {}",
+                    nation_label(&nation.iso_num)
+                ));
             }
             // An annexed state is emptied into its winner: zero is its legal value.
             let vanished = nation.is_annexed();
@@ -261,17 +279,25 @@ impl NativeSave {
                 || nation.spread_bps < 0.0
                 || !((treasury_floor - 1.0)..=(treasury_cap + 1.0)).contains(&nation.treasury_b)
             {
-                return Err(format!("economy out of range for {}", nation.iso_num));
+                return Err(format!(
+                    "economia con valori fuori scala: {}",
+                    nation_label(&nation.iso_num)
+                ));
             }
             seen.push(nation.iso_num.clone());
         }
         for iso in world_isos() {
             if !seen.iter().any(|saved| saved == iso) {
-                return Err(format!("save is missing nation {iso}"));
+                return Err(format!("nazione mancante: {}", nation_label(iso)));
             }
         }
         Ok(())
     }
+}
+
+/// Nation name for player-facing errors, ISO code when unknown.
+fn nation_label(iso: &str) -> &str {
+    crate::economy::nation_name(iso).unwrap_or(iso)
 }
 
 /// Base folder for writable runtime files. Debug builds keep the historic
@@ -1397,6 +1423,19 @@ mod slot_tests {
         let mut no_meta: serde_json::Value = serde_json::from_str(&text).expect("json");
         no_meta.as_object_mut().expect("object").remove("meta");
         std::fs::write(dir.join("no_meta.json"), no_meta.to_string()).expect("no meta");
+
+        // Out-of-range values: the player reads the reason in Italian.
+        let mut broken = sample_save();
+        let italy = broken.nations.iter_mut().find(|n| n.iso_num == "380");
+        italy.expect("italy").unemployment_pct = 90.0;
+        let broken_path = dir.join("broken.json");
+        std::fs::write(&broken_path, serde_json::to_string(&broken).expect("json"))
+            .expect("broken");
+        assert_eq!(
+            read_save_entry(&broken_path).expect_err("out of range"),
+            "Salvataggio danneggiato: economia con valori fuori scala: Italia"
+        );
+        std::fs::remove_file(&broken_path).expect("remove broken");
 
         let report = scan_save_slots(&dir);
         assert_eq!(report.valid.len(), 3);

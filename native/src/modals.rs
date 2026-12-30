@@ -1037,6 +1037,9 @@ fn control_card(ui: &mut egui::Ui, width: f32, keys: &[&str], action: &str, deta
 // Save / Load (`.modal-panel`, `.save-slot-card`)
 // ---------------------------------------------------------------------------
 
+/// Room for the widest button group of a save row (Carica, Annulla, Elimina).
+const SLOT_BUTTONS_WIDTH: f32 = 224.0;
+
 pub fn draw_save_load_modal(
     ctx: &egui::Context,
     overlay: &mut UiOverlayState,
@@ -1164,6 +1167,10 @@ pub fn draw_save_load_modal(
                                                 crate::flags::draw_flag(ui, iso, 16.0);
                                             }
                                             ui.vertical(|ui| {
+                                                // Wrap the text clear of the buttons on the right.
+                                                ui.set_max_width(
+                                                    ui.available_width() - SLOT_BUTTONS_WIDTH,
+                                                );
                                                 ui.label(
                                                     egui::RichText::new(format!(
                                                         "{} · {}",
@@ -1503,6 +1510,70 @@ mod tests {
         assert_eq!(SIM_CONTROLS[3].0, &["F11", "Alt+Invio"]);
         // Native extension row documents the Alt+1..9 tab hotkeys.
         assert_eq!(SIM_CONTROLS[4].0, &["Alt+1…9"]);
+    }
+
+    #[test]
+    fn save_row_text_stays_clear_of_its_buttons() {
+        let ctx = egui::Context::default();
+        crate::theme::apply_theme(&ctx);
+        let mut overlay = UiOverlayState {
+            save_slots: vec![crate::save::SaveSlotMeta {
+                slot: "italia_opposizione_2028".into(),
+                saved_at: "2026-12-30T17:45:10Z".into(),
+                meta: crate::save::SaveMeta {
+                    nation_iso: Some("380".into()),
+                    nation_name: "Italia".into(),
+                    date_str: "30 settembre 2028".into(),
+                    gdp_b: 2_345.6,
+                    role: "opposition".into(),
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        };
+        for armed in [false, true] {
+            overlay.save_delete_confirm = armed.then(|| "italia_opposizione_2028".into());
+            let mut texts = Vec::new();
+            // First pass sizes the window, the second is the visible one.
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1600.0, 900.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        draw_save_load_modal(ui.ctx(), &mut overlay, true, "saves");
+                    },
+                );
+                texts = output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) => Some((
+                            text.galley.text().to_string(),
+                            text.galley.rect.translate(text.pos.to_vec2()),
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                output.textures_delta.clear();
+            }
+            let find = |needle: &str| {
+                texts
+                    .iter()
+                    .find(|(text, _)| text.contains(needle))
+                    .unwrap_or_else(|| panic!("missing {needle}: {texts:?}"))
+                    .1
+            };
+            let (date, load) = (find("Salvato"), find("Carica"));
+            assert!(
+                date.right() < load.left() - 8.0,
+                "armed {armed}: {date:?} vs {load:?}"
+            );
+        }
     }
 
     #[test]
