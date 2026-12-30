@@ -227,6 +227,12 @@ fn run_election(
             .any(|party| party.is_player_party && party.in_coalition);
     if returning {
         nation.political_capital = round2(nation.political_capital.max(55.0));
+        // Fresh electoral mandate honeymoon (Bug #2): prevents a newly elected
+        // government taking over from opposition from collapsing 30 days later!
+        nation.stability_pct = round2(nation.stability_pct.max(46.0));
+        nation.unrest_pct = round2(nation.unrest_pct.min(52.0));
+        nation.approval_pct = round2(nation.approval_pct.max(48.0));
+        nation.coalition_cohesion = 68.0;
     }
     cabinet::realign(nation);
     if returning {

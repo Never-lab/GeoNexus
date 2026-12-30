@@ -825,7 +825,7 @@ pub fn debate_days(law: &Law) -> u32 {
 }
 
 pub fn repeal_cost(law: &Law) -> f64 {
-    (law.political_cost * 0.75).ceil().max(8.0)
+    (law.political_cost * 0.55).ceil().clamp(6.0, 12.0)
 }
 
 #[cfg(test)]

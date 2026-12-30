@@ -227,6 +227,8 @@ impl NativeSave {
             }
             // An annexed state is emptied into its winner: zero is its legal value.
             let vanished = nation.is_annexed();
+            let (treasury_floor, treasury_cap) =
+                crate::economy::treasury_bounds_for_gdp(nation.gdp_b);
             if (nation.population_m <= 0.0 && !vanished)
                 || nation.population_m < 0.0
                 || nation.gdp_b < if vanished { 0.0 } else { 0.5 }
@@ -236,7 +238,7 @@ impl NativeSave {
                 || !(0.4..=35.0).contains(&nation.unemployment_pct)
                 || !(0.0..=320.0).contains(&nation.debt_to_gdp_pct)
                 || nation.spread_bps < 0.0
-                || !(-250.0..=crate::economy::TREASURY_MAX_B).contains(&nation.treasury_b)
+                || !((treasury_floor - 1.0)..=(treasury_cap + 1.0)).contains(&nation.treasury_b)
             {
                 return Err(format!("economy out of range for {}", nation.iso_num));
             }
@@ -1369,6 +1371,7 @@ mod slot_tests {
         let mut market = GlobalMarket {
             prices: [250.0, 108.0, 104.0, 103.0, 100.0, 105.0, 100.0, 112.0],
             oil_shock: 1.15,
+            ..GlobalMarket::default()
         };
         let mut climate = ClimateState {
             co2_ppm: 512.0,
