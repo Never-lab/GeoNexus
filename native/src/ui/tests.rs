@@ -1175,6 +1175,33 @@ fn province_labels_gate_smaller_font_and_keep_clear_of_viewport_shell() {
     assert!(!label_box_visible(&viewport, &block, &under_shell));
     let offscreen = egui::Rect::from_center_size(egui::pos2(1275.0, 360.0), egui::vec2(80.0, 12.0));
     assert!(!label_box_visible(&viewport, &block, &offscreen));
+    // Wide nation names may graze the screen edge, never a panel.
+    let wide = |x: f32, y: f32| {
+        let size = egui::vec2(200.0, 20.0);
+        egui::Rect::from_center_size(egui::pos2(x, y), size)
+    };
+    assert!(wide_label_visible(&viewport, &block, &wide(1240.0, 360.0)));
+    assert!(!wide_label_visible(&viewport, &block, &wide(390.0, 40.0)));
+}
+
+#[test]
+fn globe_capitals_leave_readable_nation_names_clear() {
+    assert!(globe_name_blocks_city(3.85, true));
+    assert!(globe_name_blocks_city(3.85, false));
+    assert!(!globe_name_blocks_city(2.8, true));
+    assert!(globe_name_blocks_city(2.8, false));
+}
+
+#[test]
+fn region_names_wait_until_they_fit_their_own_area() {
+    let width = |name: &str| label_box(egui::Pos2::ZERO, name, 9.0).width();
+    // px per degree at 900 px: Europe (height 100) and a close regional zoom (20).
+    let (europe, close) = (900.0 / 100.0, 900.0 / 20.0);
+    // Areas in square degrees: Piemonte ~2.9, canton Zug ~0.03.
+    assert!(!province_label_fits(2.9, europe, width("Piemonte")));
+    assert!(province_label_fits(2.9, close, width("Piemonte")));
+    assert!(!province_label_fits(0.03, close, width("Zug")));
+    assert!(!province_label_fits(0.0, close, width("Zug")));
 }
 
 #[test]

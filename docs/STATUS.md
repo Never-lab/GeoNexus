@@ -242,10 +242,11 @@ pulsanti e sfumature non sono più disegnati in Rust. Schermate:
 - Restyle UI nel commit `de7edab`; i ritratti di allora sono stati rimossi e
   sostituiti da volti inventati (2026-12-29).
 - **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli
-  stop reali di `countries.rs`, gerarchia etichette nazione/province e fade
-  progressivo allo zoom ravvicinato implementati sul branch
-  `feat/issue-28-mappa-2d`; in attesa di verifica visiva (non
-  dichiarato fatto).
+  stop reali di `countries.rs` (il giocatore con la sua tinta), con la vista attiva
+  scritta sopra il modo colore. I nomi delle regioni sono tornati sulla mappa piatta:
+  piccoli e attenuati, ultimi nella precedenza dopo nazioni e città, mostrati solo
+  quando stanno dentro la propria area. Schermate in `docs/`
+  (`rust-map-*-2026-12-30.png`); in attesa di verifica visiva.
 - Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
   i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
   Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
@@ -255,8 +256,9 @@ pulsanti e sfumature non sono più disegnati in Rust. Schermate:
   doppio rim atmosferico Fresnel (freddo + ottone), etichette globo con budget per
   zoom e declutter che evita la shell, marker 3D delle centrali per giocatore e
   selezione con tooltip tipo/GW e toggle "Centrali", legenda contestuale Globo
-  3D/Mappa 2D. Implementata sul branch, gate Rust verdi (314 test); verifica visiva
-  e screenshot in attesa.
+  3D/Mappa 2D. Le icone delle centrali spariscono dietro l'orizzonte a ogni zoom, le
+  capitali non coprono più i nomi leggibili delle nazioni e nessun nome finisce sotto
+  un pannello. Schermate `docs/rust-globe-viste-2026-12-30.png`; verifica visiva in attesa.
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
 - UI nativa modulare (issue #13): il monolite `ui.rs` è stato diviso in
   `native/src/ui/` (`mod.rs`, `shell.rs`, `start.rs`, `hud.rs`, `inspector/`,

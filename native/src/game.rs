@@ -19,6 +19,15 @@ pub enum MapView {
     Map,
 }
 
+impl MapView {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Globe => "Globo 3D",
+            Self::Map => "Mappa 2D",
+        }
+    }
+}
+
 /// Transient visual presentation of the 3D globe; independent from map coloring.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GlobePresentation {
@@ -102,7 +111,10 @@ impl MapMode {
             Self::Politica => discrete_legend(
                 POLITICAL_SAMPLES
                     .into_iter()
-                    .map(|(iso, label)| (crate::countries::nation_rgb(iso), label))
+                    .map(|(iso, label)| {
+                        let player = crate::economy::player_iso();
+                        (crate::countries::political_rgb(iso, player), label)
+                    })
                     .collect(),
             ),
             Self::PilProCapite => gradient_legend(
@@ -256,7 +268,7 @@ fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
 }
 
 /// Contextual dock legend: names the active view (globe vs flat map), keeps
-/// the color-mode explanation and, on the globe, the plant marker layer state.
+/// the color-mode explanation and the plant marker layer state.
 /// `hovered_name` is appended when the pointer is over a nation.
 pub fn view_legend_detail(
     view: MapView,
@@ -264,18 +276,20 @@ pub fn view_legend_detail(
     markers_visible: bool,
     hovered_name: Option<&str>,
 ) -> String {
-    let mut text = match view {
-        MapView::Map => format!("Mappa 2D · {}", mode.legend()),
-        MapView::Globe => format!(
-            "Globo 3D · rilievi e confini · {} · centrali {}",
-            mode.legend(),
-            if markers_visible {
-                "visibili"
-            } else {
-                "nascoste"
-            }
-        ),
+    let layers = match view {
+        MapView::Map => "confini, regioni e città",
+        MapView::Globe => "rilievi e confini",
     };
+    let mut text = format!(
+        "{} · {layers} · {} · centrali {}",
+        view.label(),
+        mode.legend(),
+        if markers_visible {
+            "visibili"
+        } else {
+            "nascoste"
+        }
+    );
     if let Some(name) = hovered_name {
         text.push_str(" · ");
         text.push_str(name);
@@ -769,7 +783,7 @@ mod tests {
 
     #[test]
     fn political_legend_samples_use_real_atlas_palette() {
-        let model = MapMode::Politica.legend_model();
+        let model = crate::economy::with_test_player("380", || MapMode::Politica.legend_model());
         assert_eq!(model.kind, MapLegendKind::Discrete);
         let samples = [
             ("380", "Italia"),
@@ -779,7 +793,7 @@ mod tests {
         ];
         assert_eq!(model.stops.len(), samples.len());
         for (stop, (iso, label)) in model.stops.iter().zip(samples) {
-            assert_eq!(stop.color, crate::countries::nation_rgb(iso));
+            assert_eq!(stop.color, crate::countries::political_rgb(iso, "380"));
             assert_eq!(stop.label, label);
         }
     }
@@ -854,7 +868,7 @@ mod tests {
         assert!(map.contains("Mappa 2D"), "{map}");
         assert!(map.contains(MapMode::Politica.legend()), "{map}");
         assert!(!map.contains("Globo"), "{map}");
-        assert!(!map.contains("centrali"), "{map}");
+        assert!(map.contains("centrali visibili"), "{map}");
         assert_ne!(globe_on, map);
     }
 }

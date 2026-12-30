@@ -698,10 +698,10 @@ pub(crate) fn label_box_visible(
     !overlaps_shell(block, label_rect)
 }
 
-/// Visibility gate for wide spanning country & ocean labels: checks the
-/// label center is inside the viewport and avoids shell chrome without dropping
-/// large continental labels just because a wide letter grazes the screen edge.
-fn wide_label_visible(
+/// Visibility gate for wide spanning country & ocean labels: the center must be
+/// inside the viewport and the whole box clear of the shell panels. A letter may
+/// graze the screen edge, so large continental labels are not dropped.
+pub(crate) fn wide_label_visible(
     rect: &egui::Rect,
     block: &ShellPointerBlock,
     label_rect: &egui::Rect,
@@ -710,11 +710,7 @@ fn wide_label_visible(
     if !inner.contains(label_rect.center()) {
         return false;
     }
-    let core = egui::Rect::from_center_size(
-        label_rect.center(),
-        egui::vec2(label_rect.width() * 0.65, label_rect.height()),
-    );
-    !overlaps_shell(block, &core)
+    !overlaps_shell(block, label_rect)
 }
 
 fn overlaps_shell(block: &ShellPointerBlock, label_rect: &egui::Rect) -> bool {
@@ -738,7 +734,6 @@ fn overlaps_shell(block: &ShellPointerBlock, label_rect: &egui::Rect) -> bool {
 }
 
 pub(crate) const NATION_LABEL_PADDING: f32 = 3.0;
-#[allow(dead_code)]
 pub(crate) const PROVINCE_LABEL_PADDING: f32 = 10.0;
 pub(crate) const CITY_LABEL_PADDING: f32 = 6.0;
 /// Flat-map ortho height below which city (capoluoghi) labels are shown.
@@ -760,9 +755,8 @@ pub(crate) fn province_labels_allowed(ortho_height: f32) -> bool {
 
 pub(crate) const PROVINCE_LABEL_FADE_START: f32 = 120.0;
 pub(crate) const PROVINCE_LABEL_FADE_END: f32 = 40.0;
-pub(crate) const PROVINCE_LABEL_MIN_FADE: f32 = 0.45;
+pub(crate) const PROVINCE_LABEL_MIN_FADE: f32 = 0.85;
 
-#[allow(dead_code)]
 pub(crate) fn province_label_fade(ortho_height: f32) -> f32 {
     if !ortho_height.is_finite() || ortho_height >= PROVINCE_LABEL_FADE_START {
         return 1.0;
@@ -775,9 +769,31 @@ pub(crate) fn province_label_fade(ortho_height: f32) -> f32 {
     (1.0 + (PROVINCE_LABEL_MIN_FADE - 1.0) * t).clamp(PROVINCE_LABEL_MIN_FADE, 1.0)
 }
 
-#[allow(dead_code)]
 pub(crate) fn province_label_font(nation_font_size: f32) -> f32 {
     (nation_font_size * 0.8).clamp(7.0, 11.5)
+}
+
+/// True when a region name fits inside its own area on screen. Small regions
+/// (Swiss cantons, Balkan districts) stay unnamed until the zoom makes room.
+pub(crate) fn province_label_fits(area_deg2: f64, px_per_deg: f32, label_width: f32) -> bool {
+    area_deg2.sqrt() as f32 * px_per_deg >= label_width
+}
+
+/// Region name: small, attenuated and without the nations' embossed relief.
+fn paint_province_label(
+    painter: &egui::Painter,
+    name: &str,
+    pos: egui::Pos2,
+    font_size: f32,
+    fade: f32,
+) {
+    painter.text(
+        pos,
+        egui::Align2::CENTER_CENTER,
+        name,
+        crate::theme::font_ui_regular(painter.ctx(), font_size),
+        theme::with_opacity(theme::MAP_LABEL_PROVINCE, fade),
+    );
 }
 
 /// Crisp, sleek geometric font size for major cities (capoluoghi).
@@ -825,6 +841,12 @@ pub(crate) fn globe_nation_label_fade(camera_distance: f32, priority: bool) -> f
     }
     let t = (FAR - camera_distance) / (FAR - CLOSE);
     (1.0 + (min_fade - 1.0) * t).clamp(min_fade, 1.0)
+}
+
+/// True when a city must stay clear of the nation names on the globe. Capitals
+/// may sit on a name only close up, once names have faded to a watermark.
+pub(crate) fn globe_name_blocks_city(camera_distance: f32, is_capital: bool) -> bool {
+    !is_capital || camera_distance > 3.2
 }
 
 /// Compute `(font_size, extra_letter_spacing)` in bold grand-strategy style so
@@ -901,7 +923,6 @@ pub(crate) fn label_box_spaced(
     label_box_angled(pos, name, font_size, extra_spacing, 0.0)
 }
 
-#[allow(dead_code)]
 pub(crate) fn label_box(pos: egui::Pos2, name: &str, font_size: f32) -> egui::Rect {
     label_box_angled(pos, name, font_size, 0.0, 0.0)
 }
@@ -1574,10 +1595,10 @@ pub(crate) fn draw_globe_labels(
         if !label_box_visible(&rect, block, &city_rect) {
             continue;
         }
-        if !city.is_capital
+        if globe_name_blocks_city(camera_distance, city.is_capital)
             && accepted
                 .iter()
-                .any(|nation_rect| nation_rect.intersects(city_rect))
+                .any(|nation_rect| nation_rect.shrink(3.0).intersects(city_rect))
         {
             continue;
         }
@@ -1601,6 +1622,7 @@ pub(crate) fn draw_map_labels(
     hovered: Option<&str>,
     block: &ShellPointerBlock,
     cities: Option<&crate::cities::WorldCities>,
+    provinces: Option<&crate::map::ProvinceLabels>,
 ) {
     const MAP_LABEL_Z: f32 = 0.01;
 
@@ -1762,6 +1784,34 @@ pub(crate) fn draw_map_labels(
             continue;
         }
         paint_city_marker(&painter, city, pos, city_font, city_alpha);
+    }
+
+    // 4. Region names, last in priority: only where they fit their own area and
+    // clear of every nation and city label already on screen.
+    let Some(provinces) = provinces else {
+        return;
+    };
+    let province_font = province_label_font(base_font);
+    let province_fade = province_label_fade(ortho_height);
+    accepted.append(&mut city_accepted);
+    for (name, lat, lon, area) in &provinces.anchors {
+        let label_rect = label_box(egui::Pos2::ZERO, name, province_font);
+        if !province_label_fits(*area, px_per_deg, label_rect.width()) {
+            continue;
+        }
+        let projected = crate::map::flat_project(*lon as f64, *lat as f64);
+        let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
+        let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
+            continue;
+        };
+        let pos = egui::pos2(viewport.x, viewport.y);
+        let label_rect = label_rect.translate(pos.to_vec2());
+        if !label_box_visible(&rect, block, &label_rect)
+            || !label_box_accepted(&mut accepted, label_rect, PROVINCE_LABEL_PADDING)
+        {
+            continue;
+        }
+        paint_province_label(&painter, name, pos, province_font, province_fade);
     }
 }
 
