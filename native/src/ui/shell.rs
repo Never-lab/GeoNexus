@@ -231,8 +231,7 @@ pub(crate) fn draw_nation_panel(
     let modal_open = overlay.any_modal_open()
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
-        || world.7.outcome.is_some()
-        || world.7.pending_quarterly_report.is_some()
+        || world.7.awaits_player()
         || world.8.pending_call.is_some();
     block.modal_open = modal_open;
     let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso()).to_string();
@@ -591,7 +590,7 @@ pub(crate) fn draw_nation_panel(
     let modal_blocks_hud = overlay.any_modal_open()
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
-        || world.7.outcome.is_some();
+        || world.7.awaits_player();
     if let (Some(guide_kpi), Some(anchor)) = (world_ui.hud_guide_kpi, world_ui.hud_guide_anchor) {
         if modal_blocks_hud {
             world_ui.hud_guide_kpi = None;
@@ -1234,8 +1233,7 @@ ui.set_height(28.0);
         || overlay.any_modal_open()
         || government_modal_open(&shell.gov_ui)
         || world.6.pending.is_some()
-        || world.7.outcome.is_some()
-        || world.7.pending_quarterly_report.is_some()
+        || world.7.awaits_player()
         || world.8.pending_call.is_some();
     // Entering the floating shell clears map hover (web onPointerEnter={clearHover}).
     if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
@@ -1381,6 +1379,8 @@ ui.set_height(28.0);
         );
     }
     draw_quarterly_report_modal(ctx, &mut world);
+    draw_finale_modal(ctx, &mut world);
+    draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
     // Nation labels and major cities (<= 5 per nation): never over modals.
     if **phase == PlayPhase::Running && !modal_open && !block.modal_open {
         match **view {

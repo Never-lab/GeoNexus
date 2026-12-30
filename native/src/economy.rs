@@ -4894,6 +4894,23 @@ fn world() -> &'static WorldFile {
     WORLD.get_or_init(|| load_world().unwrap_or_else(|err| panic!("world_2026.json: {err}")))
 }
 
+/// Seats won per point of support in the opening parliament, relative to a
+/// proportional split (1.0). It captures the electoral system behind the seeded
+/// seats; parties without a usable seed count as proportional.
+pub fn opening_seat_weight(iso: &str, party_id: &str) -> f64 {
+    let Some(seed) = world().nations.iter().find(|nation| nation.iso_num == iso) else {
+        return 1.0;
+    };
+    let seats: u32 = seed.parties.iter().map(|party| party.seats).sum();
+    let support: f64 = seed.parties.iter().map(|party| party.support_pct).sum();
+    match seed.parties.iter().find(|party| party.id == party_id) {
+        Some(party) if party.seats > 0 && party.support_pct > 0.0 => {
+            (f64::from(party.seats) / f64::from(seats)) / (party.support_pct / support)
+        }
+        _ => 1.0,
+    }
+}
+
 fn load_world() -> Result<WorldFile, String> {
     let text = include_str!("../assets/world_2026.json");
     let world: WorldFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
@@ -5934,7 +5951,13 @@ pub fn set_player_iso(iso: &str) -> bool {
     let Some(nation) = world().nations.iter().find(|nation| nation.iso_num == iso) else {
         return false;
     };
-    *PLAYER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(nation.iso_num.clone());
+    // Tests run in parallel: a change of player must not leak into the others.
+    #[cfg(test)]
+    TEST_PLAYER.with(|cell| cell.set(Some(nation.iso_num.as_str())));
+    #[cfg(not(test))]
+    {
+        *PLAYER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(nation.iso_num.clone());
+    }
     true
 }
 
@@ -7776,21 +7799,22 @@ mod tests {
         assert!(hungary.stability_pct > 70.0 && hungary.stability_pct < 78.0);
         assert_eq!(hungary.unrest_pct, 0.0);
         assert_eq!(hungary.next_election_day, 1580);
-        assert_eq!(hungary.cab_growth, 1.06);
+        assert_eq!(hungary.cab_growth, 1.04);
         let seats: Vec<String> = hungary
             .parties
             .iter()
             .map(|party| format!("{}:{}:{}", party.id, party.seats, party.in_coalition))
             .collect();
-        // Updated for #42, #38, and #137 (bounded election swing & opposition distribution).
+        // Updated for #42, #38, #137 and the opening seat weights: 45% of the votes keep
+        // the majority they already gave in the seeded parliament.
         assert_eq!(
             seats,
             vec![
-                "hu_dk:19:true".to_string(),
-                "hu_tisza:65:true".to_string(),
-                "hu_mom:12:true".to_string(),
-                "hu_fid:87:false".to_string(),
-                "hu_mh:16:true".to_string(),
+                "hu_dk:19:false".to_string(),
+                "hu_tisza:54:false".to_string(),
+                "hu_mom:11:false".to_string(),
+                "hu_fid:105:true".to_string(),
+                "hu_mh:10:false".to_string(),
             ]
         );
 
@@ -7799,7 +7823,7 @@ mod tests {
         assert!(hungary.gdp_b > 237.5 && hungary.gdp_b < 239.2);
         assert!(hungary.treasury_b < -5.0 && hungary.treasury_b > -9.0);
         assert!(hungary.gdp_growth_pct > 3.5 && hungary.gdp_growth_pct < 4.5);
-        assert_eq!(hungary.cab_growth, 1.06);
+        assert_eq!(hungary.cab_growth, 1.04);
         let italy = nation(&nations, "380");
         assert!((italy.gdp_b - 2381.38).abs() <= 0.25);
         assert!((italy.treasury_b - (-27.59)).abs() <= 0.15);
@@ -7911,7 +7935,7 @@ mod tests {
         // Updated for #42: Hungary starts at 27% VAT (> 24% Laffer peak).
         assert!(hungary.gdp_b > 243.0 && hungary.gdp_b < 245.5);
         assert!(hungary.treasury_b < -20.0 && hungary.treasury_b > -32.0);
-        assert_eq!(hungary.cab_growth, 1.06);
+        assert_eq!(hungary.cab_growth, 1.04);
 
         let (_, _, _, _, nations, _, _) = run_days(420);
         let italy = nation(&nations, "380");

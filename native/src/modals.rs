@@ -923,8 +923,8 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
     );
     setting_row(
         ui,
-        "Rapporto trimestrale",
-        "Riepilogo di PIL, debito, spread, promesse ed eventi ogni 90 giorni",
+        "Consiglio mensile e rapporto trimestrale",
+        "Si aprono da soli. Se spento, il Consiglio resta nella scheda Stato",
         |ui| {
             if theme::switch(ui, settings.show_quarterly_briefing).clicked() {
                 sfx.play(SfxKind::UiClick);

@@ -420,6 +420,14 @@ pub(crate) fn begin_run(
     if let Some(player) = nations.iter().find(|nation| nation.iso_num == iso) {
         let strategic = crate::choices::strategic(&world.8, &world.4);
         crate::mandate::open_mandate(&mut world.7, player, &world.5, &strategic, clock.day);
+        crate::council::open_books(
+            &mut world.7.council,
+            player,
+            &world.5,
+            &world.8,
+            &strategic,
+            clock.day,
+        );
     }
     // Fresh world opening: seed EU state (22%, not federated) on a new game.
     world.4.eu_federation_progress = crate::diplomacy::opening_eu_progress();
