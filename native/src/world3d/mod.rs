@@ -262,3 +262,122 @@ pub(crate) fn map_unit_scale(map_height: f32, base: f32) -> f32 {
     };
     base * factor
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::countries::Nation;
+    use crate::game::MapView;
+    use crate::nexus::{NexusState, TacticalVfxEvent};
+
+    /// The game world without window and renderer: real plugins and nations.
+    fn headless_game() -> App {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::state::app::StatesPlugin,
+            crate::game::GameStatePlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<WorldAsset>()
+        .init_asset::<crate::vfx_smoke::VolumetricSmokeMaterial>()
+        .init_resource::<crate::game::GameClock>()
+        .init_resource::<crate::game::ClockSpeed>()
+        .init_resource::<crate::game::GlobePresentation>()
+        .init_resource::<crate::war::ActiveWars>()
+        .init_resource::<NexusState>()
+        .insert_resource(crate::map::build_map_land_borders_for_test(&shapes))
+        .insert_resource(crate::map::MapTerrainPbrAssets {
+            land_relief_tex: Handle::default(),
+            land_normal_tex: Handle::default(),
+            land_orm_tex: Handle::default(),
+            inland: std::sync::Arc::new(crate::terrain::InlandMask::from_land_mask(
+                &[true; 64 * 32],
+                64,
+                32,
+            )),
+            country_polygons: shapes
+                .into_iter()
+                .map(|shape| (shape.iso_num, shape.polygons))
+                .collect(),
+        })
+        .add_plugins((
+            crate::ships::ShipsPlugin,
+            crate::planes::PlanesPlugin,
+            crate::routes::RoutesPlugin,
+            World3dPlugin,
+        ))
+        .add_systems(PreStartup, crate::vfx_smoke::init_volumetric_vfx_assets);
+        for economy in crate::economy::opening_snapshot("380", true).nations {
+            app.world_mut().spawn((
+                Nation {
+                    iso_num: economy.iso_num.clone(),
+                    name: economy.name.clone(),
+                },
+                economy,
+            ));
+        }
+        app.update();
+        app
+    }
+
+    fn enter(app: &mut App, phase: PlayPhase) {
+        app.world_mut()
+            .resource_mut::<NextState<PlayPhase>>()
+            .set_if_different(phase);
+        app.update();
+    }
+
+    fn count<F: bevy::ecs::query::QueryFilter>(app: &mut App) -> usize {
+        app.world_mut()
+            .query_filtered::<Entity, F>()
+            .iter(app.world())
+            .count()
+    }
+
+    #[test]
+    fn menu_game_menu_game_leaves_no_entity_behind() {
+        let mut app = headless_game();
+        let menu = count::<With<Transform>>(&mut app);
+        let mut games = Vec::new();
+        for view in [MapView::Map, MapView::Globe, MapView::Map] {
+            app.world_mut()
+                .resource_mut::<NextState<MapView>>()
+                .set_if_different(view);
+            enter(&mut app, PlayPhase::Running);
+            games.push([
+                count::<With<crate::ships::TradeShip>>(&mut app),
+                count::<With<crate::planes::TradePlane>>(&mut app),
+                count::<With<crate::routes::RouteVisual>>(&mut app),
+                count::<With<infra::MapInfraRoot>>(&mut app),
+                count::<With<infra::FlatTradeShip>>(&mut app),
+                count::<With<infra::WorldOceanShip>>(&mut app),
+                count::<With<weather::ColdWeatherCloud>>(&mut app),
+                count::<With<military::ChokepointFleet>>(&mut app),
+                count::<With<military::WarOccupationEntity>>(&mut app),
+                count::<With<military::WarFrontEntity>>(&mut app),
+            ]);
+            // Leave in the middle of the action, with effects still in flight.
+            app.world_mut().resource_mut::<NexusState>().pending_vfx =
+                vec![TacticalVfxEvent::DroneRaid {
+                    from_lat: 41.9,
+                    from_lon: 12.5,
+                    to_lat: 48.8,
+                    to_lon: 2.3,
+                }];
+            for _ in 0..5 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                app.update();
+            }
+            assert!(count::<With<military::TacticalArcProjectile>>(&mut app) > 0);
+            enter(&mut app, PlayPhase::Menu);
+            assert_eq!(count::<With<Transform>>(&mut app), menu);
+        }
+        assert!(games[0].iter().all(|spawned| *spawned > 0), "{games:?}");
+        assert!(games.iter().all(|game| *game == games[0]), "{games:?}");
+    }
+}
