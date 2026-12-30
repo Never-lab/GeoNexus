@@ -21,7 +21,7 @@ history ([LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 3. starts Bevy with a centred 1600×900 window and `MeshPickingPlugin`, then embeds the 20
    `.glb` models from `native/src/assets/models/`;
 4. registers the plugins: `WaterPlugin`, `HdriPlugin`, `VolumetricVfxPlugin`,
-   `GlobePlugin`, `CountriesPlugin`, `MapPlugin`, `EconomyPlugin`, `OrbitCameraPlugin`,
+   `GameStatePlugin`, `GlobePlugin`, `CountriesPlugin`, `MapPlugin`, `EconomyPlugin`, `OrbitCameraPlugin`,
    `PickingPlugin`, `SavePlugin`, `ShipsPlugin`, `PlanesPlugin`, `RoutesPlugin`,
    `World3dPlugin`, `ViewPlugin`, `SettingsPlugin`, `WarRoomAudioPlugin`,
    `NationUiPlugin`;
@@ -172,6 +172,10 @@ nation (`nation_focus_target`).
 
 ## UI, actions and state reading
 
+`WorldResources` (`ui/shell.rs`) holds the resources of the simulated world by name.
+`game_blocked_by_window` (`ui/clock.rs`) is the only definition of "a window blocks the game";
+`time_blocked` is the same check without the Government dialogs, behind which time keeps running.
+
 `NationUiPlugin` keeps no parallel copy of the simulation: every frame it reads the Bevy
 components and resources (`NationEconomy`, `GameClock`, `GameSettings`, `ClimateState`,
 `ActiveWars`, `IntelState`, `DiplomacyState`, `CampaignState`, `EventState`,
@@ -212,8 +216,14 @@ for regeneration and tests; a `.blend` file is authoring source only.
 
 ## Bevy state (resources and components)
 
-- **Resources**: `GameClock`, `ClockSpeed`, `PlayPhase` (Menu/Running), `MapView`
-  (Globe/Map), `MapMode` (6 modes), `GameSettings`, `GlobalMarket`, `ClimateState`,
+- **States** (`GameStatePlugin` in `game.rs`): `PlayPhase` (Menu/Running) and `MapView`
+  (Globe/Map). Read them with `State<..>` and change them with `NextState<..>`: the switch
+  happens at the start of the next frame. Systems needed only during a game use
+  `run_if(in_state(PlayPhase::Running))`; `OnExit(PlayPhase::Running)` removes the entities of
+  the game and clears the sync keys.
+- **Order in `Update`** (`GameSet`): `Sim` (input and game day) → `SyncWorld` (ships, routes,
+  fronts and plants follow the simulated world) → `Animate` (movement and effects).
+- **Resources**: `GameClock`, `ClockSpeed`, `MapMode` (6 modes), `GameSettings`, `GlobalMarket`, `ClimateState`,
   `ActiveWars`, `IntelState`, `DiplomacyState`, `CampaignState`, `EventState`,
   `MandateState`, `NewsLog`, `SaveNotice`, `UiOverlayState`, `NationFocus`.
 - **Components**: `Nation` (ISO code, name, shape, mesh), `NationEconomy` (ledger and
