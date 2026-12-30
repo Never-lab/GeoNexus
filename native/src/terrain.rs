@@ -399,11 +399,11 @@ fn worley_alpine_peaks(px: f64, py: f64, seed: i32) -> f64 {
 
     // Crisp alpine pyramidal apex (sharp faceted cone profile right up to the
     // summit ridge, avoiding soft pillow domes while keeping clean normals!)
-    let smooth_d1 = (d1 * d1 + 0.010).sqrt();
-    let peak = (1.0 - smooth_d1 * 1.02).clamp(0.0, 1.0).powf(0.98);
+    let smooth_d1 = (d1 * d1 + 0.008).sqrt();
+    let peak = (1.0 - smooth_d1 * 1.02).clamp(0.0, 1.0).powf(0.86);
     // Crisp cellular arête ridges & incised V-valleys between adjacent massifs
-    let arete = ((d2 - d1) * 1.55).clamp(0.0, 1.0);
-    (peak * (0.50 + 0.50 * arete) * best_h).clamp(0.0, 1.20)
+    let arete = ((d2 - d1) * 1.75).clamp(0.0, 1.0);
+    (peak * (0.46 + 0.54 * arete) * best_h).clamp(0.0, 1.25)
 }
 
 /// Ken Musgrave Ridged Multifractal backbone with octave feedback weighting:
@@ -465,9 +465,9 @@ fn mountain_elevation_with_env(lat: f64, lon: f64, y_mil: f64, belt_val: f64) ->
     let t = ((belt_val - 0.025) / 0.975).clamp(0.0, 1.38);
     // Bold, unmistakable alpine height profile: Apennines & Spanish Sierras
     // ~0.8-1.25, Pyrenees & Alps ~1.25-1.75, Himalayas & Andes ~1.6-2.15!
-    let shaped = t.powf(0.92);
-    let h = shaped * (0.14 + 1.18 * sculpt) * 1.88;
-    (h as f32).clamp(0.0, 2.15)
+    let shaped = t.powf(0.88);
+    let h = shaped * (0.16 + 1.24 * sculpt) * 3.00;
+    (h as f32).clamp(0.0, 3.45)
 }
 
 /// Sculpted 3D mountain elevation (`0.0..=1.55` world units) combining
@@ -724,7 +724,7 @@ pub(crate) fn generate_flat_land_pbr_textures(
             let avg_occ = occ_sum / 8.0;
             // Strong architectural valley & foothill contact AO (0.24 in deep
             // gorges -> 1.00 on exposed sunlit ridges & open plains).
-            horizon_ao[idx] = (1.0 - avg_occ * 1.15).clamp(0.24, 1.0);
+            horizon_ao[idx] = (1.0 - avg_occ * 1.45).clamp(0.16, 1.0);
         }
     }
 
@@ -744,7 +744,7 @@ pub(crate) fn generate_flat_land_pbr_textures(
             let mtn = mtn_field[idx];
             // Pure micro-rock normal perturbation (calibrated so tangent-space
             // normals enhance chiseled stone texture without ever inverting!).
-            let micro_gain = 3.2 + (mtn * 2.8).min(3.0);
+            let micro_gain = 4.6 + (mtn * 3.2).min(4.2);
             let dzdx = (micro_detail[py * tw + xp] - micro_detail[py * tw + xm]) * micro_gain;
             let dzdy = (micro_detail[ym * tw + px] - micro_detail[yp * tw + px]) * micro_gain;
             let n = Vec3::new(-dzdx, -dzdy, 1.0).normalize();
@@ -763,10 +763,10 @@ pub(crate) fn generate_flat_land_pbr_textures(
                 // sunlit alpine ridges lift crisply up to 1.0 while deepest
                 // valley crevices get subtle clean AO reinforcement (0.76..1.00)
                 // on top of the dedicated `occlusion_texture` PBR channel!
-                let valley_soft = (1.0 - ao) * 0.12;
-                let ridge_lift = (mtn * 0.11).min(0.14) * ao;
-                let coast_lift = if coast_rim[idx] { 0.035 } else { 0.0 };
-                let lum = (0.86 + ridge_lift + coast_lift - valley_soft + grain).clamp(0.74, 1.0);
+                let valley_soft = (1.0 - ao) * 0.30;
+                let ridge_lift = (mtn * 0.12).min(0.22) * ao;
+                let coast_lift = if coast_rim[idx] { 0.04 } else { 0.0 };
+                let lum = (0.86 + ridge_lift + coast_lift - valley_soft + grain).clamp(0.56, 1.0);
                 let v = (lum * 255.0).round() as u8;
                 albedo_data[p4] = v;
                 albedo_data[p4 + 1] = v;
@@ -777,10 +777,10 @@ pub(crate) fn generate_flat_land_pbr_textures(
                 // R = baked 8-direction Horizon AO (`occlusion_texture`)
                 // G = perceptual roughness (`0.84` plains -> `0.48` rocky facets)
                 // B = subtle metallic reflectance (`6/255 ≈ 0.024`)
-                let rough = (0.84 - mtn * 0.24).clamp(0.46, 0.86);
+                let rough = (0.84 - mtn * 0.18).clamp(0.42, 0.86);
                 orm_data[p4] = (ao * 255.0).round().clamp(0.0, 255.0) as u8;
                 orm_data[p4 + 1] = (rough * 255.0).round() as u8;
-                orm_data[p4 + 2] = 6;
+                orm_data[p4 + 2] = 8;
                 orm_data[p4 + 3] = 255;
             }
         }
@@ -943,7 +943,7 @@ pub(crate) fn build_conforming_alpine_veil_mesh(inland: &InlandMask) -> Mesh {
     let mut indices: Vec<u32> = Vec::new();
     let mut vert_map: Vec<u32> = vec![u32::MAX; tw * th];
 
-    const START_H: f32 = 0.68;
+    const START_H: f32 = 1.00;
 
     let mut get_or_insert = |py: usize, px: usize| -> u32 {
         let gi = py * tw + px;
@@ -966,18 +966,18 @@ pub(crate) fn build_conforming_alpine_veil_mesh(inland: &InlandMask) -> Mesh {
         // - Alps / Pyrenees / Caucasus (~43-47°): glistening snowcrowns along all major summits (> 0.84)
         // - Apennines / Sierra Nevada (~37-42°): subtle snow dusting on the tallest summits (> 0.90)
         // - Norway / Rockies (~55-65°): lower northern snowline (~0.72)
-        let snowline = (0.98 - ((abs_lat - 28.0).max(0.0) / 50.0) * 0.24).clamp(0.70, 1.00);
-        let snow_t = ((z - snowline) / 0.34).clamp(0.0, 1.0);
+        let snowline = (1.52 - ((abs_lat - 28.0).max(0.0) / 50.0) * 0.40).clamp(1.06, 1.56);
+        let snow_t = ((z - snowline) / 0.48).clamp(0.0, 1.0);
         // Steep sheer cliff faces shed some snow so dramatic colored rocky ridges peek through!
-        let slope_hold = ((n.z - 0.26) / 0.44).clamp(0.0, 1.0);
-        let alpha = (snow_t * snow_t * (3.0 - 2.0 * snow_t) * (0.48 + 0.52 * slope_hold) * 0.92)
-            .clamp(0.0, 0.92);
+        let slope_hold = ((n.z - 0.22) / 0.44).clamp(0.0, 1.0);
+        let alpha = (snow_t * snow_t * (3.0 - 2.0 * snow_t) * (0.52 + 0.48 * slope_hold) * 0.96)
+            .clamp(0.0, 0.96);
 
-        let lin = Color::srgba(0.97, 0.99, 1.00, alpha)
+        let lin = Color::srgba(0.98, 0.995, 1.00, alpha)
             .to_linear()
             .to_f32_array();
         let id = positions.len() as u32;
-        positions.push([x, y, z + 0.022]);
+        positions.push([x, y, z + 0.030]);
         normals.push(n.to_array());
         colors.push(lin);
         vert_map[gi] = id;
@@ -1092,23 +1092,23 @@ mod tests {
         let atlantic = mountain_elevation_at(30.0, -35.0);
         let sahara = mountain_elevation_at(22.0, 12.0);
         assert!(
-            (1.05..=2.15).contains(&alps),
+            (1.60..=3.45).contains(&alps),
             "Alps should have real dramatic sculpted peaks: {alps}"
         );
         assert!(
-            apennines >= 0.70,
+            apennines >= 1.05,
             "Apennines should stand out clearly in Italy: {apennines}"
         );
         assert!(
-            pyrenees >= 0.85,
+            pyrenees >= 1.30,
             "Pyrenees should form a sharp ridge: {pyrenees}"
         );
         assert!(
-            sierra_nevada >= 0.70 && sistema_central >= 0.65,
+            sierra_nevada >= 1.05 && sistema_central >= 1.00,
             "Spain should have real Sierra Nevada ({sierra_nevada}) and Sistema Central ({sistema_central})"
         );
         assert!(
-            himalayas >= alps && himalayas <= 2.15,
+            himalayas >= alps && himalayas <= 3.45,
             "Himalayas ({himalayas}) should tower above Alps ({alps})"
         );
         assert_eq!(atlantic, 0.0, "Mid-Atlantic must stay completely flat");

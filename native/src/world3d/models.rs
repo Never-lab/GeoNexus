@@ -802,11 +802,24 @@ fn attach_model(
     let Some(scene) = overrides.get(slot) else {
         return false;
     };
-    let mut model = parent.spawn((
-        scene.clone(),
-        Transform::from_scale(scale),
-        Pickable::IGNORE,
-    ));
+    // User Blender GLB overrides exported with standard glTF +Z forward
+    // (fighter radome, tank cannon, soldier rifle, cruise bridge, frigate bow)
+    // must be rotated 180° around Y to match GeoNexus's -Z forward convention
+    // so units face each other head-on and fighters fly nose-first!
+    let flip_forward = !overrides.is_original(slot)
+        && matches!(
+            slot,
+            ModelSlot::Fighter
+                | ModelSlot::Tank
+                | ModelSlot::Soldier
+                | ModelSlot::CruiseShip
+                | ModelSlot::Frigate
+        );
+    let mut tf = Transform::from_scale(scale);
+    if flip_forward {
+        tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);
+    }
+    let mut model = parent.spawn((scene.clone(), tf, Pickable::IGNORE));
     if let Some(lights_off) = lights_off {
         model.insert(lights_off);
     }

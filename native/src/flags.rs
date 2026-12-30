@@ -6,24 +6,26 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy_egui::egui::{self, Color32, CornerRadius, Pos2, Rect, Shape, Stroke, StrokeKind};
 
-// Standard vexillological colors.
-const RED: Color32 = Color32::from_rgb(206, 36, 44);
-const CRIMSON: Color32 = Color32::from_rgb(165, 24, 42);
-const MAROON: Color32 = Color32::from_rgb(138, 21, 56);
-const ORANGE: Color32 = Color32::from_rgb(236, 128, 32);
-const SAFFRON: Color32 = Color32::from_rgb(244, 152, 48);
-const GOLD: Color32 = Color32::from_rgb(245, 202, 34);
-const YELLOW: Color32 = Color32::from_rgb(252, 212, 26);
-const GREEN: Color32 = Color32::from_rgb(16, 134, 62);
-const DARK_GREEN: Color32 = Color32::from_rgb(12, 98, 48);
-const LIGHT_GREEN: Color32 = Color32::from_rgb(56, 172, 74);
-const TEAL: Color32 = Color32::from_rgb(0, 148, 168);
-const SKY: Color32 = Color32::from_rgb(92, 174, 232);
-const BLUE: Color32 = Color32::from_rgb(22, 82, 168);
-const NAVY: Color32 = Color32::from_rgb(14, 40, 108);
-const ROYAL: Color32 = Color32::from_rgb(18, 56, 148);
-const WHITE: Color32 = Color32::from_rgb(246, 247, 249);
-const BLACK: Color32 = Color32::from_rgb(20, 22, 26);
+// Unified HOI4 War Room painterly textile palette — rich oil-canvas tones
+// matching our HOI4 leader portraits (warm parchment ivory, Prussian navy,
+// woven crimson, antique brass gold, deep emerald, warm charcoal).
+const RED: Color32 = Color32::from_rgb(184, 42, 46);
+const CRIMSON: Color32 = Color32::from_rgb(148, 28, 42);
+const MAROON: Color32 = Color32::from_rgb(122, 24, 52);
+const ORANGE: Color32 = Color32::from_rgb(208, 114, 38);
+const SAFFRON: Color32 = Color32::from_rgb(218, 138, 48);
+const GOLD: Color32 = Color32::from_rgb(216, 174, 54);
+const YELLOW: Color32 = Color32::from_rgb(226, 188, 56);
+const GREEN: Color32 = Color32::from_rgb(32, 118, 62);
+const DARK_GREEN: Color32 = Color32::from_rgb(22, 86, 48);
+const LIGHT_GREEN: Color32 = Color32::from_rgb(64, 148, 74);
+const TEAL: Color32 = Color32::from_rgb(26, 132, 148);
+const SKY: Color32 = Color32::from_rgb(88, 152, 204);
+const BLUE: Color32 = Color32::from_rgb(32, 78, 148);
+const NAVY: Color32 = Color32::from_rgb(22, 44, 96);
+const ROYAL: Color32 = Color32::from_rgb(26, 58, 132);
+const WHITE: Color32 = Color32::from_rgb(232, 226, 212);
+const BLACK: Color32 = Color32::from_rgb(28, 28, 30);
 
 /// Allocates a 3:2 flag widget of height `height` and paints the nation's flag.
 pub fn draw_flag(ui: &mut egui::Ui, iso_num: &str, height: f32) -> Rect {
@@ -94,7 +96,7 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
             paint_shield(&clipped, r, 0.31, 0.50, 0.15, 0.34, RED, WHITE);
         }
         "348" => h_stripes(&clipped, r, &[RED, WHITE, GREEN]), // Ungheria
-        "642" => v_stripes(&clipped, r, &[ROYAL, YELLOW, RED]), // Romania
+        "642" => v_stripes(&clipped, r, &[BLUE, YELLOW, RED]), // Romania (brighter cobalt blue vs Chad's deep navy)
         "100" => h_stripes(&clipped, r, &[WHITE, GREEN, RED]), // Bulgaria
         "300" => {
             // Grecia
@@ -439,19 +441,40 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
             clipped.circle_filled(r.center(), r.height() * 0.11, GREEN);
         }
         "222" => {
-            // El Salvador
+            // El Salvador (cobalt blue-white-cobalt + golden triangular emblem in green wreath)
             h_stripes(&clipped, r, &[BLUE, WHITE, BLUE]);
-            clipped.circle_filled(r.center(), r.height() * 0.10, GOLD);
+            clipped.circle_stroke(
+                r.center(),
+                r.height() * 0.13,
+                Stroke::new((r.height() * 0.04).max(0.9), DARK_GREEN),
+            );
+            clipped.add(Shape::convex_polygon(
+                vec![pt(r, 0.50, 0.41), pt(r, 0.56, 0.56), pt(r, 0.44, 0.56)],
+                GOLD,
+                Stroke::NONE,
+            ));
         }
         "340" => {
-            // Honduras
+            // Honduras (turquoise bands + 5 stars in quincunx X formation)
             h_stripes(&clipped, r, &[TEAL, WHITE, TEAL]);
-            paint_star(&clipped, r.center(), r.height() * 0.08, TEAL);
+            for (fx, fy) in [
+                (0.50, 0.50),
+                (0.39, 0.42),
+                (0.61, 0.42),
+                (0.39, 0.58),
+                (0.61, 0.58),
+            ] {
+                paint_star(&clipped, pt(r, fx, fy), r.height() * 0.055, TEAL);
+            }
         }
         "558" => {
-            // Nicaragua
-            h_stripes(&clipped, r, &[BLUE, WHITE, BLUE]);
-            clipped.circle_filled(r.center(), r.height() * 0.10, GOLD);
+            // Nicaragua (cerulean sky bands + golden-rimmed blue volcano triangle)
+            h_stripes(&clipped, r, &[SKY, WHITE, SKY]);
+            clipped.add(Shape::convex_polygon(
+                vec![pt(r, 0.50, 0.39), pt(r, 0.57, 0.59), pt(r, 0.43, 0.59)],
+                SKY,
+                Stroke::new((r.height() * 0.035).max(0.9), GOLD),
+            ));
         }
         "084" => {
             // Belize
@@ -741,17 +764,24 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
             clipped.circle_filled(pt(r, 0.52, 0.46), r.height() * 0.16, GOLD);
             clipped.rect_filled(subrect(r, 0.04, 0.10, 0.07, 0.80), 0.0, GOLD);
         }
-        "860" => h_stripes_w(
-            &clipped,
-            r,
-            &[
-                (SKY, 4.0),
-                (RED, 0.5),
-                (WHITE, 4.0),
-                (RED, 0.5),
-                (LIGHT_GREEN, 4.0),
-            ],
-        ), // Uzbekistan
+        "860" => {
+            // Uzbekistan (sky/white/green with thin red fimbriations + crescent & stars)
+            h_stripes_w(
+                &clipped,
+                r,
+                &[
+                    (SKY, 4.0),
+                    (RED, 0.5),
+                    (WHITE, 4.0),
+                    (RED, 0.5),
+                    (LIGHT_GREEN, 4.0),
+                ],
+            );
+            paint_crescent(&clipped, pt(r, 0.13, 0.16), r.height() * 0.095, WHITE, SKY);
+            for (fx, fy) in [(0.22, 0.12), (0.28, 0.12), (0.25, 0.21), (0.31, 0.21)] {
+                clipped.circle_filled(pt(r, fx, fy), (r.height() * 0.024).max(0.7), WHITE);
+            }
+        }
         "795" => {
             // Turkmenistan
             clipped.rect_filled(r, 0.0, GREEN);
@@ -769,8 +799,30 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
             h_stripes_w(&clipped, r, &[(RED, 2.0), (WHITE, 3.0), (GREEN, 2.0)]);
             clipped.circle_filled(r.center(), r.height() * 0.10, GOLD);
         }
-        "036" => paint_blue_ensign(&clipped, r, &[WHITE, WHITE, WHITE]), // Australia
-        "554" => paint_blue_ensign(&clipped, r, &[RED, RED, RED]),       // Nuova Zelanda
+        "036" => {
+            // Australia (Commonwealth Star below Union Jack + 5 white Southern Cross stars)
+            clipped.rect_filled(r, 0.0, NAVY);
+            paint_union_jack(&clipped, subrect(r, 0.0, 0.0, 0.50, 0.50));
+            paint_star(&clipped, pt(r, 0.25, 0.74), r.height() * 0.13, WHITE);
+            for (fx, fy, rad) in [
+                (0.74, 0.22, 0.075),
+                (0.64, 0.46, 0.07),
+                (0.84, 0.42, 0.07),
+                (0.74, 0.78, 0.075),
+                (0.79, 0.56, 0.048),
+            ] {
+                paint_star(&clipped, pt(r, fx, fy), r.height() * rad, WHITE);
+            }
+        }
+        "554" => {
+            // Nuova Zelanda (4 red stars with white borders, no Commonwealth Star)
+            clipped.rect_filled(r, 0.0, NAVY);
+            paint_union_jack(&clipped, subrect(r, 0.0, 0.0, 0.50, 0.50));
+            for (fx, fy) in [(0.74, 0.22), (0.64, 0.48), (0.85, 0.43), (0.74, 0.78)] {
+                paint_star(&clipped, pt(r, fx, fy), r.height() * 0.095, WHITE);
+                paint_star(&clipped, pt(r, fx, fy), r.height() * 0.068, RED);
+            }
+        }
         "598" => {
             // Papua Nuova Guinea
             clipped.rect_filled(r, 0.0, BLACK);
@@ -857,10 +909,11 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
             );
         }
         "760" => {
-            // Siria
-            h_stripes(&clipped, r, &[RED, WHITE, BLACK]);
-            paint_star(&clipped, pt(r, 0.38, 0.50), r.height() * 0.08, GREEN);
-            paint_star(&clipped, pt(r, 0.62, 0.50), r.height() * 0.08, GREEN);
+            // Siria (2025/2026 green-white-black tricolor with 3 crimson stars)
+            h_stripes(&clipped, r, &[DARK_GREEN, WHITE, BLACK]);
+            for fx in [0.31, 0.50, 0.69] {
+                paint_star(&clipped, pt(r, fx, 0.50), r.height() * 0.085, RED);
+            }
         }
         "682" => {
             // Arabia Saudita
@@ -884,9 +937,20 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
             clipped.rect_filled(subrect(r, 0.0, 0.0, 0.26, 1.0), 0.0, RED);
         }
         "634" => {
-            // Qatar
+            // Qatar (maroon with classic serrated white hoist edge)
             clipped.rect_filled(r, 0.0, MAROON);
-            clipped.rect_filled(subrect(r, 0.0, 0.0, 0.30, 1.0), 0.0, WHITE);
+            clipped.rect_filled(subrect(r, 0.0, 0.0, 0.26, 1.0), 0.0, WHITE);
+            let teeth = 7usize;
+            for i in 0..teeth {
+                let y0 = i as f32 / teeth as f32;
+                let y1 = (i + 1) as f32 / teeth as f32;
+                let ym = (y0 + y1) * 0.5;
+                clipped.add(Shape::convex_polygon(
+                    vec![pt(r, 0.26, y0), pt(r, 0.35, ym), pt(r, 0.26, y1)],
+                    WHITE,
+                    Stroke::NONE,
+                ));
+            }
         }
         "414" => {
             // Kuwait
@@ -1340,40 +1404,61 @@ pub fn paint_flag(painter: &egui::Painter, rect: Rect, iso_num: &str) {
         }
     }
 
-    // Subtle 3D satin fabric sheen + inner top highlight + bottom shadow so
-    // every flag reads like a crafted grand-strategy emblem instead of flat art.
+    // Unified HOI4 War Room painterly waving-cloth shading across ALL 173 flags:
+    // 14 smooth sinusoidal fabric-fold bands (warm studio key light on crests,
+    // deep umber-slate shadows in troughs) + subtle oil-canvas edge vignette so
+    // every single flag matches the exact aesthetic of our HOI4 oil portraits!
+    const FOLDS: usize = 14;
+    let fold_w = 1.0 / FOLDS as f32;
+    for i in 0..FOLDS {
+        let t = (i as f32 + 0.5) * fold_w;
+        // Two gentle cloth ripples across the flag banner
+        let wave = (t * TAU * 1.45 - 0.55).sin();
+        let band = subrect(r, i as f32 * fold_w, 0.0, fold_w + 0.008, 1.0);
+        if wave > 0.0 {
+            let alpha = (wave * 34.0).round().clamp(0.0, 38.0) as u8;
+            clipped.rect_filled(
+                band,
+                0.0,
+                Color32::from_rgba_unmultiplied(255, 246, 224, alpha),
+            );
+        } else {
+            let alpha = (-wave * 46.0).round().clamp(0.0, 52.0) as u8;
+            clipped.rect_filled(
+                band,
+                0.0,
+                Color32::from_rgba_unmultiplied(16, 12, 10, alpha),
+            );
+        }
+    }
+    // Warm top studio key sheen + deep lower cloth shadow + painterly edge patina
     clipped.rect_filled(
-        subrect(r, 0.0, 0.0, 1.0, 0.24),
+        subrect(r, 0.0, 0.0, 1.0, 0.18),
         0.0,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-    );
-    clipped.rect_filled(
-        subrect(r, 0.24, 0.0, 0.14, 1.0),
-        0.0,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-    );
-    clipped.rect_filled(
-        subrect(r, 0.56, 0.0, 0.16, 1.0),
-        0.0,
-        Color32::from_rgba_unmultiplied(0, 0, 0, 22),
+        Color32::from_rgba_unmultiplied(252, 240, 214, 24),
     );
     clipped.rect_filled(
         subrect(r, 0.0, 0.78, 1.0, 0.22),
         0.0,
-        Color32::from_rgba_unmultiplied(0, 0, 0, 34),
+        Color32::from_rgba_unmultiplied(18, 14, 10, 42),
+    );
+    clipped.rect_filled(
+        subrect(r, 0.0, 0.0, 0.08, 1.0),
+        0.0,
+        Color32::from_rgba_unmultiplied(14, 10, 8, 28),
     );
 
-    // Crisp double bevel border (subtle inner gold-ivory edge + outer dark frame).
+    // Classic HOI4 double bevel frame: antique brass inner trim + crisp dark outer edge.
     painter.rect_stroke(
         rect.shrink(1.0),
         CornerRadius::same(1),
-        Stroke::new(0.75, Color32::from_rgba_unmultiplied(236, 224, 194, 52)),
+        Stroke::new(0.85, Color32::from_rgba_unmultiplied(218, 192, 134, 86)),
         StrokeKind::Inside,
     );
     painter.rect_stroke(
         rect,
         CornerRadius::same(2),
-        Stroke::new(1.1, Color32::from_rgba_unmultiplied(10, 14, 20, 215)),
+        Stroke::new(1.2, Color32::from_rgba_unmultiplied(12, 12, 14, 232)),
         StrokeKind::Inside,
     );
 }
