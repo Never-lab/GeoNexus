@@ -858,7 +858,10 @@ ui.set_height(28.0);
                             .inner_margin(egui::Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.label(
-                                    egui::RichText::new("Immagini NASA Blue Marble")
+                                    egui::RichText::new(format!(
+                                        "{} · Immagini NASA Blue Marble",
+                                        view.label()
+                                    ))
                                         .font(theme::font_ui_regular(ui.ctx(), 13.0))
                                         .color(theme::TEXT_SECONDARY),
                                 );
@@ -1317,6 +1320,13 @@ ui.set_height(28.0);
         }
     }
     let effective_hovered_plant = hovered_badge_plant.as_ref().or(hovered_plant.info.as_ref());
+    if let Some(icon) = map_cursor_icon(
+        shell.placement.pending_kind.is_some(),
+        hovered_iso.is_some() || effective_hovered_plant.is_some(),
+        block.modal_open,
+    ) {
+        ctx.set_cursor_icon(icon);
+    }
     if shell.placement.pending_kind.is_none() {
         draw_hover_tooltip(
             ctx,

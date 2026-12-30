@@ -55,6 +55,11 @@ const MAP_TILT_START_HEIGHT: f32 = 96.0;
 const MAP_TILT_MAX_RAD: f32 = 0.77; // ~44° close-up isometric diorama angle
 const MAP_TILT_HARD_MAX_RAD: f32 = 0.92; // ~53° with optional RMB tilt
 const MAP_TILT_DRAG_SPEED: f32 = 0.0045;
+/// Degrees of globe surface seen top to bottom per unit of camera altitude:
+/// `2 * tan(45° / 2) / GLOBE_RADIUS`, in degrees (45° is the default FOV).
+const GLOBE_DEG_PER_ALTITUDE: f32 = 23.73;
+/// Map degrees shown top to bottom when a game opens on the player's nation.
+const NATION_FRAME_HEIGHT: f32 = 24.0;
 
 pub struct OrbitCameraPlugin;
 
@@ -232,26 +237,107 @@ fn spawn_camera(mut commands: Commands, hdri: Option<Res<crate::hdri::Procedural
     }
 }
 
+/// Degrees of globe surface seen top to bottom from `distance`; same unit as
+/// `MapCamera::height`, so both views share one zoom scale.
+pub(crate) fn globe_visible_height(distance: f32) -> f32 {
+    (distance - GLOBE_RADIUS).max(0.0) * GLOBE_DEG_PER_ALTITUDE
+}
+
+/// Map `(center, height)` that shows what the globe camera is looking at.
+fn map_pose_from_orbit(orbit: &OrbitCamera, tilt_offset: f32, viewport: Vec2) -> (Vec2, f32) {
+    // A glide in progress counts as already arrived.
+    let (yaw, pitch, distance) = orbit
+        .tween
+        .map_or((orbit.yaw, orbit.pitch, orbit.distance), |tween| {
+            (tween.end_yaw, tween.end_pitch, tween.end_distance)
+        });
+    let lon = (-yaw.cos()).atan2(yaw.sin()).to_degrees();
+    let height = globe_visible_height(distance).clamp(
+        MAP_MIN_HEIGHT,
+        map_max_fit_height(viewport).max(MAP_MIN_HEIGHT),
+    );
+    let center = clamp_map_center_tilted(
+        crate::map::flat_project(f64::from(lon), f64::from(-pitch.to_degrees())),
+        height,
+        logical_viewport_aspect(Some(viewport)),
+        map_tilt_radians(height, tilt_offset),
+    );
+    (center, height)
+}
+
+/// Globe `(yaw, pitch, distance)` that shows what the map camera is looking at.
+fn orbit_pose_from_map(map: &MapCamera) -> (f32, f32, f32) {
+    let lat = crate::map::inverse_miller_y(f64::from(map.center.y)) as f32;
+    let (yaw, pitch) = yaw_pitch_for_lat_lon(lat, map.center.x);
+    let distance = clamp_distance(GLOBE_RADIUS + map.height / GLOBE_DEG_PER_ALTITUDE);
+    (yaw, pitch, distance)
+}
+
+/// Move the map to what the globe shows. The two zoom ranges differ, so when
+/// the globe has not moved since the last switch the map keeps its exact pose
+/// instead of a clamped copy of it.
+fn carry_orbit_to_map(orbit: &OrbitCamera, map: &mut MapCamera, viewport: Vec2) {
+    let (yaw, pitch, distance) = orbit_pose_from_map(map);
+    let untouched = map.initial_frame_set
+        && orbit.tween.is_none()
+        && (lerp_angle(orbit.yaw, yaw, 1.0) - orbit.yaw).abs() < 1e-3
+        && (orbit.pitch - pitch).abs() < 1e-3
+        && (orbit.distance - distance).abs() < 1e-3;
+    if !untouched {
+        (map.center, map.height) = map_pose_from_orbit(orbit, map.tilt_offset, viewport);
+        map.initial_frame_set = true;
+    }
+}
+
+/// Mirror of `carry_orbit_to_map`.
+fn carry_map_to_orbit(map: &MapCamera, orbit: &mut OrbitCamera, viewport: Vec2) {
+    let (center, height) = map_pose_from_orbit(orbit, map.tilt_offset, viewport);
+    if center.distance(map.center) > 0.02 || (height - map.height).abs() > 0.02 {
+        (orbit.yaw, orbit.pitch, orbit.distance) = orbit_pose_from_map(map);
+        orbit.tween = None;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sync_camera_mode(
     phase: Res<PlayPhase>,
     view: Res<MapView>,
+    focus: Option<Res<NationFocus>>,
+    economies: Query<&NationEconomy>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut camera: Single<(
         &mut Transform,
         &mut GlobalTransform,
         &mut Projection,
-        &OrbitCamera,
+        &mut OrbitCamera,
         &mut MapCamera,
     )>,
+    mut last: Local<Option<(PlayPhase, MapView)>>,
 ) {
-    if !phase.is_changed() && !view.is_changed() {
+    // Compare values: pressing the button of the active view also marks the
+    // resource as changed and must not move the camera.
+    let current = (*phase, *view);
+    let previous = last.replace(current);
+    if previous == Some(current) {
         return;
     }
+    let switched_view =
+        *phase == PlayPhase::Running && previous.is_some_and(|(before, _)| before == *phase);
+    let selected = focus.as_deref().and_then(|focus| focus.selected.as_deref());
+    let viewport = windows.iter().next().map_or(Vec2::new(1600.0, 900.0), |w| {
+        Vec2::new(w.width(), w.height())
+    });
     let (transform, camera_global, projection, orbit, map) = &mut *camera;
     if showing_map(*phase, *view) {
-        let viewport = windows.iter().next().map_or(Vec2::new(1600.0, 900.0), |w| {
-            Vec2::new(w.width(), w.height())
-        });
+        if switched_view {
+            carry_orbit_to_map(orbit, map, viewport);
+        } else if let Some(economy) =
+            selected.and_then(|iso| economies.iter().find(|e| e.iso_num == iso))
+        {
+            map.center = crate::map::flat_project(economy.lon, economy.lat);
+            map.height = NATION_FRAME_HEIGHT;
+            map.initial_frame_set = true;
+        }
         let max_h = map_max_fit_height(viewport).max(MAP_MIN_HEIGHT);
         map.height = map.height.clamp(MAP_MIN_HEIGHT, max_h);
         map.center = clamp_map_center_tilted(
@@ -268,6 +354,12 @@ fn sync_camera_mode(
         });
         **transform = map_transform(map);
     } else {
+        if switched_view {
+            carry_map_to_orbit(map, orbit, viewport);
+            // A nation picked on the map stays selected without pulling the
+            // globe away from the point the player was looking at.
+            orbit.selected_iso = selected.map(str::to_string);
+        }
         **projection = Projection::Perspective(PerspectiveProjection::default());
         **transform = orbit_transform(orbit);
     }
@@ -350,19 +442,6 @@ fn orbit_camera(
                 && ((mouse_buttons.pressed(MouseButton::Left)
                     && mouse_motion.delta != Vec2::ZERO)
                     || mouse_scroll.delta.y != 0.0));
-        // When switching to the flat map, frame the selected nation instead of
-        // showing the whole world.
-        if view.is_changed() {
-            if let Some(focus) = selected.as_deref() {
-                if let Some(iso) = focus.selected.as_deref() {
-                    if let Some(economy) = economies.iter().find(|e| e.iso_num == iso) {
-                        map.center = crate::map::flat_project(economy.lon, economy.lat);
-                        map.height = 24.0;
-                        map.initial_frame_set = true;
-                    }
-                }
-            }
-        }
         let frame = initial_map_frame(map, viewport, &block);
         if apply_initial_map_frame(map, frame, manual_camera_input) {
             if let Projection::Orthographic(ortho) = &mut **projection {
@@ -1014,6 +1093,87 @@ mod tests {
                 "{w}x{h}: vertical void detected ({frame:?})"
             );
         }
+    }
+
+    fn orbit_at(lat: f32, lon: f32, distance: f32) -> OrbitCamera {
+        let (yaw, pitch) = yaw_pitch_for_lat_lon(lat, lon);
+        OrbitCamera {
+            yaw,
+            pitch,
+            distance,
+            tween: None,
+            focus_nonce: 0,
+            selected_iso: None,
+        }
+    }
+
+    #[test]
+    fn globe_and_map_share_one_zoom_scale() {
+        let half_fov = std::f32::consts::FRAC_PI_4 * 0.5;
+        let expected = (2.0 * half_fov.tan() / GLOBE_RADIUS).to_degrees();
+        assert!(
+            (GLOBE_DEG_PER_ALTITUDE - expected).abs() < 0.01,
+            "{expected}"
+        );
+        assert_eq!(globe_visible_height(GLOBE_RADIUS), 0.0);
+    }
+
+    #[test]
+    fn view_switch_keeps_the_place_and_zoom() {
+        let viewport = Vec2::new(1600.0, 900.0);
+        for (lat, lon) in [(42.5, 12.6), (-25.0, 133.0), (39.5, -98.5), (36.0, 138.0)] {
+            let mut orbit = orbit_at(lat, lon, 3.2);
+            let mut map = fresh_map_camera();
+            carry_orbit_to_map(&orbit, &mut map, viewport);
+            let want = crate::map::flat_project(f64::from(lon), f64::from(lat));
+            assert!(
+                map.center.distance(want) < 0.05,
+                "{lat},{lon}: {}",
+                map.center
+            );
+            assert!((map.height - globe_visible_height(3.2)).abs() < 1e-3);
+            // The player pans and zooms the map, then goes back to the globe.
+            map.center += Vec2::new(3.0, 2.0);
+            map.height *= 1.5;
+            carry_map_to_orbit(&map, &mut orbit, viewport);
+            let (center, height) = map_pose_from_orbit(&orbit, map.tilt_offset, viewport);
+            assert!(center.distance(map.center) < 0.05, "{lat},{lon}: {center}");
+            assert!((height - map.height).abs() < 1e-2);
+        }
+    }
+
+    #[test]
+    fn switching_back_and_forth_does_not_drift_past_zoom_or_pole_limits() {
+        let viewport = Vec2::new(1600.0, 900.0);
+        // Map closer than the globe can get.
+        let mut map = fresh_map_camera();
+        map.center = crate::map::flat_project(12.5, 41.9);
+        map.height = MAP_MIN_HEIGHT;
+        map.initial_frame_set = true;
+        let mut orbit = orbit_at(0.0, 0.0, START_DISTANCE);
+        for _ in 0..3 {
+            carry_map_to_orbit(&map, &mut orbit, viewport);
+            assert_eq!(orbit.distance, MIN_DISTANCE);
+            carry_orbit_to_map(&orbit, &mut map, viewport);
+            assert_eq!(map.height, MAP_MIN_HEIGHT);
+        }
+        // Globe over the pole: the map cannot center there.
+        let mut orbit = orbit_at(80.0, 20.0, MAX_DISTANCE);
+        let pitch = orbit.pitch;
+        for _ in 0..3 {
+            carry_orbit_to_map(&orbit, &mut map, viewport);
+            carry_map_to_orbit(&map, &mut orbit, viewport);
+            assert_eq!(orbit.pitch, pitch);
+        }
+    }
+
+    #[test]
+    fn switching_during_a_glide_lands_on_its_target() {
+        let mut orbit = orbit_at(0.0, 0.0, START_DISTANCE);
+        start_focus(&mut orbit, 42.5, 12.6, 3.85);
+        let mut map = fresh_map_camera();
+        carry_orbit_to_map(&orbit, &mut map, Vec2::new(1600.0, 900.0));
+        assert!(map.center.distance(crate::map::flat_project(12.6, 42.5)) < 0.05);
     }
 
     #[test]

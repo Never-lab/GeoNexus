@@ -259,6 +259,12 @@ pulsanti e sfumature non sono più disegnati in Rust. Schermate:
   3D/Mappa 2D. Le icone delle centrali spariscono dietro l'orizzonte a ogni zoom, le
   capitali non coprono più i nomi leggibili delle nazioni e nessun nome finisce sotto
   un pannello. Schermate `docs/rust-globe-viste-2026-12-30.png`; verifica visiva in attesa.
+- **Issue #58 (passaggio Globo/Mappa)**: il cambio vista conserva luogo e zoom della
+  camera, non riparte più dalla nazione selezionata, e la selezione resta. Andata e
+  ritorno senza muovere la camera riporta alla stessa inquadratura. Tooltip con la
+  regione anche sul globo, che torna da solo dopo clic e rotellina; puntatore a mano su
+  ciò che si può cliccare e mirino mentre si piazza una centrale.
+  Schermata `docs/rust-cambio-vista-2026-12-30.png`; verifica a mano in attesa.
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
 - UI nativa modulare (issue #13): il monolite `ui.rs` è stato diviso in
   `native/src/ui/` (`mod.rs`, `shell.rs`, `start.rs`, `hud.rs`, `inspector/`,
