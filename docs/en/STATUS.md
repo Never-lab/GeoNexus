@@ -222,6 +222,39 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - Same final state after 1095 days with the same seed. Repeatable measure: test
   `day_cost_timing`. UI actions still clone, but only on a click.
 
+## Aid and defence posture: `#148`, `#139` (2026-12-30, branch `fix/v1.9.0-aid-and-posture`)
+
+- **Aid to a nation at war**: one package every 30 days per recipient, from both the War
+  section and the Aid button of the diplomacy panel. Relations drop by 10 with its enemy (6 for
+  financial aid) and by 3 with the enemy's allies. If the recipient is an aggressor hostile to at
+  least a third of our allies, relations with them drop by 3 too and we pay 6 CP and 1.5% approval. The preview uses the
+  same calculation as the delivery (`war::aid_reaction`).
+- **Posture**: changing it costs 5 CP and takes 30 days; until then the old one holds. With
+  Readiness, disputes against us start 25% more often, on top of the v1.7.0 values (+8% power,
+  -6 points of deterrence).
+
+## Bilateral pacts and blocs: `#129` (2026-12-31, branch `fix/v1.9.0-bilateral-pacts`)
+
+- **Alliance**: it is a treaty between two nations (18 CP, 1080 days, relations of at least 60)
+  and no longer changes the blocs of either one. The ally joins the common defence, counts as an
+  ally for the reactions to aid and starts no war against us while the pact is active. If we
+  attack it, the pact breaks.
+- **Joining a bloc**: a separate action in the World tab (25 CP). It needs the right geographic
+  area, stability of at least 50, no war, occupation or sanction with the members, no incompatible
+  bloc and relations of at least +15 with every member. Accession is immediate.
+- **Saves**: old ones load. A bloc obtained through the old defect stays, because it cannot be
+  told apart from a legitimate membership.
+
+## Leader trust: `#145` (2026-12-31, branch `fix/v1.9.0-leader-trust`)
+
+- **Treaties**: trust moves the acceptance probability by up to ±25 points, listed among the
+  reasons. **Summits**: up to ±15 points between a breakthrough and a stalemate.
+- **Disputes**: the risk that the leader opens one against us goes from half (+100) to one and a
+  half times (-100).
+- **Relations**: at month end they move back, by at most 10 points, inside the limits set by trust.
+  At -100 they do not stay above -20, at +100 they do not stay below +20.
+- The weight is shown in the nation panel, the negotiator, the summits and the Red Phone.
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.

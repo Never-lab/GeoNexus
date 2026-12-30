@@ -162,6 +162,106 @@ pub(crate) fn draw_proposal_details_lines(ui: &mut egui::Ui, details: &ProposalD
     );
 }
 
+/// Requirements and votes for every bloc the player is not in. Returns the bloc
+/// asked for, when the button is pressed.
+fn draw_bloc_admissions(
+    ui: &mut egui::Ui,
+    player: &NationEconomy,
+    world: &WorldResources,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+) -> Option<&'static str> {
+    use crate::foreign::{
+        bloc_admission, bloc_label, BLOCS, BLOC_CONSENT_RELATION, BLOC_JOIN_COST,
+    };
+    let mut asked = None;
+    egui::CollapsingHeader::new(
+        egui::RichText::new("Adesione ai blocchi")
+            .size(13.0)
+            .color(theme::TEXT_PRIMARY),
+    )
+    .id_salt("bloc_admissions")
+    .default_open(false)
+    .show(ui, |ui| {
+        for id in BLOCS.into_iter().filter(|id| !player.has_alliance(id)) {
+            let admission = bloc_admission(
+                player,
+                id,
+                economies.iter().map(|(_, nation)| nation),
+                &world.wars,
+                &world.intel,
+            );
+            crate::theme::row().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new(bloc_label(id))
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
+                let mut line = |text: String, met: bool| {
+                    let (mark, color) = if met {
+                        ("OK", theme::TEXT_SECONDARY)
+                    } else {
+                        ("Manca", theme::TEXT_DANGER)
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{mark} · {text}"))
+                                .size(12.0)
+                                .color(color),
+                        )
+                        .wrap(),
+                    );
+                };
+                line(admission.area.0.clone(), admission.area.1);
+                // Outside the area the rest does not matter.
+                if !admission.area.1 {
+                    return;
+                }
+                for (text, met) in &admission.politics {
+                    line(text.clone(), *met);
+                }
+                let votes = if admission.against.is_empty() {
+                    format!("Consenso di tutti i {} membri", admission.members)
+                } else {
+                    let names: Vec<&str> = admission
+                        .against
+                        .iter()
+                        .take(4)
+                        .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso))
+                        .collect();
+                    let more = if admission.against.len() > names.len() {
+                        " e altri"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "Consenso dei membri: {} contrari su {} (serve +{BLOC_CONSENT_RELATION:.0} con ognuno), {}{more}",
+                        admission.against.len(),
+                        admission.members,
+                        names.join(", ")
+                    )
+                };
+                line(votes, admission.members > 0 && admission.against.is_empty());
+                let enabled = world.campaign.player_government
+                    && admission.granted()
+                    && player.political_capital >= BLOC_JOIN_COST;
+                let response = theme::button_enabled(
+                    ui,
+                    &format!("Chiedi l’adesione · {BLOC_JOIN_COST:.0} CP"),
+                    ButtonVariant::Secondary,
+                    ButtonSize::Small,
+                    enabled,
+                );
+                if response.clicked() && enabled {
+                    asked = Some(id);
+                }
+            });
+            ui.add_space(3.0);
+        }
+    });
+    asked
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_world(
     ui: &mut egui::Ui,
@@ -232,6 +332,10 @@ pub(crate) fn draw_tab_world(
                 ui.add_space(2.0);
             }
             if let Some((id, accept)) = accepted {
+                let trust = incoming
+                    .iter()
+                    .find(|proposal| proposal.id == id)
+                    .map_or(0.0, |p| world.nexus.memory_for(&p.from_iso).trust);
                 answer_proposal(
                     player_iso,
                     &mut world.diplomacy,
@@ -242,6 +346,7 @@ pub(crate) fn draw_tab_world(
                     economies,
                     &id,
                     accept,
+                    trust,
                     news,
                     sfx,
                 );
@@ -272,6 +377,26 @@ pub(crate) fn draw_tab_world(
             }
         });
     });
+    if let Some(id) = draw_bloc_admissions(ui, &player, world, economies) {
+        sfx.play(SfxKind::UiClick);
+        let mut nations = nation_slice(economies);
+        notice.message = match crate::foreign::join_bloc(
+            player_iso,
+            id,
+            &mut nations,
+            &world.wars,
+            &world.intel,
+            world.campaign.player_government,
+            clock.day,
+        ) {
+            Ok(outcome) => {
+                news.push_drafts(&outcome.news);
+                write_back(economies, &nations);
+                outcome.message
+            }
+            Err(message) => message,
+        };
+    }
     let search_response = theme::text_input(
         ui,
         "world-search",

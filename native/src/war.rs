@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::diplomacy::DiplomacyState;
 use crate::economy::NationEconomy;
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
@@ -115,10 +116,10 @@ impl DefensePosture {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Deterrence => {
-                "Scoraggia gli attacchi: per aprire un fronte contro di te serve un nemico più forte."
+                "Scoraggia gli attacchi: le crisi contro di te sono più rare e serve un nemico più forte per aprire un fronte. In guerra non dà bonus."
             }
             Self::Readiness => {
-                "+8% potenza su ogni fronte, ma scoraggi meno: bastano nemici più deboli per attaccarti."
+                "+8% potenza su ogni fronte dal primo giorno, ma scoraggi meno: le crisi contro di te nascono più spesso (+25%) e bastano nemici più deboli per attaccarti."
             }
         }
     }
@@ -138,6 +139,24 @@ impl DefensePosture {
             Self::Readiness => 1.08,
         }
     }
+
+    /// Weight on the chance that a rival opens a dispute with this nation.
+    pub fn dispute_mult(self) -> f64 {
+        match self {
+            Self::Deterrence => 1.0,
+            Self::Readiness => 1.25,
+        }
+    }
+}
+
+/// A new posture takes a month of redeployment: until then the old one holds.
+pub const POSTURE_CHANGE_COST: f64 = 5.0;
+pub const POSTURE_CHANGE_DAYS: u32 = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostureChange {
+    pub posture: DefensePosture,
+    pub ready_day: u32,
 }
 
 /// Military strength an attacker weighs before opening a front against
@@ -240,10 +259,187 @@ impl AidKind {
             Self::Financial => 5.0,
         }
     }
+
+    /// Relations lost with whoever is fighting the beneficiary.
+    pub fn enemy_relation(self) -> f64 {
+        match self {
+            Self::Military => -10.0,
+            Self::Financial => -6.0,
+        }
+    }
+}
+
+/// Who takes offence at an aid package, and what it costs at home. The preview
+/// and the delivery both come from here.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AidReaction {
+    pub enemies: Vec<String>,
+    pub enemy_allies: Vec<String>,
+    /// Allies of the sender hostile to the aggressor being helped.
+    pub own_allies: Vec<String>,
+    pub cost_cp: f64,
+    pub approval: f64,
+}
+
+impl AidReaction {
+    pub fn summary(&self, kind: AidKind) -> String {
+        let names: Vec<&str> = self
+            .enemies
+            .iter()
+            .map(|iso| crate::economy::nation_name(iso).unwrap_or(iso))
+            .collect();
+        let mut parts = vec![format!(
+            "{} {:.0} relazioni",
+            names.join(", "),
+            kind.enemy_relation()
+        )];
+        for (count, whose) in [
+            (self.enemy_allies.len(), "alleati del nemico"),
+            (self.own_allies.len(), "nostri alleati"),
+        ] {
+            if count > 0 {
+                parts.push(format!(
+                    "{whose} ({count}) {AID_ALLY_RELATION:.0} relazioni"
+                ));
+            }
+        }
+        if self.cost_cp > 0.0 {
+            parts.push(format!(
+                "aiuti a un aggressore ostile al nostro blocco: -{:.0} CP e {:.1}% consenso",
+                self.cost_cp, self.approval
+            ));
+        }
+        parts.join(" · ")
+    }
+
+    pub(crate) fn apply(&self, kind: AidKind, sender: &mut NationEconomy, intel: &mut IntelState) {
+        for iso in &self.enemies {
+            intel.shift_relation(&sender.iso_num, iso, kind.enemy_relation());
+        }
+        for iso in self.enemy_allies.iter().chain(&self.own_allies) {
+            intel.shift_relation(&sender.iso_num, iso, AID_ALLY_RELATION);
+        }
+        if self.cost_cp > 0.0 {
+            sender.political_capital = round2(sender.political_capital - self.cost_cp);
+            sender.shift_approval(self.approval);
+        }
+    }
+}
+
+pub fn in_active_war(wars: &ActiveWars, iso: &str) -> bool {
+    wars.fronts
+        .iter()
+        .any(|war| !war.is_capitulated() && (war.attacker == iso || war.defender == iso))
+}
+
+/// Taking a side in a war: its enemies, their allies and, when the beneficiary
+/// is an aggressor our bloc is hostile to, our own allies and voters react.
+pub fn aid_reaction<'a>(
+    player: &str,
+    target_iso: &str,
+    nations: impl Iterator<Item = &'a NationEconomy> + Clone,
+    wars: &ActiveWars,
+    intel: &IntelState,
+    diplomacy: &DiplomacyState,
+) -> AidReaction {
+    let allied = |left: &NationEconomy, right: &NationEconomy| {
+        left.shares_alliance(right)
+            || crate::diplomacy::are_allied(diplomacy, &left.iso_num, &right.iso_num)
+    };
+    let find = |iso: &str| nations.clone().find(|nation| nation.iso_num == iso);
+    let mut reaction = AidReaction::default();
+    let (Some(sender), Some(target)) = (find(player), find(target_iso)) else {
+        return reaction;
+    };
+    let mut aggressor = false;
+    let mut cobelligerents: Vec<&str> = Vec::new();
+    for war in wars.fronts.iter().filter(|war| !war.is_capitulated()) {
+        let enemy = if war.attacker == target_iso {
+            aggressor = true;
+            cobelligerents.extend(war.allies.iter().map(String::as_str));
+            &war.defender
+        } else if war.defender == target_iso {
+            &war.attacker
+        } else {
+            continue;
+        };
+        if enemy != player && !reaction.enemies.contains(enemy) {
+            reaction.enemies.push(enemy.clone());
+        }
+    }
+    let enemies: Vec<&NationEconomy> = reaction
+        .enemies
+        .iter()
+        .filter_map(|iso| find(iso))
+        .collect();
+    let mut partners = 0usize;
+    let mut hostile: Vec<String> = Vec::new();
+    for other in nations.clone() {
+        let iso = other.iso_num.as_str();
+        if iso == player
+            || iso == target_iso
+            || other.is_annexed()
+            || reaction.enemies.iter().any(|enemy| enemy == iso)
+        {
+            continue;
+        }
+        let sides_with_enemy = cobelligerents.contains(&iso)
+            || (!allied(other, target)
+                && enemies.iter().any(|enemy| {
+                    allied(other, enemy) && intel.relation(&enemy.iso_num, iso) >= 50.0
+                }));
+        let ours = allied(other, sender);
+        let against_target = intel.relation(iso, target_iso) <= -30.0;
+        if ours {
+            partners += 1;
+        }
+        if sides_with_enemy {
+            reaction.enemy_allies.push(other.iso_num.clone());
+        }
+        if ours && against_target {
+            hostile.push(other.iso_num.clone());
+        }
+    }
+    // At least a third of the allies on hostile terms makes it the bloc's stance.
+    if aggressor && !hostile.is_empty() && hostile.len() * 3 >= partners {
+        reaction.cost_cp = AID_AGAINST_BLOC_CP;
+        reaction.approval = AID_AGAINST_BLOC_APPROVAL;
+        hostile.retain(|iso| !reaction.enemy_allies.contains(iso));
+        reaction.own_allies = hostile;
+    }
+    reaction
+}
+
+/// Days before `target_iso` can receive another package.
+pub fn aid_days_left(diplomacy: &DiplomacyState, target_iso: &str, day: u32) -> u32 {
+    diplomacy
+        .aid_ready
+        .get(target_iso)
+        .map_or(0, |ready| ready.saturating_sub(day))
+}
+
+pub(crate) fn aid_wait_refusal(
+    diplomacy: &DiplomacyState,
+    target: &NationEconomy,
+    day: u32,
+) -> Option<String> {
+    let left = aid_days_left(diplomacy, &target.iso_num, day);
+    (left > 0).then(|| {
+        format!(
+            "{} ha appena ricevuto aiuti: il prossimo pacchetto può partire tra {left} giorni.",
+            target.name
+        )
+    })
 }
 
 pub const MILITARY_AID_COST_B: f64 = 2.5;
 pub const FINANCIAL_AID_COST_B: f64 = 4.0;
+/// Days before the same nation can receive another package.
+pub const AID_WAIT_DAYS: u32 = 30;
+/// Price at home of helping an aggressor most of the bloc stands against.
+pub const AID_AGAINST_BLOC_CP: f64 = 6.0;
+pub const AID_AGAINST_BLOC_APPROVAL: f64 = -1.5;
+const AID_ALLY_RELATION: f64 = -3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DefenseProfile {
@@ -268,6 +464,7 @@ pub struct AidReport {
     pub cost_b: f64,
     pub forces_gain: Forces,
     pub target_treasury_gain_b: f64,
+    pub reaction: AidReaction,
 }
 
 /// Nation massing troops against another one.
@@ -1120,6 +1317,7 @@ pub fn set_defense_posture(
     player: &str,
     government: bool,
     posture: DefensePosture,
+    day: u32,
 ) -> Result<String, String> {
     if !government {
         return Err("Sei all'opposizione: solo il Governo imposta la postura di difesa.".into());
@@ -1127,14 +1325,66 @@ pub fn set_defense_posture(
     let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
-    nation.defense_posture = posture;
-    let profile = defense_profile(nation);
+    if nation
+        .pending_posture
+        .is_some_and(|change| change.posture == posture)
+    {
+        return Err(format!(
+            "Il passaggio a {} è già in corso.",
+            posture.label()
+        ));
+    }
+    if nation.defense_posture == posture {
+        if nation.pending_posture.take().is_some() {
+            return Ok(format!(
+                "Cambio annullato: resta la postura {}. I CP spesi non tornano.",
+                posture.label()
+            ));
+        }
+        return Err(format!("La postura è già {}.", posture.label()));
+    }
+    if nation.political_capital < POSTURE_CHANGE_COST {
+        return Err(format!(
+            "Capitale Politico insufficiente: cambiare postura costa {POSTURE_CHANGE_COST:.0} CP, ne hai {:.0}.",
+            nation.political_capital
+        ));
+    }
+    nation.political_capital = round2(nation.political_capital - POSTURE_CHANGE_COST);
+    nation.pending_posture = Some(PostureChange {
+        posture,
+        ready_day: day + POSTURE_CHANGE_DAYS,
+    });
     Ok(format!(
-        "Postura di difesa: {}. Deterrenza {:.0}, prontezza {:.0}.",
-        posture.label(),
-        profile.deterrence,
-        profile.readiness
+        "Postura di difesa: passaggio a {} avviato (-{POSTURE_CHANGE_COST:.0} CP), operativo tra {POSTURE_CHANGE_DAYS} giorni.",
+        posture.label()
     ))
+}
+
+/// Complete the posture changes whose month of redeployment is over.
+fn complete_posture_changes(nations: &mut [NationEconomy], day: u32) -> Vec<NewsDraft> {
+    let mut news = Vec::new();
+    for nation in nations {
+        let Some(change) = nation
+            .pending_posture
+            .take_if(|change| day >= change.ready_day)
+        else {
+            continue;
+        };
+        nation.defense_posture = change.posture;
+        news.push(NewsDraft {
+            day,
+            category: "war",
+            severity: "info",
+            title: format!(
+                "{}: operativa la postura {}",
+                nation.name,
+                change.posture.label()
+            ),
+            body: change.posture.hint().into(),
+            nation_iso: nation.iso_num.clone(),
+        });
+    }
+    news
 }
 
 pub fn set_defense_priority(
@@ -1192,12 +1442,13 @@ pub fn aid_targets(wars: &ActiveWars, nations: &[NationEconomy], player: &str) -
 /// Deliver one military or financial aid package to a nation at war.
 /// Government-only; costs treasury, changes bilateral relations and, for
 /// military aid, raises the recipient's forces according to the sender's
-/// modernization priority.
+/// modernization priority. Taking a side has a price: see `aid_reaction`.
 #[allow(clippy::too_many_arguments)]
 pub fn send_aid(
     nations: &mut [NationEconomy],
     wars: &ActiveWars,
     intel: &mut IntelState,
+    diplomacy: &mut DiplomacyState,
     player: &str,
     target_iso: &str,
     kind: AidKind,
@@ -1219,19 +1470,26 @@ pub fn send_aid(
     else {
         return Err("Nazione destinataria non trovata.".into());
     };
-    let target_at_war = wars.fronts.iter().any(|war| {
-        !war.is_capitulated() && (war.attacker == target_iso || war.defender == target_iso)
-    });
-    if !target_at_war {
+    if !in_active_war(wars, target_iso) {
         return Err("La nazione scelta non è in conflitto attivo.".into());
     }
     if wars.at_war(player, target_iso) {
         return Err("Non puoi aiutare una nazione contro cui sei in guerra.".into());
     }
+    if let Some(refusal) = aid_wait_refusal(diplomacy, &nations[target_index], day) {
+        return Err(refusal);
+    }
     let cost = kind.cost_b();
     if nations[player_index].treasury_b < cost {
         return Err(format!(
             "Cassa insufficiente: servono {cost:.1} mld $ per gli aiuti."
+        ));
+    }
+    let reaction = aid_reaction(player, target_iso, nations.iter(), wars, intel, diplomacy);
+    if nations[player_index].political_capital < reaction.cost_cp {
+        return Err(format!(
+            "Aiutare un aggressore ostile al nostro blocco costa {:.0} CP: ne hai {:.0}.",
+            reaction.cost_cp, nations[player_index].political_capital
         ));
     }
     nations[player_index].treasury_b = round2(nations[player_index].treasury_b - cost);
@@ -1257,6 +1515,10 @@ pub fn send_aid(
     }
     let relation_gain = kind.relation_gain();
     intel.shift_relation(player, target_iso, relation_gain);
+    reaction.apply(kind, &mut nations[player_index], intel);
+    diplomacy
+        .aid_ready
+        .insert(target_iso.to_string(), day + AID_WAIT_DAYS);
     let player_name = nations[player_index].name.clone();
     let target_name = nations[target_index].name.clone();
     let priority_label = nations[player_index].defense_priority.label();
@@ -1270,6 +1532,7 @@ pub fn send_aid(
             "{player_name} invia aiuti finanziari a {target_name}: +{cost:.1} mld $ alla cassa. Costo {cost:.1} mld $, relazioni +{relation_gain:.0}."
         ),
     };
+    let message = format!("{message} Reazioni: {}.", reaction.summary(kind));
     let news = NewsDraft {
         day,
         category: "war",
@@ -1285,6 +1548,7 @@ pub fn send_aid(
         cost_b: cost,
         forces_gain,
         target_treasury_gain_b,
+        reaction,
     })
 }
 
@@ -1402,7 +1666,7 @@ pub fn advance_wars(
     allocate_player_fronts(wars, player);
     let all_fronts = wars.fronts.clone();
     let snapshot = ActiveWars::with_fronts(all_fronts);
-    let mut news = Vec::new();
+    let mut news = complete_posture_changes(nations, day);
     let mut next = Vec::new();
     for raw in wars.fronts.drain(..) {
         let mut war = ensure_war_record(raw);
@@ -2397,7 +2661,7 @@ mod tests {
         let italy_before = find(&nations, "380").clone();
         let profile_before = defense_profile(&italy_before);
         assert!(
-            set_defense_posture(&mut nations, "380", false, DefensePosture::Readiness).is_err()
+            set_defense_posture(&mut nations, "380", false, DefensePosture::Readiness, 0).is_err()
         );
         assert!(set_defense_priority(&mut nations, "380", false, DefensePriority::Air).is_err());
         assert_eq!(
@@ -2406,8 +2670,9 @@ mod tests {
         );
 
         let message =
-            set_defense_posture(&mut nations, "380", true, DefensePosture::Readiness).unwrap();
+            set_defense_posture(&mut nations, "380", true, DefensePosture::Readiness, 0).unwrap();
         assert!(message.contains("Prontezza"));
+        complete_posture_changes(&mut nations, POSTURE_CHANGE_DAYS);
         let ready_profile = defense_profile(find(&nations, "380"));
         assert!(ready_profile.readiness > profile_before.readiness);
         let message = set_defense_priority(&mut nations, "380", true, DefensePriority::Air)
@@ -2415,8 +2680,10 @@ mod tests {
         assert!(message.contains("Aria"));
         assert_eq!(find(&nations, "380").defense_priority, DefensePriority::Air);
 
-        let message = set_defense_posture(&mut nations, "380", true, DefensePosture::Deterrence)
-            .expect("posture reset");
+        let message =
+            set_defense_posture(&mut nations, "380", true, DefensePosture::Deterrence, 30)
+                .expect("posture reset");
+        complete_posture_changes(&mut nations, 60);
         assert!(message.contains("Deterrenza"));
         assert!(defense_profile(find(&nations, "380")).deterrence >= profile_before.deterrence);
     }
@@ -2445,6 +2712,7 @@ mod tests {
         let mut nations = sample_nations();
         let wars = ActiveWars::default();
         let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
         intel.set_relation_pair("380", "804", 10.0);
         let italy_before = find(&nations, "380").clone();
         let ukraine_before = find(&nations, "804").clone();
@@ -2454,6 +2722,7 @@ mod tests {
             &mut nations,
             &wars,
             &mut intel,
+            &mut diplomacy,
             "380",
             "804",
             AidKind::Military,
@@ -2481,11 +2750,12 @@ mod tests {
             &mut nations,
             &wars,
             &mut intel,
+            &mut diplomacy,
             "380",
             "804",
             AidKind::Financial,
             true,
-            0,
+            AID_WAIT_DAYS,
         )
         .expect("financial aid");
         assert_eq!(report.cost_b, FINANCIAL_AID_COST_B);
@@ -2505,22 +2775,24 @@ mod tests {
             &mut nations,
             &wars,
             &mut intel,
+            &mut diplomacy,
             "380",
             "804",
             AidKind::Military,
             false,
-            0
+            2 * AID_WAIT_DAYS
         )
         .is_err());
         assert!(send_aid(
             &mut nations,
             &wars,
             &mut intel,
+            &mut diplomacy,
             "380",
             "250",
             AidKind::Financial,
             true,
-            0
+            2 * AID_WAIT_DAYS
         )
         .is_err());
         find_mut(&mut nations, "380").treasury_b = 1.0;
@@ -2528,11 +2800,12 @@ mod tests {
             &mut nations,
             &wars,
             &mut intel,
+            &mut diplomacy,
             "380",
             "804",
             AidKind::Financial,
             true,
-            0
+            2 * AID_WAIT_DAYS
         )
         .is_err());
     }
@@ -2555,7 +2828,8 @@ mod tests {
     #[test]
     fn posture_trades_deterrence_for_combat_power_and_lasts() {
         let (plain, ready) = twins(65, |run| {
-            set_defense_posture(&mut run.nations, "380", true, DefensePosture::Readiness).unwrap();
+            set_defense_posture(&mut run.nations, "380", true, DefensePosture::Readiness, 0)
+                .unwrap();
         });
         let (base, alert) = (plain.player(), ready.player());
         assert_eq!(alert.defense_posture, DefensePosture::Readiness);
@@ -2567,6 +2841,136 @@ mod tests {
         assert!((ratio - 1.08).abs() < 0.01, "{ratio}");
         assert_eq!(deterrent_strength(base), base.military_strength);
         assert_eq!(deterrent_strength(alert), alert.military_strength - 6.0);
+    }
+
+    #[test]
+    fn a_posture_change_costs_political_capital_and_a_month() {
+        let mut nations = sample_nations();
+        let change = |nations: &mut [NationEconomy], posture, day| {
+            set_defense_posture(nations, "380", true, posture, day)
+        };
+        find_mut(&mut nations, "380").political_capital = 8.0;
+        assert!(change(&mut nations, DefensePosture::Deterrence, 0).is_err());
+        change(&mut nations, DefensePosture::Readiness, 10).expect("started");
+        assert_eq!(find(&nations, "380").political_capital, 3.0);
+        assert!(change(&mut nations, DefensePosture::Readiness, 11).is_err());
+        assert!(complete_posture_changes(&mut nations, 39).is_empty());
+        assert_eq!(
+            find(&nations, "380").defense_posture,
+            DefensePosture::Deterrence
+        );
+        assert_eq!(complete_posture_changes(&mut nations, 40).len(), 1);
+        assert_eq!(
+            find(&nations, "380").defense_posture,
+            DefensePosture::Readiness
+        );
+        assert!(complete_posture_changes(&mut nations, 41).is_empty());
+        // Too few points left to go back.
+        assert!(change(&mut nations, DefensePosture::Deterrence, 41).is_err());
+
+        // Calling a change off gives nothing back.
+        find_mut(&mut nations, "380").political_capital = 8.0;
+        change(&mut nations, DefensePosture::Deterrence, 50).expect("started");
+        change(&mut nations, DefensePosture::Readiness, 51).expect("called off");
+        assert_eq!(find(&nations, "380").political_capital, 3.0);
+        assert!(find(&nations, "380").pending_posture.is_none());
+    }
+
+    /// The example of issue #139: same seed, same war, 120 days, only the
+    /// posture differs.
+    #[test]
+    fn posture_changes_the_course_of_the_same_war() {
+        let play = |posture| {
+            let mut run =
+                crate::sim::harness::Run::new("380", crate::nexus::ScenarioId::Sandbox2026, 7);
+            find_mut(&mut run.nations, "380").defense_posture = posture;
+            run.wars.fronts.push(front("788", "380", 0));
+            // Progress of the attacker, day by day, until the war ends.
+            let mut story = Vec::new();
+            for _ in 0..120 {
+                run.advance(1);
+                let front = run.wars.fronts.iter().find(|front| {
+                    front.attacker == "788" && front.defender == "380" && !front.capitulated
+                });
+                let Some(front) = front else { break };
+                story.push(front.attacker_progress);
+            }
+            story
+        };
+        let deterrence = play(DefensePosture::Deterrence);
+        let readiness = play(DefensePosture::Readiness);
+        eprintln!("deterrence {deterrence:?}\nreadiness {readiness:?}");
+        assert!(
+            readiness[19] < deterrence[19],
+            "first weeks: {} vs {}",
+            readiness[19],
+            deterrence[19]
+        );
+        assert_ne!(readiness, deterrence);
+    }
+
+    /// The example of issue #148: 20 packages to Russia on the same day.
+    #[test]
+    fn twenty_packages_in_a_day_buy_one_and_anger_the_other_side() {
+        let mut nations = sample_nations();
+        let wars = ActiveWars::default();
+        let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
+        let italy = find_mut(&mut nations, "380");
+        italy.treasury_b = 100.0;
+        italy.political_capital = 50.0;
+        let approval = italy.approval_pct;
+        let before = |iso: &str| IntelState::default().relation("380", iso);
+        let preview = aid_reaction("380", "643", nations.iter(), &wars, &intel, &diplomacy);
+        assert_eq!(preview.enemies, ["804"]);
+        assert!(preview.own_allies.contains(&"840".to_string()));
+        let sent = (0..20)
+            .filter(|_| {
+                send_aid(
+                    &mut nations,
+                    &wars,
+                    &mut intel,
+                    &mut diplomacy,
+                    "380",
+                    "643",
+                    AidKind::Military,
+                    true,
+                    5,
+                )
+                .is_ok()
+            })
+            .count();
+        assert_eq!(sent, 1);
+        assert_eq!(intel.relation("380", "643"), before("643") + 7.0);
+        assert_eq!(intel.relation("380", "804"), before("804") - 10.0);
+        assert_eq!(intel.relation("380", "840"), before("840") - 3.0);
+        let italy = find(&nations, "380");
+        assert_eq!(italy.treasury_b, 97.5);
+        assert_eq!(italy.political_capital, 50.0 - AID_AGAINST_BLOC_CP);
+        assert!(italy.approval_pct < approval - 1.0);
+        let text = preview.summary(AidKind::Military);
+        for part in ["Ucraina -10", "nostri alleati", "-6 CP", "-1.5% consenso"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert_eq!(aid_days_left(&diplomacy, "643", 5), AID_WAIT_DAYS);
+        assert_eq!(aid_days_left(&diplomacy, "643", 5 + AID_WAIT_DAYS), 0);
+    }
+
+    #[test]
+    fn helping_the_defender_angers_the_aggressor_and_its_allies_only() {
+        let nations = sample_nations();
+        let reaction = aid_reaction(
+            "380",
+            "804",
+            nations.iter(),
+            &ActiveWars::default(),
+            &IntelState::default(),
+            &DiplomacyState::default(),
+        );
+        assert_eq!(reaction.enemies, ["643"]);
+        assert!(reaction.enemy_allies.contains(&"156".to_string()));
+        assert!(reaction.own_allies.is_empty());
+        assert_eq!((reaction.cost_cp, reaction.approval), (0.0, 0.0));
     }
 
     #[test]
@@ -2601,6 +3005,7 @@ mod tests {
                 &mut run.nations,
                 &run.wars,
                 &mut run.intel,
+                &mut run.diplomacy,
                 "380",
                 "804",
                 kind,

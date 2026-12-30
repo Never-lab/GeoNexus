@@ -103,6 +103,7 @@ pub(crate) fn draw_treaty_negotiator(
                                     theme::section_title(ui, "Proponi un trattato");
                                     ui.add_space(4.0);
                                     let nations_snapshot = nation_slice(economies);
+                                    let trust = world.nexus.memory_for(&target_iso).trust;
                                     for kind in TREATY_ORDER {
                                         let meta = treaty_meta(kind);
                                         let evaluation = evaluate_treaty_acceptance(
@@ -114,6 +115,7 @@ pub(crate) fn draw_treaty_negotiator(
                                             &world.wars,
                                             &world.diplomacy,
                                             role_government,
+                                            trust,
                                         );
                                         draw_treaty_card(
                                             ui,
@@ -171,6 +173,7 @@ pub(crate) fn draw_treaty_negotiator(
                                             host_present,
                                             guest_present,
                                             &mut clicked_summit,
+                                            world.nexus.memory_for(&target_iso).trust,
                                         );
                                         ui.add_space(6.0);
                                     }
@@ -223,6 +226,7 @@ pub(crate) fn draw_treaty_negotiator(
             &target_iso,
             track,
             false,
+            world.nexus.memory_for(&target_iso).trust,
             news,
             sfx,
         );

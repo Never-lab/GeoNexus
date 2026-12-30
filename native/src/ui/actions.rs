@@ -13,6 +13,7 @@ pub(crate) fn answer_proposal(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     proposal_id: &str,
     accept: bool,
+    trust: f64,
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) {
@@ -34,6 +35,7 @@ pub(crate) fn answer_proposal(
         campaign.player_government,
         proposal_id,
         accept,
+        trust,
     ) {
         news.push_drafts(&drafts);
         if treaty {

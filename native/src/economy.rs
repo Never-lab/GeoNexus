@@ -198,6 +198,9 @@ pub struct NationEconomy {
     pub(crate) cab_political_capital: f64,
     #[serde(default)]
     pub(crate) defense_posture: DefensePosture,
+    /// Posture change under way: the current one holds until it is ready (#139).
+    #[serde(default)]
+    pub(crate) pending_posture: Option<crate::war::PostureChange>,
     #[serde(default)]
     pub(crate) defense_priority: DefensePriority,
     resources: [ResourceBalance; 8],
@@ -623,8 +626,40 @@ fn off_model_revenue_share(iso_num: &str) -> f64 {
     }
 }
 
+/// A day without any memory of the leaders.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn advance_world(
+    player_iso: &str,
+    clock: &mut GameClock,
+    market: &mut GlobalMarket,
+    climate: &mut ClimateState,
+    wars: &mut ActiveWars,
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+    diplomacy: &mut DiplomacyState,
+    campaign: &mut crate::campaign::CampaignState,
+    events: &mut crate::events::EventState,
+    rng: &mut impl FnMut() -> f64,
+) -> Vec<crate::news::NewsDraft> {
+    advance_world_with_leaders(
+        player_iso,
+        clock,
+        market,
+        climate,
+        wars,
+        nations,
+        intel,
+        diplomacy,
+        campaign,
+        events,
+        rng,
+        &Default::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn advance_world_with_leaders(
     player_iso: &str,
     clock: &mut GameClock,
     market: &mut GlobalMarket,
@@ -637,6 +672,7 @@ pub fn advance_world(
     campaign: &mut crate::campaign::CampaignState,
     events: &mut crate::events::EventState,
     rng: &mut impl FnMut() -> f64,
+    leaders: &crate::nexus::LeaderMemories,
 ) -> Vec<crate::news::NewsDraft> {
     clock.advance_day();
     let day = clock.day;
@@ -828,7 +864,7 @@ pub fn advance_world(
         ));
         crate::initiative::refresh(&mut diplomacy.initiative, nations, wars, intel, day);
         let ai_news = run_major_ai(
-            player_iso, nations, market, wars, diplomacy, intel, day, month, rng,
+            player_iso, nations, market, wars, diplomacy, intel, day, month, rng, leaders,
         );
         war_news.extend(ai_news);
         if let Some(tech_news) = monthly_ai_tech_news(player_iso, nations, day, month) {
@@ -3628,6 +3664,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         cab_military: seed.cab_military,
         cab_political_capital: seed.cab_political_capital,
         defense_posture: DefensePosture::default(),
+        pending_posture: None,
         defense_priority: DefensePriority::default(),
         resources,
         social_groups: seed.social_groups.clone(),
@@ -5261,6 +5298,7 @@ fn run_major_ai(
     day: u32,
     month: u8,
     rng: &mut impl FnMut() -> f64,
+    leaders: &crate::nexus::LeaderMemories,
 ) -> Vec<crate::news::NewsDraft> {
     let mut ai_news: Vec<crate::news::NewsDraft> = Vec::new();
     let recent_player_sanctions: Vec<String> = intel.pending_retaliation_targets().to_vec();
@@ -5430,7 +5468,7 @@ fn run_major_ai(
     // quarter and deterministic parity fixtures stay untouched.
     if day >= AI_GEOPOLITICS_START_DAY {
         ai_news.extend(run_ai_geopolitics_step(
-            player, nations, wars, diplomacy, intel, &majors, day, rng,
+            player, nations, wars, diplomacy, intel, &majors, day, rng, leaders,
         ));
     }
 
@@ -5469,6 +5507,7 @@ fn run_ai_geopolitics_step(
     majors: &[String],
     day: u32,
     rng: &mut impl FnMut() -> f64,
+    leaders: &crate::nexus::LeaderMemories,
 ) -> Vec<crate::news::NewsDraft> {
     let mut drafts = Vec::new();
 
@@ -5795,7 +5834,19 @@ fn run_ai_geopolitics_step(
     // A dispute takes months and there is one at a time: without this weight the
     // quarrels that cannot become a war would crowd out those that can.
     let weight = if grounds.war.is_some() { 2.0 } else { 0.6 };
-    if rng() < chance * weight {
+    let posture = nations
+        .iter()
+        .find(|nation| nation.iso_num == grounds.defender)
+        .map_or(1.0, |nation| nation.defense_posture.dispute_mult());
+    // Against the player, what that leader thinks of us counts too (#145).
+    let trust = if grounds.defender == player {
+        leaders
+            .get(&grounds.attacker)
+            .map_or(1.0, |memory| crate::nexus::trust_dispute_mult(memory.trust))
+    } else {
+        1.0
+    };
+    if rng() < chance * weight * posture * trust {
         drafts.push(crate::initiative::open_dispute(
             grounds, wars, nations, intel, player, day,
         ));
@@ -5827,7 +5878,7 @@ fn has_peace_pact(diplomacy: &DiplomacyState, a: &str, b: &str) -> bool {
             treaty.active
                 && matches!(
                     treaty.kind,
-                    TreatyKind::NonAggression | TreatyKind::DefensePact
+                    TreatyKind::NonAggression | TreatyKind::DefensePact | TreatyKind::Alliance
                 )
         })
 }
@@ -6007,6 +6058,10 @@ fn treaty_mods_with(
                 military += 2.5 * level_scale;
                 stability += 1.2 * level_scale;
                 spread += 5.0 * level_scale;
+            }
+            TreatyKind::Alliance => {
+                military += 2.0 * level_scale;
+                stability += level_scale;
             }
             TreatyKind::TechExchange => {
                 research += 2.2 * level_scale;
@@ -9970,6 +10025,7 @@ mod issue_42_laffer_tests {
             30,
             0,
             &mut || 0.5,
+            &Default::default(),
         );
         assert!(intel.pending_retaliation_targets().is_empty());
         assert!(intel.sanctions_against("380", "040"));
@@ -10244,6 +10300,7 @@ mod issue_42_laffer_tests {
                 day,
                 4,
                 &mut roll,
+                &Default::default(),
             )
         };
         let news = month(&mut wars, &mut intel, 120);
@@ -10321,6 +10378,65 @@ mod issue_42_laffer_tests {
         }
     }
 
+    /// Issue #139: same world and same dice, only the player's posture differs.
+    #[test]
+    fn deterrence_lowers_the_chance_that_an_ai_attacks_the_player() {
+        let wars_on_player = |posture, trust| {
+            (1..=300u64)
+                .filter(|&seed| {
+                    let mut nations = opening_snapshot("158", true).nations;
+                    let mut wars = ActiveWars::default();
+                    let mut diplomacy = DiplomacyState::default();
+                    let mut intel = IntelState::default();
+                    nations
+                        .iter_mut()
+                        .find(|n| n.iso_num == "158")
+                        .expect("player")
+                        .defense_posture = posture;
+                    let leaders = crate::nexus::LeaderMemories::from([(
+                        "156".to_string(),
+                        crate::nexus::LeaderMemory {
+                            trust,
+                            ..Default::default()
+                        },
+                    )]);
+                    let mut rng = crate::rng::SimRng::from_state(
+                        seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+                    );
+                    for month in 0..6 {
+                        intel.set_relation_pair("156", "158", -60.0);
+                        run_ai_geopolitics_step(
+                            "158",
+                            &mut nations,
+                            &mut wars,
+                            &mut diplomacy,
+                            &mut intel,
+                            &["156".to_string()],
+                            150 + month * 30,
+                            &mut || rng.roll(),
+                            &leaders,
+                        );
+                    }
+                    wars.at_war("156", "158")
+                })
+                .count()
+        };
+        let deterrence = wars_on_player(DefensePosture::Deterrence, 0.0);
+        let readiness = wars_on_player(DefensePosture::Readiness, 0.0);
+        assert!(deterrence > 0);
+        assert!(
+            readiness > deterrence + 15,
+            "wars in 300 games: deterrence {deterrence}, readiness {readiness}"
+        );
+        // Same dice again: what the leader thinks of us counts too (#145).
+        let trusted = wars_on_player(DefensePosture::Deterrence, 80.0);
+        let distrusted = wars_on_player(DefensePosture::Deterrence, -80.0);
+        assert!(
+            distrusted > deterrence + 15 && deterrence > trusted + 15,
+            "wars in 300 games: {distrusted} / {deterrence} / {trusted}"
+        );
+    }
+
     #[test]
     fn ai_attacks_respect_pacts_between_the_two_nations() {
         use crate::diplomacy::Treaty;
@@ -10351,6 +10467,7 @@ mod issue_42_laffer_tests {
                 &["156".to_string()],
                 150,
                 &mut || rolls.next().unwrap_or(0.0),
+                &Default::default(),
             );
             wars.crisis.is_some()
         };

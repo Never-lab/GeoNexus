@@ -142,6 +142,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     economies,
                     &proposal.id,
                     accept,
+                    world.nexus.memory_for(&proposal.from_iso).trust,
                     news,
                     sfx,
                 );
@@ -227,7 +228,11 @@ pub(crate) fn draw_inspector_diplomacy(
                             .map(|economy| economy.treasury_b)
                             .unwrap_or(0.0),
                     );
-                    let tooltip = summit_tooltip(meta, host_present, guest_present);
+                    let tooltip = format!(
+                        "{}{}",
+                        summit_tooltip(meta, host_present, guest_present),
+                        summit_trust_note(world.nexus.memory_for(&target).trust)
+                    );
                     let response = summit_track_button(
                         ui,
                         meta.short_label,
@@ -255,6 +260,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 &target,
                 track,
                 false,
+                world.nexus.memory_for(&target).trust,
                 news,
                 sfx,
             );
@@ -474,18 +480,66 @@ pub(crate) fn draw_inspector_diplomacy(
                     government,
                     "Condanna pubblica: relazioni -22, stabilità +1 (4 CP)".to_string(),
                 ),
-                crate::foreign::ForeignAction::Aid => (
-                    "Aiuti · 4 CP, $4B (+24 rel., +1 stab.)".to_string(),
-                    government,
-                    "Invia aiuti economici: -$4B cassa, relazioni +24, stabilità +1 (4 CP)"
-                        .to_string(),
-                ),
-                crate::foreign::ForeignAction::Alliance => (
-                    "Alleanza · 18 CP (rel. ≥ +60)".to_string(),
-                    government && !at_war,
-                    "Proponi alleanza: relazioni min +60, +15 rel., partner commerciale, stabilità +2 (18 CP)"
-                        .to_string(),
-                ),
+                crate::foreign::ForeignAction::Aid => {
+                    let effects =
+                        "Invia aiuti economici: -$4B cassa, relazioni +24, stabilità +1 (4 CP)";
+                    if war::in_active_war(&world.wars, &target) {
+                        // Taking a side: same wait and reactions as the war room.
+                        let reaction = war::aid_reaction(
+                            player_iso,
+                            &target,
+                            economies.iter().map(|(_, economy)| economy),
+                            &world.wars,
+                            &world.intel,
+                            &world.diplomacy,
+                        );
+                        let wait = war::aid_days_left(&world.diplomacy, &target, clock.day);
+                        let label = if wait > 0 {
+                            format!("Aiuti · tra {wait} giorni")
+                        } else {
+                            format!(
+                                "Aiuti · {:.0} CP, $4B (+24 rel., il nemico {:.0})",
+                                4.0 + reaction.cost_cp,
+                                war::AidKind::Financial.enemy_relation()
+                            )
+                        };
+                        (
+                            label,
+                            government && !at_war && wait == 0,
+                            format!(
+                                "{effects}\nReazioni: {}. Poi {} giorni di attesa.",
+                                reaction.summary(war::AidKind::Financial),
+                                war::AID_WAIT_DAYS
+                            ),
+                        )
+                    } else {
+                        (
+                            "Aiuti · 4 CP, $4B (+24 rel., +1 stab.)".to_string(),
+                            government,
+                            effects.to_string(),
+                        )
+                    }
+                }
+                crate::foreign::ForeignAction::Alliance => {
+                    let meta = treaty_meta(TreatyKind::Alliance);
+                    let allied =
+                        crate::diplomacy::are_allied(&world.diplomacy, player_iso, &target);
+                    (
+                        if allied {
+                            "Alleanza già firmata".to_string()
+                        } else {
+                            format!(
+                                "Alleanza · {:.0} CP (rel. ≥ +{:.0})",
+                                meta.political_cost, meta.min_relation
+                            )
+                        },
+                        government && !at_war && !allied,
+                        format!(
+                            "{}\nAlla firma: +15 relazioni, stabilità +2, commercio aperto. Ogni mese: {}. Dura {} giorni.",
+                            meta.description, meta.monthly_bonus_summary, meta.duration_days
+                        ),
+                    )
+                }
                 other => (other.title().to_string(), government, other.title().to_string()),
             };
             let response = theme::button_enabled(
@@ -542,6 +596,8 @@ pub(crate) fn draw_inspector_diplomacy(
                     -crate::foreign::ALLY_ATTACK_RELATION
                 )
             });
+            let ally_note = crate::diplomacy::are_allied(&world.diplomacy, player_iso, &target)
+                .then(|| "• Rompe l’alleanza bilaterale che ci lega".to_string());
             let can_declare = government && player_cp >= war::WAR_DECLARE_COST;
             crate::theme::notice(theme::ACCENT_CRIMSON).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -566,6 +622,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 ]
                 .into_iter()
                 .chain(bloc_note)
+                .chain(ally_note)
                 {
                     ui.add(
                         egui::Label::new(
@@ -679,6 +736,13 @@ fn draw_agenda(
         },
     );
     let mood = attitude(state, economy, player, &world.wars, &world.intel, day);
+    let memory = world.nexus.memory_for(&economy.iso_num);
+    let trust = format!(
+        "{} ({:+.0}): {}",
+        memory.stance_label(),
+        memory.trust,
+        crate::nexus::trust_effects(memory.trust)
+    );
     ui.add_space(4.0);
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -686,6 +750,7 @@ fn draw_agenda(
             ("Obiettivo", agenda.goal.label().to_string()),
             ("Rivale", rival),
             ("Verso di noi", mood),
+            ("Fiducia", trust),
         ] {
             ui.horizontal_wrapped(|ui| {
                 ui.label(

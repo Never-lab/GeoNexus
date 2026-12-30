@@ -238,29 +238,24 @@ pub fn act_detailed(
             if relation < 60.0 {
                 return Err("Servono relazioni almeno +60".into());
             }
-            spend(nations, player_index, 18.0)?;
-            let player_alliances = nations[player_index].alliances.clone();
-            let target_alliances = nations[target_index].alliances.clone();
-            let target_exclusive = target_alliances
-                .iter()
-                .find(|id| !player_alliances.iter().any(|have| have == *id))
-                .cloned();
-            let player_exclusive = player_alliances
-                .iter()
-                .find(|id| !target_alliances.iter().any(|have| have == *id))
-                .cloned();
-            let shared = player_alliances
-                .iter()
-                .any(|id| target_alliances.iter().any(|have| have == id));
-            if let Some(id) = target_exclusive {
-                nations[player_index].add_alliance(&id);
-            } else if let Some(id) = player_exclusive {
-                nations[target_index].add_alliance(&id);
-            } else if shared && nations[player_index].trades_with(target_iso) {
-                nations[player_index].political_capital =
-                    round2(nations[player_index].political_capital + 18.0);
-                return Err("Siete gia pienamente alleati".into());
+            if crate::diplomacy::are_allied(diplomacy, player, target_iso) {
+                return Err(
+                    "Siete già alleati: l’alleanza si rinnova dall’elenco dei trattati.".into(),
+                );
             }
+            let meta = crate::diplomacy::treaty_meta(crate::diplomacy::TreatyKind::Alliance);
+            spend(nations, player_index, meta.political_cost)?;
+            diplomacy.treaties.insert(
+                0,
+                crate::diplomacy::Treaty {
+                    kind: crate::diplomacy::TreatyKind::Alliance,
+                    a: player.to_string(),
+                    b: target_iso.to_string(),
+                    level: 1,
+                    expires_day: day + meta.duration_days,
+                    active: true,
+                },
+            );
             nations[player_index].add_trade_partner(target_iso);
             nations[target_index].add_trade_partner(player);
             nations[player_index].stability_pct =
@@ -274,7 +269,8 @@ pub fn act_detailed(
                 severity: "info",
                 title: format!("{player_name} e {target_name} firmano un patto di alleanza"),
                 body: format!(
-                    "Accordo strategico e commerciale siglato tra {player_name} e {target_name} (+15 relazioni, +2 stabilità)."
+                    "Patto fra i due Paesi, senza ingresso in alcun blocco: +15 relazioni, +2 stabilità e commercio aperto. Ogni mese: {}.",
+                    meta.monthly_bonus_summary
                 ),
                 nation_iso: target_iso.to_string(),
             };
@@ -412,6 +408,30 @@ pub fn act_detailed(
             if nations[player_index].treasury_b <= -25.0 {
                 return Err("Cassa insufficiente".into());
             }
+            // Helping a belligerent follows the same rules as the war room.
+            let side_taken = crate::war::in_active_war(wars, target_iso);
+            let mut reaction = crate::war::AidReaction::default();
+            if side_taken {
+                if let Some(refusal) =
+                    crate::war::aid_wait_refusal(diplomacy, &nations[target_index], day)
+                {
+                    return Err(refusal);
+                }
+                reaction = crate::war::aid_reaction(
+                    player,
+                    target_iso,
+                    nations.iter(),
+                    wars,
+                    intel,
+                    diplomacy,
+                );
+                let needed = 4.0 + reaction.cost_cp;
+                if reaction.cost_cp > 0.0 && nations[player_index].political_capital < needed {
+                    return Err(format!(
+                        "Servono {needed:.0} CP: aiutare un aggressore ostile al nostro blocco ha un prezzo."
+                    ));
+                }
+            }
             spend(nations, player_index, 4.0)?;
             nations[player_index].treasury_b = round2(nations[player_index].treasury_b - 4.0);
             nations[target_index].move_treasury(4.0);
@@ -424,7 +444,18 @@ pub fn act_detailed(
                 crate::initiative::MemoryKind::Aid,
                 day,
             );
-            completed("Aiuti inviati".into())
+            if !side_taken {
+                return completed("Aiuti inviati".into());
+            }
+            let kind = crate::war::AidKind::Financial;
+            reaction.apply(kind, &mut nations[player_index], intel);
+            diplomacy
+                .aid_ready
+                .insert(target_iso.to_string(), day + crate::war::AID_WAIT_DAYS);
+            completed(format!(
+                "Aiuti inviati. Reazioni: {}.",
+                reaction.summary(kind)
+            ))
         }
         ForeignAction::DeclareWar => {
             if let Some(refusal) = nations[player_index].occupation_refusal() {
@@ -673,6 +704,208 @@ pub fn act_detailed(
     }
 }
 
+/// Political capital spent to ask a bloc for admission (#129).
+pub const BLOC_JOIN_COST: f64 = 25.0;
+/// Relations every member must have with the candidate: one below is a veto.
+pub const BLOC_CONSENT_RELATION: f64 = 15.0;
+const BLOC_MIN_STABILITY: f64 = 50.0;
+
+/// Blocs a nation can ask to join.
+pub const BLOCS: [&str; 7] = [
+    "UE",
+    "NATO",
+    "G7",
+    "BRICS+",
+    "MERCOSUR",
+    "ASEAN",
+    "UA_AFRICA",
+];
+
+pub fn bloc_label(id: &str) -> &str {
+    if id == "UA_AFRICA" {
+        "Unione Africana"
+    } else {
+        id
+    }
+}
+
+/// Requirements of a bloc for one candidate, shown as they are checked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Admission {
+    /// Geographic or economic area the bloc is open to.
+    pub area: (String, bool),
+    pub politics: Vec<(String, bool)>,
+    pub members: usize,
+    /// ISO codes of the members that say no.
+    pub against: Vec<String>,
+}
+
+impl Admission {
+    pub fn granted(&self) -> bool {
+        self.area.1
+            && self.politics.iter().all(|(_, met)| *met)
+            && self.members > 0
+            && self.against.is_empty()
+    }
+}
+
+fn bloc_area(id: &str, nation: &NationEconomy) -> (String, bool) {
+    let iso = nation.iso_num.as_str();
+    let europe = nation.continent == "Europa";
+    let (text, met) = match id {
+        // Cyprus and Turkey are listed in Asia: one is a member, one a candidate.
+        "UE" => ("Paese europeo", europe || ["196", "792"].contains(&iso)),
+        "NATO" => (
+            "Area euro-atlantica",
+            europe || ["124", "792", "840"].contains(&iso),
+        ),
+        "G7" => (
+            "Economia avanzata: PIL di almeno 1.800 mld $ e 30.000 $ pro capite",
+            nation.gdp_b >= 1800.0 && nation.gdp_b * 1000.0 >= 30_000.0 * nation.population_m,
+        ),
+        "BRICS+" => ("Nessun vincolo geografico", true),
+        "MERCOSUR" => (
+            "Paese del Sud America",
+            [
+                "032", "068", "076", "152", "170", "218", "328", "600", "604", "740", "858", "862",
+            ]
+            .contains(&iso),
+        ),
+        "ASEAN" => (
+            "Paese del Sud-est asiatico",
+            [
+                "096", "104", "116", "360", "418", "458", "608", "626", "702", "704", "764",
+            ]
+            .contains(&iso),
+        ),
+        "UA_AFRICA" => ("Paese africano", nation.continent == "Africa"),
+        _ => ("Blocco sconosciuto", false),
+    };
+    (text.into(), met)
+}
+
+/// Memberships that exclude the bloc.
+fn bloc_rivals(id: &str) -> &'static [&'static str] {
+    match id {
+        "UE" => &["BRICS+", "MERCOSUR"],
+        "NATO" | "G7" => &["BRICS+"],
+        "BRICS+" => &["UE", "NATO", "G7"],
+        "MERCOSUR" => &["UE"],
+        _ => &[],
+    }
+}
+
+/// Requirements and votes for `candidate` to enter `id`. The panel and
+/// `join_bloc` both read this.
+pub fn bloc_admission<'a>(
+    candidate: &NationEconomy,
+    id: &str,
+    nations: impl Iterator<Item = &'a NationEconomy>,
+    wars: &ActiveWars,
+    intel: &IntelState,
+) -> Admission {
+    let iso = candidate.iso_num.as_str();
+    let mut members = 0;
+    let mut sanctions = false;
+    let mut against = Vec::new();
+    for member in nations {
+        if member.iso_num == iso || member.is_annexed() || !member.has_alliance(id) {
+            continue;
+        }
+        members += 1;
+        sanctions |= intel.sanctions_against(iso, &member.iso_num)
+            || intel.sanctions_against(&member.iso_num, iso);
+        if intel.relation(&member.iso_num, iso) < BLOC_CONSENT_RELATION {
+            against.push(member.iso_num.clone());
+        }
+    }
+    let at_peace = !wars
+        .fronts
+        .iter()
+        .any(|war| war.attacker == iso || war.defender == iso);
+    let mut politics = vec![
+        (
+            format!("Stabilità almeno {BLOC_MIN_STABILITY:.0}"),
+            candidate.stability_pct >= BLOC_MIN_STABILITY,
+        ),
+        (
+            "Nessuna guerra in corso né occupazione".to_string(),
+            at_peace && !candidate.under_foreign_control(),
+        ),
+        ("Nessuna sanzione con i membri".to_string(), !sanctions),
+    ];
+    let rivals = bloc_rivals(id);
+    if !rivals.is_empty() {
+        politics.push((
+            format!("Fuori da {}", rivals.join(", ")),
+            !rivals.iter().any(|rival| candidate.has_alliance(rival)),
+        ));
+    }
+    Admission {
+        area: bloc_area(id, candidate),
+        politics,
+        members,
+        against,
+    }
+}
+
+/// Enter a bloc: every requirement met and no member against.
+#[allow(clippy::too_many_arguments)]
+pub fn join_bloc(
+    player: &str,
+    id: &str,
+    nations: &mut [NationEconomy],
+    wars: &ActiveWars,
+    intel: &IntelState,
+    government: bool,
+    day: u32,
+) -> Result<ActOutcome, String> {
+    if !government {
+        return Err(
+            "Sei all’opposizione: solo il Governo in carica gestisce la politica estera.".into(),
+        );
+    }
+    let index = index_of(nations, player).ok_or("Nazione giocatore assente")?;
+    let label = bloc_label(id);
+    if nations[index].has_alliance(id) {
+        return Err(format!("Fai già parte di {label}."));
+    }
+    let admission = bloc_admission(&nations[index], id, nations.iter(), wars, intel);
+    if let Some((missing, _)) = std::iter::once(&admission.area)
+        .chain(&admission.politics)
+        .find(|(_, met)| !met)
+    {
+        return Err(format!("Requisito mancante per {label}: {missing}."));
+    }
+    if !admission.granted() {
+        return Err(format!(
+            "{label}: voti contrari {} su {}. Servono relazioni di almeno +{BLOC_CONSENT_RELATION:.0} con tutti.",
+            admission.against.len(),
+            admission.members
+        ));
+    }
+    spend(nations, index, BLOC_JOIN_COST)?;
+    nations[index].add_alliance(id);
+    let name = nations[index].name.clone();
+    Ok(ActOutcome {
+        message: format!(
+            "{name} entra in {label} con il voto di tutti i {} membri.",
+            admission.members
+        ),
+        news: vec![NewsDraft {
+            day,
+            category: "diplomacy",
+            severity: "info",
+            title: format!("{name} aderisce a {label}"),
+            body: format!(
+                "Requisiti rispettati e consenso unanime dei {} membri.",
+                admission.members
+            ),
+            nation_iso: player.to_string(),
+        }],
+    })
+}
+
 /// Relations lost with every other member when a nation attacks its own bloc.
 pub(crate) const ALLY_ATTACK_RELATION: f64 = -25.0;
 
@@ -752,7 +985,8 @@ pub(crate) fn open_front(
     // Up to 2 strongest nations sharing a pact with the defender, with relation >= 50
     // to the defender, not under foreign control, not already at war with the attacker,
     // and not allied with the attacker join as declared co-belligerents on this front.
-    let joined_allies = select_defender_allies(attacker, target_iso, nations, wars, intel);
+    let joined_allies =
+        select_defender_allies(attacker, target_iso, nations, wars, intel, diplomacy);
     for ally_iso in &joined_allies {
         cut_links(&mut nations[attacker_index], ally_iso);
         if let Some(ally_index) = index_of(nations, ally_iso) {
@@ -801,7 +1035,7 @@ pub(crate) fn open_front(
 }
 
 /// Deterministic rule for co-belligerent ally entry on `DeclareWar` (#8, Option A):
-/// up to 2 strongest nations sharing a pact with `target_iso`, with bilateral relation
+/// up to 2 strongest nations sharing a bloc or an alliance with `target_iso`, with bilateral relation
 /// to `target_iso` >= 50, not under foreign control, not already at war with `player`,
 /// and not sharing an alliance with `player`.
 fn select_defender_allies(
@@ -810,7 +1044,9 @@ fn select_defender_allies(
     nations: &[NationEconomy],
     wars: &ActiveWars,
     intel: &IntelState,
+    diplomacy: &DiplomacyState,
 ) -> Vec<String> {
+    let allied = |left: &str, right: &str| crate::diplomacy::are_allied(diplomacy, left, right);
     let Some(player_nation) = nations.iter().find(|n| n.iso_num == player) else {
         return Vec::new();
     };
@@ -823,8 +1059,9 @@ fn select_defender_allies(
             other.iso_num != player
                 && other.iso_num != target_iso
                 && !other.under_foreign_control()
-                && defender.shares_alliance(other)
+                && (defender.shares_alliance(other) || allied(target_iso, &other.iso_num))
                 && !player_nation.shares_alliance(other)
+                && !allied(player, &other.iso_num)
                 && !wars.at_war(player, &other.iso_num)
                 && intel.relation(target_iso, &other.iso_num) >= 50.0
         })
@@ -1065,6 +1302,141 @@ mod tests {
         assert_eq!(intel.relation("380", "040"), -100.0);
         assert_eq!(nation(&nations, "380").stability_pct, 61.0);
         assert_eq!(nation(&nations, "380").unrest_pct, unrest + 8.0);
+    }
+
+    /// The inspector button cannot be used to get around the war room (#148).
+    #[test]
+    fn aid_to_a_belligerent_waits_and_angers_the_other_side() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let mut send = |iso: &str, intel: &mut IntelState, nations: &mut [NationEconomy], day| {
+            act(
+                "380",
+                ForeignAction::Aid,
+                intel,
+                &mut wars,
+                &mut diplomacy,
+                nations,
+                iso,
+                true,
+                day,
+            )
+        };
+        let (kyiv, cp) = (
+            intel.relation("380", "804"),
+            nation(&nations, "380").political_capital,
+        );
+        send("643", &mut intel, &mut nations, 0).expect("first package");
+        assert_eq!(intel.relation("380", "804"), kyiv - 6.0);
+        assert_eq!(nation(&nations, "380").political_capital, cp - 10.0);
+        assert!(send("643", &mut intel, &mut nations, 29).is_err());
+        send("643", &mut intel, &mut nations, 30).expect("a month later");
+        // A country at peace is not a side.
+        send("756", &mut intel, &mut nations, 30).expect("peace");
+        send("756", &mut intel, &mut nations, 30).expect("peace again");
+    }
+
+    /// The example of issue #129: the USA sign with Italy and stay out of the EU.
+    #[test]
+    fn a_bilateral_alliance_binds_two_nations_and_no_bloc() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        intel.set_relation_pair("840", "380", 80.0);
+        let usa = index_of(&nations, "840").unwrap();
+        nations[usa].political_capital = 60.0;
+        let blocs = |nations: &[NationEconomy]| -> Vec<Vec<String>> {
+            nations.iter().map(|n| n.alliances.clone()).collect()
+        };
+        let before = blocs(&nations);
+        let mut sign = |diplomacy: &mut DiplomacyState, nations: &mut [NationEconomy]| {
+            act(
+                "840",
+                ForeignAction::Alliance,
+                &mut intel,
+                &mut wars,
+                diplomacy,
+                nations,
+                "380",
+                true,
+                5,
+            )
+        };
+        sign(&mut diplomacy, &mut nations).expect("signed");
+        assert_eq!(blocs(&nations), before);
+        assert!(!nations[usa].has_alliance("UE"));
+        assert!(crate::diplomacy::are_allied(&diplomacy, "380", "840"));
+        assert_eq!(nations[usa].political_capital, 42.0);
+        // Signed once: a second attempt costs nothing.
+        assert!(sign(&mut diplomacy, &mut nations).is_err());
+        assert_eq!(nations[usa].political_capital, 42.0);
+        assert_eq!(intel.relation("380", "840"), 95.0);
+    }
+
+    #[test]
+    fn a_bilateral_ally_joins_the_defence() {
+        let (mut intel, wars, mut diplomacy, nations) = world();
+        // Switzerland is in no bloc.
+        intel.set_relation_pair("756", "380", 90.0);
+        intel.set_relation_pair("788", "380", -90.0);
+        let join = |diplomacy: &DiplomacyState| {
+            select_defender_allies("788", "756", &nations, &wars, &intel, diplomacy)
+        };
+        assert!(join(&diplomacy).is_empty());
+        diplomacy.treaties.push(crate::diplomacy::Treaty {
+            kind: crate::diplomacy::TreatyKind::Alliance,
+            a: "380".into(),
+            b: "756".into(),
+            level: 1,
+            expires_day: 900,
+            active: true,
+        });
+        assert_eq!(join(&diplomacy), ["380"]);
+    }
+
+    #[test]
+    fn joining_a_bloc_needs_the_area_the_politics_and_every_member() {
+        let (mut intel, wars, _, mut nations) = world();
+        let usa = &nations[index_of(&nations, "840").unwrap()];
+        let brics = bloc_admission(usa, "BRICS+", nations.iter(), &wars, &intel);
+        assert!(brics
+            .politics
+            .contains(&("Fuori da UE, NATO, G7".to_string(), false)));
+        let mut ask = |iso: &str, id: &str, intel: &IntelState| {
+            let index = index_of(&nations, iso).unwrap();
+            nations[index].political_capital = 60.0;
+            join_bloc(iso, id, &mut nations, &wars, intel, true, 3)
+                .map(|_| nations[index].has_alliance(id))
+        };
+        // Geography: nothing makes the USA European.
+        for iso in crate::economy::world_isos().filter(|iso| *iso != "840") {
+            intel.set_relation_pair("840", iso, 90.0);
+        }
+        assert!(ask("840", "UE", &intel).unwrap_err().contains("europeo"));
+        // Politics: a NATO member stays out of BRICS+.
+        assert!(ask("840", "BRICS+", &intel).is_err());
+        // Consent: a single cold member is a veto.
+        for iso in crate::economy::world_isos().filter(|iso| *iso != "756") {
+            intel.set_relation_pair("756", iso, 40.0);
+        }
+        intel.set_relation_pair("756", "348", 14.0);
+        assert!(ask("756", "UE", &intel)
+            .unwrap_err()
+            .contains("contrari 1 su"));
+        intel.set_relation_pair("756", "348", 15.0);
+        assert_eq!(ask("756", "UE", &intel), Ok(true));
+        // At war: Ukraine has to wait.
+        for iso in crate::economy::world_isos().filter(|iso| *iso != "804") {
+            intel.set_relation_pair("804", iso, 40.0);
+        }
+        assert!(ask("804", "NATO", &intel).unwrap_err().contains("guerra"));
+    }
+
+    #[test]
+    fn founding_members_fit_the_area_of_their_bloc() {
+        let (_, _, _, nations) = world();
+        for id in BLOCS {
+            for member in nations.iter().filter(|nation| nation.has_alliance(id)) {
+                assert!(bloc_area(id, member).1, "{} in {id}", member.name);
+            }
+        }
     }
 
     #[test]

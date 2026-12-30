@@ -247,6 +247,39 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Stesso stato finale dopo 1095 giorni a parità di seme. Misura ripetibile: test
   `day_cost_timing`. Le azioni della UI clonano ancora, ma solo al clic.
 
+## Aiuti e postura di difesa: `#148`, `#139` (2026-12-30, branch `fix/v1.9.0-aid-and-posture`)
+
+- **Aiuti a un Paese in guerra**: un pacchetto ogni 30 giorni per destinatario, sia dalla
+  sezione Guerra sia dal pulsante Aiuti della diplomazia. Le relazioni calano di 10 con
+  il suo nemico (6 per aiuti finanziari) e di 3 con gli alleati del nemico. Se il destinatario
+  è un aggressore ostile ad almeno un terzo dei nostri alleati, calano di 3 anche con loro e si pagano 6 CP e 1,5% di consenso.
+  L'anteprima usa lo stesso calcolo dell'invio (`war::aid_reaction`).
+- **Postura**: cambiarla costa 5 CP e richiede 30 giorni; fino ad allora vale quella vecchia.
+  Con Prontezza le crisi contro di noi nascono il 25% più spesso, oltre alle soglie già
+  introdotte con la v1.7.0 (+8% potenza, -6 punti di deterrenza).
+
+## Patti bilaterali e blocchi: `#129` (2026-12-31, branch `fix/v1.9.0-bilateral-pacts`)
+
+- **Alleanza**: è un trattato fra due Paesi (18 CP, 1080 giorni, relazioni almeno a 60) e
+  non cambia più i blocchi di nessuno dei due. L'alleato entra nella difesa comune, conta come
+  alleato per le reazioni agli aiuti e non apre guerre contro di noi finché il patto è attivo.
+  Se siamo noi ad attaccarlo, il patto si rompe.
+- **Adesione ai blocchi**: azione separata nella scheda Mondo (25 CP). Chiede l'area geografica
+  giusta, stabilità almeno a 50, nessuna guerra, occupazione o sanzione con i membri, nessun blocco
+  incompatibile e relazioni almeno a +15 con ogni membro. L'ingresso è immediato.
+- **Salvataggi**: i vecchi si caricano. Un blocco ottenuto con il vecchio difetto resta, perché
+  non si distingue da un'appartenenza legittima.
+
+## Fiducia dei leader: `#145` (2026-12-31, branch `fix/v1.9.0-leader-trust`)
+
+- **Trattati**: la fiducia sposta la probabilità di accettazione fino a ±25 punti, con una voce
+  propria fra i motivi. **Vertici**: fino a ±15 punti fra svolta e stallo.
+- **Crisi**: il rischio che quel leader apra una disputa contro di noi va da metà (+100) a una
+  volta e mezza (-100).
+- **Relazioni**: a fine mese tornano, di 10 punti al massimo, dentro i limiti dati dalla fiducia.
+  A -100 non restano sopra -20, a +100 non restano sotto +20.
+- Il peso si legge nella scheda del Paese, nel negoziatore, nei vertici e nel Telefono Rosso.
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.
