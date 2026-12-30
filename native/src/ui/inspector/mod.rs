@@ -88,7 +88,7 @@ pub(crate) fn summit_tooltip(
 /// Weight of the leader's trust on the outcome of a summit.
 pub(crate) fn summit_trust_note(trust: f64) -> String {
     format!(
-        " Fiducia del leader ({trust:+.0}): svolta {:+.0} punti.",
+        "\nFiducia del leader ({trust:+.0}): svolta {:+.0} punti.",
         crate::nexus::trust_summit_points(trust)
     )
 }
