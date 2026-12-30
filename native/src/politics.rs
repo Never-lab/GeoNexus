@@ -174,8 +174,17 @@ fn run_election(
     for (party, value) in nation.parties.iter_mut().zip(support.iter()) {
         party.support_pct = *value;
     }
+    // Votes become seats through the same electoral system that produced the
+    // opening parliament. Plain proportional seats would strip the majority
+    // from every government elected on a majoritarian map (UK, France).
+    let seat_weights: Vec<f64> = nation
+        .parties
+        .iter()
+        .map(|party| crate::economy::opening_seat_weight(&nation.iso_num, &party.id))
+        .collect();
     let seats = hamilton(
         &nation.parties,
+        &seat_weights,
         nation.total_seats,
         nation.has_law("electoral_stability"),
     );
@@ -850,7 +859,11 @@ fn spend(nation: &mut NationEconomy, cost: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn boost_party_support(nation: &mut NationEconomy, player_delta: f64, allies_delta: f64) {
+pub(crate) fn boost_party_support(
+    nation: &mut NationEconomy,
+    player_delta: f64,
+    allies_delta: f64,
+) {
     for party in &mut nation.parties {
         if party.is_player_party {
             party.support_pct = clamp(party.support_pct + player_delta, 3.0, 65.0);
@@ -869,7 +882,14 @@ fn boost_party_support(nation: &mut NationEconomy, player_delta: f64, allies_del
     }
 }
 
-fn hamilton(parties: &[Party], total_seats: u32, has_stability_bonus: bool) -> Vec<u32> {
+/// Largest-remainder apportionment of `support_pct * seat_weights`.
+/// A weight of 1.0 for every party is plain proportional representation.
+fn hamilton(
+    parties: &[Party],
+    seat_weights: &[f64],
+    total_seats: u32,
+    has_stability_bonus: bool,
+) -> Vec<u32> {
     if parties.is_empty() || total_seats == 0 {
         return Vec::new();
     }
@@ -881,10 +901,15 @@ fn hamilton(parties: &[Party], total_seats: u32, has_stability_bonus: bool) -> V
     let distributable = total_seats
         .saturating_sub(bonus_seats)
         .max(parties.len() as u32);
-    let support_sum: f64 = parties.iter().map(|party| party.support_pct.max(0.1)).sum();
-    let exact: Vec<f64> = parties
+    let weighted: Vec<f64> = parties
         .iter()
-        .map(|party| party.support_pct.max(0.1) / support_sum * f64::from(distributable))
+        .zip(seat_weights)
+        .map(|(party, weight)| party.support_pct.max(0.1) * weight)
+        .collect();
+    let weighted_sum: f64 = weighted.iter().sum();
+    let exact: Vec<f64> = weighted
+        .iter()
+        .map(|value| value / weighted_sum * f64::from(distributable))
         .collect();
     let mut floors: Vec<u32> = exact.iter().map(|value| value.floor() as u32).collect();
     let mut assigned: u32 = floors.iter().sum();
@@ -956,8 +981,9 @@ mod tests {
     #[test]
     fn electoral_stability_gives_the_leader_the_bonus_seats() {
         let nation = economy_for("380").expect("italy");
-        let plain = hamilton(&nation.parties, nation.total_seats, false);
-        let boosted = hamilton(&nation.parties, nation.total_seats, true);
+        let proportional = vec![1.0; nation.parties.len()];
+        let plain = hamilton(&nation.parties, &proportional, nation.total_seats, false);
+        let boosted = hamilton(&nation.parties, &proportional, nation.total_seats, true);
         let fdi = nation
             .parties
             .iter()

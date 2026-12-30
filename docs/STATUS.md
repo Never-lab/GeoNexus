@@ -117,6 +117,33 @@ Verificati solo con i test automatici: **la prova a schermo non è stata eseguit
   se l'occupante è in guerra, logorato o instabile. L'annessione chiude la partita.
 - L'IA non attacca più Paesi già occupati e un Paese occupato non dichiara guerra.
 
+## Elezioni dall'opposizione, Consiglio mensile e finale: `#90` (2026-12-30, branch `fix/passive-opposition-elections`)
+
+Verificato con i test automatici (516) e con schermate del gioco avviato (Italia, scenario
+Salva dal Default): [Consiglio](rust-consiglio-2026-12-30.png),
+[Perché è cambiato](rust-perche-cambiato-2026-12-30.png), [finale](rust-finale-2026-12-30.png).
+**I clic e l'approvazione estetica restano a Nicholas.**
+
+- **Elezioni**: i parlamenti iniziali non sono proporzionali (Regno Unito: 37,5% dei voti, 382
+  seggi su 650), ma il primo voto simulato lo era. La maggioranza spariva da sola e il
+  giocatore all'opposizione, anche inattivo, vinceva sempre con Regno Unito e Francia. Ora ogni
+  partito conserva il rapporto tra voti e seggi del parlamento iniziale
+  (`opening_seat_weight`), senza eccezioni per nazione e senza cambiare i salvataggi.
+- Misura su tutte le 173 nazioni, 4 semi: opposizione passiva 0 vittorie, campagna attiva
+  sempre vincente. Il test controlla ogni nazione (massimo 2 su 5) e il totale (12 su 60).
+- **Consiglio mensile** (`council.rs`): da 1 a 3 decisioni scelte dallo stato del Paese, senza
+  ripetizioni per 90 giorni, 14 per il governo e 6 per l'opposizione. Ognuna ha un volto, un
+  costo certo, un effetto previsto e un'incertezza (±10, 30 o 60%). Quando l'effetto arriva,
+  la notizia cita la decisione. Si apre da solo, oppure dalla scheda Stato.
+- **«Perché è cambiato»** (scheda Stato): PIL, cassa, spread, energia e consenso rispetto al
+  mese precedente, con le cause principali e le decisioni collegate.
+- **Finale**: ogni scenario ha una scadenza (540–1460 giorni) e l'obiettivo va tenuto per 30
+  giorni. Scenario e legislatura si chiudono con un bilancio; poi si continua in modalità libera.
+- Un test vince tutti e 5 gli scenari con Italia, Germania e USA usando le azioni del gioco; un
+  altro li perde tutti senza agire. Nel sandbox il consenso richiesto scende da 55% a 50%:
+  Italia e Germania non arrivavano a 55% nemmeno giocando attivamente.
+- I test non condividono più il giocatore: `later_elections_match_typescript_books` falliva a caso.
+
 ## Energia, Telefono Rosso e iniziativa delle nazioni: `#115`, `#116`, `#89` (2026-12-30, branch `fix/v1.6.0-red-phone-initiative`)
 
 Verificato solo con i test automatici (507): **la prova a schermo non è stata eseguita**.

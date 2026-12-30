@@ -1469,6 +1469,10 @@ pub(crate) fn draw_tab_state(
             draw_chokepoints_and_memory(ui, clock, world, economies, notice, news, sfx);
             return;
         }
+        StateSubTab::Changes => {
+            draw_changes(ui, clock, world, economies);
+            return;
+        }
         StateSubTab::Overview => {}
     }
 
@@ -1498,6 +1502,7 @@ pub(crate) fn draw_tab_state(
         Some(nation) => {
             if let Some(economy) = selected_economy {
                 draw_nexus_overview_strip(ui, economy, clock, world, state_ui, sfx);
+                draw_council_strip(ui, world, clock.day);
                 ui.add_space(6.0);
                 draw_state_header_kpi(ui, economy, &world.4, world.5.player_government);
                 ui.add_space(6.0);

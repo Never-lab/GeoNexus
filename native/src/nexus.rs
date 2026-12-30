@@ -961,16 +961,16 @@ pub fn evaluate_scenario_progress(
         ScenarioId::Sandbox2026 => {
             let unlocked = nexus.unlocked_doctrines.len();
             let pct = ((unlocked as f32 / 3.0) * 0.5
-                + ((player.approval_pct / 60.0).clamp(0.0, 1.0) as f32) * 0.5)
+                + ((player.approval_pct / 50.0).clamp(0.0, 1.0) as f32) * 0.5)
                 .clamp(0.0, 1.0);
             ScenarioProgress {
                 title: nexus.scenario.title(),
                 goal_text: format!(
-                    "Dottrina {unlocked}/3 · Indice AI {:.0}/100 · Giorno {day}",
-                    nexus.ai_compute_index
+                    "Dottrina {unlocked}/3 · Consenso {:.0}%/50% · Indice AI {:.0}/100 · Giorno {day}",
+                    player.approval_pct, nexus.ai_compute_index
                 ),
                 progress_pct: pct,
-                completed: unlocked >= 3 && player.approval_pct >= 55.0,
+                completed: unlocked >= 3 && player.approval_pct >= 50.0,
             }
         }
         ScenarioId::EnergyCrisis2026 => {

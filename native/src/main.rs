@@ -6,6 +6,7 @@ mod camera;
 mod campaign;
 mod choices;
 mod cities;
+mod council;
 mod countries;
 mod credits;
 mod diplomacy;
