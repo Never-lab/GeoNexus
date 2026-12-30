@@ -87,11 +87,11 @@ pub(crate) fn draw_inspector_diplomacy(
     if both_eu {
         if let Some(player_econ) = player_econ.as_ref() {
             ui.add_space(4.0);
-            draw_eu_federation_card(ui, &world.4, player_econ);
+            draw_eu_federation_card(ui, &world.diplomacy, player_econ);
         }
     }
     let incoming: Vec<_> = world
-        .4
+        .diplomacy
         .proposals
         .iter()
         .filter(|proposal| proposal.to_iso == player_iso() && proposal.from_iso == nation.iso_num)
@@ -132,10 +132,10 @@ pub(crate) fn draw_inspector_diplomacy(
             if let Some(accept) = answer {
                 sfx.play(SfxKind::UiClick);
                 answer_proposal(
-                    &mut world.4,
-                    &mut world.3,
-                    &world.2,
-                    &world.5,
+                    &mut world.diplomacy,
+                    &mut world.intel,
+                    &world.wars,
+                    &world.campaign,
                     clock,
                     economies,
                     &proposal.id,
@@ -147,18 +147,18 @@ pub(crate) fn draw_inspector_diplomacy(
             ui.add_space(4.0);
         }
     }
-    let government = world.5.player_government;
+    let government = world.campaign.player_government;
     let target = nation.iso_num.clone();
     let player_iso_value = player_iso();
     let player_cp = player_econ
         .as_ref()
         .map(|economy| economy.political_capital)
         .unwrap_or(0.0);
-    let at_war = world.2.at_war(player_iso_value, &target);
+    let at_war = world.wars.at_war(player_iso_value, &target);
     let target_annexed = selected_economy
         .as_ref()
         .is_some_and(|economy| economy.is_annexed());
-    let player_war = world.2.fronts.iter().find(|war| {
+    let player_war = world.wars.fronts.iter().find(|war| {
         (war.attacker == player_iso_value && war.defender == target)
             || (war.defender == player_iso_value && war.attacker == target)
     });
@@ -204,7 +204,8 @@ pub(crate) fn draw_inspector_diplomacy(
             .show(ui, |ui| {
                 for (index, track) in SummitTrack::ORDER.into_iter().enumerate() {
                     let meta = track.meta();
-                    let cd_left = summit_cooldown_remaining(&world.4, &target, track, clock.day);
+                    let cd_left =
+                        summit_cooldown_remaining(&world.diplomacy, &target, track, clock.day);
                     let host_present = player_econ
                         .as_ref()
                         .and_then(|economy| summit_official(economy, track, false))
@@ -244,9 +245,9 @@ pub(crate) fn draw_inspector_diplomacy(
             });
         if let Some(track) = clicked_track {
             notice.message = perform_hold_summit(
-                &mut world.4,
-                &mut world.3,
-                &world.2,
+                &mut world.diplomacy,
+                &mut world.intel,
+                &world.wars,
                 economies,
                 clock.day,
                 &target,
@@ -292,8 +293,8 @@ pub(crate) fn draw_inspector_diplomacy(
     };
     theme::section_title(ui, section_title);
     ui.add_space(3.0);
-    let is_sanctioned = world.3.sanctions_against(player_iso_value, &target);
-    let active_instruments = world.3.instruments_from(player_iso_value, &target);
+    let is_sanctioned = world.intel.sanctions_against(player_iso_value, &target);
+    let active_instruments = world.intel.instruments_from(player_iso_value, &target);
     let intl_sanctions = selected_economy
         .as_ref()
         .map(|economy| economy.sanction_labels())
@@ -351,10 +352,10 @@ pub(crate) fn draw_inspector_diplomacy(
                 sfx.play(SfxKind::UiClick);
                 let selected = [instrument];
                 notice.message = run_foreign_action(
-                    &mut world.3,
-                    &mut world.2,
-                    &mut world.4,
-                    &world.5,
+                    &mut world.intel,
+                    &mut world.wars,
+                    &mut world.diplomacy,
+                    &world.campaign,
                     economies,
                     &target,
                     crate::foreign::ForeignAction::Sanction,
@@ -377,10 +378,10 @@ pub(crate) fn draw_inspector_diplomacy(
             if response.clicked() && government {
                 sfx.play(SfxKind::UiClick);
                 notice.message = run_foreign_action(
-                    &mut world.3,
-                    &mut world.2,
-                    &mut world.4,
-                    &world.5,
+                    &mut world.intel,
+                    &mut world.wars,
+                    &mut world.diplomacy,
+                    &world.campaign,
                     economies,
                     &target,
                     crate::foreign::ForeignAction::LiftSanction,
@@ -392,7 +393,7 @@ pub(crate) fn draw_inspector_diplomacy(
             }
         }
     });
-    if both_eu && !world.4.eu_federated {
+    if both_eu && !world.diplomacy.eu_federated {
         ui.add_space(4.0);
         let response = theme::button_sized_surface(
             ui,
@@ -410,10 +411,10 @@ pub(crate) fn draw_inspector_diplomacy(
         if response.clicked() && government {
             sfx.play(SfxKind::UiClick);
             notice.message = run_foreign_action(
-                &mut world.3,
-                &mut world.2,
-                &mut world.4,
-                &world.5,
+                &mut world.intel,
+                &mut world.wars,
+                &mut world.diplomacy,
+                &world.campaign,
                 economies,
                 &target,
                 crate::foreign::ForeignAction::PushEuFederation,
@@ -493,10 +494,10 @@ pub(crate) fn draw_inspector_diplomacy(
             if response.clicked() && enabled {
                 sfx.play(SfxKind::UiClick);
                 notice.message = run_foreign_action(
-                    &mut world.3,
-                    &mut world.2,
-                    &mut world.4,
-                    &world.5,
+                    &mut world.intel,
+                    &mut world.wars,
+                    &mut world.diplomacy,
+                    &world.campaign,
                     economies,
                     &target,
                     action,
@@ -583,10 +584,10 @@ pub(crate) fn draw_inspector_diplomacy(
                         sfx.play(SfxKind::UiClick);
                         world_ui.war_declare_confirm = None;
                         notice.message = run_foreign_action(
-                            &mut world.3,
-                            &mut world.2,
-                            &mut world.4,
-                            &world.5,
+                            &mut world.intel,
+                            &mut world.wars,
+                            &mut world.diplomacy,
+                            &world.campaign,
                             economies,
                             &target,
                             crate::foreign::ForeignAction::DeclareWar,
@@ -648,7 +649,7 @@ fn draw_agenda(
     if !economy.is_major || economy.annexed || economy.iso_num == player.iso_num {
         return;
     }
-    let state = &world.4.initiative;
+    let state = &world.diplomacy.initiative;
     // Agendas are stored from the first day played: before it, work them out here.
     let agenda = state
         .agendas
@@ -659,8 +660,8 @@ fn draw_agenda(
                 state,
                 economy,
                 economies.iter().map(|(_, other)| other),
-                &world.2,
-                &world.3,
+                &world.wars,
+                &world.intel,
                 day,
             )
         });
@@ -671,7 +672,7 @@ fn draw_agenda(
             format!("{name}: {}", agenda.rival_reason)
         },
     );
-    let mood = attitude(state, economy, player, &world.2, &world.3, day);
+    let mood = attitude(state, economy, player, &world.wars, &world.intel, day);
     ui.add_space(4.0);
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());

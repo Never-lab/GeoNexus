@@ -523,7 +523,13 @@ pub(crate) fn draw_plant_placement_overlay(
         sfx.play(SfxKind::UiClick);
         placement.pending_kind = None;
         notice.message = run_plant(
-            &world.0, &world.2, &world.4, &world.5, clock, economies, kind_key,
+            &world.market,
+            &world.wars,
+            &world.diplomacy,
+            &world.campaign,
+            clock,
+            economies,
+            kind_key,
         );
         overlay.drawer_open = true;
         return;
@@ -680,10 +686,10 @@ pub(crate) fn draw_plant_placement_overlay(
             None => (None, None),
         };
         notice.message = run_plant_in_region(
-            &world.0,
-            &world.2,
-            &world.4,
-            &world.5,
+            &world.market,
+            &world.wars,
+            &world.diplomacy,
+            &world.campaign,
             clock,
             economies,
             kind_key,
@@ -784,10 +790,10 @@ pub(crate) fn draw_plant_placement_overlay(
                     placement.selected_region = Some(r.clone());
                 }
                 notice.message = run_plant_in_region(
-                    &world.0,
-                    &world.2,
-                    &world.4,
-                    &world.5,
+                    &world.market,
+                    &world.wars,
+                    &world.diplomacy,
+                    &world.campaign,
                     clock,
                     economies,
                     kind_key,

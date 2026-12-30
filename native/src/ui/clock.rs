@@ -3,7 +3,9 @@ use super::*;
 /// Gate del tempo, unico per i bottoni manuali e per il continuo:
 /// evento in attesa di scelta e finestre del mandato fermano il mondo.
 pub(crate) fn time_blocked(world: &WorldResources) -> bool {
-    world.6.pending.is_some() || world.7.awaits_player() || world.8.pending_call.is_some()
+    world.events.pending.is_some()
+        || world.mandate.awaits_player()
+        || world.nexus.pending_call.is_some()
 }
 
 /// Un giorno di mondo + valutazione mandato: lo stesso step usato dai
@@ -15,25 +17,25 @@ pub(crate) fn advance_one_day(
     news: &mut NewsLog,
     show_quarterly_briefing: bool,
 ) {
-    let had_outcome = world.7.outcome.is_some();
+    let had_outcome = world.mandate.outcome.is_some();
     let mut nations: Vec<NationEconomy> = economies
         .iter()
         .map(|(_, economy)| economy.clone())
         .collect();
     nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
-    let rng = &mut *world.9;
+    let rng = &mut *world.rng;
     crate::sim::advance_day(
         &mut crate::sim::WorldDay {
             clock,
-            market: &mut world.0,
-            climate: &mut world.1,
-            wars: &mut world.2,
-            intel: &mut world.3,
-            diplomacy: &mut world.4,
-            campaign: &mut world.5,
-            events: &mut world.6,
-            mandate: &mut world.7,
-            nexus: &mut world.8,
+            market: &mut world.market,
+            climate: &mut world.climate,
+            wars: &mut world.wars,
+            intel: &mut world.intel,
+            diplomacy: &mut world.diplomacy,
+            campaign: &mut world.campaign,
+            events: &mut world.events,
+            mandate: &mut world.mandate,
+            nexus: &mut world.nexus,
             nations: &mut nations,
             news,
         },

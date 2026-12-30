@@ -18,12 +18,12 @@ pub(crate) fn draw_inspector_intel(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
-    if !world.5.player_government {
+    if !world.campaign.player_government {
         opposition_notice(ui, false);
         return;
     }
     let target = nation.iso_num.clone();
-    let Some(agency) = world.3.agency(player_iso()).cloned() else {
+    let Some(agency) = world.intel.agency(player_iso()).cloned() else {
         ui.label("Agenzia assente");
         return;
     };
@@ -111,9 +111,9 @@ pub(crate) fn draw_inspector_intel(
         });
     if let Some(kind) = launch {
         notice.message = run_intel_op(
-            &mut world.3,
-            &world.2,
-            &world.5,
+            &mut world.intel,
+            &world.wars,
+            &world.campaign,
             clock,
             economies,
             &target,
@@ -179,9 +179,10 @@ pub(crate) fn draw_inspector_intel(
         exfil = true;
     }
     if let Some(id) = assign_id {
-        notice.message = run_intel_assign(&mut world.3, &world.5, economies, &target, &id);
+        notice.message =
+            run_intel_assign(&mut world.intel, &world.campaign, economies, &target, &id);
     }
     if exfil {
-        notice.message = run_intel_exfil(&mut world.3, &world.5, economies, &target);
+        notice.message = run_intel_exfil(&mut world.intel, &world.campaign, economies, &target);
     }
 }

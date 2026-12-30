@@ -20,19 +20,19 @@ pub(crate) fn reset_live_world(
         role_government,
         clock,
         time_speed,
-        &mut world.0,
-        &mut world.1,
-        &mut world.2,
-        &mut world.3,
-        &mut world.4,
-        &mut world.5,
-        &mut world.6,
-        &mut world.7,
+        &mut world.market,
+        &mut world.climate,
+        &mut world.wars,
+        &mut world.intel,
+        &mut world.diplomacy,
+        &mut world.campaign,
+        &mut world.events,
+        &mut world.mandate,
         news,
         &mut nations,
     );
     write_back(economies, &nations);
-    *world.8 = crate::nexus::NexusState::default();
+    *world.nexus = crate::nexus::NexusState::default();
 }
 
 /// Back to the initial menu (web `handleReturnToMainMenu`): closes overlays,
@@ -63,7 +63,7 @@ pub(crate) fn return_to_main_menu(
     *phase = PlayPhase::Menu;
     *tab = UiTab::State;
     *inspector_tab = InspectorTab::Overview;
-    menu.role_government = world.5.player_government;
+    menu.role_government = world.campaign.player_government;
     menu.view = StartMenuView::Main;
     menu.search.clear();
     overlay.refresh_saves();
@@ -104,8 +104,19 @@ pub(crate) fn process_save_outcome(
         SaveOutcome::Close => overlay.close_save_load(),
         SaveOutcome::Save(raw_slot) => {
             let snapshot = NativeSave::capture(
-                clock, &world.0, &world.1, &world.2, &world.3, &world.4, &world.5, &world.6,
-                &world.7, &world.8, &world.9, news, economies,
+                clock,
+                &world.market,
+                &world.climate,
+                &world.wars,
+                &world.intel,
+                &world.diplomacy,
+                &world.campaign,
+                &world.events,
+                &world.mandate,
+                &world.nexus,
+                &world.rng,
+                news,
+                economies,
             );
             match write_save_slot(&save_dir(), &raw_slot, &snapshot) {
                 Ok(meta) => {
@@ -129,16 +140,16 @@ pub(crate) fn process_save_outcome(
             match read_save_entry(&path) {
                 Ok((_, save)) => match save.apply(
                     clock,
-                    &mut world.0,
-                    &mut world.1,
-                    &mut world.2,
-                    &mut world.3,
-                    &mut world.4,
-                    &mut world.5,
-                    &mut world.6,
-                    &mut world.7,
-                    &mut world.8,
-                    &mut world.9,
+                    &mut world.market,
+                    &mut world.climate,
+                    &mut world.wars,
+                    &mut world.intel,
+                    &mut world.diplomacy,
+                    &mut world.campaign,
+                    &mut world.events,
+                    &mut world.mandate,
+                    &mut world.nexus,
+                    &mut world.rng,
                     news,
                     economies,
                 ) {
@@ -150,7 +161,7 @@ pub(crate) fn process_save_outcome(
                         focus.hovered_province = None;
                         focus.selected = Some(player_iso().to_string());
                         *inspector_tab = InspectorTab::Overview;
-                        menu.role_government = world.5.player_government;
+                        menu.role_government = world.campaign.player_government;
                         menu.view = StartMenuView::Main;
                         menu.search.clear();
                         let message = format!("Partita \"{raw_slot}\" caricata (in pausa).");
@@ -392,10 +403,10 @@ pub(crate) fn begin_run(
         .map(|(_, economy)| economy.clone())
         .collect();
     let (nexus_init, scenario_news) =
-        crate::nexus::initialize_for_scenario(scenario, &mut nations, &mut world.0, iso);
-    *world.8 = nexus_init;
-    world.9.reseed();
-    info!("New game: simulation seed {}", world.9.state());
+        crate::nexus::initialize_for_scenario(scenario, &mut nations, &mut world.market, iso);
+    *world.nexus = nexus_init;
+    world.rng.reseed();
+    info!("New game: simulation seed {}", world.rng.state());
     write_back(economies, &nations);
     news.push_drafts(&scenario_news);
     for (_, mut economy) in economies.iter_mut() {
@@ -411,7 +422,7 @@ pub(crate) fn begin_run(
     };
     if let Some(player_nation) = nations.iter_mut().find(|nation| nation.iso_num == iso) {
         world
-            .5
+            .campaign
             .initialize_role(player_nation, role_government, clock.day);
         apply_custom_leader(player_nation, role_government, custom_leader);
         for (_, mut economy) in economies.iter_mut() {
@@ -420,23 +431,29 @@ pub(crate) fn begin_run(
             }
         }
     }
-    crate::diplomacy::reseat_opening(&mut world.4, &world.3, &world.2, &nations);
-    crate::war::allocate_player_fronts(&mut world.2, iso);
+    crate::diplomacy::reseat_opening(&mut world.diplomacy, &world.intel, &world.wars, &nations);
+    crate::war::allocate_player_fronts(&mut world.wars, iso);
     if let Some(player) = nations.iter().find(|nation| nation.iso_num == iso) {
-        let strategic = crate::choices::strategic(&world.8, &world.4);
-        crate::mandate::open_mandate(&mut world.7, player, &world.5, &strategic, clock.day);
-        crate::council::open_books(
-            &mut world.7.council,
+        let strategic = crate::choices::strategic(&world.nexus, &world.diplomacy);
+        crate::mandate::open_mandate(
+            &mut world.mandate,
             player,
-            &world.5,
-            &world.8,
+            &world.campaign,
+            &strategic,
+            clock.day,
+        );
+        crate::council::open_books(
+            &mut world.mandate.council,
+            player,
+            &world.campaign,
+            &world.nexus,
             &strategic,
             clock.day,
         );
     }
     // Fresh world opening: seed EU state (22%, not federated) on a new game.
-    world.4.eu_federation_progress = crate::diplomacy::opening_eu_progress();
-    world.4.eu_federated = false;
+    world.diplomacy.eu_federation_progress = crate::diplomacy::opening_eu_progress();
+    world.diplomacy.eu_federated = false;
     focus.selected = Some(iso.to_string());
     politics_ui.tab = if role_government {
         PoliticsSubTab::Situation

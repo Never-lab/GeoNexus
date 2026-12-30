@@ -153,10 +153,10 @@ pub(crate) fn perform_treaty_renew(
 ) -> String {
     let mut nations = nation_slice(economies);
     let result = renew_treaty(
-        &mut world.4,
-        &mut world.3,
+        &mut world.diplomacy,
+        &mut world.intel,
         &mut nations,
-        &world.2,
+        &world.wars,
         day,
         role_government,
         index,
@@ -177,8 +177,8 @@ pub(crate) fn perform_treaty_revoke(
 ) -> String {
     let mut nations = nation_slice(economies);
     let result = revoke_treaty(
-        &mut world.4,
-        &mut world.3,
+        &mut world.diplomacy,
+        &mut world.intel,
         &mut nations,
         day,
         role_government,
@@ -201,10 +201,10 @@ pub(crate) fn perform_propose_treaty(
 ) -> (String, bool) {
     let mut nations = nation_slice(economies);
     let result = propose_detailed_treaty(
-        &mut world.4,
-        &mut world.3,
+        &mut world.diplomacy,
+        &mut world.intel,
         &mut nations,
-        &world.2,
+        &world.wars,
         day,
         role_government,
         target_iso,
@@ -231,7 +231,7 @@ pub(crate) fn draw_active_treaties_list(
     role_government: bool,
 ) {
     let player = player_iso();
-    let treaties = active_pair_treaties(&world.4, player, target_iso);
+    let treaties = active_pair_treaties(&world.diplomacy, player, target_iso);
     if treaties.is_empty() {
         ui.label(
             egui::RichText::new("Nessun trattato bilaterale attivo.")
@@ -748,7 +748,7 @@ pub(crate) fn draw_inspector(
                     .and_then(|economy| economy.bloc)
                     .map(|bloc| format!("Blocco {} · ", bloc.label().to_lowercase()))
                     .unwrap_or_default();
-                let relation = world.3.relation(player_iso(), &nation.iso_num);
+                let relation = world.intel.relation(player_iso(), &nation.iso_num);
                 ui.label(
                     egui::RichText::new(format!("{bloc}relazioni {relation:+.0}"))
                         .size(12.0)
@@ -908,7 +908,7 @@ pub(crate) fn draw_inspector(
                                 });
                             }
                         });
-                        if world.4.eu_federated && economy.has_alliance("UE") {
+                        if world.diplomacy.eu_federated && economy.has_alliance("UE") {
                             ui.add_space(4.0);
                             ui.label(
                                 egui::RichText::new("Federazione europea")

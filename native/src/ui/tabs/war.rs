@@ -47,9 +47,9 @@ pub(crate) fn draw_tab_war(
     sfx: &mut SfxRequests,
 ) {
     let player = player_iso();
-    let government = world.5.player_government;
+    let government = world.campaign.player_government;
     let player_economy = player_nation(economies);
-    let wars_snapshot = world.2.clone();
+    let wars_snapshot = world.wars.clone();
     // Avoid cloning all 173 NationEconomy structs every frame: collect only
     // nations actually involved in active wars (typically 2-6) for war UI reads,
     // and only snapshot/write_back full state when the player clicks an action.
@@ -73,7 +73,8 @@ pub(crate) fn draw_tab_war(
         .as_ref()
         .and_then(|economy| economy.occupation_refusal())
     {
-        let left = crate::mandate::LIBERATION_POINTS.saturating_sub(world.7.liberation_points);
+        let left =
+            crate::mandate::LIBERATION_POINTS.saturating_sub(world.mandate.liberation_points);
         crate::theme::notice(crate::theme::ACCENT_CRIMSON).show(ui, |ui| {
             ui.add(
                 egui::Label::new(
@@ -395,7 +396,7 @@ pub(crate) fn draw_tab_war(
             continue;
         };
         let Some(brief) =
-            crate::war::front_brief(war, &war_nations, &wars_snapshot, &world.3, player)
+            crate::war::front_brief(war, &war_nations, &wars_snapshot, &world.intel, player)
         else {
             continue;
         };
@@ -542,8 +543,8 @@ pub(crate) fn draw_tab_war(
                 );
                 ui.add_space(4.0);
                 let cd_left =
-                    if world.8.last_war_op_day > 0 && clock.day < world.8.last_war_op_day + 30 {
-                        world.8.last_war_op_day + 30 - clock.day
+                    if world.nexus.last_war_op_day > 0 && clock.day < world.nexus.last_war_op_day + 30 {
+                        world.nexus.last_war_op_day + 30 - clock.day
                     } else {
                         0
                     };
@@ -553,7 +554,7 @@ pub(crate) fn draw_tab_war(
                     } else {
                         format!(
                             "Operazioni cyber ed energia (indice AI {:.0})",
-                            world.8.ai_compute_index
+                            world.nexus.ai_compute_index
                         )
                     })
                     .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
@@ -641,15 +642,15 @@ pub(crate) fn draw_tab_war(
         let mut nations = nation_slice(economies);
         let message = match pending {
             WarUiAction::Directive(index, directive) => {
-                crate::war::set_directive(&mut world.2, player, government, index, directive)
+                crate::war::set_directive(&mut world.wars, player, government, index, directive)
             }
             WarUiAction::Priority(index, priority) => {
-                crate::war::set_priority(&mut world.2, player, government, index, priority)
+                crate::war::set_priority(&mut world.wars, player, government, index, priority)
             }
             WarUiAction::Treaty(index, term) => match crate::war::settle_war_treaty(
-                &mut world.2,
+                &mut world.wars,
                 &mut nations,
-                &mut world.3,
+                &mut world.intel,
                 player,
                 government,
                 index,
@@ -671,8 +672,8 @@ pub(crate) fn draw_tab_war(
             }
             WarUiAction::Aid(target, kind) => match crate::war::send_aid(
                 &mut nations,
-                &world.2,
-                &mut world.3,
+                &world.wars,
+                &mut world.intel,
                 player,
                 &target,
                 kind,
@@ -686,9 +687,9 @@ pub(crate) fn draw_tab_war(
                 Err(message) => Err(message),
             },
             WarUiAction::NexusOp(target, op) => match crate::nexus::execute_tactical_war_op(
-                &mut world.8,
+                &mut world.nexus,
                 &mut nations,
-                &mut world.2,
+                &mut world.wars,
                 clock.day,
                 &target,
                 op,

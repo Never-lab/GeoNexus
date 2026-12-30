@@ -259,13 +259,13 @@ pub(crate) fn evaluate_mandate_after_fiscal(
     clock: &GameClock,
     news: &mut NewsLog,
 ) {
-    let had_outcome = world.7.outcome.is_some();
+    let had_outcome = world.mandate.outcome.is_some();
     if let Some(nation) = player_nation(economies) {
         mandate::evaluate(
-            &mut world.7,
+            &mut world.mandate,
             &nation,
-            &world.5,
-            &crate::choices::strategic(&world.8, &world.4),
+            &world.campaign,
+            &crate::choices::strategic(&world.nexus, &world.diplomacy),
             clock.day,
             // Month-end defeat checks belong to the daily tick: repeating them
             // here would count the same month twice in the crisis streak.
@@ -469,21 +469,21 @@ pub(crate) fn run_opposition_action(
     news: &mut NewsLog,
     action: crate::politics::OppositionAction,
 ) -> String {
-    let strategic = crate::choices::strategic(&world.8, &world.4);
+    let strategic = crate::choices::strategic(&world.nexus, &world.diplomacy);
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
             return match crate::politics::perform_opposition_detailed(
                 &mut economy,
-                &mut world.5,
+                &mut world.campaign,
                 clock.day,
                 action,
             ) {
                 Ok(outcome) => {
                     news.push_drafts(&outcome.news);
                     let mandate_news = crate::mandate::sync_for_role_or_election(
-                        &mut world.7,
+                        &mut world.mandate,
                         &mut economy,
-                        &mut world.5,
+                        &mut world.campaign,
                         &strategic,
                         clock.day,
                     );
@@ -520,14 +520,14 @@ pub(crate) fn acknowledge_player_transition(
     news: &mut NewsLog,
     tab: &mut UiTab,
 ) {
-    let was_gov = world.5.player_government;
-    let strategic = crate::choices::strategic(&world.8, &world.4);
+    let was_gov = world.campaign.player_government;
+    let strategic = crate::choices::strategic(&world.nexus, &world.diplomacy);
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
             let drafts = mandate::acknowledge_with_transition(
-                &mut world.7,
+                &mut world.mandate,
                 &mut economy,
-                &mut world.5,
+                &mut world.campaign,
                 &strategic,
                 day,
             );
@@ -535,7 +535,7 @@ pub(crate) fn acknowledge_player_transition(
             break;
         }
     }
-    if was_gov && !world.5.player_government {
+    if was_gov && !world.campaign.player_government {
         *tab = UiTab::Politics;
     }
 }
@@ -549,7 +549,8 @@ pub(crate) fn resolve_player_debt_crisis(
 ) {
     for (nation, mut economy) in economies.iter_mut() {
         if nation.iso_num == player_iso() {
-            let drafts = mandate::resolve_debt_crisis(&mut world.7, &mut economy, choice, day);
+            let drafts =
+                mandate::resolve_debt_crisis(&mut world.mandate, &mut economy, choice, day);
             news.push_drafts(&drafts);
             break;
         }

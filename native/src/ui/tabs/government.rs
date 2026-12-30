@@ -576,7 +576,7 @@ pub(crate) fn draw_tab_government(
         ui.label("Economia del giocatore non ancora pronta");
         return;
     };
-    let is_gov = world.5.player_government;
+    let is_gov = world.campaign.player_government;
     let day = clock.day;
     let mods = cabinet::compute_modifiers(&player);
     let active_scandals: Vec<crate::cabinet::Politician> = player
@@ -905,7 +905,7 @@ pub(crate) fn draw_tab_government(
                 ui.add_space(6.0);
             }
 
-            draw_promises(ui, &world.7, &world.5, &player, day, briefing);
+            draw_promises(ui, &world.mandate, &world.campaign, &player, day, briefing);
             ui.add_space(8.0);
 
             // 8 Ministry cards.
@@ -2363,27 +2363,37 @@ pub(crate) fn draw_tab_government(
     if let Some(action) = pending {
         let message = match action {
             GovAction::Appoint(ministry, id) => {
-                let message = run_cabinet(&world.5, day, economies, Some(ministry), Some(id), news);
+                let message = run_cabinet(
+                    &world.campaign,
+                    day,
+                    economies,
+                    Some(ministry),
+                    Some(id),
+                    news,
+                );
                 gov_ui.replace_ministry = None;
                 message
             }
             GovAction::Dismiss(ministry) => {
-                let message = run_cabinet(&world.5, day, economies, Some(ministry), None, news);
+                let message =
+                    run_cabinet(&world.campaign, day, economies, Some(ministry), None, news);
                 gov_ui.replace_ministry = None;
                 message
             }
-            GovAction::Recruit(preferred) => run_recruit(&world.5, day, economies, preferred, news),
+            GovAction::Recruit(preferred) => {
+                run_recruit(&world.campaign, day, economies, preferred, news)
+            }
             GovAction::Directive(directive) => {
-                run_directive(&world.5, day, economies, directive, news)
+                run_directive(&world.campaign, day, economies, directive, news)
             }
             GovAction::IntelReport(target_iso) => {
                 let mut nations = nation_slice(economies);
                 match cabinet::intelligence_report(
                     &mut nations,
-                    &world.3,
-                    &world.2,
+                    &world.intel,
+                    &world.wars,
                     &target_iso,
-                    world.5.player_government,
+                    world.campaign.player_government,
                     day,
                 ) {
                     Ok((report, drafts)) => {
@@ -2396,7 +2406,7 @@ pub(crate) fn draw_tab_government(
                 }
             }
             GovAction::Scandal(id, choice) => {
-                run_scandal(&world.5, day, economies, &id, choice, news)
+                run_scandal(&world.campaign, day, economies, &id, choice, news)
             }
         };
         notice.message = message;

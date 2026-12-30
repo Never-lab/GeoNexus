@@ -8,12 +8,12 @@ pub(crate) fn draw_tab_intelligence(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
-    let is_gov = world.5.player_government;
-    if world.3.agency(player_iso()).is_none() {
+    let is_gov = world.campaign.player_government;
+    if world.intel.agency(player_iso()).is_none() {
         let snapshot: Vec<NationEconomy> = economies.iter().map(|(_, e)| e.clone()).collect();
-        crate::intel::ensure_player_agency(&mut world.3, &snapshot);
+        crate::intel::ensure_player_agency(&mut world.intel, &snapshot);
     }
-    let Some(agency) = world.3.agency(player_iso()).cloned() else {
+    let Some(agency) = world.intel.agency(player_iso()).cloned() else {
         crate::theme::section()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -42,9 +42,9 @@ pub(crate) fn draw_tab_intelligence(
     let mut pending_target_assign: Option<(String, String)> = None;
     if let Some(target_nation) = selected.filter(|n| n.iso_num != player_iso()) {
         let summary = agency.target_summary(&target_nation.iso_num);
-        let relation = world.3.relation(player_iso(), &target_nation.iso_num);
+        let relation = world.intel.relation(player_iso(), &target_nation.iso_num);
         let sanctioned = world
-            .3
+            .intel
             .sanctions_against(player_iso(), &target_nation.iso_num);
         let (capital, treasury) = player_nation(economies)
             .map(|p| (p.political_capital, p.treasury_b))
@@ -469,9 +469,9 @@ pub(crate) fn draw_tab_intelligence(
     });
     if let Some((target, kind)) = pending_target_op {
         notice.message = run_intel_op(
-            &mut world.3,
-            &world.2,
-            &world.5,
+            &mut world.intel,
+            &world.wars,
+            &world.campaign,
             clock,
             economies,
             &target,
@@ -479,18 +479,24 @@ pub(crate) fn draw_tab_intelligence(
         );
     }
     if let Some((target, agent_id)) = pending_target_assign {
-        notice.message = run_intel_assign(&mut world.3, &world.5, economies, &target, &agent_id);
+        notice.message = run_intel_assign(
+            &mut world.intel,
+            &world.campaign,
+            economies,
+            &target,
+            &agent_id,
+        );
     }
     if let Some(level) = pending_budget {
-        notice.message = run_intel_budget(&mut world.3, &world.5, economies, level);
+        notice.message = run_intel_budget(&mut world.intel, &world.campaign, economies, level);
     }
     if let Some(posture) = pending_posture {
-        notice.message = run_intel_posture(&mut world.3, &world.5, economies, posture);
+        notice.message = run_intel_posture(&mut world.intel, &world.campaign, economies, posture);
     }
     if pending_sweep {
-        notice.message = run_intel_sweep(&mut world.3, &world.5, clock, economies);
+        notice.message = run_intel_sweep(&mut world.intel, &world.campaign, clock, economies);
     }
     if pending_recruit {
-        notice.message = run_intel_recruit(&mut world.3, &world.5, clock, economies);
+        notice.message = run_intel_recruit(&mut world.intel, &world.campaign, clock, economies);
     }
 }
