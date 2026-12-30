@@ -23,6 +23,10 @@ Notes:
 - `serde_json/float_roundtrip` (#103): reads back every decimal exactly as written, so a
   loaded save equals the original. No extra crate.
 - `bevy/dynamic_linking` is available only behind the `dev` feature, for local rebuilds.
+- `bevy/trace_tracy` is available only behind the `tracy` feature, off by default (#111).
+  It adds `tracing-tracy`, `tracy-client`, `tracy-client-sys`, `tracing-error` and
+  `profiling-procmacros` to `Cargo.lock` (MIT or Apache-2.0, the C++ client BSD-3-Clause);
+  they are not part of the normal build nor of the distributed licence list.
 - `cargo-deny` needs `[licenses.private] ignore = true` for the private crate
   `geonexus-native` (`publish = false`).
 

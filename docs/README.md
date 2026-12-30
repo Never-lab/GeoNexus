@@ -43,6 +43,10 @@ Indice unico del reparto documentazione. Il motore di riferimento è quello Rust
 - [UI-NATIVE-SHELL-SPEC.md](UI-NATIVE-SHELL-SPEC.md) — spec shell (HUD, rail, drawer, modali).
 - [research/2026-12-24-ecosystem-tools.md](research/2026-12-24-ecosystem-tools.md) —
   valutazione crate/tooling per il motore Rust.
+- [research/bevy-problemi.md](research/bevy-problemi.md) — registro dei problemi Bevy:
+  versione, caso minimo, aggiramento e segnalazione upstream.
+- [research/2026-12-30-bench-reference.md](research/2026-12-30-bench-reference.md) —
+  prima misura di riferimento delle scene `--bench`.
 - [research/2026-12-30-opening-budgets.md](research/2026-12-30-opening-budgets.md) —
   saldi iniziali delle grandi economie: fonte FMI, metodo e risultati.
 

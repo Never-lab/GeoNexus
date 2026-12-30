@@ -17,6 +17,8 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 default = []
 # Faster rebuilds while iterating: cargo run --features dev
 dev = ["bevy/dynamic_linking"]
+# Frame profiling with the Tracy viewer (docs/BUILD.md): off by default
+tracy = ["bevy/trace_tracy"]
 
 [profile.dev]
 opt-level = 1

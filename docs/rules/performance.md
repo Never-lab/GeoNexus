@@ -48,9 +48,8 @@ una build verde o uno screenshot non bastano a dimostrare una migliore performan
 
 ## Budget iniziali di accettazione
 
-Sono obiettivi di progetto, **non misure dello stato attuale**. La scena e gli strumenti
-ripetibili sono tracciati in #111; fino al loro arrivo ogni confronto usa lo stesso
-scenario manuale e dichiara la variabilità.
+Sono obiettivi di progetto, **non misure dello stato attuale**. I confronti usano le
+scene di `--bench` (`docs/BUILD.md`), più esecuzioni alternate e la variabilità dichiarata.
 
 | Percorso | Budget iniziale |
 |---|---|

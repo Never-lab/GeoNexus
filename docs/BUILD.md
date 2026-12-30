@@ -130,6 +130,41 @@ pipeline nativa.
   crates.io, wildcard vietate, duplicati segnalati.
 - Dettaglio e criteri in [DEPENDENCIES.md](DEPENDENCIES.md).
 
+## Banco di misura
+
+```powershell
+cargo build --release --locked
+target/release/geonexus-native.exe --bench map-war > map-war.json
+```
+
+Apre una finestra 1600×900 sul secondo monitor, se c'è, carica per 10 secondi, misura
+per 30 ed esce scrivendo il JSON su stdout. Una scena sconosciuta esce con codice 2.
+
+| Scena | Cosa mostra | Velocità |
+|---|---|---|
+| `globe-political` | Giro completo del globo politico | 1x |
+| `globe-satellite` | Stesso percorso in vista satellite | 1x |
+| `map-war` | Mappa sul fronte ucraino | 1x |
+| `map-8x` | Mappa su Europa e Medio Oriente, con una chiusura mensile | 8x |
+
+- Fissi: Russia al governo, seme 2026, percorso della camera, qualità alta, audio muto,
+  nessun limite di FPS. Le impostazioni salvate non vengono lette né scritte.
+- `frame_ms` ed `entities` vengono dai diagnostici di Bevy; `tick_ms` è il tempo reale
+  di ogni giorno simulato. Percentili con il metodo del rango più vicino.
+- Il numero di frame cambia da un'esecuzione all'altra: a restare fissa è la durata.
+- Per un confronto alterna le due build, ripeti almeno tre volte e riporta la
+  variabilità. Prima misura:
+  [research/2026-12-30-bench-reference.md](research/2026-12-30-bench-reference.md).
+
+Per vedere quali sistemi costano, il visore [Tracy](https://github.com/wolfpld/tracy)
+(esterno, da installare a parte) si collega a una build con la feature `tracy`:
+
+```powershell
+cargo run --release --features tracy -- --bench map-war
+```
+
+La feature è spenta di default e non entra nell'eseguibile distribuito.
+
 ## Verifica manuale e smoke
 
 Non esiste uno smoke test automatico della UI nativa. Dopo le modifiche a UI, mappa,
