@@ -662,7 +662,7 @@ pub fn advance_world(
         nation.sanction_finance = finance;
         nation.sanction_energy = energy;
     }
-    let mut war_news = advance_wars(wars, nations, intel, day);
+    let mut war_news = advance_wars(wars, nations, intel, campaign.player_government, day);
     let war_count = wars.fronts.len() as f64;
     let decayed_oil =
         (market.oil_shock * 0.996 + war_count * 0.004).max(market.scenario_oil_shock_floor);
@@ -3844,6 +3844,34 @@ impl NationEconomy {
         !self.controller_iso.is_empty() && self.controller_iso != self.iso_num
     }
 
+    /// Why a nation under foreign control cannot take a sovereign decision.
+    pub fn occupation_refusal(&self) -> Option<String> {
+        if !self.under_foreign_control() {
+            return None;
+        }
+        let holder = nation_name(&self.controller_iso).unwrap_or(&self.controller_iso);
+        Some(if self.is_annexed() {
+            format!(
+                "{} è un territorio annesso da {holder}: non ha più poteri sovrani.",
+                self.name
+            )
+        } else {
+            format!(
+                "{} è sotto occupazione di {holder}: guerra, leggi e dottrine sono sospese fino alla liberazione.",
+                self.name
+            )
+        })
+    }
+
+    /// End of a foreign occupation: the nation governs itself again.
+    pub(crate) fn liberate(&mut self) {
+        self.controller_iso.clear();
+        self.occupied = false;
+        self.occupation = None;
+        self.stability_pct = round2(clamp(self.stability_pct + 10.0, 0.0, 100.0));
+        self.unrest_pct = round2(clamp(self.unrest_pct - 10.0, 0.0, 100.0));
+    }
+
     pub(crate) fn oil_shortage_pct(&self) -> f64 {
         self.resources[OIL].shortage_pct
     }
@@ -4284,6 +4312,24 @@ impl NationEconomy {
         if id == "G7" {
             self.in_g7 = true;
         }
+    }
+
+    pub(crate) fn leave_alliance(&mut self, id: &str) {
+        self.alliances.retain(|item| item != id);
+        if id == "UE" {
+            self.in_eu = false;
+        }
+        if id == "G7" {
+            self.in_g7 = false;
+        }
+    }
+
+    pub(crate) fn shared_alliances(&self, other: &NationEconomy) -> Vec<String> {
+        self.alliances
+            .iter()
+            .filter(|id| other.has_alliance(id))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn shares_alliance(&self, other: &NationEconomy) -> bool {
@@ -5336,6 +5382,7 @@ fn run_ai_geopolitics_step(
             continue;
         };
         if att.war_count >= 1.0
+            || att.under_foreign_control()
             || att.war_exhaustion >= 35.0
             || att.stability_pct < 42.0
             || att.military_strength < 46.0
@@ -5345,6 +5392,7 @@ fn run_ai_geopolitics_step(
         }
         for def in nations.iter() {
             if def.annexed
+                || def.under_foreign_control()
                 || def.iso_num == *att_iso
                 || def.war_count >= 2.0
                 || wars.at_war(att_iso, &def.iso_num)
@@ -6959,6 +7007,7 @@ pub fn opening_fronts() -> Vec<crate::war::WarFront> {
             winner: String::new(),
             loser: String::new(),
             allies: Vec::new(),
+            capitulated_day: None,
         })
         .collect()
 }

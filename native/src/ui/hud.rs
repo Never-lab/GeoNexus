@@ -82,6 +82,8 @@ pub(crate) fn next_hud_deadline(
     economy: &NationEconomy,
     events: &EventState,
     mandate: &MandateState,
+    wars: &ActiveWars,
+    government: bool,
 ) -> Option<HudDeadline> {
     let mut best: Option<HudDeadline> = None;
     let mut consider = |candidate: HudDeadline| {
@@ -100,6 +102,22 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::Politics,
             politics_sub_tab: Some(PoliticsSubTab::Laws),
             urgent: bill.days_left <= 7,
+        });
+    }
+    if let Some(left) = wars
+        .fronts
+        .iter()
+        .filter(|war| war.is_capitulated() && war.winner == economy.iso_num)
+        .map(|war| crate::war::treaty_days_left(war, government, day))
+        .min()
+    {
+        consider(HudDeadline {
+            label: "Prossima scadenza",
+            detail: format!("Trattato · {left}g"),
+            days_left: left,
+            tab: UiTab::War,
+            politics_sub_tab: None,
+            urgent: left <= 10,
         });
     }
     if let Some(alert) = events.alerts.first() {

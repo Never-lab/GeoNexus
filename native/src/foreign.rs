@@ -414,11 +414,8 @@ pub fn act_detailed(
             completed("Aiuti inviati".into())
         }
         ForeignAction::DeclareWar => {
-            if nations[player_index].is_annexed() {
-                return Err(format!(
-                    "{} è un territorio annesso: non può dichiarare guerra.",
-                    nations[player_index].name
-                ));
+            if let Some(refusal) = nations[player_index].occupation_refusal() {
+                return Err(refusal);
             }
             if nations[target_index].under_foreign_control() {
                 let holder = nations[target_index].controller_iso.clone();
@@ -446,6 +443,7 @@ pub fn act_detailed(
             }
             nations[player_index].political_capital =
                 round2(nations[player_index].political_capital - WAR_DECLARE_COST);
+            let left_blocs = break_shared_alliances(player, target_iso, nations, intel);
             let joined_allies =
                 open_front(player, target_iso, nations, wars, intel, diplomacy, day);
             let player_name = nations[player_index].name.clone();
@@ -491,12 +489,29 @@ pub fn act_detailed(
             } else {
                 format!(" Co-belligeranti in difesa: {}.", ally_names.join(", "))
             };
+            let bloc_note = if left_blocs.is_empty() {
+                String::new()
+            } else {
+                format!(" Esci da: {}.", left_blocs.join(", "))
+            };
             Ok(ActOutcome {
                 message: format!(
-                    "Stato di guerra dichiarato contro {target_name}. Costo: {:.0} Capitale Politico.{ally_note} Dirigi la campagna dalla sezione Guerra.",
+                    "Stato di guerra dichiarato contro {target_name}. Costo: {:.0} Capitale Politico.{bloc_note}{ally_note} Dirigi la campagna dalla sezione Guerra.",
                     WAR_DECLARE_COST
                 ),
-                news: vec![news],
+                news: std::iter::once(news)
+                    .chain((!left_blocs.is_empty()).then(|| NewsDraft {
+                        day,
+                        category: "diplomacy",
+                        severity: "critical",
+                        title: format!("{player_name} fuori da {}", left_blocs.join(", ")),
+                        body: format!(
+                            "L’attacco all’alleato {target_name} rompe il patto: {player_name} esce da {} e i membri raffreddano i rapporti ({ALLY_ATTACK_RELATION:.0} relazioni).",
+                            left_blocs.join(", ")
+                        ),
+                        nation_iso: player.to_string(),
+                    }))
+                    .collect(),
             })
         }
         ForeignAction::ProposePeace => {
@@ -506,7 +521,7 @@ pub fn act_detailed(
                     nations[target_index].name
                 ));
             }
-            if let Some(refusal) = ceasefire_refusal(wars, nations, player, target_iso) {
+            if let Some(refusal) = ceasefire_refusal(wars, nations, player, target_iso, day) {
                 return Err(refusal);
             }
             if nations[player_index].political_capital < PEACE_COST {
@@ -515,24 +530,42 @@ pub fn act_detailed(
                     PEACE_COST, nations[player_index].political_capital
                 ));
             }
+            // Relief grows with the war fought: stopping at once earns nothing.
+            let relief = wars
+                .fronts
+                .iter()
+                .find(|war| {
+                    (war.attacker == player && war.defender == target_iso)
+                        || (war.attacker == target_iso && war.defender == player)
+                })
+                .map_or(0.0, |war| crate::war::peace_relief_share(war, day));
             nations[player_index].political_capital =
                 round2(nations[player_index].political_capital - PEACE_COST);
             nations[player_index].war_exhaustion =
-                round2((nations[player_index].war_exhaustion - 20.0).max(0.0));
+                round2((nations[player_index].war_exhaustion - 20.0 * relief).max(0.0));
             nations[target_index].war_exhaustion =
-                round2((nations[target_index].war_exhaustion - 20.0).max(0.0));
-            nations[player_index].stability_pct =
-                round2(clamp(nations[player_index].stability_pct + 6.0, 0.0, 100.0));
-            nations[player_index].unrest_pct =
-                round2(clamp(nations[player_index].unrest_pct - 8.0, 0.0, 100.0));
-            nations[target_index].stability_pct =
-                round2(clamp(nations[target_index].stability_pct + 6.0, 0.0, 100.0));
+                round2((nations[target_index].war_exhaustion - 20.0 * relief).max(0.0));
+            nations[player_index].stability_pct = round2(clamp(
+                nations[player_index].stability_pct + 6.0 * relief,
+                0.0,
+                100.0,
+            ));
+            nations[player_index].unrest_pct = round2(clamp(
+                nations[player_index].unrest_pct - 8.0 * relief,
+                0.0,
+                100.0,
+            ));
+            nations[target_index].stability_pct = round2(clamp(
+                nations[target_index].stability_pct + 6.0 * relief,
+                0.0,
+                100.0,
+            ));
             nations[player_index].war_count = (nations[player_index].war_count - 1.0).max(0.0);
             nations[target_index].war_count = (nations[target_index].war_count - 1.0).max(0.0);
             nations[player_index].shift_groups(&[
-                (SocialGroupId::MiddleClass, 5.0),
-                (SocialGroupId::Youth, 6.0),
-                (SocialGroupId::Business, 4.0),
+                (SocialGroupId::MiddleClass, 5.0 * relief),
+                (SocialGroupId::Youth, 6.0 * relief),
+                (SocialGroupId::Business, 4.0 * relief),
             ]);
             intel.set_relation_pair(player, target_iso, -35.0);
             wars.fronts.retain(|war| {
@@ -626,6 +659,37 @@ pub fn act_detailed(
     }
 }
 
+/// Relations lost with every other member when a nation attacks its own bloc.
+pub(crate) const ALLY_ATTACK_RELATION: f64 = -25.0;
+
+/// Attacking an ally ends the alliance: the attacker leaves every bloc shared
+/// with the target and the other members react. Returns the blocs left.
+fn break_shared_alliances(
+    attacker: &str,
+    target_iso: &str,
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+) -> Vec<String> {
+    let (Some(attacker_index), Some(target_index)) =
+        (index_of(nations, attacker), index_of(nations, target_iso))
+    else {
+        return Vec::new();
+    };
+    let shared = nations[attacker_index].shared_alliances(&nations[target_index]);
+    for member in nations.iter() {
+        if member.iso_num != attacker
+            && member.iso_num != target_iso
+            && shared.iter().any(|id| member.has_alliance(id))
+        {
+            intel.shift_relation(attacker, &member.iso_num, ALLY_ATTACK_RELATION);
+        }
+    }
+    for id in &shared {
+        nations[attacker_index].leave_alliance(id);
+    }
+    shared
+}
+
 /// Effects of a declaration of war, whoever makes it: broken links and
 /// treaties, home front, defender's allies and the new front. Returns the allies
 /// that join the defender.
@@ -700,6 +764,7 @@ pub(crate) fn open_front(
         winner: String::new(),
         loser: String::new(),
         allies: joined_allies.clone(),
+        capitulated_day: None,
     });
     for treaty in &mut diplomacy.treaties {
         if treaty.active
@@ -1185,7 +1250,7 @@ mod tests {
             &mut nations,
             "040",
             true,
-            8,
+            187,
         )
         .expect_err("needs 10 CP");
         assert!(err.contains("10"));
@@ -1200,7 +1265,7 @@ mod tests {
             &mut nations,
             "040",
             true,
-            8,
+            187,
         )
         .expect("signs peace");
         assert!(message.contains("Trattato di pace firmato"));
@@ -1208,6 +1273,138 @@ mod tests {
         assert_eq!(wars.fronts.len(), 1);
         assert_eq!(intel.relation("380", "040"), -35.0);
         assert_eq!(intel.relation("040", "380"), -35.0);
+    }
+}
+
+#[cfg(test)]
+mod war_outcome_tests {
+    use super::*;
+    use crate::economy::{economy_for, with_test_player, world_isos};
+
+    struct World {
+        intel: IntelState,
+        wars: ActiveWars,
+        diplomacy: DiplomacyState,
+        nations: Vec<NationEconomy>,
+    }
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                intel: IntelState::default(),
+                wars: ActiveWars::default(),
+                diplomacy: DiplomacyState::default(),
+                nations: world_isos().filter_map(economy_for).collect(),
+            }
+        }
+
+        fn act(&mut self, action: ForeignAction, iso: &str, day: u32) -> Result<String, String> {
+            with_test_player("380", || {
+                act(
+                    action,
+                    &mut self.intel,
+                    &mut self.wars,
+                    &mut self.diplomacy,
+                    &mut self.nations,
+                    iso,
+                    true,
+                    day,
+                )
+            })
+        }
+
+        fn open(&mut self, attacker: &str, defender: &str) {
+            open_front(
+                attacker,
+                defender,
+                &mut self.nations,
+                &mut self.wars,
+                &mut self.intel,
+                &mut self.diplomacy,
+                10,
+            );
+        }
+
+        fn nation(&mut self, iso: &str) -> &mut NationEconomy {
+            self.nations.iter_mut().find(|n| n.iso_num == iso).unwrap()
+        }
+    }
+
+    #[test]
+    fn nobody_accepts_peace_on_the_day_of_the_attack() {
+        for (attacker, defender, enemy) in [("643", "380", "643"), ("380", "040", "040")] {
+            let mut world = World::new();
+            world.nation(enemy).war_exhaustion = 90.0;
+            world.open(attacker, defender);
+            let before = world.nation("380").clone();
+            let refusal = world
+                .act(ForeignAction::ProposePeace, enemy, 10)
+                .expect_err("refused");
+            assert!(refusal.contains("30 giorni"), "{refusal}");
+            let after = world.nation("380").clone();
+            assert_eq!(after.political_capital, before.political_capital);
+            assert_eq!(after.stability_pct, before.stability_pct);
+            assert_eq!(after.approval_pct, before.approval_pct);
+        }
+    }
+
+    #[test]
+    fn attrition_opens_the_way_to_peace_and_aggressors_hold_longer() {
+        let mut attacked = World::new();
+        attacked.open("643", "380");
+        attacked.nation("643").war_exhaustion = 25.0;
+        let refusal = attacked
+            .act(ForeignAction::ProposePeace, "643", 100)
+            .expect_err("the aggressor still has aims");
+        assert!(refusal.contains("logoramento al"), "{refusal}");
+        attacked.nation("643").war_exhaustion = 50.0;
+        attacked
+            .act(ForeignAction::ProposePeace, "643", 100)
+            .expect("worn out");
+
+        let mut attacker = World::new();
+        attacker.open("380", "040");
+        attacker.nation("040").war_exhaustion = 25.0;
+        attacker
+            .act(ForeignAction::ProposePeace, "040", 100)
+            .expect("a defender stops sooner");
+    }
+
+    #[test]
+    fn peace_dividend_grows_with_the_war_fought() {
+        let gain = |day: u32| {
+            let mut world = World::new();
+            world.open("643", "380");
+            world.nation("643").war_exhaustion = 100.0;
+            world.nation("380").stability_pct = 50.0;
+            world.act(ForeignAction::ProposePeace, "643", day).unwrap();
+            world.nation("380").stability_pct - 50.0
+        };
+        assert_eq!(gain(40), 1.0);
+        assert_eq!(gain(190), 6.0);
+        assert_eq!(gain(900), 6.0);
+    }
+
+    #[test]
+    fn attacking_an_ally_breaks_the_shared_blocs() {
+        let mut world = World::new();
+        let shared = {
+            let france = world.nation("250").clone();
+            world.nation("380").shared_alliances(&france)
+        };
+        assert!(shared.contains(&"NATO".to_string()));
+        let germany = world.intel.relation("380", "276");
+        let message = world
+            .act(ForeignAction::DeclareWar, "250", 10)
+            .expect("war on an ally");
+        assert!(message.contains("Esci da"), "{message}");
+        let france = world.nation("250").clone();
+        assert!(!world.nation("380").shares_alliance(&france));
+        for id in &shared {
+            assert!(!world.nation("380").has_alliance(id));
+            assert!(france.has_alliance(id));
+        }
+        assert!(world.intel.relation("380", "276") <= germany + ALLY_ATTACK_RELATION);
     }
 }
 
@@ -1455,6 +1652,7 @@ mod b3_tests {
             winner: String::new(),
             loser: String::new(),
             allies: Vec::new(),
+            capitulated_day: None,
         });
         let err = act_detailed(
             ForeignAction::PushEuFederation,

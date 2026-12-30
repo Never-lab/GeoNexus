@@ -61,10 +61,13 @@ pub fn advance_day(
     world.news.push_drafts(&nexus_news);
     let strategic = crate::choices::strategic(world.nexus, world.diplomacy);
     let player = player_iso();
+    if let Some(item) = mandate::advance_occupation(world.mandate, world.nations, player, day) {
+        world.news.push_drafts(&[item]);
+    }
     let Some(nation) = world
         .nations
         .iter_mut()
-        .find(|nation| nation.iso_num == player)
+        .find(|nation| nation.iso_num == player && !nation.is_annexed())
     else {
         return;
     };
@@ -333,6 +336,150 @@ mod tests {
             assert!(defaults > 0, "{iso}");
             assert!(end >= opening, "{iso}: debt {opening} -> {end}");
         }
+    }
+
+    fn won_war(iso: &str) -> Run {
+        let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
+        crate::economy::with_test_player("380", || {
+            crate::foreign::open_front(
+                "380",
+                iso,
+                &mut run.nations,
+                &mut run.wars,
+                &mut run.intel,
+                &mut run.diplomacy,
+                0,
+            );
+        });
+        run.wars.fronts.last_mut().unwrap().attacker_progress = 100.0;
+        run.nations
+            .iter_mut()
+            .find(|n| n.iso_num == iso)
+            .unwrap()
+            .war_exhaustion = 80.0;
+        run.advance(1);
+        assert!(run.wars.fronts.last().unwrap().is_capitulated());
+        run
+    }
+
+    #[test]
+    fn a_won_war_always_closes_whoever_governs() {
+        use crate::war::{TREATY_DEADLINE_DAYS, TREATY_INCUMBENT_DAYS};
+        for (government, term) in [(true, TREATY_DEADLINE_DAYS), (false, TREATY_INCUMBENT_DAYS)] {
+            let mut run = won_war("300");
+            run.campaign.player_government = government;
+            run.advance(term - 1);
+            assert!(run.wars.at_war("380", "300"), "still inside the term");
+            run.advance(1);
+            assert!(!run.wars.at_war("380", "300"), "government {government}");
+            assert_eq!(run.player().war_count, 0.0);
+            assert_eq!(run.nation("300").war_count, 0.0);
+            assert!(run
+                .news
+                .structured_items()
+                .iter()
+                .any(|item| item.title.starts_with("Trattato firmato: Italia")));
+        }
+    }
+
+    #[test]
+    fn a_war_stuck_in_an_old_save_closes_after_loading() {
+        let mut run = won_war("300");
+        let mut value = serde_json::to_value(&run.wars).unwrap();
+        for front in value["fronts"].as_array_mut().unwrap() {
+            front.as_object_mut().unwrap().remove("capitulated_day");
+        }
+        run.wars = serde_json::from_value(value).unwrap();
+        run.clock.day = 721;
+        run.campaign.player_government = false;
+        // No overdue election may hand the government back during the check.
+        run.nations
+            .iter_mut()
+            .find(|n| n.iso_num == "380")
+            .unwrap()
+            .next_election_day = 2000;
+        run.advance(crate::war::TREATY_INCUMBENT_DAYS + 1);
+        assert!(!run.wars.at_war("380", "300"));
+        assert_eq!(run.player().war_count, 0.0);
+    }
+
+    fn lost_war(term: crate::war::TreatyTerm) -> Run {
+        let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
+        crate::war::apply_treaty_to_nations(&mut run.nations, &mut run.intel, "643", "380", term);
+        run.advance(1);
+        run
+    }
+
+    #[test]
+    fn occupation_has_an_outcome_blocks_and_a_way_out() {
+        use crate::mandate::{LIBERATION_POINTS, OUTCOME_OCCUPIED};
+        let mut run = lost_war(crate::war::TreatyTerm::Occupation);
+        assert_eq!(run.mandate.outcome.as_deref(), Some(OUTCOME_OCCUPIED));
+
+        // The state survives a save made while the country is occupied.
+        run.mandate = serde_json::from_str(&serde_json::to_string(&run.mandate).unwrap()).unwrap();
+        run.nations = serde_json::from_str(&serde_json::to_string(&run.nations).unwrap()).unwrap();
+        assert_eq!(run.mandate.outcome.as_deref(), Some(OUTCOME_OCCUPIED));
+
+        let day = run.clock.day;
+        let law = crate::laws::catalog()[0].id;
+        crate::economy::with_test_player("380", || {
+            let index = run.nations.iter().position(|n| n.iso_num == "380").unwrap();
+            run.nations[index].political_capital = 100.0;
+            run.nations[index].treasury_b = 500.0;
+            let war = crate::foreign::act(
+                crate::foreign::ForeignAction::DeclareWar,
+                &mut run.intel,
+                &mut run.wars,
+                &mut run.diplomacy,
+                &mut run.nations,
+                "300",
+                true,
+                day,
+            )
+            .unwrap_err();
+            let player = &mut run.nations[index];
+            let bill = crate::laws::introduce_bill(player, true, law, false, day).unwrap_err();
+            let vote = crate::laws::propose(player, true, law, false).unwrap_err();
+            let doctrine =
+                crate::nexus::unlock_doctrine(&mut run.nexus, player, true, day, "nuc_t1")
+                    .unwrap_err();
+            for refusal in [war, bill, vote, doctrine] {
+                assert!(refusal.contains("sotto occupazione di Russia"), "{refusal}");
+            }
+        });
+
+        run.mandate.outcome = None;
+        run.advance(1);
+        assert_eq!(run.mandate.outcome, None, "announced once");
+        for _ in 0..LIBERATION_POINTS {
+            run.mandate.outcome = None;
+            run.advance(1);
+        }
+        assert!(!run.player().under_foreign_control());
+        assert_eq!(run.player().occupation_kind(), None);
+        assert_eq!(run.mandate.occupied_since, None);
+        assert!(run
+            .news
+            .structured_items()
+            .iter()
+            .any(|item| item.title == "Italia è libera"));
+    }
+
+    #[test]
+    fn annexation_of_the_player_ends_the_game() {
+        let mut run = lost_war(crate::war::TreatyTerm::Annexation);
+        assert_eq!(
+            run.mandate.outcome.as_deref(),
+            Some(crate::mandate::OUTCOME_ANNEXED)
+        );
+        run.mandate.outcome = None;
+        run.advance(40);
+        assert_eq!(
+            run.mandate.outcome.as_deref(),
+            Some(crate::mandate::OUTCOME_ANNEXED),
+            "nothing revives an annexed nation"
+        );
     }
 
     fn progress(run: &Run) -> crate::nexus::ScenarioProgress {

@@ -74,6 +74,26 @@ check**.
   default soon after costs more, and the third brings the government down. The preview of
   each choice uses the same books as the engine.
 
+## War outcomes: `#121`, `#122`, `#123` (2026-12-30, branch `fix/v1.6.0-war-outcomes`)
+
+Checked with automated tests only: **no on-screen check has been performed**.
+
+- **`#122` (a won war always closes)**: after the capitulation a governing player has 30 days
+  to dictate the treaty, then an armistice without concessions applies. In opposition the
+  incumbent government signs within 7 days, with reparations. The deadline shows in the HUD
+  and in the War section. In saves that were already stuck the term starts on the first day
+  played after loading (`WarFront.capitulated_day`).
+- **`#123` (peace and allies)**: nobody accepts peace before 30 days; after that duration,
+  exhaustion, front and who attacked all count. A refusal names the exhaustion or the front
+  needed. The benefit of peace grows with duration and is full at 180 days. Attacking an
+  ally means leaving every shared bloc and losing 25 relations with each other member; the
+  confirmation says so first.
+- **`#121` (occupied nation)**: occupation opens an outcome screen. The player goes on as a
+  government in exile or ends the game. War, laws and doctrines are blocked in the engine; a
+  bill under way stays suspended. Liberation takes 360 days, down to half if the occupier is
+  at war, exhausted or unstable. Annexation ends the game.
+- The AI no longer attacks occupied countries, and an occupied country declares no war.
+
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 
 Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

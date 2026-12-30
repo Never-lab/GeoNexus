@@ -2990,6 +2990,7 @@ mod tests {
             winner: String::new(),
             loser: String::new(),
             allies: Vec::new(),
+            capitulated_day: None,
         });
         assert!(send_ministerial_mission(
             &mut player,

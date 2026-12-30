@@ -274,6 +274,25 @@ pub struct WarFront {
     /// Co-belligerent allies that entered in defense of `defender` (#8).
     #[serde(default)]
     pub allies: Vec<String>,
+    /// Day the winning player's treaty clock started; `None` until capitulation
+    /// and on older saves, where it starts at the first day played.
+    #[serde(default)]
+    pub capitulated_day: Option<u32>,
+}
+
+/// Days a governing player has to dictate the treaty before an armistice.
+pub const TREATY_DEADLINE_DAYS: u32 = 30;
+/// Days the incumbent government takes when the player is in opposition.
+pub const TREATY_INCUMBENT_DAYS: u32 = 7;
+
+/// Days left to close a front the player has won.
+pub fn treaty_days_left(war: &WarFront, government: bool, day: u32) -> u32 {
+    let term = if government {
+        TREATY_DEADLINE_DAYS
+    } else {
+        TREATY_INCUMBENT_DAYS
+    };
+    (war.capitulated_day.unwrap_or(day) + term).saturating_sub(day)
 }
 
 impl WarFront {
@@ -1269,11 +1288,46 @@ pub fn send_aid(
     })
 }
 
+/// No belligerent talks peace before this many days of war.
+const PEACE_MIN_DAYS: u32 = 30;
+/// Willingness an enemy needs to accept a ceasefire.
+const PEACE_THRESHOLD: f64 = 30.0;
+/// Days of war after which peace brings its full relief at home.
+const PEACE_FULL_RELIEF_DAYS: f64 = 180.0;
+
+pub fn war_days(war: &WarFront, day: u32) -> u32 {
+    (i64::from(day) - i64::from(war.start_day)).max(0) as u32
+}
+
+/// Share of the peace dividend earned by the war actually fought, `0..=1`.
+pub fn peace_relief_share(war: &WarFront, day: u32) -> f64 {
+    clamp(
+        f64::from(war_days(war, day)) / PEACE_FULL_RELIEF_DAYS,
+        0.0,
+        1.0,
+    )
+}
+
+/// How ready the enemy is to stop: long wars, exhaustion and a front going the
+/// player's way push for it. Whoever attacked still has aims to reach.
+fn peace_willingness(war: &WarFront, opponent: &NationEconomy, player: &str, day: u32) -> f64 {
+    let aims = if war.attacker == opponent.iso_num {
+        -10.0
+    } else {
+        10.0
+    };
+    f64::from(war_days(war, day)).min(200.0) * 0.15
+        + opponent.war_exhaustion * 0.6
+        + player_front_progress(war, player) * 0.4
+        + aims
+}
+
 pub fn ceasefire_refusal(
     wars: &ActiveWars,
     nations: &[NationEconomy],
     player: &str,
     target_iso: &str,
+    day: u32,
 ) -> Option<String> {
     let war = wars.fronts.iter().find(|war| {
         (war.attacker == player && war.defender == target_iso)
@@ -1284,15 +1338,47 @@ pub fn ceasefire_refusal(
     }
     let progress = player_front_progress(war, player);
     let opponent = nations.iter().find(|nation| nation.iso_num == target_iso)?;
-    if progress < -20.0 && opponent.war_exhaustion < 55.0 {
+    let days = war_days(war, day);
+    let role = if war.attacker == target_iso {
+        "ha attaccato e non ha ancora raggiunto i suoi obiettivi"
+    } else {
+        "è stato attaccato e vuole garanzie"
+    };
+    if days < PEACE_MIN_DAYS {
         return Some(format!(
-            "{} rifiuta la pace: il fronte è a tuo sfavore ({}) e il loro logoramento è ancora basso ({}%).",
+            "{} rifiuta la pace: {role}. Nessuna trattativa prima di {PEACE_MIN_DAYS} giorni di guerra (ne mancano {}).",
             opponent.name,
-            js_round(progress),
+            PEACE_MIN_DAYS - days
+        ));
+    }
+    let gap = PEACE_THRESHOLD - peace_willingness(war, opponent, player, day);
+    if gap <= 0.0 {
+        return None;
+    }
+    let needed_exhaustion = (opponent.war_exhaustion + gap / 0.6).ceil();
+    let needed_progress = (progress + gap / 0.4).ceil();
+    let mut ways = Vec::new();
+    if needed_exhaustion <= 100.0 {
+        ways.push(format!(
+            "il loro logoramento al {needed_exhaustion:.0}% (ora {}%)",
             js_round(opponent.war_exhaustion)
         ));
     }
-    None
+    if needed_progress < 100.0 {
+        ways.push(format!(
+            "il fronte a {needed_progress:+.0} (ora {:+.0})",
+            js_round(progress)
+        ));
+    }
+    let need = if ways.is_empty() {
+        "Servono insieme più logoramento nemico e un fronte migliore.".to_string()
+    } else {
+        format!(
+            "Serve {}; anche il passare del tempo li avvicina alla pace.",
+            ways.join(" oppure ")
+        )
+    };
+    Some(format!("{} rifiuta la pace: {role}. {need}", opponent.name))
 }
 
 fn nation_name(nations: &[NationEconomy], iso: &str) -> String {
@@ -1309,6 +1395,7 @@ pub fn advance_wars(
     wars: &mut ActiveWars,
     nations: &mut [NationEconomy],
     intel: &mut IntelState,
+    player_government: bool,
     day: u32,
 ) -> Vec<NewsDraft> {
     let player = player_iso();
@@ -1345,7 +1432,39 @@ pub fn advance_wars(
                 });
                 continue;
             }
-            next.push(war);
+            war.capitulated_day.get_or_insert(day);
+            if war.winner.is_empty()
+                || war.loser.is_empty()
+                || treaty_days_left(&war, player_government, day) > 0
+            {
+                next.push(war);
+                continue;
+            }
+            // Nobody signed in time: the war closes anyway.
+            let (term, reason) = if player_government {
+                (
+                    TreatyTerm::StatusQuo,
+                    "Il termine per dettare le condizioni è scaduto.",
+                )
+            } else {
+                (
+                    TreatyTerm::Reparations,
+                    "Firma il governo in carica, senza il tuo partito.",
+                )
+            };
+            let detail = apply_treaty_to_nations(nations, intel, &war.winner, &war.loser, term);
+            news.push(NewsDraft {
+                day,
+                category: "war",
+                severity: "warning",
+                title: format!(
+                    "Trattato firmato: {} e {}",
+                    nation_name(nations, &war.winner),
+                    nation_name(nations, &war.loser)
+                ),
+                body: format!("{reason} {detail}"),
+                nation_iso: war.loser,
+            });
             continue;
         }
         if war.attacker != player {
@@ -1394,6 +1513,7 @@ pub fn advance_wars(
             let loser_iso = loser.clone();
             war.capitulated = true;
             war.phase = WarPhase::Capitulated;
+            war.capitulated_day = Some(day);
             war.winner = winner;
             war.loser = loser;
             next.push(war);
@@ -1402,7 +1522,11 @@ pub fn advance_wars(
                 category: "war",
                 severity: "critical",
                 title: format!("{loser_name} capitola davanti a {winner_name}"),
-                body: "Il fronte è crollato. Dalla sezione Guerra puoi dettare il trattato.".into(),
+                body: if player_government {
+                    format!("Il fronte è crollato. Dalla sezione Guerra puoi dettare il trattato entro {TREATY_DEADLINE_DAYS} giorni, poi scatta un armistizio senza cessioni.")
+                } else {
+                    format!("Il fronte è crollato. Il governo in carica firma il trattato entro {TREATY_INCUMBENT_DAYS} giorni.")
+                },
                 nation_iso: loser_iso,
             });
             continue;
@@ -1489,6 +1613,7 @@ mod tests {
             winner: String::new(),
             loser: String::new(),
             allies: Vec::new(),
+            capitulated_day: None,
         }
     }
 
@@ -2142,10 +2267,10 @@ mod tests {
     }
 
     #[test]
-    fn ceasefire_refusal_matches_web_messages() {
+    fn ceasefire_refusal_explains_what_is_missing() {
         let mut nations = sample_nations();
         let wars = wars_with(vec![front("380", "040", 0)]);
-        assert!(ceasefire_refusal(&wars, &nations, "380", "250").is_none());
+        assert!(ceasefire_refusal(&wars, &nations, "380", "250", 0).is_none());
         let mut war = front("380", "040", 0);
         war.attacker_progress = -40.0;
         let wars = wars_with(vec![war.clone()]);
@@ -2154,20 +2279,20 @@ mod tests {
             .find(|n| n.iso_num == "040")
             .unwrap()
             .war_exhaustion = 12.0;
-        let refusal = ceasefire_refusal(&wars, &nations, "380", "040").expect("refused");
+        let refusal = ceasefire_refusal(&wars, &nations, "380", "040", 60).expect("refused");
         assert!(refusal.contains("Austria rifiuta la pace"));
-        assert!(refusal.contains("(-40)"));
-        assert!(refusal.contains("(12%)"));
+        assert!(refusal.contains("(ora -40)"));
+        assert!(refusal.contains("(ora 12%)"));
         nations
             .iter_mut()
             .find(|n| n.iso_num == "040")
             .unwrap()
-            .war_exhaustion = 60.0;
-        assert!(ceasefire_refusal(&wars, &nations, "380", "040").is_none());
+            .war_exhaustion = 80.0;
+        assert!(ceasefire_refusal(&wars, &nations, "380", "040", 60).is_none());
         war.capitulated = true;
         let wars = wars_with(vec![war]);
         assert_eq!(
-            ceasefire_refusal(&wars, &nations, "380", "040").unwrap(),
+            ceasefire_refusal(&wars, &nations, "380", "040", 60).unwrap(),
             "La guerra è già decisa: il trattato si firma dalla sezione Guerra."
         );
     }
@@ -2184,7 +2309,7 @@ mod tests {
         war.attacker_directive = CampaignDirective::Offensive;
         war.attacker_priority = ReinforcementPriority::High;
         let mut wars = wars_with(vec![war]);
-        let news = advance_wars(&mut wars, &mut nations, &mut intel, 5);
+        let news = advance_wars(&mut wars, &mut nations, &mut intel, true, 5);
         assert_eq!(wars.fronts.len(), 1);
         let war = &wars.fronts[0];
         assert_eq!(war.phase, WarPhase::Capitulated);
@@ -2221,7 +2346,7 @@ mod tests {
         let mut war = front("040", "380", 0);
         war.attacker_progress = 99.6;
         let mut wars = wars_with(vec![war]);
-        let news = advance_wars(&mut wars, &mut nations, &mut intel, 7);
+        let news = advance_wars(&mut wars, &mut nations, &mut intel, true, 7);
         assert!(wars.fronts.is_empty());
         let italy = find(&nations, "380");
         assert_eq!(italy.controller_iso, "040");
@@ -2247,7 +2372,7 @@ mod tests {
         war.attacker_progress = 10.0;
         // Neither is the default player (380), so this is AI-AI.
         let mut wars = wars_with(vec![war]);
-        let news = advance_wars(&mut wars, &mut nations, &mut intel, 9);
+        let news = advance_wars(&mut wars, &mut nations, &mut intel, true, 9);
         assert!(wars.fronts.is_empty());
         let ukraine = find(&nations, "804");
         assert!(ukraine.controller_iso.is_empty());
@@ -2277,7 +2402,7 @@ mod tests {
         assert_eq!(wars.fronts[0].attacker_commit, expected);
         // A stale commit from an old save gets refreshed at the next day tick too.
         wars.fronts[0].attacker_commit = default_commit();
-        let _ = advance_wars(&mut wars, &mut nations, &mut intel, 1);
+        let _ = advance_wars(&mut wars, &mut nations, &mut intel, true, 1);
         assert_eq!(wars.fronts[0].attacker_commit, expected);
     }
 

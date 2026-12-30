@@ -97,6 +97,26 @@ Issue #101, #114 e #117. Verificate solo con i test automatici: **la prova a sch
   di 10 al mese. Un secondo default ravvicinato costa di più, al terzo il governo cade.
   L'anteprima delle scelte usa gli stessi conti del motore.
 
+## Esiti della guerra: `#121`, `#122`, `#123` (2026-12-30, branch `fix/v1.6.0-war-outcomes`)
+
+Verificati solo con i test automatici: **la prova a schermo non è stata eseguita**.
+
+- **`#122` (guerra vinta sempre chiusa)**: dopo la capitolazione il giocatore al governo ha
+  30 giorni per dettare il trattato, poi scatta un armistizio senza cessioni. All'opposizione
+  firma il governo in carica entro 7 giorni, con riparazioni. La scadenza è visibile nell'HUD
+  e nella sezione Guerra. Nei salvataggi già bloccati il termine parte dal primo giorno
+  giocato dopo il caricamento (`WarFront.capitulated_day`).
+- **`#123` (pace e alleati)**: nessuno accetta la pace prima di 30 giorni; poi contano
+  durata, logoramento, fronte e chi ha attaccato. Il rifiuto dice quale logoramento o quale
+  fronte serve. Il beneficio della pace cresce con la durata ed è pieno a 180 giorni.
+  Attaccare un alleato fa uscire da tutti i blocchi condivisi e costa 25 relazioni con ogni
+  altro membro; la conferma lo dice prima.
+- **`#121` (nazione occupata)**: l'occupazione apre una schermata di esito. Si continua come
+  governo in esilio o si chiude la partita. Guerra, leggi e dottrine sono bloccate nel motore;
+  un disegno di legge in corso resta sospeso. La liberazione arriva in 360 giorni, fino a metà
+  se l'occupante è in guerra, logorato o instabile. L'annessione chiude la partita.
+- L'IA non attacca più Paesi già occupati e un Paese occupato non dichiara guerra.
+
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
 Corrette le 13 issue `#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,

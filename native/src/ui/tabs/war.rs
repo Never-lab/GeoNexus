@@ -69,6 +69,25 @@ pub(crate) fn draw_tab_war(
         .collect();
     let mut action: Option<WarUiAction> = None;
 
+    if let Some(refusal) = player_economy
+        .as_ref()
+        .and_then(|economy| economy.occupation_refusal())
+    {
+        let left = crate::mandate::LIBERATION_POINTS.saturating_sub(world.7.liberation_points);
+        crate::theme::notice(crate::theme::ACCENT_CRIMSON).show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "{refusal} Liberazione entro {left} giorni, prima se l’occupante si indebolisce."
+                    ))
+                    .size(13.0)
+                    .color(crate::theme::TEXT_PRIMARY),
+                )
+                .wrap(),
+            );
+        });
+    }
+
     war_frame(ui, |ui| {
         if let Some(economy) = &player_economy {
             ui.horizontal(|ui| {
@@ -552,6 +571,16 @@ pub(crate) fn draw_tab_war(
                 });
             }
             if player_won {
+                let left = crate::war::treaty_days_left(war, government, clock.day);
+                ui.label(
+                    egui::RichText::new(if government {
+                        format!("Detta il trattato entro {left} giorni, poi scatta un armistizio senza cessioni.")
+                    } else {
+                        format!("Sei all’opposizione: il governo in carica firma entro {left} giorni.")
+                    })
+                    .size(12.0)
+                    .color(crate::theme::ACCENT_AMBER),
+                );
                 ui.horizontal_wrapped(|ui| {
                     for term in TreatyTerm::ALL {
                         if war_action_button(ui, term.label(), government) {

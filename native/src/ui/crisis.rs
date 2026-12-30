@@ -472,6 +472,7 @@ pub(crate) fn draw_red_phone_modal(
 }
 
 /// Modale esito mandato / Crisi del Debito / Caduta del Governo (Issue #38).
+/// `true` quando il giocatore chiude la partita e torna al menu.
 pub(crate) fn draw_outcome_modal(
     ctx: &egui::Context,
     clock: &GameClock,
@@ -479,10 +480,20 @@ pub(crate) fn draw_outcome_modal(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     news: &mut NewsLog,
     tab: &mut UiTab,
-) {
+) -> bool {
     let Some(outcome) = world.7.outcome.clone() else {
-        return;
+        return false;
     };
+    let is_occupied = outcome == mandate::OUTCOME_OCCUPIED;
+    let is_annexed = outcome == mandate::OUTCOME_ANNEXED;
+    let holder = if is_occupied || is_annexed {
+        player_nation(economies)
+            .and_then(|nation| crate::economy::nation_name(&nation.controller_iso))
+            .unwrap_or("una potenza straniera")
+    } else {
+        ""
+    };
+    let mut menu_clicked = false;
     let is_debt_crisis = outcome == "Default sovrano";
     let is_gov_fall = outcome == "Caduta del governo";
     let _ = crate::modals::backdrop(ctx, "outcome-backdrop", 199);
@@ -512,6 +523,8 @@ pub(crate) fn draw_outcome_modal(
                 "Crisi del debito e commissariamento"
             } else if is_gov_fall {
                 "Sfiducia parlamentare"
+            } else if is_occupied || is_annexed {
+                "Guerra perduta"
             } else {
                 "Esito del mandato"
             };
@@ -520,7 +533,17 @@ pub(crate) fn draw_outcome_modal(
                 .inner_margin(egui::Margin::symmetric(20, 16))
                 .show(ui, |ui| {
                     ui.set_width(width - 40.0);
-                    let detail = if is_debt_crisis {
+                    let occupation_text = if is_annexed {
+                        format!("La nazione non esiste più: territorio, economia e istituzioni passano a {holder}. La partita finisce qui.")
+                    } else {
+                        format!(
+                            "{holder} occupa il Paese. Dichiarazioni di guerra, leggi e dottrine sono sospese. Puoi continuare come governo in esilio: la resistenza libera il Paese in {} giorni, o in metà tempo se l’occupante è in guerra, logorato o instabile.",
+                            mandate::LIBERATION_POINTS
+                        )
+                    };
+                    let detail = if is_occupied || is_annexed {
+                        occupation_text.as_str()
+                    } else if is_debt_crisis {
                         "I mercati hanno chiuso l'accesso al rifinanziamento: scegli una manovra d'emergenza per evitare il collasso finanziario dello Stato."
                     } else if is_gov_fall {
                         "La tua maggioranza è crollata tra sfiducia e tensioni. Si insedia un governo rivale: passi all'Opposizione con 180 giorni per preparare la rivincita alle urne."
@@ -561,6 +584,10 @@ pub(crate) fn draw_outcome_modal(
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let btn_label = if is_gov_fall {
                                 "Passa all’opposizione"
+                            } else if is_occupied {
+                                "Governo in esilio"
+                            } else if is_annexed {
+                                "Torna al menu"
                             } else {
                                 "Continua"
                             };
@@ -574,7 +601,24 @@ pub(crate) fn draw_outcome_modal(
                             )
                             .clicked()
                             {
-                                continue_clicked = true;
+                                if is_annexed {
+                                    menu_clicked = true;
+                                } else {
+                                    continue_clicked = true;
+                                }
+                            }
+                            if is_occupied
+                                && crate::theme::button_sized_surface(
+                                    ui,
+                                    "Termina la partita",
+                                    crate::theme::ButtonVariant::Secondary,
+                                    crate::theme::ButtonSize::Medium,
+                                    egui::vec2(160.0, 34.0),
+                                    true,
+                                )
+                                .clicked()
+                            {
+                                menu_clicked = true;
                             }
                         });
                         });
@@ -586,6 +630,7 @@ pub(crate) fn draw_outcome_modal(
     } else if continue_clicked {
         acknowledge_player_transition(world, economies, clock.day, news, tab);
     }
+    menu_clicked
 }
 
 /// Optional Quarterly Briefing modal every 90 days (Issue #38).

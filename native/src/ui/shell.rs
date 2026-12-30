@@ -484,7 +484,14 @@ pub(crate) fn draw_nation_panel(
                 let mut clicked_chip: Option<HudKpi> = None;
                 let mut toggled_guide: Option<(HudKpi, egui::Rect)> = None;
                 let mut clicked_deadline: Option<HudDeadline> = None;
-                let deadline = next_hud_deadline(clock.day, economy, &world.6, &world.7);
+                let deadline = next_hud_deadline(
+                    clock.day,
+                    economy,
+                    &world.6,
+                    &world.7,
+                    &world.2,
+                    world.5.player_government,
+                );
 
                 ui.scope_builder(
                     egui::UiBuilder::new()
@@ -1357,7 +1364,22 @@ ui.set_height(28.0);
         &mut news,
         sfx,
     );
-    draw_outcome_modal(ctx, &clock, &mut world, &mut economies, &mut news, &mut tab);
+    if draw_outcome_modal(ctx, &clock, &mut world, &mut economies, &mut news, &mut tab) {
+        return_to_main_menu(
+            overlay,
+            &mut clock,
+            &mut time_speed,
+            &mut world,
+            &mut economies,
+            &mut news,
+            focus,
+            phase,
+            &mut tab,
+            &mut inspector_tab,
+            &mut shell.start_menu,
+            &mut shell.economy_ui,
+        );
+    }
     draw_quarterly_report_modal(ctx, &mut world);
     // Nation labels and major cities (<= 5 per nation): never over modals.
     if **phase == PlayPhase::Running && !modal_open && !block.modal_open {
