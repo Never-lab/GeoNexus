@@ -8,8 +8,8 @@ use crate::vfx_smoke::{BillboardVfx, VolumetricSmokeMaterial, VolumetricVfxAsset
 use crate::world3d::military::{TrailKind, TrailParticle, VolumetricBattleParticle};
 use crate::world3d::models::World3dPalette;
 
-/// Most entities per pool. Past the cap the new particle is skipped. The full
-/// map settles below 900 trails and 200 puffs.
+/// Most entities per pool; past the cap a new particle is skipped. The whole
+/// `map-war` bench scene has about 1200 entities more than the globe.
 pub(crate) const MAX_TRAILS: usize = 1536;
 const MAX_PUFFS: usize = 768;
 
