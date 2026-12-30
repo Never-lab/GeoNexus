@@ -175,6 +175,14 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Codice morto: `#107` (2026-12-30, branch `chore/v1.8.0-dead-code`)
+
+- Nessun `#[allow(dead_code)]` nel crate: il codice senza chiamanti è rimosso, quello usato
+  solo dai test è `#[cfg(test)]`, le eccezioni volute usano `#[expect(..., reason)]`.
+- Rimossi: missioni ministeriali (sostituite da `Vertici tra Funzionari`), salvataggio a
+  slot singolo, `set_commit`, il catalogo GLB sempre vuoto con il suo sistema di avvio e
+  `ship_cargo_a.glb`, che nessuno mostrava. Nessun cambio di gioco.
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.
@@ -409,12 +417,10 @@ criteri sul codice aveva trovato effetti solo dichiarati.
 - Asset pesanti (`world_2026.json`, `admin1.json`, `world_countries.geojson`) e
   ritratti sono ora inclusi nel binario con `include_str!` / `include_bytes!`: l'EXE
   release è autonomo, senza cartella `assets`.
-- Anche `ship_cargo_a.glb` (Kenney Watercraft Kit, CC0 1.0; credito facoltativo
-  “Watercraft Kit by Kenney”) e la PNG Blue Marble (NASA Blue Marble: Next
-  Generation, gennaio 2004; pubblico dominio, attribuzione Reto Stöckli / NASA
-  Earth Observatory) sono asset runtime embedded. `.blend` è solo authoring, non
-  viene caricato a runtime. Crediti e fonti sono in
-  `native/src/assets/ships/CREDITS.md` e `native/src/assets/earth/CREDITS.md`.
+- Anche la Blue Marble (NASA Blue Marble: Next Generation, gennaio 2004; pubblico
+  dominio, attribuzione Reto Stöckli / NASA Earth Observatory) è un asset runtime
+  embedded. `.blend` è solo authoring, non viene caricato a runtime. Crediti e fonti
+  sono in `native/src/assets/earth/CREDITS.md`.
 - In build release i file scrivibili (`saves/`, `_userdata/`) stanno accanto all'EXE
   (portable); in sviluppo restano in `native/saves` e `native/_userdata`.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,

@@ -48,14 +48,14 @@ testati restano raggiungibili da `crate::ui`.
 | `events.rs` | `EventState`/`PendingEvent` con scelte in sospeso; crisi dinamiche e tempesta solare (`solar_storm_days`, `resolve_choice`) |
 | `laws.rs` | Catalogo leggi, iter parlamentare 15–30 gg (`ActiveBill`, `introduce_bill`, `tick_active_bill`), franchi tiratori su margini stretti (`apply_franchi_tiratori`), negoziazione singoli partiti (`party_negotiation_offers`, `negotiate_party_on_bill`), impatto su `coalition_cohesion`, abrogazione (`repeal_law`) (#37), voti (`forecast_votes_with_negotiations`, `VoteFactor`) |
 | `politics.rs` | Gruppi sociali, approvazione, scioperi, elezioni, transizione a governo rivale su caduta esecutivo (`form_caretaker_opposition_government`, #38) |
-| `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, 4 direttive con trade-off reali (#36), Rapporto Intelligence estero (`intelligence_report`, #9), scandali, missioni bilaterali |
+| `cabinet.rs` | Ministeri, politici in gabinetto, modificatori, 4 direttive con trade-off reali (#36), Rapporto Intelligence estero (`intelligence_report`, #9), scandali |
 | `mandate.rs` | Mandato di governo, 3 Promesse di Legislatura live (`LegislaturePromise`), transizione giocabile all'Opposizione (`acknowledge_with_transition`), Crisi del Debito a 3 scelte (`DebtCrisisChoice`/`resolve_debt_crisis`), Rapporto Trimestrale ogni 90 gg (`QuarterlyReport`) (#38) |
 | `sim.rs` | Giorno di gioco completo (`advance_day`), usato dall'orologio e dai test su più anni |
 | `choices.rs` | Scelte del giocatore ricavate dallo stato, per promesse e obiettivi |
 | `campaign.rs` | Campagna elettorale, carriera, elezioni |
 | `politicians.rs`, `politician_pools.rs` | Identità e roster deterministico dei politici su 17 culture (incluso pool `ROMANIA` dedicato, #22) |
 | `diplomacy.rs` | Trattati e proposte, negoziazione (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), vertici a 6 track (`SummitTrack`, `hold_summit`/`hold_summit_roll`), storico (`ExchangeRecord`/`exchange_log`), Federazione Europea, azioni diplomatiche |
-| `foreign.rs` | Azioni verso nazioni estere (alleanza con news #5, guerra con ingresso deterministico co-belligeranti #8, pace, missioni, accordi, sanzioni) |
+| `foreign.rs` | Azioni verso nazioni estere (alleanza con news #5, guerra con ingresso deterministico co-belligeranti #8, pace, accordi, sanzioni) |
 | `intel.rs` | Agenzie (`Agency::dossier`), budget, posture, operazioni, sanzioni a strumenti (`SanctionInstrument`: commercio, finanza, energia) e coda rappresaglia IA (`pending_sanction_retaliation`, #6), relazioni |
 | `war.rs` | Fronti (`WarFront.allies` co-belligeranti #8), difesa in pace, forze, direttive/priorità, briefing, trattati, occupazione/annessione |
 | `news.rs` | `NewsDraft`/`NewsItem` strutturati e `NewsLog` in memoria (categoria, gravità, titolo, corpo, nazione; max 100 voci) |
@@ -208,8 +208,6 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
   Stöckli / NASA Earth Observatory;
 - `native/src/assets/models/*.glb`: 20 modelli 3D (censimento in
   `native/assets/authoring/README.md`, crediti in `CREDITS.md` della stessa cartella);
-- `native/src/assets/ships/ship_cargo_a.glb`: Kenney Watercraft Kit, CC0 1.0;
-  credito facoltativo “Watercraft Kit by Kenney”;
 - gli shader WGSL di `native/src/shaders/` (`embedded_asset!`).
 
 Il codice usa `include_str!`/`include_bytes!` per dati e ritratti, e

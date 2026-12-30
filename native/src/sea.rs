@@ -83,15 +83,14 @@ impl LandGrid {
         lat_lon_to_vec3(lat, lon, 1.0)
     }
 
-    // Used by the free `is_land_dir` below (tests and route builders).
-    #[allow(dead_code)]
-    pub(crate) fn is_land_latlon(&self, lat: f32, lon: f32) -> bool {
+    #[cfg(test)]
+    fn is_land_latlon(&self, lat: f32, lon: f32) -> bool {
         let (ix, iy) = Self::cell_of_latlon(lat, lon);
         self.land[Self::idx(ix, iy)]
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn is_land_dir(&self, dir: Vec3) -> bool {
+    #[cfg(test)]
+    fn is_land_dir(&self, dir: Vec3) -> bool {
         let Some((lat, lon)) = dir_to_latlon(dir) else {
             return false;
         };
@@ -492,8 +491,8 @@ pub(crate) fn sea_path(from: Vec3, to: Vec3) -> Option<Arc<SeaPath>> {
     None
 }
 
-/// Land test against the shared grid (used by tests and route builders).
-#[allow(dead_code)]
+/// Land test against the shared grid.
+#[cfg(test)]
 pub(crate) fn is_land_dir(dir: Vec3) -> bool {
     grid().is_land_dir(dir)
 }

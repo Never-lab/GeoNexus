@@ -371,12 +371,6 @@ pub fn texture_for_size(
     Some(handle)
 }
 
-/// Returns (or decodes and caches once) the full-resolution HD egui texture for `key`.
-#[allow(dead_code)]
-pub fn texture_for(ctx: &egui::Context, key: &str) -> Option<egui::TextureHandle> {
-    texture_for_size(ctx, key, 768.0)
-}
-
 // --- ISO numeric -> ISO2 and ISO2 -> region tables (web countryCatalog /
 // portraitRegistry, 174 entries each) ----------------------------------------
 

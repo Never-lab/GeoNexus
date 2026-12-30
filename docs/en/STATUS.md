@@ -151,6 +151,14 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Dead code: `#107` (2026-12-30, branch `chore/v1.8.0-dead-code`)
+
+- No `#[allow(dead_code)]` left in the crate: code without callers is gone, test-only code
+  is `#[cfg(test)]`, and the deliberate exceptions use `#[expect(..., reason)]`.
+- Removed: ministerial missions (replaced by the officials' summits), the single-slot save
+  helpers, `set_commit`, the always empty GLB catalogue with its startup system, and
+  `ship_cargo_a.glb`, which nothing displayed. No gameplay change.
+
 ## UI defects after v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Saves**: the slot line wraps before the buttons, so the date stays readable.

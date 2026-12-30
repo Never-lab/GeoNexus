@@ -172,7 +172,6 @@ pub struct NationEconomy {
     /// saves keep deserializing; war logic now recomputes the bonus from live
     /// alliances and bilateral relations.
     #[serde(default)]
-    #[allow(dead_code)]
     pub(crate) ally_defense_bonus: f64,
     drought_severity: f64,
     crop_yield: f64,
@@ -325,26 +324,13 @@ impl Default for GlobalMarket {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum KpiTone {
     Positive,
     Negative,
     Neutral,
 }
 
-impl KpiTone {
-    #[allow(dead_code)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Positive => "positive",
-            Self::Negative => "negative",
-            Self::Neutral => "neutral",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)]
 pub struct KpiFactor {
     pub label: String,
     pub delta: f64,
@@ -353,7 +339,6 @@ pub struct KpiFactor {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)]
 pub struct KpiBreakdown {
     pub title: String,
     pub summary_value: String,
@@ -362,7 +347,6 @@ pub struct KpiBreakdown {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)]
 pub struct NationKpiBreakdowns {
     pub gdp: KpiBreakdown,
     pub treasury: KpiBreakdown,
@@ -2515,7 +2499,6 @@ pub const LAFFER_PEAKS: LafferPeaks = LafferPeaks {
 
 impl LafferPeaks {
     /// Peak for a UI tax key (`income`/`incomeTax`, `corporate`/`corporateTax`, ...).
-    #[allow(dead_code)]
     pub fn for_key(&self, key: &str) -> Option<f64> {
         match key {
             "income" | "incomeTax" => Some(self.income),
@@ -2527,7 +2510,6 @@ impl LafferPeaks {
         }
     }
 
-    #[allow(dead_code)]
     pub fn over_count(
         &self,
         income: f64,
@@ -2611,7 +2593,6 @@ impl NationEconomy {
 
 /// Web `makeFactor`: rounds the delta and classifies the tone, optionally
 /// inverting good/bad (higher spread/debt deltas are negative).
-#[allow(dead_code)]
 pub fn make_factor(label: &str, delta: f64, formatted: String, invert_good: bool) -> KpiFactor {
     let is_pos = delta > 0.0;
     let is_neg = delta < 0.0;
@@ -2636,7 +2617,6 @@ pub fn make_factor(label: &str, delta: f64, formatted: String, invert_good: bool
     }
 }
 
-#[allow(dead_code)]
 fn sort_by_magnitude(mut factors: Vec<KpiFactor>) -> Vec<KpiFactor> {
     factors.sort_by(|left, right| {
         right
@@ -2653,7 +2633,6 @@ fn sort_by_magnitude(mut factors: Vec<KpiFactor>) -> Vec<KpiFactor> {
 /// (GDP, treasury, debt/spread, energy grid, approval). Pure over the passed
 /// nation slice/diplomacy/wars so it works for any nation and never reads the
 /// global player for sanctions.
-#[allow(dead_code)]
 pub fn compute_nation_breakdowns(
     nation: &NationEconomy,
     nations: &[NationEconomy],
@@ -3695,7 +3674,6 @@ pub fn opening_snapshot(player_iso: &str, role_government: bool) -> OpeningSnaps
 }
 
 /// Synced Day-0 nation for menu/dossier fallbacks (web StartScreen preview).
-#[allow(dead_code)]
 pub fn opening_nation_for(player_iso: &str, iso_num: &str) -> Option<NationEconomy> {
     opening_snapshot(player_iso, true)
         .nations
@@ -4472,13 +4450,6 @@ impl NationEconomy {
                 self.research[index] = round1((self.research[index] - amount).max(0.0));
             }
         }
-    }
-
-    pub(crate) fn has_energy_surplus(&self) -> bool {
-        self.endowment[OIL] >= 1.1
-            || self.energy_reserve_ratio >= 1.12
-            || self.resources[OIL].net_export > 0.0
-            || self.resources[ENERGY].net_export > 0.0
     }
 
     pub(crate) fn accelerate_plants(&mut self, days: u32) -> u32 {
@@ -6244,7 +6215,8 @@ pub fn expand_player_region_slot(
     ))
 }
 
-#[allow(dead_code, clippy::too_many_arguments)]
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn build_player_plant_at(
     nations: &mut [NationEconomy],
     market: &GlobalMarket,
@@ -9179,11 +9151,6 @@ mod b3_tests {
         }
         assert!(breakdowns.energy.factors.len() <= 6);
         assert!(breakdowns.treasury.factors.len() <= 5);
-        assert!(breakdowns
-            .gdp
-            .factors
-            .iter()
-            .all(|factor| factor.tone.as_str() != ""));
         assert_eq!(
             make_factor("Positivo", 1.0, "+1".into(), false).tone,
             KpiTone::Positive

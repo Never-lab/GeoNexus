@@ -22,8 +22,8 @@ use crate::war::{ActiveWars, WarPhase};
 use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
     spawn_drone_children, spawn_fighter_children, spawn_missile_children, spawn_soldier_children,
-    spawn_tank_children, spawn_warship_children, BlenderModelOverrides, BuiltinGlbCatalog,
-    PulseGlow, RisingPuff, World3dPalette,
+    spawn_tank_children, spawn_warship_children, BlenderModelOverrides, PulseGlow, RisingPuff,
+    World3dPalette,
 };
 use crate::world3d::{
     globe_surface_transform, map_ground_transform, map_sea_transform, map_size, map_tank_transform,
@@ -804,7 +804,6 @@ pub(crate) fn sync_chokepoint_fleets(
     view: Res<MapView>,
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
-    builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     nexus: Res<NexusState>,
     cameras: Query<&MapCamera>,
@@ -886,7 +885,6 @@ pub(crate) fn sync_chokepoint_fleets(
                     spawn_warship_children(
                         parent,
                         &palette,
-                        &builtins,
                         &overrides,
                         carrier_here,
                         ring.clone(),
@@ -915,14 +913,7 @@ pub(crate) fn sync_chokepoint_fleets(
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
-                    spawn_warship_children(
-                        parent,
-                        &palette,
-                        &builtins,
-                        &overrides,
-                        carrier_here,
-                        ring,
-                    );
+                    spawn_warship_children(parent, &palette, &overrides, carrier_here, ring);
                 });
         }
     }
@@ -939,7 +930,6 @@ pub(crate) fn sync_war_front_units(
     view: Res<MapView>,
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
-    builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     wars: Res<ActiveWars>,
     borders: Option<Res<MapLandBorders>>,
@@ -1084,7 +1074,7 @@ pub(crate) fn sync_war_front_units(
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
-                    spawn_tank_children(parent, &palette, &builtins, &overrides, att_friendly);
+                    spawn_tank_children(parent, &palette, &overrides, att_friendly);
                 });
 
             // Flat-map defender tank seated flush ON TOP of mountains!
@@ -1118,7 +1108,7 @@ pub(crate) fn sync_war_front_units(
                     Pickable::IGNORE,
                 ))
                 .with_children(|parent| {
-                    spawn_tank_children(parent, &palette, &builtins, &overrides, def_friendly);
+                    spawn_tank_children(parent, &palette, &overrides, def_friendly);
                 });
 
             // Flanking 2-soldier tactical infantry fireteams alongside each
@@ -1238,7 +1228,7 @@ pub(crate) fn sync_war_front_units(
                         Pickable::IGNORE,
                     ))
                     .with_children(|parent| {
-                        spawn_tank_children(parent, &palette, &builtins, &overrides, att_friendly);
+                        spawn_tank_children(parent, &palette, &overrides, att_friendly);
                     });
                 commands
                     .spawn((
@@ -1261,7 +1251,7 @@ pub(crate) fn sync_war_front_units(
                         Pickable::IGNORE,
                     ))
                     .with_children(|parent| {
-                        spawn_tank_children(parent, &palette, &builtins, &overrides, def_friendly);
+                        spawn_tank_children(parent, &palette, &overrides, def_friendly);
                     });
             }
         }
@@ -1349,7 +1339,7 @@ pub(crate) fn sync_war_front_units(
                         entity.insert(MapSurface);
                     }
                     entity.with_children(|parent| {
-                        spawn_fighter_children(parent, &palette, &builtins, &overrides, friendly);
+                        spawn_fighter_children(parent, &palette, &overrides, friendly);
                     });
                 }
             }
@@ -1436,7 +1426,6 @@ pub(crate) fn drain_tactical_vfx(
     phase: Res<PlayPhase>,
     view: Res<MapView>,
     palette: Res<World3dPalette>,
-    builtins: Res<BuiltinGlbCatalog>,
     cameras: Query<&MapCamera>,
     overrides: Res<BlenderModelOverrides>,
     mut nexus: ResMut<NexusState>,
@@ -1576,7 +1565,6 @@ pub(crate) fn drain_tactical_vfx(
                         spawn_warship_children(
                             parent,
                             &palette,
-                            &builtins,
                             &overrides,
                             true,
                             Some(palette.neon_cyan.clone()),

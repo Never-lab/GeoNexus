@@ -48,14 +48,14 @@ helpers stay reachable from `crate::ui`.
 | `events.rs` | `EventState`/`PendingEvent` with pending choices; dynamic crises and solar storm (`solar_storm_days`, `resolve_choice`) |
 | `laws.rs` | Law catalogue, 15–30 day process (`ActiveBill`, `introduce_bill`, `tick_active_bill`), defectors on narrow margins (`apply_franchi_tiratori`), single-party negotiation (`party_negotiation_offers`, `negotiate_party_on_bill`), effect on `coalition_cohesion`, repeal (`repeal_law`, #37), votes (`forecast_votes_with_negotiations`, `VoteFactor`) |
 | `politics.rs` | Social groups, approval, strikes, elections, handover to a rival government when the executive falls (`form_caretaker_opposition_government`, #38) |
-| `cabinet.rs` | Ministries, politicians in office, modifiers, 4 directives with real trade-offs (#36), foreign intelligence report (`intelligence_report`, #9), scandals, bilateral missions |
+| `cabinet.rs` | Ministries, politicians in office, modifiers, 4 directives with real trade-offs (#36), foreign intelligence report (`intelligence_report`, #9), scandals |
 | `mandate.rs` | Government mandate, 3 live legislature promises (`LegislaturePromise`), playable move to opposition (`acknowledge_with_transition`), debt crisis with 3 choices (`DebtCrisisChoice`/`resolve_debt_crisis`), quarterly report every 90 days (`QuarterlyReport`) (#38) |
 | `sim.rs` | The full game day (`advance_day`), used by the clock and by multi-year tests |
 | `choices.rs` | Player decisions read back from the state, for promises and objectives |
 | `campaign.rs` | Election campaign, career, elections |
 | `politicians.rs`, `politician_pools.rs` | Identities and deterministic roster of politicians across 17 cultures (including a dedicated `ROMANIA` pool, #22) |
 | `diplomacy.rs` | Treaties and proposals (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), summits on 6 tracks (`SummitTrack`, `hold_summit`/`hold_summit_roll`), history (`ExchangeRecord`/`exchange_log`), European Federation, diplomatic actions |
-| `foreign.rs` | Actions towards foreign nations: alliance with news (#5), war with deterministic entry of co-belligerents (#8), peace, missions, deals, sanctions |
+| `foreign.rs` | Actions towards foreign nations: alliance with news (#5), war with deterministic entry of co-belligerents (#8), peace, deals, sanctions |
 | `intel.rs` | Agencies (`Agency::dossier`), budget, postures, operations, sanctions by instrument (`SanctionInstrument`: trade, finance, energy), AI retaliation queue (`pending_sanction_retaliation`, #6), relations |
 | `war.rs` | Fronts (`WarFront.allies` co-belligerents, #8), peacetime defence, forces, directives and priorities, briefing, treaties, occupation and annexation |
 | `news.rs` | Structured `NewsDraft`/`NewsItem` and in-memory `NewsLog` (category, severity, title, body, nation; at most 100 entries) |
@@ -202,8 +202,6 @@ Embedded in the binary, so no external folder is needed at runtime:
   Generation, January 2004, public domain; credit Reto Stöckli / NASA Earth Observatory;
 - `native/src/assets/models/*.glb`: 20 3D models (census in
   `native/assets/authoring/README.md`, credits in the folder's `CREDITS.md`);
-- `native/src/assets/ships/ship_cargo_a.glb`: Kenney Watercraft Kit, CC0 1.0; optional
-  credit "Watercraft Kit by Kenney";
 - the WGSL shaders in `native/src/shaders/`.
 
 The code uses `include_str!`/`include_bytes!` for data and portraits and `embedded_asset!`

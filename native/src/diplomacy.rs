@@ -131,7 +131,6 @@ pub struct SummitTrackMeta {
 
 impl SummitTrack {
     /// Web `SUMMIT_TRACK_ORDER`.
-    #[allow(dead_code)]
     pub const ORDER: [Self; 6] = [
         Self::HeadsOfGovernment,
         Self::Foreign,
@@ -141,7 +140,6 @@ impl SummitTrack {
         Self::Intelligence,
     ];
 
-    #[allow(dead_code)]
     pub fn meta(self) -> SummitTrackMeta {
         let (label, short_label, description, effects_preview, tradeoff_preview) = match self {
             Self::HeadsOfGovernment => (
@@ -205,7 +203,6 @@ impl SummitTrack {
 /// Bilateral summit official lookup exposed to the Foreign inspector:
 /// `fallback = false` for the host (vacant ministry blocks the summit),
 /// `fallback = true` for the guest (falls back to the Head of Government).
-#[allow(dead_code)]
 pub fn summit_official(
     nation: &NationEconomy,
     track: SummitTrack,
@@ -216,7 +213,6 @@ pub fn summit_official(
 
 /// Remaining cooldown days for `(player, target_iso, track)` at `day`
 /// (web `getSummitCooldownRemaining`); 0 when ready.
-#[allow(dead_code)]
 pub fn summit_cooldown_remaining(
     diplomacy: &DiplomacyState,
     target_iso: &str,
@@ -233,18 +229,10 @@ pub fn summit_cooldown_remaining(
 }
 
 /// Human label for a treaty kind (web `TREATY_CATALOG[kind].label`).
-#[allow(dead_code)]
 pub fn treaty_kind_label(kind: TreatyKind) -> &'static str {
     treaty_label(kind)
 }
 
-/// Label/short label of a summit track for news and UI chips.
-#[allow(dead_code)]
-pub fn summit_track_label(track: SummitTrack) -> &'static str {
-    track_label(track)
-}
-
-#[allow(dead_code)]
 pub fn summit_track_short_label(track: SummitTrack) -> &'static str {
     track_short_label(track)
 }
@@ -1242,7 +1230,6 @@ pub fn treaty_proposal_sanction_block(
 }
 
 /// Web `renewTreaty` sanction guard (web B3-SAN-23).
-#[allow(dead_code)]
 pub fn treaty_renew_sanction_block(
     kind: TreatyKind,
     has_sanctions: bool,
@@ -1253,7 +1240,6 @@ pub fn treaty_renew_sanction_block(
 }
 
 /// Web `evaluateTreatyAcceptance` sanction reason/penalty.
-#[allow(dead_code)]
 pub fn treaty_acceptance_sanction_penalty(
     kind: TreatyKind,
     has_sanctions: bool,
@@ -1281,7 +1267,6 @@ fn treaty_min_relation(kind: TreatyKind) -> f64 {
 // ============================================================================
 
 /// UI metadata for a treaty kind (web `TREATY_CATALOG`).
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreatyMeta {
     pub kind: TreatyKind,
@@ -1298,7 +1283,6 @@ pub struct TreatyMeta {
 }
 
 /// Web `TREATY_ORDER`: display order of the six bilateral treaties.
-#[allow(dead_code)]
 pub const TREATY_ORDER: [TreatyKind; 6] = [
     TreatyKind::PreferentialTrade,
     TreatyKind::EnergyCorridor,
@@ -1309,7 +1293,6 @@ pub const TREATY_ORDER: [TreatyKind; 6] = [
 ];
 
 /// Web `TREATY_CATALOG[kind]` with Italian labels, costs and summaries.
-#[allow(dead_code)]
 pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
     let (
         label,
@@ -1502,7 +1485,6 @@ fn ideology_distance(a: &NationEconomy, b: &NationEconomy) -> f64 {
 
 /// Active treaties between `iso_a` and `iso_b` in either signatory order
 /// (web `getTreatiesBetween`).
-#[allow(dead_code)]
 pub fn get_treaties_between<'a>(
     diplomacy: &'a DiplomacyState,
     iso_a: &str,
@@ -1517,7 +1499,7 @@ pub fn get_treaties_between<'a>(
 
 /// Active treaties where `iso` is signatory A or B
 /// (web `getNationActiveTreaties`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn active_partner_treaties<'a>(diplomacy: &'a DiplomacyState, iso: &str) -> Vec<&'a Treaty> {
     diplomacy
         .treaties
@@ -1551,7 +1533,6 @@ fn treaty_display_title(treaty: &Treaty, nations: &[NationEconomy]) -> String {
 }
 
 /// Web `formatSimDate` (UTC date from 1 Jan 2026 + day, Italian month).
-#[allow(dead_code)]
 pub fn format_italian_date(day: u32) -> String {
     let (year, month, date) = crate::game::GameClock { day }.date_parts();
     format!(
@@ -1581,7 +1562,6 @@ fn signed_int(value: f64) -> String {
 
 /// One weighted acceptance factor shown to the UI (web
 /// `TreatyAcceptanceReason`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreatyAcceptanceReason {
     pub label: String,
@@ -1590,7 +1570,6 @@ pub struct TreatyAcceptanceReason {
 
 /// Result of evaluating a treaty proposal against the target nation (web
 /// `evaluateTreatyAcceptance`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreatyEvaluation {
     pub kind: TreatyKind,
@@ -1607,7 +1586,6 @@ pub struct TreatyEvaluation {
 
 /// Outcome of propose/revoke/renew for the UI (`news` drafts are prepended by
 /// the caller, `treaty_index` points into `DiplomacyState.treaties`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreatyActionResult {
     pub ok: bool,
@@ -1619,7 +1597,6 @@ pub struct TreatyActionResult {
 
 /// Web `evaluateTreatyAcceptance`: probability, blockers and weighted reasons
 /// for proposing `kind` from `player_iso` to `target_iso`.
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_treaty_acceptance(
     player_iso: &str,
@@ -1942,7 +1919,6 @@ pub fn evaluate_treaty_acceptance(
 
 /// Web `proposeDetailedTreaty`: deterministic roll, acceptance/rejection costs,
 /// relation/stability/partner/group effects, news and treaty insertion at index 0.
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn propose_detailed_treaty(
     diplomacy: &mut DiplomacyState,
@@ -2176,7 +2152,6 @@ fn failed_treaty_action(message: impl Into<String>) -> TreatyActionResult {
 
 /// Web `revokeTreaty`: government-only unilateral termination with relation,
 /// stability, CP penalty and diplomacy warning news.
-#[allow(dead_code)]
 pub fn revoke_treaty(
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
@@ -2262,7 +2237,6 @@ pub fn revoke_treaty(
 
 /// Web `renewTreaty`: government-only extension/upgrade with reduced CP and
 /// treasury costs, war/sanction guards and diplomacy info news.
-#[allow(dead_code)]
 pub fn renew_treaty(
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,

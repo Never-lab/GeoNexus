@@ -19,7 +19,6 @@ use crate::map::flat_project;
 use crate::nexus::NexusState;
 use crate::sea::{sea_path, SeaPath};
 use crate::settings::GameSettings;
-use crate::ships::CargoShipScene;
 use crate::ui::vec3_to_lat_lon;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
 use crate::world3d::military::{TrailParticle, WarFrontEntity};
@@ -27,8 +26,8 @@ use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
     spawn_tanker_children, spawn_yacht_children, try_attach_blender_override,
-    BlenderModelOverrides, BuiltinGlbCatalog, ModelSlot, PulseGlow, RadarSweep, RisingPuff,
-    SpinningRotor, World3dPalette,
+    BlenderModelOverrides, ModelSlot, PulseGlow, RadarSweep, RisingPuff, SpinningRotor,
+    World3dPalette,
 };
 use crate::world3d::{
     building_ground_z, globe_surface_transform, map_building_transform, map_size, map_unit_scale,
@@ -257,7 +256,6 @@ pub(crate) fn sync_map_infrastructure(
     view: Res<MapView>,
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
-    builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     nexus: Res<NexusState>,
     cities: Option<Res<WorldCities>>,
@@ -382,7 +380,6 @@ pub(crate) fn sync_map_infrastructure(
                     parent,
                     &palette,
                     volumetric.as_deref(),
-                    &builtins,
                     &overrides,
                     plant.kind,
                     plant.build_days_left > 0,
@@ -411,9 +408,7 @@ pub(crate) fn sync_map_infrastructure(
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
-                spawn_ai_datacenter_children(
-                    parent, &palette, &builtins, &overrides, dc.active, under, seed,
-                );
+                spawn_ai_datacenter_children(parent, &palette, &overrides, dc.active, under, seed);
             });
 
         commands
@@ -426,9 +421,7 @@ pub(crate) fn sync_map_infrastructure(
                 Pickable::IGNORE,
             ))
             .with_children(|parent| {
-                spawn_ai_datacenter_children(
-                    parent, &palette, &builtins, &overrides, dc.active, under, seed,
-                );
+                spawn_ai_datacenter_children(parent, &palette, &overrides, dc.active, under, seed);
             });
     }
 }
@@ -441,7 +434,6 @@ pub(crate) fn sync_city_skylines(
     phase: Res<PlayPhase>,
     view: Res<MapView>,
     palette: Res<World3dPalette>,
-    builtins: Res<BuiltinGlbCatalog>,
     overrides: Res<BlenderModelOverrides>,
     cities: Option<Res<WorldCities>>,
     nations: Query<(&Nation, &NationEconomy)>,
@@ -526,7 +518,6 @@ pub(crate) fn sync_city_skylines(
                 spawn_city_skyline_children(
                     parent,
                     &palette,
-                    &builtins,
                     &overrides,
                     height_mult,
                     nation_blackout,
@@ -613,7 +604,7 @@ fn flat_ribbon_mesh(points: &[Vec2], z: f32) -> Option<Mesh> {
     Some(mesh)
 }
 
-/// Spawns live 3D Cargo Ships (using embedded Kenney `.glb`), 3D Airliners, and
+/// Spawns live 3D cargo ships, 3D airliners, and
 /// subtle 3D maritime/energy route lines on the 2.5D Flat Map.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_map_traffic(
@@ -624,7 +615,6 @@ pub(crate) fn sync_map_traffic(
     palette: Res<World3dPalette>,
     land_index: Option<Res<CountryLandIndex>>,
     overrides: Res<BlenderModelOverrides>,
-    kenney_ship: Option<Res<CargoShipScene>>,
     nations: Query<(&Nation, &NationEconomy)>,
     cameras: Query<&MapCamera>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -774,12 +764,7 @@ pub(crate) fn sync_map_traffic(
                                 Pickable::IGNORE,
                             ))
                             .with_children(|parent| {
-                                spawn_flat_cargo_children(
-                                    parent,
-                                    &palette,
-                                    &overrides,
-                                    kenney_ship.as_deref().map(|s| &s.0),
-                                );
+                                spawn_flat_cargo_children(parent, &palette, &overrides);
                             });
                     }
                 }
@@ -1451,7 +1436,6 @@ pub(crate) fn sync_global_ocean_ships(
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     overrides: Res<BlenderModelOverrides>,
-    kenney_ship: Option<Res<CargoShipScene>>,
     cameras: Query<&MapCamera>,
     existing: Query<Entity, With<WorldOceanShip>>,
     mut sync: ResMut<GlobalOceanSync>,
@@ -1551,12 +1535,7 @@ pub(crate) fn sync_global_ocean_ships(
                         spawn_tanker_children(parent, &palette, &overrides);
                     }
                     OceanVesselKind::CargoShip => {
-                        spawn_flat_cargo_children(
-                            parent,
-                            &palette,
-                            &overrides,
-                            kenney_ship.as_deref().map(|s| &s.0),
-                        );
+                        spawn_flat_cargo_children(parent, &palette, &overrides);
                     }
                     OceanVesselKind::Yacht => {
                         spawn_yacht_children(parent, &palette);
@@ -1592,12 +1571,7 @@ pub(crate) fn sync_global_ocean_ships(
                             spawn_tanker_children(parent, &palette, &overrides);
                         }
                         OceanVesselKind::CargoShip => {
-                            spawn_flat_cargo_children(
-                                parent,
-                                &palette,
-                                &overrides,
-                                kenney_ship.as_deref().map(|s| &s.0),
-                            );
+                            spawn_flat_cargo_children(parent, &palette, &overrides);
                         }
                         OceanVesselKind::Yacht => {
                             spawn_yacht_children(parent, &palette);

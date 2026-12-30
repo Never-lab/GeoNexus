@@ -4,7 +4,7 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 
 use crate::{
     audio::{SfxKind, SfxRequests},
-    cabinet::{self, CabinetDirectiveId, Ministry, MissionMinistry, ScandalChoice},
+    cabinet::{self, CabinetDirectiveId, Ministry, ScandalChoice},
     camera::CameraFocus,
     campaign::CampaignState,
     countries::{lat_lon_to_vec3, Nation, NationCentroid},
