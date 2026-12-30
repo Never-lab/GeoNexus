@@ -135,3 +135,10 @@ Per evitare il frammentamento che l'utente vuole evitare:
 - ✅ `artwork.rs` gestisce 27 chiavi `ArtKey`, cache texture, `cover_uv` anti-stretching, banner HD `1080×360`, card `720×405` e miniature `160×90`.
 - ✅ Tutti i 15 PNG HD in `native/assets/art_hd/` (originali, vedi `CREDITS.md`) e le miniature in `native/assets/art_rgba/` superano il test automatico in `artwork.rs`.
 - ✅ Uso coerente su tutte le tab (`Stato`, `Governo`, `Economia`, `Energia`, `Politica`, `Mondo`, `Guerra`, `Intelligence`, `Notizie`) e in Nuova Partita (card ruolo e 5 scenari 2026).
+
+## Modelli 3D sulla mappa
+
+Riferimento di atmosfera: i plastici da stato maggiore (stile *Hearts of Iron 4*, senza
+usarne gli asset). Vernici spente, mai colori pieni da giocattolo; sporco e bordi
+consumati; niente vernice trasparente lucida; ombra al suolo coerente con il sole della
+mappa. Dimensioni solo da `map_size`. Dettagli: `native/assets/authoring/README.md`.

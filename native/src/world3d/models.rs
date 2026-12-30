@@ -43,10 +43,11 @@ pub enum ModelSlot {
     Drone,
     Construction,
     Port,
+    Globe,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -68,6 +69,7 @@ impl ModelSlot {
         Self::Drone,
         Self::Construction,
         Self::Port,
+        Self::Globe,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -94,6 +96,7 @@ impl ModelSlot {
             Self::Drone => "drone.glb",
             Self::Construction => "construction.glb",
             Self::Port => "port.glb",
+            Self::Globe => "globe.glb",
         }
     }
 
@@ -141,7 +144,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 13] = [
+const ORIGINAL_MODELS: [ModelSlot; 20] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -155,6 +158,13 @@ const ORIGINAL_MODELS: [ModelSlot; 13] = [
     ModelSlot::Drone,
     ModelSlot::Construction,
     ModelSlot::Port,
+    ModelSlot::Globe,
+    ModelSlot::Tank,
+    ModelSlot::Fighter,
+    ModelSlot::Frigate,
+    ModelSlot::CruiseShip,
+    ModelSlot::Soldier,
+    ModelSlot::CargoShip,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
@@ -191,12 +201,13 @@ fn is_facade_material(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-/// On a GLB scene root: materials that replace its lights, and optionally its
-/// facades, once loaded.
-#[derive(Component, Clone)]
-struct GlbLightsOff {
-    lights: Handle<StandardMaterial>,
+/// On a GLB scene root: materials that replace its lights, its facades or its
+/// faction panels (`IdPanel`) once loaded.
+#[derive(Component, Clone, Default)]
+struct GlbMaterialSwap {
+    lights: Option<Handle<StandardMaterial>>,
     facades: Option<Handle<StandardMaterial>>,
+    id_panel: Option<Handle<StandardMaterial>>,
 }
 
 /// Nodes that spin around their local Z axis: `rotor_*` in original assets,
@@ -228,25 +239,37 @@ pub(crate) fn load_builtin_glb_models(
     // load via `scan_blender_glb_overrides`.
 }
 
+/// Resolves a user drop-in first, then the embedded original model.
+pub(crate) fn model_asset_uri(slot: ModelSlot) -> Option<String> {
+    let filename = slot.filename();
+    if blender_models_dir().join(filename).is_file() {
+        Some(format!("{BLENDER_ASSET_SOURCE}://{filename}"))
+    } else if ORIGINAL_MODELS.contains(&slot) {
+        Some(format!(
+            "embedded://geonexus_native/assets/models/{filename}"
+        ))
+    } else {
+        None
+    }
+}
+
 /// Preloads `<runtime_base_dir>/models/<slot>.glb` when present (registered
 /// `"blender"` asset source), otherwise the embedded original model, if any.
 pub(crate) fn scan_blender_glb_overrides(
     asset_server: Res<AssetServer>,
     mut overrides: ResMut<BlenderModelOverrides>,
 ) {
-    let dir = blender_models_dir();
     for slot in ModelSlot::ALL {
         let filename = slot.filename();
-        let uri = if dir.join(filename).is_file() {
-            info!("World3d: loaded Blender override models/{filename}");
-            format!("{BLENDER_ASSET_SOURCE}://{filename}")
-        } else if ORIGINAL_MODELS.contains(&slot) {
-            info!("World3d: loaded original model {filename}");
-            overrides.originals.insert(slot);
-            format!("embedded://geonexus_native/assets/models/{filename}")
-        } else {
+        let Some(uri) = model_asset_uri(slot) else {
             continue;
         };
+        if uri.starts_with("embedded://") {
+            info!("World3d: loaded original model {filename}");
+            overrides.originals.insert(slot);
+        } else {
+            info!("World3d: loaded Blender override models/{filename}");
+        }
         let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
         overrides.scenes.insert(slot, WorldAssetRoot(handle));
     }
@@ -303,6 +326,7 @@ pub(crate) struct World3dPalette {
 
     // Primitive detail meshes
     pub unit_cube: Handle<Mesh>,
+    pub embankment: Handle<Mesh>,
     pub unit_cyl: Handle<Mesh>,
     pub unit_cone: Handle<Mesh>,
     pub unit_sphere: Handle<Mesh>,
@@ -399,6 +423,7 @@ pub(crate) fn init_world3d_palette(
         contact_shadow_quad: meshes.add(sculpt::contact_shadow_quad_mesh()),
 
         unit_cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
+        embankment: meshes.add(sculpt::embankment_mesh()),
         unit_cyl: meshes.add(Cylinder::new(0.5, 1.0)),
         unit_cone: meshes.add(Cone::new(0.5, 1.0)),
         unit_sphere: meshes.add(Sphere::new(0.5)),
@@ -558,9 +583,9 @@ pub(crate) fn init_world3d_palette(
             ..default()
         }),
         mountain_plinth: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.36, 0.37, 0.39),
-            perceptual_roughness: 0.88,
-            metallic: 0.05,
+            base_color: Color::srgb(0.34, 0.31, 0.25),
+            perceptual_roughness: 0.96,
+            metallic: 0.0,
             ..default()
         }),
         tank_id_friendly: materials.add(StandardMaterial {
@@ -733,11 +758,11 @@ fn on_glb_instance_ready(
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     names: Query<&Name>,
-    lights_off: Query<&GlbLightsOff>,
+    swaps: Query<&GlbMaterialSwap>,
     materials: Query<&GltfMaterialName>,
     mut commands: Commands,
 ) {
-    let dark = lights_off.get(ready.entity).ok();
+    let swap = swaps.get(ready.entity).ok();
     for descendant in children.iter_descendants(ready.entity) {
         if meshes.get(descendant).is_ok() {
             commands.entity(descendant).insert(Pickable::IGNORE);
@@ -750,11 +775,13 @@ fn on_glb_instance_ready(
                 .entity(descendant)
                 .insert(SpinningRotor { speed: 2.6 });
         }
-        if let (Some(dark), Ok(material)) = (dark, materials.get(descendant)) {
+        if let (Some(swap), Ok(material)) = (swap, materials.get(descendant)) {
             let replacement = if is_light_material(&material.0) {
-                Some(&dark.lights)
+                swap.lights.as_ref()
             } else if is_facade_material(&material.0) {
-                dark.facades.as_ref()
+                swap.facades.as_ref()
+            } else if material.0 == "IdPanel" {
+                swap.id_panel.as_ref()
             } else {
                 None
             };
@@ -790,14 +817,34 @@ pub(crate) fn try_attach_blender_override(
     attach_model(parent, overrides, slot, Vec3::ONE, None)
 }
 
-/// Attach the GLB of `slot` with a non-uniform scale and, during a blackout or
-/// standby, the `lights_off` materials in place of its own.
+/// Attaches a military model with its panels in the colour of its side.
+fn attach_faction_model(
+    parent: &mut ChildSpawnerCommands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+    slot: ModelSlot,
+    friendly: bool,
+) -> bool {
+    let id_panel = if friendly {
+        palette.tank_id_friendly.clone()
+    } else {
+        palette.tank_id_hostile.clone()
+    };
+    let swap = GlbMaterialSwap {
+        id_panel: Some(id_panel),
+        ..default()
+    };
+    attach_model(parent, overrides, slot, Vec3::ONE, Some(swap))
+}
+
+/// Attach the GLB of `slot` with a non-uniform scale and, when given, the
+/// `swap` materials in place of its own.
 fn attach_model(
     parent: &mut ChildSpawnerCommands,
     overrides: &BlenderModelOverrides,
     slot: ModelSlot,
     scale: Vec3,
-    lights_off: Option<GlbLightsOff>,
+    swap: Option<GlbMaterialSwap>,
 ) -> bool {
     let Some(scene) = overrides.get(slot) else {
         return false;
@@ -820,8 +867,8 @@ fn attach_model(
         tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);
     }
     let mut model = parent.spawn((scene.clone(), tf, Pickable::IGNORE));
-    if let Some(lights_off) = lights_off {
-        model.insert(lights_off);
+    if let Some(swap) = swap {
+        model.insert(swap);
     }
     model.observe(on_glb_instance_ready);
     true
@@ -876,7 +923,7 @@ pub(crate) fn spawn_mountain_plinth(
     depth: f32,
 ) {
     parent.spawn((
-        Mesh3d(palette.unit_cube.clone()),
+        Mesh3d(palette.embankment.clone()),
         MeshMaterial3d(palette.mountain_plinth.clone()),
         Transform::from_xyz(0.0, -0.22, 0.0).with_scale(Vec3::new(width, 0.46, depth)),
         Pickable::IGNORE,
@@ -1169,9 +1216,9 @@ pub(crate) fn spawn_ai_datacenter_children(
         ));
     }
 
-    let standby = (!active || under_construction).then(|| GlbLightsOff {
-        lights: palette.neon_violet_dim.clone(),
-        facades: None,
+    let standby = (!active || under_construction).then(|| GlbMaterialSwap {
+        lights: Some(palette.neon_violet_dim.clone()),
+        ..default()
     });
     if attach_model(
         parent,
@@ -1223,9 +1270,10 @@ pub(crate) fn spawn_city_skyline_children(
         overrides,
         ModelSlot::CitySkyline,
         Vec3::new(1.0, h_main, 1.0),
-        blackout.then(|| GlbLightsOff {
-            lights: palette.city_window_blackout.clone(),
+        blackout.then(|| GlbMaterialSwap {
+            lights: Some(palette.city_window_blackout.clone()),
             facades: Some(palette.facade_unpowered.clone()),
+            ..default()
         }),
     ) {
         return;
@@ -1399,7 +1447,7 @@ pub(crate) fn spawn_fighter_children(
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
-    if try_attach_blender_override(parent, overrides, ModelSlot::Fighter) {
+    if attach_faction_model(parent, palette, overrides, ModelSlot::Fighter, friendly) {
         return;
     }
 
@@ -1476,7 +1524,7 @@ pub(crate) fn spawn_tank_children(
 ) {
     spawn_contact_shadow(parent, palette, 0.94);
 
-    if try_attach_blender_override(parent, overrides, ModelSlot::Tank) {
+    if attach_faction_model(parent, palette, overrides, ModelSlot::Tank, friendly) {
         return;
     }
 
@@ -1555,7 +1603,7 @@ pub(crate) fn spawn_soldier_children(
 ) {
     spawn_contact_shadow(parent, palette, 0.48);
 
-    if try_attach_blender_override(parent, overrides, ModelSlot::Soldier) {
+    if attach_faction_model(parent, palette, overrides, ModelSlot::Soldier, friendly) {
         return;
     }
 
@@ -1829,7 +1877,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 13] = [
+        let models: [(&[u8], usize); 20] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1843,6 +1891,13 @@ mod tests {
             (include_bytes!("../assets/models/drone.glb"), 1),
             (include_bytes!("../assets/models/construction.glb"), 0),
             (include_bytes!("../assets/models/port.glb"), 0),
+            (include_bytes!("../assets/models/globe.glb"), 0),
+            (include_bytes!("../assets/models/tank.glb"), 0),
+            (include_bytes!("../assets/models/fighter.glb"), 0),
+            (include_bytes!("../assets/models/frigate.glb"), 0),
+            (include_bytes!("../assets/models/cruise_ship.glb"), 0),
+            (include_bytes!("../assets/models/soldier.glb"), 0),
+            (include_bytes!("../assets/models/cargo_ship.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {

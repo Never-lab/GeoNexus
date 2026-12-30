@@ -22,12 +22,15 @@ use crate::game::MapView;
 use crate::settings::GameSettings;
 
 pub const WATER_NORMAL_SIZE: u32 = 512;
+pub(crate) const GLOBE_WAVE_NORMAL_URI: &str =
+    "embedded://geonexus_native/assets/earth/globe_wave_normal_artcraft.png";
 
 pub struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "shaders/water.wgsl");
+        bevy::asset::embedded_asset!(app, "assets/earth/globe_wave_normal_artcraft.png");
         app.add_plugins(MaterialPlugin::<OceanWaterMaterial>::default())
             .add_systems(PreStartup, init_water_shared_textures)
             .add_systems(Update, animate_ocean_water);
@@ -87,6 +90,7 @@ impl Material for OceanWaterMaterial {
 #[derive(Resource)]
 pub(crate) struct WaterSharedTextures {
     pub wave_normal: Handle<Image>,
+    pub globe_wave_normal: Handle<Image>,
     pub globe_coast_mask: Handle<Image>,
     pub flat_coast_mask: Handle<Image>,
 }
@@ -96,6 +100,7 @@ pub(crate) struct WaterSharedTextures {
 pub(crate) fn ensure_water_shared_textures(
     world_images: &mut Assets<Image>,
     countries: &[CountryShape],
+    globe_wave_normal: Handle<Image>,
 ) -> WaterSharedTextures {
     let wave_normal = world_images.add(generate_ocean_normal_map(WATER_NORMAL_SIZE));
     let globe_land = crate::globe::rasterize_land_equirect_pub(countries, 1024, 512);
@@ -105,6 +110,7 @@ pub(crate) fn ensure_water_shared_textures(
     let flat_coast_mask = world_images.add(build_coast_mask_image(&flat_land, 2048, 964, 18));
     WaterSharedTextures {
         wave_normal,
+        globe_wave_normal,
         globe_coast_mask,
         flat_coast_mask,
     }
@@ -393,9 +399,22 @@ pub(crate) fn init_water_shared_textures(world: &mut World) {
         return;
     }
     let countries = load_countries().unwrap_or_default();
+    let globe_wave_normal = world
+        .resource::<AssetServer>()
+        .load_builder()
+        .with_settings::<bevy::image::ImageLoaderSettings>(|settings| {
+            settings.is_srgb = false;
+            settings.sampler =
+                bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+                    address_mode_u: bevy::image::ImageAddressMode::Repeat,
+                    address_mode_v: bevy::image::ImageAddressMode::Repeat,
+                    ..default()
+                });
+        })
+        .load(GLOBE_WAVE_NORMAL_URI);
     let shared = {
         let mut images = world.resource_mut::<Assets<Image>>();
-        ensure_water_shared_textures(&mut images, &countries)
+        ensure_water_shared_textures(&mut images, &countries, globe_wave_normal)
     };
     world.insert_resource(shared);
 }

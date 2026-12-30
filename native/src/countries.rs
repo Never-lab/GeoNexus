@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -62,7 +63,13 @@ pub struct NationCentroid {
 #[derive(Resource, Default, Clone)]
 pub struct CountryLandIndex {
     countries: BTreeMap<String, Vec<LandPolygon>>,
+    /// Answers of `sample_land_sites`: the overlays ask every frame.
+    samples: Arc<Mutex<SampleCache>>,
 }
+
+/// Nation, fallback position (as bits) and number of sites.
+type SampleKey = (String, u32, u32, usize);
+type SampleCache = BTreeMap<SampleKey, Vec<(f32, f32)>>;
 
 #[derive(Clone)]
 struct LandPolygon {
@@ -132,7 +139,10 @@ impl CountryLandIndex {
             polys.sort_by(|a, b| b.area.total_cmp(&a.area));
             countries.insert(shape.iso_num.clone(), polys);
         }
-        Self { countries }
+        Self {
+            countries,
+            samples: Arc::default(),
+        }
     }
 
     /// True if `(lon, lat)` falls strictly inside the land territory (exterior
@@ -184,6 +194,26 @@ impl CountryLandIndex {
         if count == 0 {
             return Vec::new();
         }
+        let key: SampleKey = (
+            iso_num.to_owned(),
+            fallback_lat.to_bits(),
+            fallback_lon.to_bits(),
+            count,
+        );
+        let mut samples = self.samples.lock().unwrap_or_else(PoisonError::into_inner);
+        samples
+            .entry(key)
+            .or_insert_with(|| self.compute_land_sites(iso_num, fallback_lat, fallback_lon, count))
+            .clone()
+    }
+
+    fn compute_land_sites(
+        &self,
+        iso_num: &str,
+        fallback_lat: f32,
+        fallback_lon: f32,
+        count: usize,
+    ) -> Vec<(f32, f32)> {
         let Some(polys) = self.countries.get(iso_num) else {
             return vec![(fallback_lat, fallback_lon); count];
         };

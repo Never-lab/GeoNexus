@@ -145,4 +145,4 @@ def build(plan):
 
 
 if __name__ == "__main__":
-    run_pipeline("construction", "GEONEXUS - CANTIERE", PLAN, build, MATERIALS, BUDGET)
+    run_pipeline("construction", "GEONEXUS - CANTIERE", PLAN, build, MATERIALS, BUDGET, soil="#57503F")

@@ -72,6 +72,51 @@ pub(crate) fn contact_shadow_quad_mesh() -> Mesh {
     mesh
 }
 
+/// Unit earthwork: a 1x1 chamfered platform whose banks spread to 1.7x at the
+/// foot, so sites on uneven ground rest on soil instead of on a grey box.
+pub(crate) fn embankment_mesh() -> Mesh {
+    const TOP: [(f32, f32); 8] = [
+        (-0.42, -0.5),
+        (0.42, -0.5),
+        (0.5, -0.42),
+        (0.5, 0.42),
+        (0.42, 0.5),
+        (-0.42, 0.5),
+        (-0.5, 0.42),
+        (-0.5, -0.42),
+    ];
+    const FOOT: f32 = 1.7;
+    let mut positions: Vec<[f32; 3]> = TOP.iter().map(|&(x, z)| [x, 0.5, z]).collect();
+    let mut normals = vec![[0.0, 1.0, 0.0]; TOP.len()];
+    let mut indices: Vec<u32> = (1..TOP.len() as u32 - 1)
+        .flat_map(|i| [0, i + 1, i])
+        .collect();
+    for (i, &(ax, az)) in TOP.iter().enumerate() {
+        let (bx, bz) = TOP[(i + 1) % TOP.len()];
+        let start = positions.len() as u32;
+        let bank = [
+            Vec3::new(ax, 0.5, az),
+            Vec3::new(bx, 0.5, bz),
+            Vec3::new(bx * FOOT, -0.5, bz * FOOT),
+            Vec3::new(ax * FOOT, -0.5, az * FOOT),
+        ];
+        let normal = (bank[1] - bank[0]).cross(bank[3] - bank[0]).normalize();
+        positions.extend(bank.map(|p| p.to_array()));
+        normals.extend([normal.to_array(); 4]);
+        indices.extend([start, start + 1, start + 2, start, start + 2, start + 3]);
+    }
+    let uvs = positions.iter().map(|p| [p[0] + 0.5, p[2] + 0.5]);
+    let uvs: Vec<[f32; 2]> = uvs.collect();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
 /// Builds a smooth lathed revolution mesh around the Y axis from `(radius, y)`
 /// profile rings (bottom-to-top) with properly computed smooth vertex normals.
 fn lathe_profile(profile: &[(f32, f32)], segs: usize, cap_top: bool) -> Mesh {

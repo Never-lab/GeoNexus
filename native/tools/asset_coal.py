@@ -192,4 +192,4 @@ def build(plan):
 
 
 if __name__ == "__main__":
-    run_pipeline("coal", "GEONEXUS - CENTRALE A CARBONE", PLAN, build, MATERIALS, BUDGET)
+    run_pipeline("coal", "GEONEXUS - CENTRALE A CARBONE", PLAN, build, MATERIALS, BUDGET, soil="#57503F")

@@ -122,4 +122,4 @@ def build(plan):
 
 
 if __name__ == "__main__":
-    run_pipeline("ai_datacenter", "GEONEXUS - DATA CENTER AI SOVRANO", PLAN, build, MATERIALS, BUDGET)
+    run_pipeline("ai_datacenter", "GEONEXUS - DATA CENTER AI SOVRANO", PLAN, build, MATERIALS, BUDGET, soil="#4C4A44")

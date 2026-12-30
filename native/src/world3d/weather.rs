@@ -3,15 +3,16 @@
 //! Renders delicate, translucent FBM/Worley volumetric mist & high-altitude
 //! clouds (`VolumetricSmokeMaterial`, kind = 2) drifting serenely over cold
 //! sub-Arctic, high-Alpine, and winter-season regions on the 2.5D strategic
-//! map — reacting naturally to the simulated calendar month (`GameClock`) while
-//! keeping international borders, cities, and combat 100% legible.
+//! map and the 3D globe — reacting naturally to the simulated calendar month
+//! (`GameClock`) while keeping international borders, cities, and combat legible.
 
 use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
-use crate::countries::MapSurface;
+use crate::countries::{lat_lon_to_vec3, GlobeSurface, MapSurface};
 use crate::game::{GameClock, MapView, PlayPhase};
+use crate::globe::{AtmosphereSurface, GLOBE_RADIUS};
 use crate::map::flat_project;
 use crate::settings::GameSettings;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
@@ -19,6 +20,12 @@ use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
 #[derive(Resource, Default)]
 pub(crate) struct WeatherCloudSync {
     season_key: Option<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloudSurface {
+    Map,
+    Globe,
 }
 
 #[derive(Component)]
@@ -31,6 +38,7 @@ pub(crate) struct ColdWeatherCloud {
     altitude: f32,
     scale_x: f32,
     scale_y: f32,
+    surface: CloudSurface,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +54,21 @@ struct CloudBankSeed {
     /// `0` = permanent cold/alpine/arctic, `1` = Northern winter (Nov-Mar),
     /// `2` = Southern winter (May-Sep).
     season: u8,
+}
+
+const GLOBE_CLOUD_SCALE_FROM_MAP: f32 = 0.026;
+const GLOBE_CLOUD_ALTITUDE: f32 = 0.055;
+
+fn globe_cloud_transform(
+    lat: f32,
+    lon: f32,
+    altitude: f32,
+    scale_x: f32,
+    scale_y: f32,
+    breathe: f32,
+) -> Transform {
+    Transform::from_translation(lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + altitude))
+        .with_scale(Vec3::new(scale_x * breathe, scale_y * breathe, 1.0))
 }
 
 /// Curated atmospheric mist & winter cloud banks over real cold/alpine regions.
@@ -319,7 +342,7 @@ pub(crate) fn active_winter_hemisphere(month_index: u8) -> u8 {
 }
 
 /// Spawns or refreshes cold-weather volumetric mist & winter cloud layers on
-/// the 2.5D strategic map whenever the play phase or winter season changes.
+/// the 2.5D strategic map and the 3D globe when the play phase or season changes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_cold_weather_clouds(
     mut commands: Commands,
@@ -354,10 +377,10 @@ pub(crate) fn sync_cold_weather_clouds(
         commands.entity(e).despawn();
     }
 
-    let vis = if *view == MapView::Map {
-        Visibility::Visible
+    let (map_vis, globe_vis) = if *view == MapView::Map {
+        (Visibility::Visible, Visibility::Hidden)
     } else {
-        Visibility::Hidden
+        (Visibility::Hidden, Visibility::Visible)
     };
 
     for (idx, seed) in COLD_CLOUD_BANKS.iter().enumerate() {
@@ -367,17 +390,19 @@ pub(crate) fn sync_cold_weather_clouds(
         let p = flat_project(f64::from(seed.lon), f64::from(seed.lat));
         let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
         let phase_init = (idx as f32 * 0.37).fract();
+        let roll = (idx as f32 * 1.17).rem_euclid(TAU);
+        let roll_speed = 0.012 * if idx % 2 == 0 { 1.0 } else { -1.0 };
         commands.spawn((
-            Name::new(format!("ColdWeatherCloud {idx}")),
+            Name::new(format!("ColdWeatherCloud Map {idx}")),
             MapSurface,
-            vis,
+            map_vis,
             Mesh3d(vfx.billboard_quad.clone()),
             MeshMaterial3d(vfx.winter_mist(seed.variant)),
             Transform::from_xyz(p.x, p.y, gz + seed.alt)
                 .with_scale(Vec3::new(seed.sx, seed.sy, 1.0)),
             BillboardVfx {
-                roll: (idx as f32 * 1.17).rem_euclid(TAU),
-                roll_speed: 0.012 * if idx % 2 == 0 { 1.0 } else { -1.0 },
+                roll,
+                roll_speed,
                 cloud_layer: true,
             },
             ColdWeatherCloud {
@@ -389,14 +414,51 @@ pub(crate) fn sync_cold_weather_clouds(
                 altitude: seed.alt,
                 scale_x: seed.sx,
                 scale_y: seed.sy,
+                surface: CloudSurface::Map,
+            },
+            Pickable::IGNORE,
+        ));
+
+        let globe_scale_x = seed.sx * GLOBE_CLOUD_SCALE_FROM_MAP;
+        let globe_scale_y = seed.sy * GLOBE_CLOUD_SCALE_FROM_MAP;
+        commands.spawn((
+            Name::new(format!("ColdWeatherCloud Globe {idx}")),
+            GlobeSurface,
+            AtmosphereSurface,
+            globe_vis,
+            Mesh3d(vfx.billboard_quad.clone()),
+            MeshMaterial3d(vfx.winter_mist(seed.variant)),
+            globe_cloud_transform(
+                seed.lat,
+                seed.lon,
+                GLOBE_CLOUD_ALTITUDE,
+                globe_scale_x,
+                globe_scale_y,
+                1.0,
+            ),
+            BillboardVfx {
+                roll,
+                roll_speed,
+                cloud_layer: false,
+            },
+            ColdWeatherCloud {
+                base_lat: seed.lat,
+                base_lon: seed.lon,
+                drift_span_lon: seed.span_lon,
+                drift_speed: seed.speed,
+                phase: phase_init,
+                altitude: GLOBE_CLOUD_ALTITUDE,
+                scale_x: globe_scale_x,
+                scale_y: globe_scale_y,
+                surface: CloudSurface::Globe,
             },
             Pickable::IGNORE,
         ));
     }
 }
 
-/// Drifts cold-weather mist & winter cloud layers serenely across cold alpine
-/// and sub-Arctic regions while hovering cleanly above mountain summits.
+/// Drifts cold-weather mist & winter cloud layers on the active view while
+/// preserving billboard orientation and freezing the hidden view's phase.
 pub(crate) fn animate_cold_weather_clouds(
     time: Res<Time>,
     phase: Res<PlayPhase>,
@@ -404,25 +466,45 @@ pub(crate) fn animate_cold_weather_clouds(
     settings: Option<Res<GameSettings>>,
     mut clouds: Query<(&mut ColdWeatherCloud, &mut Transform)>,
 ) {
-    if *phase != PlayPhase::Running || *view != MapView::Map {
+    if *phase != PlayPhase::Running {
         return;
     }
     let reduced = settings
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let dt = if reduced { 0.0 } else { time.delta_secs() };
+    let animate_map = *view == MapView::Map;
 
     for (mut cloud, mut tf) in &mut clouds {
+        if animate_map != (cloud.surface == CloudSurface::Map) {
+            continue;
+        }
         cloud.phase = (cloud.phase + cloud.drift_speed * dt).fract();
         let angle = cloud.phase * TAU;
         // Smooth figure-8 gentle prevailing wind drift over the cold region
         let cur_lon = cloud.base_lon + angle.sin() * (cloud.drift_span_lon * 0.5);
         let cur_lat = (cloud.base_lat + (angle * 2.0).sin() * 0.85).clamp(-80.0, 80.0);
-        let p = flat_project(f64::from(cur_lon), f64::from(cur_lat));
-        let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
         let breathe = 0.94 + 0.08 * (angle * 2.0).sin();
-        tf.translation = Vec3::new(p.x, p.y, gz + cloud.altitude);
-        tf.scale = Vec3::new(cloud.scale_x * breathe, cloud.scale_y * breathe, 1.0);
+        match cloud.surface {
+            CloudSurface::Map => {
+                let p = flat_project(f64::from(cur_lon), f64::from(cur_lat));
+                let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
+                tf.translation = Vec3::new(p.x, p.y, gz + cloud.altitude);
+                tf.scale = Vec3::new(cloud.scale_x * breathe, cloud.scale_y * breathe, 1.0);
+            }
+            CloudSurface::Globe => {
+                let globe_tf = globe_cloud_transform(
+                    cur_lat,
+                    cur_lon,
+                    cloud.altitude,
+                    cloud.scale_x,
+                    cloud.scale_y,
+                    breathe,
+                );
+                tf.translation = globe_tf.translation;
+                tf.scale = globe_tf.scale;
+            }
+        }
     }
 }
 
@@ -436,5 +518,26 @@ mod tests {
         assert_eq!(active_winter_hemisphere(11), 1); // December
         assert_eq!(active_winter_hemisphere(6), 2); // July
         assert_eq!(active_winter_hemisphere(3), 0); // April
+    }
+
+    #[test]
+    fn globe_clouds_stay_above_the_shell_and_use_compact_globe_scale() {
+        for seed in COLD_CLOUD_BANKS {
+            let scale_x = seed.sx * GLOBE_CLOUD_SCALE_FROM_MAP;
+            let scale_y = seed.sy * GLOBE_CLOUD_SCALE_FROM_MAP;
+            let transform = globe_cloud_transform(
+                seed.lat,
+                seed.lon,
+                GLOBE_CLOUD_ALTITUDE,
+                scale_x,
+                scale_y,
+                1.0,
+            );
+            let radius = transform.translation.length();
+            assert!((radius - (GLOBE_RADIUS + GLOBE_CLOUD_ALTITUDE)).abs() < 1e-4);
+            assert!(transform.scale.x > 0.0 && transform.scale.x < 0.5);
+            assert!(transform.scale.y > 0.0 && transform.scale.y < 0.5);
+            assert!(transform.scale.x < seed.sx && transform.scale.y < seed.sy);
+        }
     }
 }

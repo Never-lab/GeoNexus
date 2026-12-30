@@ -3,6 +3,7 @@
 //! 3D maritime & air traffic on the 2.5D flat map.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::{Mutex, PoisonError};
 
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 
@@ -29,7 +30,9 @@ use crate::world3d::models::{
     BlenderModelOverrides, BuiltinGlbCatalog, ModelSlot, PulseGlow, RadarSweep, RisingPuff,
     SpinningRotor, World3dPalette,
 };
-use crate::world3d::{globe_surface_transform, map_building_transform, map_unit_scale};
+use crate::world3d::{
+    building_ground_z, globe_surface_transform, map_building_transform, map_size, map_unit_scale,
+};
 
 #[derive(Resource, Default)]
 pub(crate) struct MapInfraSync {
@@ -128,74 +131,121 @@ fn globe_view_visible(phase: PlayPhase, view: MapView) -> Visibility {
     }
 }
 
-/// Plant miniature size: smaller values leave a handful of pixels on the map.
-const PLANT_MAP_BASE_SCALE: f32 = 1.2;
+/// Final map position of every site of a nation, in order: each one keeps clear
+/// of the cities and of the sites before it. Markers and 3D models must pass the
+/// same list (plants first, then data centers) to stay aligned.
+///
+/// The overlays ask every frame and the search costs milliseconds on a large
+/// country, so the last answers are kept until the list of sites changes.
+pub(crate) fn separate_sites(
+    iso_num: &str,
+    raw: impl IntoIterator<Item = (f32, f32)>,
+    cities: Option<&WorldCities>,
+    land_index: Option<&crate::countries::CountryLandIndex>,
+) -> Vec<(f32, f32)> {
+    type Key = (String, bool, bool, Vec<(u32, u32)>);
+    type Answers = Vec<(Key, Vec<(f32, f32)>)>;
+    static LAST: Mutex<Answers> = Mutex::new(Vec::new());
+    const KEPT: usize = 4;
+
+    let raw: Vec<(f32, f32)> = raw.into_iter().collect();
+    let key: Key = (
+        iso_num.to_owned(),
+        cities.is_some(),
+        land_index.is_some(),
+        raw.iter()
+            .map(|(lat, lon)| (lat.to_bits(), lon.to_bits()))
+            .collect(),
+    );
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, sites)) = last.iter().find(|(k, _)| *k == key) {
+        return sites.clone();
+    }
+    let mut placed = Vec::new();
+    for (lat, lon) in raw {
+        let site = separate_plant_from_cities(iso_num, lat, lon, cities, land_index, &placed);
+        placed.push(site);
+    }
+    if last.len() >= KEPT {
+        last.remove(0);
+    }
+    last.push((key, placed.clone()));
+    placed
+}
 
 /// Keeps a 3D power plant cleanly separated from any nearby city skyline center
-/// (e.g. so Rome's gas plant never spawns inside Rome's skyscrapers) while staying
-/// strictly on valid national land.
+/// (e.g. so Rome's gas plant never spawns inside Rome's skyscrapers) and from the
+/// `taken` sites, while staying strictly on valid national land.
 pub(crate) fn separate_plant_from_cities(
     iso_num: &str,
     lat: f32,
     lon: f32,
     cities: Option<&WorldCities>,
     land_index: Option<&crate::countries::CountryLandIndex>,
+    taken: &[(f32, f32)],
 ) -> (f32, f32) {
     let Some(cities) = cities else {
         return (lat, lon);
     };
-    const MIN_CITY_SEP_DEG: f32 = 0.72;
+    const MIN_SEP_DEG: f32 = 0.80;
     let too_close = |la: f32, lo: f32| {
-        cities.cities.iter().any(|c| {
-            c.iso_num == iso_num
-                && ((c.lat - la).powi(2) + (c.lon - lo).powi(2)).sqrt() < MIN_CITY_SEP_DEG
-        })
+        let near = |lat: f32, lon: f32| (lat - la).hypot(lon - lo) < MIN_SEP_DEG;
+        cities
+            .cities
+            .iter()
+            .any(|c| c.iso_num == iso_num && near(c.lat, c.lon))
+            || taken.iter().any(|&(lat, lon)| near(lat, lon))
     };
     // Models are rigid 1x1 pads: on a slope the mountain would bury half of
     // them, on the coast they would hang over the sea.
-    let bad_ground = |la: f32, lo: f32| {
+    let ground_step = |la: f32, lo: f32| {
         const HALF_PAD_DEG: f32 = 0.35;
-        const MAX_STEP: f32 = 0.06;
         let center = crate::terrain::flat_surface_z(la, lo);
+        let p = flat_project(f64::from(lo), f64::from(la));
+        let peak = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, HALF_PAD_DEG);
         [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)]
             .iter()
-            .any(|(dy, dx)| {
-                let z =
-                    crate::terrain::flat_surface_z(la + dy * HALF_PAD_DEG, lo + dx * HALF_PAD_DEG);
-                (z - center).abs() > MAX_STEP
-                    || land_index.is_some_and(|idx| {
-                        !idx.contains_point(
-                            iso_num,
-                            f64::from(lo + dx * HALF_PAD_DEG),
-                            f64::from(la + dy * HALF_PAD_DEG),
-                        )
-                    })
+            .map(|(dy, dx)| {
+                let (la, lo) = (la + dy * HALF_PAD_DEG, lo + dx * HALF_PAD_DEG);
+                let on_land = land_index
+                    .is_none_or(|idx| idx.contains_point(iso_num, f64::from(lo), f64::from(la)));
+                if on_land {
+                    (crate::terrain::flat_surface_z(la, lo) - center).abs()
+                } else {
+                    OVER_SEA
+                }
             })
+            // A knoll between the corners would lift the whole pad.
+            .fold(peak - center, f32::max)
     };
-    let mut fallback = (!too_close(lat, lon)).then_some((lat, lon));
-    if fallback.is_some() && !bad_ground(lat, lon) {
-        return (lat, lon);
-    }
-    for radius in [0.85_f32, 1.15, 1.50] {
+    const MAX_STEP: f32 = 0.06;
+    /// Steeper than any mountain: a slope is still better than the open sea.
+    const OVER_SEA: f32 = 10.0;
+    // (step, site): the flattest one seen so far.
+    let mut best = (!too_close(lat, lon)).then(|| (ground_step(lat, lon), (lat, lon)));
+    for radius in [0.85_f32, 1.15, 1.50, 2.0] {
         for step in 0..16 {
+            if let Some((flatness, site)) = best {
+                if flatness <= MAX_STEP {
+                    return site;
+                }
+            }
             let a = (step as f32 / 16.0) * TAU + 0.35;
             let cand_lat = (lat + a.sin() * radius).clamp(-82.0, 82.0);
             let cand_lon = lon + a.cos() * radius * 1.18;
-            if too_close(cand_lat, cand_lon) {
-                continue;
-            }
             let on_land = land_index.is_none_or(|idx| {
                 idx.contains_point(iso_num, f64::from(cand_lon), f64::from(cand_lat))
             });
-            if on_land {
-                if !bad_ground(cand_lat, cand_lon) {
-                    return (cand_lat, cand_lon);
-                }
-                fallback.get_or_insert((cand_lat, cand_lon));
+            if !on_land || too_close(cand_lat, cand_lon) {
+                continue;
+            }
+            let flatness = ground_step(cand_lat, cand_lon);
+            if best.is_none_or(|(least, _)| flatness < least) {
+                best = Some((flatness, (cand_lat, cand_lon)));
             }
         }
     }
-    fallback.unwrap_or((lat, lon))
+    best.map_or((lat, lon), |(_, site)| site)
 }
 
 /// Keeps physical 3D power plants (2.5D map) and Sovereign AI Super-Data
@@ -291,62 +341,62 @@ pub(crate) fn sync_map_infrastructure(
 
     // 1. Spawn subtle, compact 3D power plants ONLY for the player's own nation,
     // capped to at most 1 representative miniature per regional cell (max 10 total).
-    if let Some((nation, eco)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) {
-        let plants = select_representative_plants(resolve_nation_plant_coords(
-            &nation.iso_num,
-            eco,
-            land_index.as_deref(),
-        ));
-        let base_scale = PLANT_MAP_BASE_SCALE;
-        let s = map_unit_scale(map_h, base_scale);
-        for (idx, (plant, raw_lat, raw_lon)) in plants.into_iter().enumerate() {
-            let (lat, lon) = separate_plant_from_cities(
+    let plants = nations
+        .iter()
+        .find(|(n, _)| n.iso_num == p_iso)
+        .map(|(nation, eco)| {
+            select_representative_plants(resolve_nation_plant_coords(
                 &nation.iso_num,
-                raw_lat,
-                raw_lon,
-                cities.as_deref(),
+                eco,
                 land_index.as_deref(),
-            );
-            // Fronts face the camera (south) with a slight variation: a full
-            // spin showed wind rotors edge-on and dams from behind.
-            let heading = (idx % 3) as f32 * 0.3 - 0.3;
-            let foot_r = (s * 0.56).clamp(0.18, 0.70);
-            commands
-                .spawn((
-                    Name::new(format!("MapPlant3D {}", plant.kind.key())),
-                    MapSurface,
-                    MapInfraRoot { base_scale },
-                    map_vis,
-                    map_building_transform(lat, lon, foot_r, 0.025, s, heading),
-                    Pickable::IGNORE,
-                ))
-                .with_children(|parent| {
-                    spawn_plant_children(
-                        parent,
-                        &palette,
-                        volumetric.as_deref(),
-                        &builtins,
-                        &overrides,
-                        plant.kind,
-                        plant.build_days_left > 0,
-                        idx as f32 * 1.13,
-                    );
-                });
-        }
+            ))
+        })
+        .unwrap_or_default();
+    let raw_sites = plants.iter().map(|&(_, lat, lon)| (lat, lon));
+    let sites = separate_sites(
+        p_iso,
+        raw_sites.chain(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon))),
+        cities.as_deref(),
+        land_index.as_deref(),
+    );
+    let (plant_sites, ai_sites) = sites.split_at(plants.len());
+    let base_scale = map_size::PLANT;
+    let s = map_unit_scale(map_h, base_scale);
+    for (idx, (plant, _, _)) in plants.iter().enumerate() {
+        let (lat, lon) = plant_sites[idx];
+        // Fronts face the camera (south) with a slight variation: a full
+        // spin showed wind rotors edge-on and dams from behind.
+        let heading = (idx % 3) as f32 * 0.3 - 0.3;
+        let foot_r = (s * 0.56).clamp(0.18, 0.70);
+        commands
+            .spawn((
+                Name::new(format!("MapPlant3D {}", plant.kind.key())),
+                MapSurface,
+                MapInfraRoot { base_scale },
+                map_vis,
+                map_building_transform(lat, lon, foot_r, 0.025, s, heading),
+                Pickable::IGNORE,
+            ))
+            .with_children(|parent| {
+                spawn_plant_children(
+                    parent,
+                    &palette,
+                    volumetric.as_deref(),
+                    &builtins,
+                    &overrides,
+                    plant.kind,
+                    plant.build_days_left > 0,
+                    idx as f32 * 1.13,
+                );
+            });
     }
 
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
-    let ai_map_base = PLANT_MAP_BASE_SCALE;
+    let ai_map_base = map_size::PLANT;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
     let ai_foot_r = (ai_map_scale * 0.54).clamp(0.20, 0.70);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
-        let (dc_lat, dc_lon) = separate_plant_from_cities(
-            p_iso,
-            dc.lat,
-            dc.lon,
-            cities.as_deref(),
-            land_index.as_deref(),
-        );
+        let (dc_lat, dc_lon) = ai_sites[idx];
         let under = dc.build_days_left > 0;
         let seed = idx as f32 * 1.37;
         commands
@@ -455,9 +505,13 @@ pub(crate) fn sync_city_skylines(
         let nation_blackout = nation_eco.is_some_and(|e| e.energy_reserve_ratio < 0.96);
         let height_mult = (0.65 + (gdp_b.log10() as f32 - 2.0).max(0.0) * 0.35).clamp(0.65, 1.45)
             * if city.is_capital { 1.12 } else { 0.85 };
-        let base_scale = if city.is_capital { 0.95 } else { 0.70 };
+        let base_scale = if city.is_capital {
+            map_size::CAPITAL
+        } else {
+            map_size::CITY
+        };
         let s = map_unit_scale(map_h, base_scale);
-        let city_foot_r = (s * 0.52).clamp(0.16, 0.56);
+        let city_foot_r = (s * 0.52).clamp(0.16, 0.70);
         commands
             .spawn((
                 Name::new(format!("CitySkyline3D {}", city.name)),
@@ -616,8 +670,8 @@ pub(crate) fn sync_map_traffic(
 
     let vis = flat_view_visible(*phase, *view);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, 0.86);
-    let plane_scale = map_unit_scale(map_h, 0.66);
+    let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
+    let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
     let from_flat = flat_project(player.lon, player.lat);
     let lane_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.46, 0.72, 0.88, 0.30),
@@ -864,8 +918,8 @@ pub(crate) fn animate_map_traffic(
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, 0.86);
-    let plane_scale = map_unit_scale(map_h, 0.66);
+    let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
+    let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
     let now_sim = sim_days(&clock, &time_speed);
     let cur_tempo = if reduced {
         tempo.freeze(now_sim)
@@ -1043,7 +1097,7 @@ pub(crate) fn animate_world3d_parts(
     }
 
     // Re-scale 2.5D map buildings/tanks when MapCamera zoom changes AND keep
-    // their altitude locked strictly above the scaled mountain footprint!
+    // their altitude level with the ground under the scaled footprint!
     if *view == MapView::Map {
         if let Some(cam) = cameras.iter().next() {
             if (cam.height - sync.last_height).abs() > 0.15 {
@@ -1052,12 +1106,8 @@ pub(crate) fn animate_world3d_parts(
                     let s = map_unit_scale(cam.height, root.base_scale);
                     tf.scale = Vec3::splat(s);
                     let foot_r = (s * 0.54).clamp(0.16, 0.70);
-                    let peak_z = crate::terrain::flat_footprint_max_z_xy(
-                        tf.translation.x,
-                        tf.translation.y,
-                        foot_r,
-                    );
-                    tf.translation.z = peak_z + 0.028;
+                    let ground_z = building_ground_z(tf.translation.x, tf.translation.y, foot_r);
+                    tf.translation.z = ground_z + 0.028;
                 }
             }
         }
@@ -1458,10 +1508,10 @@ pub(crate) fn sync_global_ocean_ships(
             2usize
         };
         let (base_map_scale, globe_scale, base_speed) = match kind {
-            OceanVesselKind::CruiseLiner => (1.02, 0.032, 0.020),
-            OceanVesselKind::SuperTanker => (1.04, 0.032, 0.016),
-            OceanVesselKind::CargoShip => (0.90, 0.028, 0.018),
-            OceanVesselKind::Yacht => (0.70, 0.024, 0.028),
+            OceanVesselKind::CruiseLiner => (map_size::CRUISE_SHIP, 0.032, 0.020),
+            OceanVesselKind::SuperTanker => (map_size::TANKER, 0.032, 0.016),
+            OceanVesselKind::CargoShip => (map_size::CARGO_SHIP, 0.028, 0.018),
+            OceanVesselKind::Yacht => (map_size::YACHT, 0.024, 0.028),
         };
         let lane_speed = (base_speed * (24.0 / total.max(12.0))).clamp(0.008, 0.045);
 

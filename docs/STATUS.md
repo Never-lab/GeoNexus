@@ -335,3 +335,33 @@ I dettagli giorno per giorno delle sessioni 2026-12-24, 2026-12-25 e 2026-12-27 
 - **Porto (`world3d/infra.rs::port_site`)**: uno per il giocatore, accostato alla costa con i poligoni di `CountryLandIndex` e con la banchina opposta alla capitale; nessun effetto sulla simulazione.
 - **Prova a schermo (2026-12-29, Germania, Ucraina, Stati Uniti, Italia, Cina)**: visti in mappa piatta le centrali, il vapore, il fumo, il cantiere, il blackout, il data center attivo, la portaerei e il porto. Corretti: città, data center e portaerei troppo piccoli, blackout poco leggibile (ora si scuriscono anche le facciate), porto al largo. **Non provati**: drone in volo, standby del data center, Globo 3D, FPS; l'aereo di linea si è visto solo da lontano.
 - **Gate del secondo blocco**: `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings` → exit 0; `cargo test` → **442 passed, 0 failed** (ribasato su `ba6349b`).
+
+### Modelli 3D: resa, dimensioni e standard (2026-12-30, ramo `feat/hoi4-models-globe`)
+
+- **Resa più realistica.** I modelli originali hanno vernici spente e usura procedurale
+  (sporco, colature, bordi consumati); quelli a terra anche suolo e ombra propria. I siti
+  poggiano su un terrapieno, a mezza quota tra centro e punto più alto del lotto.
+- **Dimensioni in un solo punto**, `world3d::map_size`. Capitali da 0,95 a 1,45, altre
+  città da 0,70 a 1,00, caccia 0,98, portaerei 1,00, fregata 0,90 (non più piccola di uno
+  yacht). Navi civili e aerei di linea hanno i valori già pubblicati con `f520556`.
+- **Modelli Blender nell'eseguibile.** `tank`, `fighter`, `frigate`, `cruise_ship`,
+  `soldier` e `cargo_ship` stavano in `native/models/`, che la release non distribuisce.
+  `tools/standardize_models.py` li porta a fronte −Z, 0,98 unità e colori spenti; il
+  materiale `IdPanel` ridà il colore amico/nemico a carri, caccia e fanteria.
+- **Siti distanziati.** Centrali e data center non si sovrappongono più tra loro e, se
+  nessun lotto è piano, si sceglie il meno ripido. Icone e modelli usano la stessa lista.
+- **FPS.** Le posizioni dei siti si ricalcolavano a ogni frame: con la Russia si scendeva
+  a 53 FPS. Ora si calcolano una volta per elenco di siti e si resta a 75, il limite del
+  monitor di prova; la frequenza senza limite non è stata misurata.
+- **Visto in gioco** (release, 75 Hz): Italia, Ucraina, Russia e Cina, data center in
+  cantiere, attivo e in standby, blackout di Kyiv, raid di droni, fronte, porto, navi,
+  aerei e globo. L'approvazione estetica resta a Nicholas.
+- **Globo.** UV corrette (spariti i continenti fantasma sul mare), alone che sfuma verso
+  l'esterno, riflesso del sole più tenue.
+
+### Globo 3D faccettato e nuvole stagionali (2026-12-29, ramo `feat/globe-3d-polish`)
+
+- **Nuova mesh originale (`tools/asset_globe.py`, `assets/authoring/globe/`, `src/assets/models/globe.glb`)**: icosfera da **1.280 triangoli / 3.840 vertici**, raggio `2.0`, normali piatte e UV equirettangolari con antimeridiano corretto. Pipeline eseguita: planimetria CADCraft (DXF + PNG), geometria Python letta dal DXF, tre giri fronte/retro/miniatura, TextureCraft con PBR/AO e import. Il GLB embedded sostituisce la sola mesh oceanica; paesi, picking, etichette e materiali WGSL Politica/Satellite restano nel motore. Override drop-in `models/globe.glb` supportato tramite `ModelSlot::Globe`.
+- **Nuvole stagionali anche sul Globo (`world3d/weather.rs`)**: gli stessi banchi volumetrici della Mappa 2.5D hanno una variante globo compatta, camera-facing, stagionale e animata solo sulla vista attiva; seguono il profilo grafico Atmosfera e non intercettano il picking.
+- **Verifica asset eseguita**: 1.280 facce, 3.840 vertici, raggio `2.0`, normali piatte, winding esterno, UV continue e nessuna URI esterna nel GLB finale (`148.156` byte). Render CADCraft/TextureCraft conservati in `native/assets/authoring/globe/`; i file rigenerabili ignorati restano locali.
+- **Da verificare**: gate Rust completi e avvio in gioco per leggibilità delle facce con oceano WGSL, orientamento Blue Marble, paesi/coste, nuvole sull'emisfero visibile e FPS. Approvazione estetica e dichiarazione "fatto" restano a Nicholas.

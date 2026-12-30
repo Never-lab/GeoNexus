@@ -182,4 +182,4 @@ def rotor(m, hub, length, scale):
 
 
 if __name__ == "__main__":
-    run_pipeline("wind", "GEONEXUS - PARCO EOLICO", PLAN, build, MATERIALS, BUDGET, ROTOR_MATERIALS, hubs)
+    run_pipeline("wind", "GEONEXUS - PARCO EOLICO", PLAN, build, MATERIALS, BUDGET, ROTOR_MATERIALS, hubs, soil="#5B5D42")

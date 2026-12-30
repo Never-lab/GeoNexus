@@ -243,4 +243,4 @@ def build(plan):
 
 
 if __name__ == "__main__":
-    run_pipeline("hydro", "GEONEXUS - DIGA IDROELETTRICA AD ARCO", PLAN, build, MATERIALS, BUDGET)
+    run_pipeline("hydro", "GEONEXUS - DIGA IDROELETTRICA AD ARCO", PLAN, build, MATERIALS, BUDGET, soil="#5B5D42")

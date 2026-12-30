@@ -82,10 +82,16 @@ pub(crate) fn map_ground_transform(
     }
 }
 
+/// Ground level of a building: half cut, half fill between the centre and the
+/// highest point of its footprint. Seated on the peak it would hang downhill.
+pub(crate) fn building_ground_z(x: f32, y: f32, footprint_radius: f32) -> f32 {
+    let peak = crate::terrain::flat_footprint_max_z_xy(x, y, footprint_radius);
+    crate::terrain::flat_surface_z_xy(x, y).midpoint(peak)
+}
+
 /// Transform that keeps an upright 3D building (power plant, AI data center,
-/// city skyline) strictly ABOVE sloped mountain peaks by sampling the maximum
-/// terrain elevation across its horizontal footprint (`footprint_radius`),
-/// paired with its terraced stone foundation skirt so it never clips or floats!
+/// city skyline) level on sloped ground, on the earthwork that
+/// `spawn_mountain_plinth` puts under it.
 pub(crate) fn map_building_transform(
     lat: f32,
     lon: f32,
@@ -95,11 +101,11 @@ pub(crate) fn map_building_transform(
     heading_rad: f32,
 ) -> Transform {
     let p = flat_project(f64::from(lon), f64::from(lat));
-    let peak_z = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, footprint_radius);
+    let ground_z = building_ground_z(p.x, p.y, footprint_radius);
     let yaw = Quat::from_rotation_z(heading_rad);
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     Transform {
-        translation: Vec3::new(p.x, p.y, peak_z + altitude),
+        translation: Vec3::new(p.x, p.y, ground_z + altitude),
         rotation: yaw * y_up_to_z_up,
         scale: Vec3::splat(scale),
     }
@@ -173,6 +179,27 @@ pub(crate) fn globe_surface_transform(
         rotation: align_up * spin,
         scale: Vec3::splat(scale),
     }
+}
+
+/// Standard size of every miniature on the 2.5D map, before the zoom factor of
+/// [`map_unit_scale`]. All models are about 1 unit long, so these numbers
+/// compare directly: change a size here and nowhere else.
+pub(crate) mod map_size {
+    pub const PLANT: f32 = 1.2;
+    pub const CAPITAL: f32 = 1.45;
+    pub const CITY: f32 = 1.0;
+    pub const CARRIER: f32 = 1.0;
+    pub const WARSHIP: f32 = 0.90;
+    pub const TANKER: f32 = 1.04;
+    pub const CRUISE_SHIP: f32 = 1.02;
+    pub const CARGO_SHIP: f32 = 0.90;
+    pub const TRADE_SHIP: f32 = 0.86;
+    pub const YACHT: f32 = 0.70;
+    pub const FIGHTER: f32 = 0.98;
+    pub const DRONE: f32 = 1.2;
+    pub const AIRLINER: f32 = 0.66;
+    pub const TANK: f32 = 0.50;
+    pub const SOLDIER: f32 = 0.30;
 }
 
 /// Refined War Room miniature scale on the 2.5D flat map:

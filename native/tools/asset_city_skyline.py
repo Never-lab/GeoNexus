@@ -141,4 +141,4 @@ def build(plan):
 
 
 if __name__ == "__main__":
-    run_pipeline("city_skyline", "GEONEXUS - SKYLINE CAPITALE", PLAN, build, MATERIALS, BUDGET)
+    run_pipeline("city_skyline", "GEONEXUS - SKYLINE CAPITALE", PLAN, build, MATERIALS, BUDGET, soil="#4A4943")

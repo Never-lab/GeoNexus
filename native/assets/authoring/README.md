@@ -48,12 +48,22 @@ Insidie già incontrate:
   sembra leggibile nei render e si impasta in gioco. Base più scura degli edifici.
 - Il GLB sostituisce **tutto** il modello procedurale, compresi vapore, colori
   amico/nemico, blackout e altezza variabile: vanno riagganciati nel motore.
+- TextureCraft comprime le UV che escono da 0–1: sul globo la U arrivava a metà e
+  comparivano continenti fantasma. `globe` si importa dalla mesh non texturizzata.
+
+Resa comune (la applica `tools/asset_kit.py`, non i singoli script): `muted` spegne
+le vernici, `weathering` aggiunge sporco, colature e bordi consumati. Gli asset che
+passano `soil="#…"` a `run_pipeline` ricevono anche un piano `Ground` con suolo e
+ombra propria, allineata al sole fisso della mappa. `tools/asset_nuclear.py` fa
+passare il nucleare per le stesse fasi `texture` e `import`.
 
 ## Censimento (2026-12-29)
 
-«Approvazione visiva» = manca il giudizio di Nicholas in partita. I GLB CC0 in
-`src/assets/models/` non elencati come originali (`tank`, `fighter`, `frigate`)
-sono nell'eseguibile ma **nessun codice li carica**.
+«Approvazione visiva» = manca il giudizio di Nicholas in partita.
+
+**Standard di ogni modello:** lato lungo di circa 1 unità, base a Y=0, fronte verso
+−Z per i mezzi, vernici spente. La dimensione in gioco si cambia solo in
+`map_size` (`src/world3d/mod.rs`).
 
 ### Fatti con il processo e inclusi nell'eseguibile
 
@@ -72,20 +82,26 @@ sono nell'eseguibile ma **nessun codice li carica**.
 | `drone` | 966 | slot nuovo, elica `rotor_0`; usato nei raid di droni | prova in gioco |
 | `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
 | `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
+| `globe` | 1.280 | UV equirettangolari; oceano WGSL e Blue Marble restano nel motore | approvazione visiva in gioco |
+
+`globe` è l'eccezione dimensionale alla miniatura 1×1: la mesh ha raggio `2.0`,
+coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animata
+e nuvole restano sistemi del motore. Il generatore `tools/asset_globe.py` legge il
+raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
 ### Fatti in Blender dal collaboratore: non rifare
 
-`tank`, `frigate`, `fighter`, `cruise_ship` e `soldier` sono in `native/models/`
-e hanno la precedenza sugli originali. `docs/STATUS.md` cita anche un
-`cargo_ship` in Blender, ma il file non è nel repository.
+`tank`, `frigate`, `fighter`, `cruise_ship`, `cargo_ship` e `soldier`: il file del collaboratore è
+`<slot>/<slot>_before.glb`, quello in gioco lo genera `tools/standardize_models.py`
+(fronte, misura, colori, pannelli amico/nemico) senza toccare la geometria. Prima
+stavano in `native/models/`, che la release non distribuisce.
 
 ### Restano procedurali
 
 | Asset | Perché |
 |---|---|
-| `cargo_ship` | in attesa del file Blender citato sopra |
 | `missile`, `tanker` | mesh scolpite recenti, leggibili alla scala della mappa |
-| Rilievi, costa, acqua, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
+| Rilievi, costa, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
 
 ### Stati di gioco sui GLB
 
