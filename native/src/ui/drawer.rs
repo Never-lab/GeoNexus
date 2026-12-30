@@ -34,7 +34,7 @@ pub(crate) fn draw_drawer_footer(
         phase,
         overlay,
         world.6.pending.is_some(),
-        world.7.outcome.is_some() || world.7.pending_quarterly_report.is_some(),
+        world.7.awaits_player(),
     );
     let blocked_hint = if phase != PlayPhase::Running {
         "Simulazione non avviata"

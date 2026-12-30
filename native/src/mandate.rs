@@ -252,6 +252,19 @@ pub struct MandateState {
     /// Resistance gathered against the occupier, up to `LIBERATION_POINTS`.
     #[serde(default)]
     pub liberation_points: u32,
+    /// Monthly council, monthly figures and closing balances (#90).
+    #[serde(default)]
+    pub council: crate::council::CouncilState,
+}
+
+impl MandateState {
+    /// A window about the mandate waits for the player: the clock is stopped.
+    pub fn awaits_player(&self) -> bool {
+        self.outcome.is_some()
+            || self.pending_quarterly_report.is_some()
+            || self.council.open
+            || !self.council.finales.is_empty()
+    }
 }
 
 /// Outcome of a lost war: the game goes on as a government in exile.
@@ -1487,6 +1500,7 @@ pub fn acknowledge_with_transition(
     mandate.last_outcome_day = day;
     match outcome.as_str() {
         "Caduta del governo" => {
+            crate::council::close_legislature(mandate, nation, campaign, strategic, day, true);
             nation.apply_regime_stabilize();
             // Bug #9: keep playable opposition CP floor so the player is not paralyzed
             // immediately after falling into opposition.

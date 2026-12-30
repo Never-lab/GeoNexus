@@ -23,11 +23,11 @@ audio.
 | Politics | Bills take 15–30 days, with defectors, negotiation with single parties and coalition cohesion; elections and campaign; 30-day sustained legislature promises with causal news (`#87`); playable opposition with monthly CP recovery and 90-day outcome grace; debt crisis with GDP-scaled bailouts; optional quarterly report; 9 ministries |
 | Diplomacy and intelligence | 11 diplomatic actions; treaties to propose, renew and revoke; official summits on 6 tracks; alliances; trade, finance and energy sanctions; operational intelligence agency for all 173 playable nations with GDP-scaled covert budget floor |
 | Strategic layer | 5 playable 2026 scenarios calibrated per nation, GDP-scaled National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
-| War | Active fronts, peacetime defence, co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
+| War | Active fronts, peacetime defence with posture and modernisation effects (`#32`), co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
 | 3D world | 20 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
 | Interface | HUD with 6 KPIs (including Political Capital with committed bill CP), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
-| Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects; no audio files |
+| Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects and stingers for votes, treaties, scandals and crises (`#32`); no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
 
 ## Interface (2026-12-30, branch `feat/ui-hud-panels-refactor`)
@@ -94,6 +94,33 @@ Checked with automated tests only: **no on-screen check has been performed**.
   at war, exhausted or unstable. Annexation ends the game.
 - The AI no longer attacks occupied countries, and an occupied country declares no war.
 
+## Elections from the opposition, monthly council and finale: `#90` (2026-12-30, branch `fix/passive-opposition-elections`)
+
+Checked with the automated tests (516) and with screenshots of the running game (Italy, debt
+rescue scenario): [council](../rust-consiglio-2026-12-30.png),
+[why it changed](../rust-perche-cambiato-2026-12-30.png), [finale](../rust-finale-2026-12-30.png).
+**Clicks and visual approval are still up to Nicholas.**
+
+- **Elections**: the opening parliaments are not proportional (UK: 37.5% of the votes, 382 of
+  650 seats), but the first simulated vote was. The majority vanished by itself, so a player in
+  opposition always won with the UK and France, even when idle. Each party now keeps the ratio
+  of votes to seats of its opening parliament (`opening_seat_weight`), with no exception per
+  nation and no change to saves.
+- Measured on all 173 nations with 4 seeds: passive opposition 0 wins, active campaign always
+  wins. The test checks each nation (2 of 5 at most) and the total (12 of 60).
+- **Monthly council** (`council.rs`): 1 to 3 decisions picked from the state of the country,
+  none repeated within 90 days, 14 for the government and 6 for the opposition. Each has a
+  face, a sure cost, an expected effect and an uncertainty (±10, 30 or 60%). When the effect
+  arrives, the news names the decision. It opens by itself, or from the State tab.
+- **"Why it changed"** (State tab): GDP, treasury, spread, energy and approval against the
+  previous month, with the main causes and the related decisions.
+- **Finale**: every scenario has a deadline (540 to 1460 days) and its goal must hold for 30
+  days. Scenario and legislature close with a final balance; the game then goes on freely.
+- One test wins all 5 scenarios with Italy, Germany and the USA through in-game actions; another
+  loses them all by doing nothing. The sandbox now asks for 50% approval instead of 55%: Italy
+  and Germany never reached 55%, even with active play.
+- Tests no longer share the player: `later_elections_match_typescript_books` failed at random.
+
 ## Energy, Red Phone and national initiative: `#115`, `#116`, `#89` (2026-12-30, branch `fix/v1.6.0-red-phone-initiative`)
 
 Only automated tests have run (507): **there has been no on-screen check**.
@@ -123,6 +150,14 @@ Only automated tests have run (507): **there has been no on-screen check**.
   for Turkey.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
+
+## Performance v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
+
+- **Save list (#104)**: it reads only version, date and metadata; full validation happens on
+  load. Truncated files and incompatible versions are still reported in the list,
+  out-of-range values on load. Saving, deleting and importing update only the touched entry.
+- **Map colors (#106)**: `MapMode` changes only when the player picks another view.
+- **Ocean (#106)**: with reduced animations the materials are not rewritten every frame.
 
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 

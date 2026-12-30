@@ -196,6 +196,11 @@ pub(crate) fn draw_tab_war(
                     }
                 }
             });
+            ui.label(
+                egui::RichText::new(economy.defense_priority.hint())
+                    .size(12.0)
+                    .color(crate::theme::TEXT_SECONDARY),
+            );
             ui.add_space(8.0);
             crate::theme::section_title(ui, "Aiuti a nazioni in conflitto");
             let aid_forces = economy.defense_priority.aid_forces();

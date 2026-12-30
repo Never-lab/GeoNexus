@@ -153,9 +153,6 @@ pub struct GovernmentUiState {
     pub candidate_search: String,
     pub dossier_ministry: Ministry,
     pub reserve_ministry: Ministry,
-    /// Last active scandal ids seen by the Government panel (drives the
-    /// one-shot Scandal stinger when a new scandal breaks).
-    pub last_scandal_ids: Vec<String>,
     pub intel_report_target: String,
     pub last_intel_report: Option<String>,
 }
@@ -171,16 +168,23 @@ pub enum StartMenuView {
 pub enum StateSubTab {
     #[default]
     Overview,
+    Changes,
     Doctrine,
     Chokepoints,
 }
 
 impl StateSubTab {
-    pub const ALL: [Self; 3] = [Self::Overview, Self::Doctrine, Self::Chokepoints];
+    pub const ALL: [Self; 4] = [
+        Self::Overview,
+        Self::Changes,
+        Self::Doctrine,
+        Self::Chokepoints,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Overview => "Panoramica",
+            Self::Changes => "Perché è cambiato",
             Self::Doctrine => "Dottrina",
             Self::Chokepoints => "Scenari e stretti",
         }
@@ -586,7 +590,6 @@ impl Default for GovernmentUiState {
             candidate_search: String::new(),
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
-            last_scandal_ids: Vec::new(),
             intel_report_target: "643".to_string(),
             last_intel_report: None,
         }
@@ -766,10 +769,7 @@ fn handle_shortcuts(
                 overlay.drawer_open = false;
                 return;
             }
-            if events.pending.is_none()
-                && mandate.outcome.is_none()
-                && mandate.pending_quarterly_report.is_none()
-                && nexus.pending_call.is_none()
+            if events.pending.is_none() && !mandate.awaits_player() && nexus.pending_call.is_none()
             {
                 overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
             }
@@ -781,8 +781,7 @@ fn handle_shortcuts(
         || overlay.any_modal_open()
         || government_modal_open(&gov_ui)
         || events.pending.is_some()
-        || mandate.outcome.is_some()
-        || mandate.pending_quarterly_report.is_some()
+        || mandate.awaits_player()
         || nexus.pending_call.is_some();
     if blocked {
         return;
@@ -850,6 +849,7 @@ impl CausalLevel {
 
 mod actions;
 mod clock;
+mod council;
 mod crisis;
 mod drawer;
 mod hud;
@@ -871,6 +871,7 @@ mod tests;
 
 pub(crate) use actions::*;
 pub(crate) use clock::*;
+pub(crate) use council::*;
 pub(crate) use crisis::*;
 pub(crate) use drawer::*;
 pub(crate) use hud::*;

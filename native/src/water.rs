@@ -369,7 +369,8 @@ pub(crate) fn build_coast_mask_image(
 }
 
 /// Advances real-time ocean wave animation across all `OceanWaterMaterial`
-/// assets (paused cleanly when `reduced_animations` is enabled).
+/// assets. Materials are written only when time or detail changed: with
+/// `reduced_animations` and a still camera nothing is re-uploaded (#106).
 fn animate_ocean_water(
     time: Res<Time>,
     view: Res<MapView>,
@@ -384,10 +385,20 @@ fn animate_ocean_water(
     let map_h = map_cam.iter().next().map_or(48.0, |c| c.height);
     let flat_lod = ((70.0 - map_h) / 58.0).clamp(0.0, 1.0);
 
-    for (_, mat) in materials.iter_mut() {
-        mat.params.time_mode.x = (mat.params.time_mode.x + dt) % 3600.0;
-        if mat.params.time_mode.y < 0.5 && *view == MapView::Map {
-            mat.params.time_mode.w = flat_lod;
+    let stale: Vec<_> = materials
+        .iter()
+        .filter_map(|(id, mat)| {
+            let mut time_mode = mat.params.time_mode;
+            time_mode.x = (time_mode.x + dt) % 3600.0;
+            if time_mode.y < 0.5 && *view == MapView::Map {
+                time_mode.w = flat_lod;
+            }
+            (time_mode != mat.params.time_mode).then_some((id, time_mode))
+        })
+        .collect();
+    for (id, time_mode) in stale {
+        if let Some(mut mat) = materials.get_mut(id) {
+            mat.params.time_mode = time_mode;
         }
     }
 }
@@ -440,6 +451,61 @@ mod tests {
             let len = (nx * nx + ny * ny + nz * nz).sqrt();
             assert!((len - 1.0).abs() < 0.04, "non-unit normal len={len}");
         }
+    }
+
+    #[test]
+    fn still_ocean_materials_are_not_rewritten() {
+        #[derive(Resource, Default)]
+        struct Writes(usize);
+        let mut settings = GameSettings::default();
+        settings.graphics.reduced_animations = true;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<OceanWaterMaterial>()
+            .init_resource::<Writes>()
+            .insert_resource(MapView::Map)
+            .insert_resource(settings)
+            .add_systems(Update, animate_ocean_water)
+            .add_systems(
+                Last,
+                |mut events: MessageReader<AssetEvent<OceanWaterMaterial>>,
+                 mut writes: ResMut<Writes>| {
+                    writes.0 += events
+                        .read()
+                        .filter(|event| matches!(event, AssetEvent::Modified { .. }))
+                        .count();
+                },
+            );
+        // Strong handles, or the assets are dropped at once.
+        let _materials = [false, true].map(|is_globe| {
+            let material = make_ocean_material(
+                Handle::default(),
+                Handle::default(),
+                Handle::default(),
+                is_globe,
+                false,
+            );
+            app.world_mut()
+                .resource_mut::<Assets<OceanWaterMaterial>>()
+                .add(material)
+        });
+        // First frames: the flat map takes its detail level once.
+        app.update();
+        app.update();
+        app.world_mut().resource_mut::<Writes>().0 = 0;
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Writes>().0, 0);
+
+        app.world_mut()
+            .resource_mut::<GameSettings>()
+            .graphics
+            .reduced_animations = false;
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app.world().resource::<Writes>().0 > 0, "waves must move");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! the long-run tests so both always apply the ticks in the same order.
 
 use crate::campaign::CampaignState;
+use crate::council;
 use crate::diplomacy::DiplomacyState;
 use crate::economy::{advance_world, player_iso, ClimateState, GlobalMarket, NationEconomy};
 use crate::events::EventState;
@@ -28,12 +29,9 @@ pub struct WorldDay<'a> {
     pub news: &'a mut NewsLog,
 }
 
-/// Economic tick, then Nexus tick, then mandate evaluation.
-pub fn advance_day(
-    world: &mut WorldDay,
-    show_quarterly_briefing: bool,
-    rng: &mut impl FnMut() -> f64,
-) {
+/// Economic tick, then Nexus tick, then mandate evaluation, then the council.
+/// `show_briefings` lets the quarterly report and the council open by themselves.
+pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl FnMut() -> f64) {
     let war_news = advance_world(
         world.clock,
         world.market,
@@ -93,24 +91,56 @@ pub fn advance_day(
     if let Some(item) = mandate::advance_occupation(world.mandate, world.nations, player, day) {
         world.news.push_drafts(&[item]);
     }
-    let Some(nation) = world
-        .nations
-        .iter_mut()
-        .find(|nation| nation.iso_num == player && !nation.is_annexed())
-    else {
+    let Some(index) = world.nations.iter().position(|n| n.iso_num == player) else {
         return;
     };
-    let promise_news = mandate::evaluate_live(
-        world.mandate,
-        nation,
+    let nation = &mut world.nations[index];
+    let annexed = nation.is_annexed();
+    if !annexed {
+        // The balance reads the mandate that the election is about to replace.
+        if world
+            .campaign
+            .last_election_day
+            .is_some_and(|voted| voted > world.mandate.last_mandate_election_day && voted <= day)
+        {
+            council::close_legislature(
+                world.mandate,
+                nation,
+                world.campaign,
+                &strategic,
+                day,
+                false,
+            );
+        }
+        let promise_news = mandate::evaluate_live(
+            world.mandate,
+            nation,
+            world.campaign,
+            &strategic,
+            world.news,
+            day,
+            month_end,
+            show_briefings,
+        );
+        world.news.push_drafts(&promise_news);
+    }
+    let council_news = council::tick(
+        &mut world.mandate.council,
+        world.nations,
+        index,
         world.campaign,
-        &strategic,
-        world.news,
+        &council::Surroundings {
+            nexus: world.nexus,
+            wars: world.wars,
+            diplomacy: world.diplomacy,
+            strategic: &strategic,
+        },
         day,
         month_end,
-        show_quarterly_briefing,
+        show_briefings,
+        rng,
     );
-    world.news.push_drafts(&promise_news);
+    world.news.push_drafts(&council_news);
 }
 
 #[cfg(test)]
@@ -181,6 +211,14 @@ pub(crate) mod harness {
             });
             let nation = run.player().clone();
             mandate::open_mandate(&mut run.mandate, &nation, &run.campaign, &strategic, 0);
+            council::open_books(
+                &mut run.mandate.council,
+                &nation,
+                &run.campaign,
+                &run.nexus,
+                &strategic,
+                0,
+            );
             run
         }
 
@@ -243,6 +281,7 @@ pub(crate) mod harness {
 #[cfg(test)]
 mod tests {
     use super::harness::Run;
+    use crate::economy::with_test_player;
     use crate::nexus::ScenarioId;
 
     /// Five passive years with both ticks in the order of the game clock.
@@ -531,6 +570,155 @@ mod tests {
 
     fn progress(run: &Run) -> crate::nexus::ScenarioProgress {
         crate::nexus::evaluate_scenario_progress(&run.nexus, run.player(), run.clock.day)
+    }
+
+    /// A player who works for the goal every ten days, with the same actions the
+    /// interface offers. Returns the day of the victory.
+    fn play_to_win(iso: &str, scenario: ScenarioId) -> Option<u32> {
+        use crate::nexus::{self, ChokepointStatus};
+        let mut run = Run::new(iso, scenario, 5);
+        let limit = crate::council::scenario_days(scenario);
+        let path = match scenario {
+            ScenarioId::EnergyCrisis2026 | ScenarioId::Sandbox2026 => "nuc",
+            ScenarioId::AiSovereigntyRace => "ai",
+            ScenarioId::GlobalStorm => "mil",
+            ScenarioId::DebtRescue => "fis",
+        };
+        while run.clock.day < limit {
+            with_test_player(iso, || {
+                let day = run.clock.day;
+                let index = run
+                    .nations
+                    .iter()
+                    .position(|n| n.iso_num == iso)
+                    .expect("player");
+                let government = run.campaign.player_government;
+                let straits: Vec<_> = run
+                    .nexus
+                    .chokepoints
+                    .iter()
+                    .filter(|cp| cp.status != ChokepointStatus::Open)
+                    .map(|cp| cp.id)
+                    .collect();
+                let player = &mut run.nations[index];
+                if matches!(
+                    scenario,
+                    ScenarioId::EnergyCrisis2026 | ScenarioId::GlobalStorm
+                ) {
+                    for id in straits {
+                        let _ =
+                            nexus::escort_chokepoint(&mut run.nexus, player, government, day, id);
+                    }
+                }
+                for tier in 1..=3 {
+                    let id = format!("{path}_t{tier}");
+                    let _ = nexus::unlock_doctrine(&mut run.nexus, player, government, day, &id);
+                }
+                if scenario == ScenarioId::AiSovereigntyRace && run.nexus.ai_datacenters.len() < 3 {
+                    let _ = nexus::build_ai_datacenter(
+                        &mut run.nexus,
+                        player,
+                        government,
+                        day,
+                        "Test".into(),
+                        0.0,
+                        0.0,
+                        None,
+                    );
+                }
+                let proposals = run.mandate.council.proposals.clone();
+                for id in proposals {
+                    let _ = crate::council::approve(
+                        &mut run.mandate.council,
+                        player,
+                        &mut run.campaign,
+                        day,
+                        &id,
+                    );
+                }
+                let in_red = run.nations[index].monthly_balance_b < 0.0;
+                let mut nudge = |field: &str, delta: f64| {
+                    let change = if crate::economy::TAX_FIELDS.contains(&field) {
+                        crate::economy::nudge_player_tax
+                    } else {
+                        crate::economy::nudge_player_budget
+                    };
+                    let _ = change(
+                        &mut run.nations,
+                        &run.market,
+                        &run.wars,
+                        &run.diplomacy,
+                        day,
+                        field,
+                        delta,
+                        government,
+                    );
+                };
+                let moves: &[(&str, f64)] = match (scenario, in_red) {
+                    (ScenarioId::GlobalStorm, _) => &[("defense", 0.2)],
+                    (ScenarioId::DebtRescue, true) => &[
+                        ("defense", -0.3),
+                        ("infrastructure", -0.3),
+                        ("corporate", 0.5),
+                        ("wealth", 0.5),
+                        ("vat", 0.3),
+                    ],
+                    (ScenarioId::Sandbox2026, true) => {
+                        &[("defense", -0.3), ("infrastructure", -0.3), ("wealth", 0.2)]
+                    }
+                    (ScenarioId::Sandbox2026, false) => &[
+                        ("excise", -1.0),
+                        ("vat", -0.2),
+                        ("income", -0.2),
+                        ("welfare", 0.1),
+                    ],
+                    _ => &[],
+                };
+                for (field, delta) in moves {
+                    nudge(field, *delta);
+                }
+                let player = &run.nations[index];
+                let (needs_plant, kind) = match scenario {
+                    ScenarioId::Sandbox2026 => (player.electricity_price_idx > 100.0, "wind"),
+                    ScenarioId::EnergyCrisis2026 | ScenarioId::AiSovereigntyRace => {
+                        (player.energy_reserve_ratio < 1.08, "gas")
+                    }
+                    _ => (false, ""),
+                };
+                if needs_plant && player.treasury_b > 0.0 {
+                    let _ = crate::economy::build_player_plant(
+                        &mut run.nations,
+                        &run.market,
+                        &run.wars,
+                        &run.diplomacy,
+                        day,
+                        kind,
+                        government,
+                        None,
+                    );
+                }
+            });
+            run.advance(10);
+            if let Some(won) = run.mandate.council.scenario_won {
+                let day = run.mandate.council.finales.last().map(|finale| finale.day);
+                return day.filter(|_| won);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn issue90_every_scenario_can_be_won_before_its_deadline() {
+        let mut stuck = Vec::new();
+        for scenario in ScenarioId::ALL {
+            for iso in ["380", "276", "840"] {
+                let day = play_to_win(iso, scenario);
+                if day.is_none() {
+                    stuck.push(format!("{scenario:?}/{iso}"));
+                }
+            }
+        }
+        assert!(stuck.is_empty(), "cannot be won: {stuck:?}");
     }
 
     /// Every scenario against the same nation in the sandbox.
@@ -1414,10 +1602,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn issue137_passive_opposition_rarely_wins_and_active_campaign_helps() {
+    /// Opposition run up to the first election with every affordable campaign
+    /// and parliamentary action taken each day.
+    fn active_opposition_run(iso: &str, seed: u64) -> Run {
         use crate::campaign::{execute, CampaignAction};
         use crate::politics::{perform_opposition, OppositionAction};
+        let mut active = Run::new_with_role(iso, false, ScenarioId::Sandbox2026, seed);
+        for _ in 0..181 {
+            let day = active.clock.day;
+            if let Some(player) = active.nations.iter_mut().find(|n| n.iso_num == iso) {
+                for action in [
+                    CampaignAction::FundraiserConvention,
+                    CampaignAction::PiazzaRally,
+                    CampaignAction::SocialBlitz,
+                    CampaignAction::RegionalTour,
+                ] {
+                    let _ = execute(&mut active.campaign, player, day, action);
+                }
+                for opp in [
+                    OppositionAction::ShadowBudget,
+                    OppositionAction::MediaCampaign,
+                    OppositionAction::Obstruction,
+                ] {
+                    let _ = perform_opposition(player, &mut active.campaign, day, opp);
+                }
+            }
+            active.advance(1);
+        }
+        active
+    }
+
+    #[test]
+    fn issue137_passive_opposition_rarely_wins_and_active_campaign_helps() {
         let countries = [
             "840", "276", "392", "250", "826", "380", "643", "724", "156", "356", "076", "410",
         ];
@@ -1425,11 +1641,12 @@ mod tests {
         let mut active_wins = 0usize;
         let mut active_better_support = 0usize;
         for iso in countries {
+            let (mut passive_here, mut active_here) = (0usize, 0usize);
             for seed in 1u64..=5 {
                 let mut passive = Run::new_with_role(iso, false, ScenarioId::Sandbox2026, seed);
                 passive.advance(181);
                 if passive.campaign.player_government {
-                    passive_wins += 1;
+                    passive_here += 1;
                 }
                 let report_p = passive
                     .campaign
@@ -1438,30 +1655,9 @@ mod tests {
                     .expect("election report must exist");
                 assert!(!report_p.drivers.is_empty());
 
-                let mut active = Run::new_with_role(iso, false, ScenarioId::Sandbox2026, seed);
-                for _ in 0..181 {
-                    let day = active.clock.day;
-                    if let Some(player) = active.nations.iter_mut().find(|n| n.iso_num == iso) {
-                        for action in [
-                            CampaignAction::FundraiserConvention,
-                            CampaignAction::PiazzaRally,
-                            CampaignAction::SocialBlitz,
-                            CampaignAction::RegionalTour,
-                        ] {
-                            let _ = execute(&mut active.campaign, player, day, action);
-                        }
-                        for opp in [
-                            OppositionAction::ShadowBudget,
-                            OppositionAction::MediaCampaign,
-                            OppositionAction::Obstruction,
-                        ] {
-                            let _ = perform_opposition(player, &mut active.campaign, day, opp);
-                        }
-                    }
-                    active.advance(1);
-                }
+                let active = active_opposition_run(iso, seed);
                 if active.campaign.player_government {
-                    active_wins += 1;
+                    active_here += 1;
                 }
                 let report_a = active
                     .campaign
@@ -1472,14 +1668,25 @@ mod tests {
                     active_better_support += 1;
                 }
             }
+            // One nation can hide inside a good total: UK and France used to win
+            // every time while the sum stayed under the limit.
+            assert!(
+                passive_here <= 2,
+                "{iso}: passive opposition won {passive_here}/5 first elections"
+            );
+            assert!(
+                active_here > passive_here,
+                "{iso}: campaigning must pay: active={active_here}/5, passive={passive_here}/5"
+            );
+            passive_wins += passive_here;
+            active_wins += active_here;
         }
         eprintln!(
             "issue137: passive_wins={passive_wins}/60, active_wins={active_wins}/60, active_better_support={active_better_support}/60"
         );
-        // Over 720 games the real rate is about 21%: five seeds per nation need some room.
         assert!(
-            passive_wins <= 15,
-            "passive opposition should rarely win first election (<=25%): got {passive_wins}/60"
+            passive_wins <= 12,
+            "passive opposition should rarely win first election (<=20%): got {passive_wins}/60"
         );
         assert!(
             active_wins > passive_wins,

@@ -1,12 +1,9 @@
 use super::*;
 
 /// Gate del tempo, unico per i bottoni manuali e per il continuo:
-/// evento in attesa di scelta, outcome o rapporto trimestrale fermano il mondo.
+/// evento in attesa di scelta e finestre del mandato fermano il mondo.
 pub(crate) fn time_blocked(world: &WorldResources) -> bool {
-    world.6.pending.is_some()
-        || world.7.outcome.is_some()
-        || world.7.pending_quarterly_report.is_some()
-        || world.8.pending_call.is_some()
+    world.6.pending.is_some() || world.7.awaits_player() || world.8.pending_call.is_some()
 }
 
 /// Un giorno di mondo + valutazione mandato: lo stesso step usato dai
