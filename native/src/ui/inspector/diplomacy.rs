@@ -485,6 +485,7 @@ pub(crate) fn draw_inspector_diplomacy(
                             economies.iter().map(|(_, economy)| economy),
                             &world.wars,
                             &world.intel,
+                            &world.diplomacy,
                         );
                         let wait = war::aid_days_left(&world.diplomacy, &target, clock.day);
                         let label = if wait > 0 {
@@ -513,12 +514,26 @@ pub(crate) fn draw_inspector_diplomacy(
                         )
                     }
                 }
-                crate::foreign::ForeignAction::Alliance => (
-                    "Alleanza · 18 CP (rel. ≥ +60)".to_string(),
-                    government && !at_war,
-                    "Proponi alleanza: relazioni min +60, +15 rel., partner commerciale, stabilità +2 (18 CP)"
-                        .to_string(),
-                ),
+                crate::foreign::ForeignAction::Alliance => {
+                    let meta = treaty_meta(TreatyKind::Alliance);
+                    let allied =
+                        crate::diplomacy::are_allied(&world.diplomacy, player_iso, &target);
+                    (
+                        if allied {
+                            "Alleanza già firmata".to_string()
+                        } else {
+                            format!(
+                                "Alleanza · {:.0} CP (rel. ≥ +{:.0})",
+                                meta.political_cost, meta.min_relation
+                            )
+                        },
+                        government && !at_war && !allied,
+                        format!(
+                            "{}\nAlla firma: +15 relazioni, stabilità +2, commercio aperto. Ogni mese: {}. Dura {} giorni.",
+                            meta.description, meta.monthly_bonus_summary, meta.duration_days
+                        ),
+                    )
+                }
                 other => (other.title().to_string(), government, other.title().to_string()),
             };
             let response = theme::button_enabled(
@@ -575,6 +590,8 @@ pub(crate) fn draw_inspector_diplomacy(
                     -crate::foreign::ALLY_ATTACK_RELATION
                 )
             });
+            let ally_note = crate::diplomacy::are_allied(&world.diplomacy, player_iso, &target)
+                .then(|| "• Rompe l’alleanza bilaterale che ci lega".to_string());
             let can_declare = government && player_cp >= war::WAR_DECLARE_COST;
             crate::theme::notice(theme::ACCENT_CRIMSON).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -599,6 +616,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 ]
                 .into_iter()
                 .chain(bloc_note)
+                .chain(ally_note)
                 {
                     ui.add(
                         egui::Label::new(

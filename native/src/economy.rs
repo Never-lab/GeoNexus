@@ -5707,7 +5707,7 @@ fn has_peace_pact(diplomacy: &DiplomacyState, a: &str, b: &str) -> bool {
             treaty.active
                 && matches!(
                     treaty.kind,
-                    TreatyKind::NonAggression | TreatyKind::DefensePact
+                    TreatyKind::NonAggression | TreatyKind::DefensePact | TreatyKind::Alliance
                 )
         })
 }
@@ -5887,6 +5887,10 @@ fn treaty_mods_with(
                 military += 2.5 * level_scale;
                 stability += 1.2 * level_scale;
                 spread += 5.0 * level_scale;
+            }
+            TreatyKind::Alliance => {
+                military += 2.0 * level_scale;
+                stability += level_scale;
             }
             TreatyKind::TechExchange => {
                 research += 2.2 * level_scale;

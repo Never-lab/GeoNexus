@@ -84,6 +84,9 @@ pub enum TreatyKind {
     TechExchange,
     IntelSharing,
     NonAggression,
+    /// Bilateral alliance (#129): signed from the diplomacy panel, never a
+    /// membership of a bloc. Saves older than v1.9.0 do not contain it.
+    Alliance,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -291,7 +294,10 @@ pub fn settle_month(
         }
         let drifts = matches!(
             treaty.kind,
-            TreatyKind::NonAggression | TreatyKind::PreferentialTrade | TreatyKind::DefensePact
+            TreatyKind::NonAggression
+                | TreatyKind::PreferentialTrade
+                | TreatyKind::DefensePact
+                | TreatyKind::Alliance
         );
         if drifts && intel.relation(&treaty.a, &treaty.b) < 65.0 {
             intel.shift_relation(&treaty.a, &treaty.b, 1.0);
@@ -1395,6 +1401,18 @@ pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
             "-8 bps Spread sovrano • +1.5 Stabilità • Distensione progressiva",
             "Relazioni ≥ -25, nessuna guerra attiva (negoziabile anche con rivali)",
         ),
+        TreatyKind::Alliance => (
+            "Alleanza bilaterale",
+            "Alleanza",
+            "Impegno reciproco tra due Paesi: chi attacca uno trova anche l’altro. Non fa entrare in nessun blocco.",
+            18.0,
+            0.0,
+            1080,
+            60.0,
+            false,
+            "+2 Forza Militare • +1 Stabilità • Intervento reciproco se uno dei due è attaccato (relazioni ≥ +50)",
+            "Relazioni ≥ +60, nessuna guerra o sanzioni attive",
+        ),
     };
     TreatyMeta {
         kind,
@@ -1419,6 +1437,7 @@ fn treaty_key(kind: TreatyKind) -> &'static str {
         TreatyKind::TechExchange => "tech_exchange",
         TreatyKind::IntelSharing => "intel_sharing",
         TreatyKind::NonAggression => "non_aggression",
+        TreatyKind::Alliance => "alliance",
     }
 }
 
@@ -1426,7 +1445,7 @@ fn treaty_track(kind: TreatyKind) -> SummitTrack {
     match kind {
         TreatyKind::PreferentialTrade | TreatyKind::TechExchange => SummitTrack::Economy,
         TreatyKind::EnergyCorridor => SummitTrack::Energy,
-        TreatyKind::DefensePact => SummitTrack::Defense,
+        TreatyKind::DefensePact | TreatyKind::Alliance => SummitTrack::Defense,
         TreatyKind::IntelSharing => SummitTrack::Intelligence,
         TreatyKind::NonAggression => SummitTrack::Foreign,
     }
@@ -1523,6 +1542,13 @@ pub fn active_partner_treaties<'a>(diplomacy: &'a DiplomacyState, iso: &str) -> 
         .iter()
         .filter(|treaty| treaty.active && (treaty.a == iso || treaty.b == iso))
         .collect()
+}
+
+/// True while a bilateral alliance binds the two nations.
+pub fn are_allied(diplomacy: &DiplomacyState, left: &str, right: &str) -> bool {
+    diplomacy.treaties.iter().any(|treaty| {
+        treaty.active && treaty.kind == TreatyKind::Alliance && pair(treaty, left, right)
+    })
 }
 
 fn other_signatory(treaty: &Treaty, iso: &str) -> Option<String> {
@@ -1734,7 +1760,7 @@ pub fn evaluate_treaty_acceptance(
     let base = match kind {
         TreatyKind::PreferentialTrade => 34.0,
         TreatyKind::EnergyCorridor => 30.0,
-        TreatyKind::DefensePact => 14.0,
+        TreatyKind::DefensePact | TreatyKind::Alliance => 14.0,
         TreatyKind::TechExchange => 24.0,
         TreatyKind::IntelSharing => 10.0,
         TreatyKind::NonAggression => 42.0,
@@ -2205,7 +2231,10 @@ pub fn revoke_treaty(
     let title = treaty_display_title(treaty, nations);
     let player_name = nations[player_index].name.clone();
     let partner_name = nations[partner_index].name.clone();
-    let rel_penalty = if matches!(kind, TreatyKind::DefensePact | TreatyKind::IntelSharing) {
+    let rel_penalty = if matches!(
+        kind,
+        TreatyKind::DefensePact | TreatyKind::IntelSharing | TreatyKind::Alliance
+    ) {
         -15.0
     } else {
         -10.0
@@ -2214,7 +2243,7 @@ pub fn revoke_treaty(
     {
         let nation = &mut nations[player_index];
         nation.political_capital = round2(clamp(nation.political_capital - cp_cost, 0.0, 100.0));
-        let stability_loss = if kind == TreatyKind::DefensePact {
+        let stability_loss = if matches!(kind, TreatyKind::DefensePact | TreatyKind::Alliance) {
             1.5
         } else {
             0.5
