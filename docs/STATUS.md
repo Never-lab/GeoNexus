@@ -272,6 +272,13 @@ sessione: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `car
   `107%` vs `117%` della Bielorussia) (`economy.rs`, `ui/inspector/diplomacy.rs`,
   `ui/tabs/world.rs`, `ui/tabs/war.rs`).
 
+## Texture del globo: `#110` (2026-12-30, branch `feat/v1.7.0-globe-mipmaps`)
+
+- **Blue Marble** in KTX2: 13 livelli mipmap BC7, 19,5 MB di memoria video invece di 58,3.
+  Mappa e globo satellitari usano la stessa texture e lo stesso filtro.
+- Le immagini che la CPU non rilegge restano solo in memoria video. Mesh e picking invariati.
+- Le texture generate all'avvio e quelle nei GLB non hanno ancora mipmap o compressione.
+
 ## UI e rifiniture
 
 ### HUD e pannelli rifatti (2026-12-30, branch `feat/ui-hud-panels-refactor`)

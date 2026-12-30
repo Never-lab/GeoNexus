@@ -215,7 +215,7 @@ pub(crate) fn generate_alpine_hdri_cubemap(size: u32) -> Image {
         TextureDimension::D2,
         bytes,
         TextureFormat::Rgba16Float,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::Cube),

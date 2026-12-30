@@ -202,8 +202,9 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
 - `native/assets/portraits_hd/*.png`: 103 ritratti fittizi 512×512 (`include_bytes!`);
 - `native/assets/art_hd/*.png`, `native/assets/art_rgba/*.rgba`: illustrazioni fittizie;
 - `native/assets/licenses/`: testi delle licenze mostrati nella scheda Crediti;
-- `native/src/assets/earth/world.topo.bathy.200401.3x5400x2700.png`: NASA Blue
-  Marble: Next Generation, gennaio 2004, pubblico dominio; attribuzione Reto
+- `native/src/assets/earth/blue_marble_5400x2700_bc7.ktx2`: 13 livelli mipmap BC7 generati
+  da `native/tools/build_blue_marble_ktx2.py`. Il sorgente `world.topo.bathy.200401.3x5400x2700.png`
+  resta nella stessa cartella ma non è incorporato. Immagine NASA Blue Marble: Next Generation, gennaio 2004, pubblico dominio; attribuzione Reto
   Stöckli / NASA Earth Observatory;
 - `native/src/assets/models/*.glb`: 20 modelli 3D (censimento in
   `native/assets/authoring/README.md`, crediti in `CREDITS.md` della stessa cartella);
@@ -212,7 +213,7 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
 - gli shader WGSL di `native/src/shaders/` (`embedded_asset!`).
 
 Il codice usa `include_str!`/`include_bytes!` per dati e ritratti, e
-`embedded_asset!` per shader, PNG e GLB: non legge asset esterni da
+`embedded_asset!` per shader, PNG, KTX2 e GLB: non legge asset esterni da
 `CARGO_MANIFEST_DIR` a runtime. L'unica eccezione facoltativa è la cartella `models/`
 ([BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md)). I file sorgente restano nel repository per
 rigenerazione e test. Gli asset visuali elencati sopra sono embedded nel binario;

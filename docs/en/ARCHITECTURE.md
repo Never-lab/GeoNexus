@@ -196,7 +196,9 @@ Embedded in the binary, so no external folder is needed at runtime:
 - `native/assets/portraits_hd/*.png`: 103 invented 512×512 portraits;
 - `native/assets/art_hd/*.png`, `native/assets/art_rgba/*.rgba`: invented illustrations;
 - `native/assets/licenses/`: licence texts shown in the Credits tab;
-- `native/src/assets/earth/world.topo.bathy.200401.3x5400x2700.png`: NASA Blue Marble: Next
+- `native/src/assets/earth/blue_marble_5400x2700_bc7.ktx2`: 13 BC7 mip levels built by
+  `native/tools/build_blue_marble_ktx2.py`. The source `world.topo.bathy.200401.3x5400x2700.png`
+  stays in the same folder but is not embedded. NASA Blue Marble: Next
   Generation, January 2004, public domain; credit Reto Stöckli / NASA Earth Observatory;
 - `native/src/assets/models/*.glb`: 20 3D models (census in
   `native/assets/authoring/README.md`, credits in the folder's `CREDITS.md`);
@@ -205,7 +207,7 @@ Embedded in the binary, so no external folder is needed at runtime:
 - the WGSL shaders in `native/src/shaders/`.
 
 The code uses `include_str!`/`include_bytes!` for data and portraits and `embedded_asset!`
-for shaders, PNGs and GLBs; it reads no external asset from `CARGO_MANIFEST_DIR` at
+for shaders, PNGs, KTX2 and GLBs; it reads no external asset from `CARGO_MANIFEST_DIR` at
 runtime. The only, optional, exception is the `models/` folder
 ([BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md)). Source files stay in the repository
 for regeneration and tests; a `.blend` file is authoring source only.

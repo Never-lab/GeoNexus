@@ -244,6 +244,13 @@ Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
   fixing Belarus's `107%` vs `117%` contradiction (`economy.rs`,
   `ui/inspector/diplomacy.rs`, `ui/tabs/world.rs`, `ui/tabs/war.rs`).
 
+## Globe texture: `#110` (2026-12-30, branch `feat/v1.7.0-globe-mipmaps`)
+
+- **Blue Marble** as KTX2: 13 BC7 mip levels, 19.5 MB of video memory instead of 58.3.
+  Satellite map and globe share the same texture and filter.
+- Images the CPU never reads back stay in video memory only. Meshes and picking unchanged.
+- Textures generated at startup and those inside the GLBs still have no mipmaps or compression.
+
 ## Awaiting checks
 
 Green Rust gates do not replace manual checks. Still open:

@@ -284,7 +284,7 @@ pub(crate) fn generate_volumetric_smoke_texture(size: u32) -> Image {
         data,
         // Non-Color linear data (strict PBR convention for noise/density maps!)
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     );
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,

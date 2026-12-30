@@ -69,7 +69,7 @@ fn build_rgba_image(size: u32, data: Vec<u8>, repeat: bool) -> Image {
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     );
     let mode = if repeat {
         ImageAddressMode::Repeat
