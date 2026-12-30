@@ -23,11 +23,11 @@ audio.
 | Politics | Bills take 15–30 days, with defectors, negotiation with single parties and coalition cohesion; elections and campaign; 30-day sustained legislature promises with causal news (`#87`); playable opposition with monthly CP recovery and 90-day outcome grace; debt crisis with GDP-scaled bailouts; optional quarterly report; 9 ministries |
 | Diplomacy and intelligence | 11 diplomatic actions; treaties to propose, renew and revoke; official summits on 6 tracks; alliances; trade, finance and energy sanctions; operational intelligence agency for all 173 playable nations with GDP-scaled covert budget floor |
 | Strategic layer | 5 playable 2026 scenarios calibrated per nation, GDP-scaled National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
-| War | Active fronts, peacetime defence, co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
+| War | Active fronts, peacetime defence with posture and modernisation effects (`#32`), co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
 | 3D world | 20 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
 | Interface | HUD with 6 KPIs (including Political Capital with committed bill CP), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
-| Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects; no audio files |
+| Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects and stingers for votes, treaties, scandals and crises (`#32`); no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
 
 ## Interface (2026-12-30, branch `feat/ui-hud-panels-refactor`)
@@ -150,6 +150,14 @@ Only automated tests have run (507): **there has been no on-screen check**.
   for Turkey.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
+
+## Performance v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
+
+- **Save list (#104)**: it reads only version, date and metadata; full validation happens on
+  load. Truncated files and incompatible versions are still reported in the list,
+  out-of-range values on load. Saving, deleting and importing update only the touched entry.
+- **Map colors (#106)**: `MapMode` changes only when the player picks another view.
+- **Ocean (#106)**: with reduced animations the materials are not rewritten every frame.
 
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 

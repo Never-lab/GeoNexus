@@ -26,24 +26,25 @@ fn paint_legend_gradient(painter: &egui::Painter, rect: egui::Rect, stops: &[Map
     );
 }
 
-/// `.map-legend`: compact chrome chip with bold mode label + visual legend
+/// `.map-legend`: compact chrome chip with view and mode label + visual legend
 /// (discrete swatches for Politica/Blocco, real-stop gradient bar for the
 /// thematic views) and the full contextual text in the tooltip. Shared by the
 /// contextual view legend and the map-only wrapper for tests.
-pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
+pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, view: MapView, mode: MapMode, detail: &str) {
     const LABEL_FONT: f32 = 12.0;
     const LEGEND_FONT: f32 = 12.0;
     const GAP: f32 = 12.0;
-    const GROUP_GAP: f32 = 12.0;
+    const GROUP_GAP: f32 = 10.0;
     const SWATCH: f32 = 10.0;
     const SWATCH_GAP: f32 = 6.0;
     const BAR_HEIGHT: f32 = 7.0;
     const BAR_LABEL_GAP: f32 = 3.0;
     const LABEL_GAP: f32 = 8.0;
 
-    let label = mode.label().to_string();
+    // View above mode: one glance tells which view is active, without widening.
+    let label = format!("{}\n{}", view.label(), mode.label());
     let model = mode.legend_model();
-    let full = format!("{label}: {detail}");
+    let full = format!("{}: {detail}", mode.label());
     let label_galley = ui.painter().layout_no_wrap(
         label.clone(),
         crate::theme::font_ui_regular(ui.ctx(), LABEL_FONT),
@@ -154,14 +155,14 @@ pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, mode: MapMode, detail: &str) {
                     paint_legend_gradient(painter, bar_rect, &model.stops);
                     let labels = label_galleys.iter().flatten();
                     let count = label_galleys.iter().flatten().count();
+                    let labels_w: f32 = labels.clone().map(|galley| galley.size().x).sum();
+                    let gap = (bar_rect.width() - labels_w) / count.saturating_sub(1).max(1) as f32;
                     let labels_top = bar_rect.bottom() + BAR_LABEL_GAP;
-                    for (slot, galley) in labels.enumerate() {
-                        let anchor = if count <= 1 {
-                            0.0
-                        } else {
-                            slot as f32 / (count - 1) as f32
-                        };
-                        let x = bar_rect.left() + (bar_rect.width() - galley.size().x) * anchor;
+                    let mut next_x = bar_rect.left();
+                    for galley in labels {
+                        // Equal gaps, so labels of different length never touch.
+                        let x = next_x;
+                        next_x += galley.size().x + gap;
                         painter.galley(
                             egui::pos2(x, labels_top),
                             galley.clone(),
@@ -184,7 +185,7 @@ pub(crate) fn draw_view_legend(
     markers_visible: bool,
 ) {
     let detail = view_legend_detail(view, mode, markers_visible, hovered_name);
-    draw_legend_chip(ui, mode, &detail);
+    draw_legend_chip(ui, view, mode, &detail);
 }
 
 /// Map-mode legend chip kept for the existing shell widget test.
@@ -194,7 +195,7 @@ pub(crate) fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Op
         Some(name) => format!("{} · {}", mode.legend(), name),
         None => mode.legend().to_string(),
     };
-    draw_legend_chip(ui, mode, &detail);
+    draw_legend_chip(ui, MapView::Map, mode, &detail);
 }
 
 /// `.map-mode-btn`: segmented Mappa / Globo 3D button with 13px icon.
@@ -211,15 +212,14 @@ pub(crate) fn map_view_button(
 }
 
 /// `.map-mode-select`: themed `ComboBox` for the 6 `MapMode` entries.
-/// Returns true when the selection changed.
-pub(crate) fn map_mode_combo(ui: &mut egui::Ui, map_mode: &mut MapMode) -> bool {
-    let mut picked = *map_mode;
+/// Returns true when the selection changed; `MapMode` is written only then, so
+/// systems relying on its change detection stay idle (#106).
+pub(crate) fn map_mode_combo(ui: &mut egui::Ui, map_mode: &mut ResMut<MapMode>) -> bool {
+    let mut picked = **map_mode;
     theme::combo(ui, "map_mode_select", map_mode.label(), 150.0, |ui| {
         for candidate in MapMode::ALL {
             ui.selectable_value(&mut picked, candidate, candidate.label());
         }
     });
-    let changed = picked != *map_mode;
-    *map_mode = picked;
-    changed
+    map_mode.set_if_neq(picked)
 }

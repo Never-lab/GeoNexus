@@ -234,6 +234,12 @@ pub(crate) enum LivingMapClick {
     WarFront,
 }
 
+/// True while a badge anchored at `world` is on the near side of the globe.
+/// The horizon depends on the camera distance, so it is measured at the badge.
+fn globe_badge_visible(world: Vec3, cam_pos: Vec3) -> bool {
+    globe_surface_facing(world, cam_pos) > 0.08
+}
+
 /// Draws crisp 2D energy-plant badges for the player and selected nation on the
 /// 2D flat map (and when zoomed in on the 3D globe), aligned with 3D miniature
 /// positions so clicking any 3D power plant opens Energia directly.
@@ -259,7 +265,6 @@ pub(crate) fn draw_plant_badges_overlay(
     let pointer = ctx.input(|i| i.pointer.hover_pos());
     let clicked_frame = ctx.input(|i| i.pointer.primary_clicked());
     let cam_pos = cam_transform.translation();
-    let cam_dir = cam_pos.normalize_or_zero();
     let radius = match view {
         MapView::Map => 8.5,
         MapView::Globe => 7.5,
@@ -298,7 +303,7 @@ pub(crate) fn draw_plant_badges_overlay(
                 }
                 MapView::Globe => {
                     let w = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
-                    if w.normalize_or_zero().dot(cam_dir) <= 0.18 {
+                    if !globe_badge_visible(w, cam_pos) {
                         continue;
                     }
                     w
@@ -1099,6 +1104,7 @@ pub(crate) fn draw_nexus_map_overlay(
                     ),
                     theme::ACCENT_CRIMSON,
                 ));
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 if clicked_frame {
                     clicked_target = Some(LivingMapClick::WarFront);
                 }
@@ -1212,6 +1218,7 @@ pub(crate) fn draw_nexus_map_overlay(
                 ),
                 accent,
             ));
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             if clicked_frame {
                 clicked_target = Some(LivingMapClick::Chokepoint);
             }
@@ -1266,6 +1273,7 @@ pub(crate) fn draw_nexus_map_overlay(
                 ),
                 accent,
             ));
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             if clicked_frame {
                 clicked_target = Some(LivingMapClick::AiDataCenter);
             }
@@ -1423,6 +1431,21 @@ pub(crate) fn draw_nexus_map_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn globe_badges_hide_behind_the_horizon_at_every_zoom() {
+        let badge = lat_lon_to_vec3(0.0, 0.0, GLOBE_RADIUS + 0.028);
+        for distance in [2.6, 3.85, 5.1, 7.0] {
+            let facing = lat_lon_to_vec3(0.0, 0.0, distance);
+            assert!(globe_badge_visible(badge, facing), "front at {distance}");
+            // 78 degrees away: past the horizon even from the farthest zoom.
+            let side = lat_lon_to_vec3(0.0, 78.0, distance);
+            assert!(!globe_badge_visible(badge, side), "behind at {distance}");
+        }
+        // Close up the horizon is nearer: 50 degrees is already hidden.
+        let close = lat_lon_to_vec3(0.0, 50.0, 2.6);
+        assert!(!globe_badge_visible(badge, close));
+    }
 
     #[test]
     fn vec3_to_lat_lon_inverts_lat_lon_to_vec3() {

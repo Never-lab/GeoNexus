@@ -175,6 +175,15 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Prestazioni v1.7.0: `#104`, `#106` (2026-12-30, branch `fix/v1.7.0-save-list-map-mode`)
+
+- **Elenco salvataggi (#104)**: legge solo versione, data e metadati; la validazione
+  completa avviene al caricamento. File troncati e versioni incompatibili restano segnalati
+  nell'elenco, i valori fuori intervallo al caricamento. Salvare, eliminare e importare
+  aggiornano solo la voce toccata.
+- **Colori mappa (#106)**: `MapMode` cambia solo quando il giocatore sceglie un'altra vista.
+- **Oceano (#106)**: con le animazioni ridotte i materiali non vengono riscritti a ogni frame.
+
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
 Corrette le 13 issue `#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
@@ -276,10 +285,11 @@ pulsanti e sfumature non sono più disegnati in Rust. Schermate:
 - Restyle UI nel commit `de7edab`; i ritratti di allora sono stati rimossi e
   sostituiti da volti inventati (2026-12-29).
 - **Issue #28 (mappa 2D)**: legenda dock con campioni discreti/gradiente dagli
-  stop reali di `countries.rs`, gerarchia etichette nazione/province e fade
-  progressivo allo zoom ravvicinato implementati sul branch
-  `feat/issue-28-mappa-2d`; in attesa di verifica visiva (non
-  dichiarato fatto).
+  stop reali di `countries.rs` (il giocatore con la sua tinta), con la vista attiva
+  scritta sopra il modo colore. I nomi delle regioni sono tornati sulla mappa piatta:
+  piccoli e attenuati, ultimi nella precedenza dopo nazioni e città, mostrati solo
+  quando stanno dentro la propria area. Schermate in `docs/`
+  (`rust-map-*-2026-12-30.png`); in attesa di verifica visiva.
 - Audit UI nativo (`docs/track/ui-audit-2026-12-24.md`) chiuso nel working tree con
   i pass A/B/C1/C2 (HUD/ticker/Overview, Laffer/Parlamento/Politica/Intel/Energia/
   Mondo, inspector/negoziatore/Dossier-Nomina, shell flottante). Residui minori e
@@ -289,8 +299,15 @@ pulsanti e sfumature non sono più disegnati in Rust. Schermate:
   doppio rim atmosferico Fresnel (freddo + ottone), etichette globo con budget per
   zoom e declutter che evita la shell, marker 3D delle centrali per giocatore e
   selezione con tooltip tipo/GW e toggle "Centrali", legenda contestuale Globo
-  3D/Mappa 2D. Implementata sul branch, gate Rust verdi (314 test); verifica visiva
-  e screenshot in attesa.
+  3D/Mappa 2D. Le icone delle centrali spariscono dietro l'orizzonte a ogni zoom, le
+  capitali non coprono più i nomi leggibili delle nazioni e nessun nome finisce sotto
+  un pannello. Schermate `docs/rust-globe-viste-2026-12-30.png`; verifica visiva in attesa.
+- **Issue #58 (passaggio Globo/Mappa)**: il cambio vista conserva luogo e zoom della
+  camera, non riparte più dalla nazione selezionata, e la selezione resta. Andata e
+  ritorno senza muovere la camera riporta alla stessa inquadratura. Tooltip con la
+  regione anche sul globo, che torna da solo dopo clic e rotellina; puntatore a mano su
+  ciò che si può cliccare e mirino mentre si piazza una centrale.
+  Schermata `docs/rust-cambio-vista-2026-12-30.png`; verifica a mano in attesa.
 - Lista di lavori aperti e priorità: [ROADMAP.md](ROADMAP.md).
 - UI nativa modulare (issue #13): il monolite `ui.rs` è stato diviso in
   `native/src/ui/` (`mod.rs`, `shell.rs`, `start.rs`, `hud.rs`, `inspector/`,
@@ -350,6 +367,20 @@ base `8e37663`), **in attesa della verifica visiva/uditiva**:
   SFX esistenti e relative durate invariati.
 - Test dedicati aggiunti (312 totali, 0 falliti). **Non dichiarata "fatta"**:
   verifica runtime a schermo e audio su device reale resta.
+
+Completata il 2026-12-30 sul branch `feat/v1.7.0-defence-budget-audio`: il controllo dei
+criteri sul codice aveva trovato effetti solo dichiarati.
+
+- **Postura**: prima cambiava solo due indicatori. Ora Prontezza dà +8% di potenza sui
+  fronti, ma l'IA ti valuta 6 punti di forza in meno quando decide se attaccare.
+  Deterrenza, la postura di tutte le nazioni IA, è il riferimento neutro.
+- **Modernizzazione**: prima contava solo per i pacchetti di aiuti. Ora Aria e Mare
+  spostano l'obiettivo mensile delle forze (+8 e -5 Esercito); Terra è l'assetto di base.
+- **Manovra**: bozza e conferma usano la stessa stima (`forecast_maneuver`), che include
+  protesta, tensioni e stabilità in caso di stangata. Prima la bozza le taceva.
+- **Stinger**: legge approvata e respinta suonano al voto finale (la seconda non suonava
+  mai); lo scandalo suona quando scoppia, non all'apertura del pannello Governo; la firma
+  vale anche per i trattati proposti da altri e per la pace.
 
 ## Build, release e dipendenze
 

@@ -472,15 +472,25 @@ fn bloc_color(bloc: BlocId) -> Color {
     srgb(bloc_rgb(bloc))
 }
 
-/// RGB reale del colore politico di una nazione, per i campioni della
-/// legenda `Politica` (stessa palette di `paint_color`).
-pub(crate) fn nation_rgb(iso_num: &str) -> [u8; 3] {
-    let c = nation_color(iso_num).to_srgba();
+fn rgb8(color: Color) -> [u8; 3] {
+    let c = color.to_srgba();
     [
         (c.red * 255.0).round() as u8,
         (c.green * 255.0).round() as u8,
         (c.blue * 255.0).round() as u8,
     ]
+}
+
+/// RGB del colore politico di una nazione, senza la tinta del giocatore.
+#[cfg(test)]
+pub(crate) fn nation_rgb(iso_num: &str) -> [u8; 3] {
+    rgb8(nation_color(iso_num))
+}
+
+/// RGB con cui la nazione e' davvero dipinta in `Politica`, tinta del
+/// giocatore compresa: campioni della legenda.
+pub(crate) fn political_rgb(iso_num: &str, player_iso: &str) -> [u8; 3] {
+    rgb8(political_base_color(iso_num, "", player_iso))
 }
 
 /// Country that supplies the political color: its controller when occupied
@@ -2063,6 +2073,9 @@ mod tests {
             (c[0] - target[0]).powi(2) + (c[1] - target[1]).powi(2) + (c[2] - target[2]).powi(2)
         };
         assert!(distance(player) < distance(base));
+        // The legend sample is the tinted colour, not the raw palette.
+        assert_ne!(political_rgb("380", "380"), nation_rgb("380"));
+        assert_eq!(political_rgb("840", "380"), nation_rgb("840"));
         assert_eq!(player, held_by_player);
     }
 

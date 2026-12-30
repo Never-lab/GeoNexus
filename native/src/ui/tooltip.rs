@@ -69,6 +69,22 @@ fn tooltip_placement(
     Some((pointer, screen))
 }
 
+/// Cursor over the map or globe: a pointing hand where a click does something,
+/// a crosshair while choosing a power-plant site.
+pub(crate) fn map_cursor_icon(
+    placing_plant: bool,
+    over_target: bool,
+    modal_open: bool,
+) -> Option<egui::CursorIcon> {
+    if modal_open || !over_target {
+        None
+    } else if placing_plant {
+        Some(egui::CursorIcon::Crosshair)
+    } else {
+        Some(egui::CursorIcon::PointingHand)
+    }
+}
+
 /// Tooltip cursore sulla nazione hoverata o sul marker di centrale. Niente
 /// input: Area su layer Tooltip, non interagibile e senza sense. Le metriche
 /// sono le stesse gia' mostrate per le nazioni in HUD/tab Economia/tab

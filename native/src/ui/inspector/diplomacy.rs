@@ -141,6 +141,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     &proposal.id,
                     accept,
                     news,
+                    sfx,
                 );
             }
             ui.add_space(4.0);
@@ -360,6 +361,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     clock.day,
                     news,
                     Some(&selected),
+                    sfx,
                 );
             }
         }
@@ -385,6 +387,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     clock.day,
                     news,
                     None,
+                    sfx,
                 );
             }
         }
@@ -417,6 +420,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 clock.day,
                 news,
                 None,
+                sfx,
             );
         }
     }
@@ -499,6 +503,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     clock.day,
                     news,
                     None,
+                    sfx,
                 );
             }
         }
@@ -588,6 +593,7 @@ pub(crate) fn draw_inspector_diplomacy(
                             clock.day,
                             news,
                             None,
+                            sfx,
                         );
                     }
                     if theme::button(ui, "Annulla", ButtonVariant::Secondary, ButtonSize::Small)

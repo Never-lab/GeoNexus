@@ -13,6 +13,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) cities: Option<Res<'w, crate::cities::WorldCities>>,
     pub(crate) land_index: Option<Res<'w, crate::countries::CountryLandIndex>>,
     pub(crate) province_index: Option<Res<'w, crate::map::ProvinceIndex>>,
+    pub(crate) province_labels: Option<Res<'w, crate::map::ProvinceLabels>>,
     pub(crate) land_borders: Option<Res<'w, crate::map::MapLandBorders>>,
     pub(crate) placement: ResMut<'w, PlantPlacementState>,
     pub(crate) start_menu: ResMut<'w, StartMenuState>,
@@ -856,7 +857,10 @@ ui.set_height(28.0);
                             .inner_margin(egui::Margin::symmetric(12, 10))
                             .show(ui, |ui| {
                                 ui.label(
-                                    egui::RichText::new("Immagini NASA Blue Marble")
+                                    egui::RichText::new(format!(
+                                        "{} · Immagini NASA Blue Marble",
+                                        view.label()
+                                    ))
                                         .font(theme::font_ui_regular(ui.ctx(), 13.0))
                                         .color(theme::TEXT_SECONDARY),
                                 );
@@ -1075,7 +1079,6 @@ ui.set_height(28.0);
                                                         &mut notice,
                                                         &mut news,
                                                         &mut shell.gov_ui,
-                                                        sfx,
                                                     ),
                                                     UiTab::Economy => draw_tab_economy(
                                                         ui,
@@ -1126,6 +1129,7 @@ ui.set_height(28.0);
                                                         &mut notice,
                                                         &mut news,
                                                         world_ui,
+                                                        sfx,
                                                     ),
                                                     UiTab::War => draw_tab_war(
                                                         ui,
@@ -1314,6 +1318,13 @@ ui.set_height(28.0);
         }
     }
     let effective_hovered_plant = hovered_badge_plant.as_ref().or(hovered_plant.info.as_ref());
+    if let Some(icon) = map_cursor_icon(
+        shell.placement.pending_kind.is_some(),
+        hovered_iso.is_some() || effective_hovered_plant.is_some(),
+        block.modal_open,
+    ) {
+        ctx.set_cursor_icon(icon);
+    }
     if shell.placement.pending_kind.is_none() {
         draw_hover_tooltip(
             ctx,
@@ -1405,6 +1416,7 @@ ui.set_height(28.0);
                 hovered_iso.as_deref(),
                 &block,
                 shell.cities.as_deref(),
+                shell.province_labels.as_deref(),
             ),
         }
     }
