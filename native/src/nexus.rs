@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cabinet::Ministry;
 use crate::countries::CountryLandIndex;
-use crate::economy::{player_iso, GlobalMarket, NationEconomy, OIL_SHOCK_MAX};
+use crate::economy::{GlobalMarket, NationEconomy, OIL_SHOCK_MAX};
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
@@ -1437,6 +1437,7 @@ impl TacticalWarOp {
 
 #[allow(clippy::too_many_arguments)]
 pub fn execute_tactical_war_op(
+    player_iso: &str,
     nexus: &mut NexusState,
     nations: &mut [NationEconomy],
     wars: &mut ActiveWars,
@@ -1448,11 +1449,10 @@ pub fn execute_tactical_war_op(
     if !government {
         return Err("Solo il Governo può autorizzare operazioni tattiche di guerra.".into());
     }
-    let player_id = player_iso();
     let in_war = wars.fronts.iter().any(|w| {
         w.phase == crate::war::WarPhase::Fighting
-            && ((w.attacker == player_id && w.defender == target_iso)
-                || (w.defender == player_id && w.attacker == target_iso))
+            && ((w.attacker == player_iso && w.defender == target_iso)
+                || (w.defender == player_iso && w.attacker == target_iso))
     });
     if !in_war {
         return Err("Operazione disponibile solo contro una nazione in guerra attiva.".into());
@@ -1470,7 +1470,7 @@ pub fn execute_tactical_war_op(
     let cp_cost = (base_cp * mods.war_ops_cost_mult).round().max(4.0);
     let player_idx = nations
         .iter()
-        .position(|n| n.iso_num == player_id)
+        .position(|n| n.iso_num == player_iso)
         .ok_or_else(|| "Nazione giocatore non trovata.".to_string())?;
     let target_idx = nations
         .iter()
@@ -1570,7 +1570,9 @@ pub fn execute_tactical_war_op(
 // Daily & Monthly Simulation Integration
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub fn tick_nexus_daily(
+    player_iso: &str,
     nexus: &mut NexusState,
     nations: &mut [NationEconomy],
     market: &mut GlobalMarket,
@@ -1581,7 +1583,6 @@ pub fn tick_nexus_daily(
 ) -> Vec<NewsDraft> {
     let mut drafts = Vec::new();
     nexus.ensure_chokepoints();
-    let player_id = player_iso();
 
     // 1. Advance AI Data Center construction timers.
     for dc in &mut nexus.ai_datacenters {
@@ -1593,7 +1594,7 @@ pub fn tick_nexus_daily(
                     day,
                     "ai",
                     "info",
-                    player_id,
+                    player_iso,
                     format!("Super-Data Center AI operativo in {}", dc.region),
                     format!(
                         "Consumo attivo {:.1} GW · Indice AI nazionale salito a {:.0}/100.",
@@ -1615,7 +1616,7 @@ pub fn tick_nexus_daily(
                     day,
                     "diplomacy",
                     "info",
-                    player_id,
+                    player_iso,
                     format!("Rotte globali: {} riaperto", cp.id.name()),
                     "Ripristinato il transito regolare di petroliere, gas e merci.",
                 ));
@@ -1649,7 +1650,7 @@ pub fn tick_nexus_daily(
                 day,
                 "energy",
                 if escalate { "critical" } else { "warning" },
-                player_id,
+                player_iso,
                 format!(
                     "Allerta rotte: {} ({})",
                     target_cp.name(),
@@ -1659,7 +1660,7 @@ pub fn tick_nexus_daily(
             ));
             if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 45
             {
-                if let Some(player) = nations.iter().find(|n| n.iso_num == player_id) {
+                if let Some(player) = nations.iter().find(|n| n.iso_num == player_iso) {
                     nexus.pending_call = Some(build_chokepoint_call(
                         nexus,
                         target_cp,
@@ -1695,7 +1696,7 @@ pub fn tick_nexus_daily(
     {
         market.scenario_oil_shock_floor = 0.0;
     }
-    if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
+    if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_iso) {
         nexus.sync_player_factors(player);
         if nexus.scenario == ScenarioId::EnergyCrisis2026 && energy_straits_open {
             player.scenario_reserve_shock = 0.0;
@@ -1712,7 +1713,7 @@ pub fn tick_nexus_daily(
             market.oil_shock = (market.oil_shock + oil_stress).min(OIL_SHOCK_MAX);
         }
 
-        if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
+        if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_iso) {
             // AI compute growth & GDP/CP doctrine dividends.
             // Grid GW draw, reserve bonus, spread delta, and chokepoint price
             // surcharge are applied daily inside `economy.rs` (no double-count!).
@@ -1810,6 +1811,7 @@ pub fn ultimatum_price_b(player: &NationEconomy) -> f64 {
 /// Answer the ultimatum on the line, under the same rules as any other choice.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_ultimatum_choice(
+    player_iso: &str,
     nexus: &mut NexusState,
     wars: &mut ActiveWars,
     diplomacy: &mut crate::diplomacy::DiplomacyState,
@@ -1824,7 +1826,7 @@ pub fn resolve_ultimatum_choice(
     }
     let player = nations
         .iter_mut()
-        .find(|n| n.iso_num == player_iso())
+        .find(|n| n.iso_num == player_iso)
         .ok_or("Nazione giocatore assente.")?;
     if let Some(refusal) = red_phone_refusal(nexus, player, choice_id) {
         return Err(refusal);
@@ -2107,6 +2109,7 @@ pub fn open_council_red_phone(
 }
 
 pub fn resolve_red_phone_choice(
+    player_iso: &str,
     nexus: &mut NexusState,
     nations: &mut [NationEconomy],
     intel: &mut IntelState,
@@ -2117,10 +2120,9 @@ pub fn resolve_red_phone_choice(
     if !government {
         return Err("Sei all’opposizione: decide il Governo in carica.".into());
     }
-    let player_id = player_iso();
     let player = nations
         .iter_mut()
-        .find(|n| n.iso_num == player_id)
+        .find(|n| n.iso_num == player_iso)
         .ok_or("Nazione giocatore assente.")?;
     let call = nexus.pending_call.clone().ok_or("Nessuna linea aperta.")?;
     if !call.choices.iter().any(|choice| choice.id == choice_id) {
@@ -2268,7 +2270,7 @@ pub fn resolve_red_phone_choice(
         }
         "foreign_energy_pact" => {
             player.add_energy_effect("Patto energetico estero", 0.03, 0.0, FOREIGN_PACT_DAYS);
-            intel.shift_relation(player_id, &call.speaker_iso, 6.0);
+            intel.shift_relation(player_iso, &call.speaker_iso, 6.0);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 14.0,
@@ -2286,7 +2288,7 @@ pub fn resolve_red_phone_choice(
             )
         }
         "foreign_reassure" => {
-            intel.shift_relation(player_id, &call.speaker_iso, 6.0);
+            intel.shift_relation(player_iso, &call.speaker_iso, 6.0);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 10.0,
@@ -2316,7 +2318,7 @@ pub fn resolve_red_phone_choice(
         }
         _ => {
             player.shift_approval(2.5);
-            intel.shift_relation(player_id, &call.speaker_iso, -10.0);
+            intel.shift_relation(player_iso, &call.speaker_iso, -10.0);
             nexus.record_leader_memory(
                 &call.speaker_iso,
                 -12.0,
@@ -2340,7 +2342,7 @@ pub fn resolve_red_phone_choice(
 
     Ok((
         msg.clone(),
-        make_news(day, cat, "info", player_id, headline, msg),
+        make_news(day, cat, "info", player_iso, headline, msg),
     ))
 }
 
@@ -2387,6 +2389,7 @@ mod tests {
         assert!(market.oil_shock <= OIL_SHOCK_MAX);
         nations[0].treasury_b = -60.0;
         tick_nexus_daily(
+            "380",
             &mut nexus,
             &mut nations,
             &mut market,
@@ -2403,6 +2406,7 @@ mod tests {
         let mut intel = IntelState::default();
         // An empty treasury pays for nothing: the choice is refused and the line stays open.
         assert!(resolve_red_phone_choice(
+            "380",
             &mut nexus,
             &mut nations,
             &mut intel,
@@ -2413,8 +2417,16 @@ mod tests {
         .is_err());
         assert!(nexus.pending_call.is_some());
         assert_eq!(nations[0].treasury_b, -60.0);
-        resolve_red_phone_choice(&mut nexus, &mut nations, &mut intel, true, 30, "wait_out")
-            .expect("a free choice is always there");
+        resolve_red_phone_choice(
+            "380",
+            &mut nexus,
+            &mut nations,
+            &mut intel,
+            true,
+            30,
+            "wait_out",
+        )
+        .expect("a free choice is always there");
         assert_eq!(nations[0].treasury_b, -60.0);
         assert!(nations[0].approval_pct < groups_before);
         // The gain lives in the social groups, so the next recompute keeps it.
@@ -2464,7 +2476,16 @@ mod tests {
         let mut market = GlobalMarket::default();
         let wars = ActiveWars::default();
         for d in 1..=AI_DATACENTER_BUILD_DAYS {
-            tick_nexus_daily(&mut nexus, &mut nations, &mut market, &wars, d, false, true);
+            tick_nexus_daily(
+                "380",
+                &mut nexus,
+                &mut nations,
+                &mut market,
+                &wars,
+                d,
+                false,
+                true,
+            );
         }
         assert_eq!(nexus.operational_ai_count(), 1);
         assert!((nexus.active_ai_power_gw() - AI_DATACENTER_POWER_GW).abs() < 1e-6);
@@ -2522,6 +2543,7 @@ mod tests {
         assert!(nexus.pending_call.is_some());
 
         let (msg, _) = resolve_red_phone_choice(
+            "380",
             &mut nexus,
             &mut nations,
             &mut intel,
@@ -2575,6 +2597,7 @@ mod tests {
             capitulated_day: None,
         });
         execute_tactical_war_op(
+            "380",
             &mut nexus,
             &mut nations,
             &mut wars,
@@ -2588,6 +2611,7 @@ mod tests {
         assert!(nexus.memory_for("643").trust < 0.0);
         // Cooldown prevents spamming on day 12.
         assert!(execute_tactical_war_op(
+            "380",
             &mut nexus,
             &mut nations,
             &mut wars,
@@ -2620,10 +2644,11 @@ mod tests {
                          events: &mut EventState| {
             let mut roll = || 0.5;
             advance_world(
-                clock, market, climate, wars, nations, intel, diplomacy, campaign, events,
+                "380", clock, market, climate, wars, nations, intel, diplomacy, campaign, events,
                 &mut roll,
             );
             tick_nexus_daily(
+                "380",
                 nexus,
                 nations,
                 market,
@@ -2771,7 +2796,16 @@ mod tests {
         let mut nexus = NexusState::default();
         let mut market = GlobalMarket::default();
         let wars = ActiveWars::default();
-        tick_nexus_daily(&mut nexus, &mut nations, &mut market, &wars, 30, true, true);
+        tick_nexus_daily(
+            "380",
+            &mut nexus,
+            &mut nations,
+            &mut market,
+            &wars,
+            30,
+            true,
+            true,
+        );
         assert!(
             nations[0].treasury_b < -40.0,
             "negative treasury must remain negative after month-end nexus tick, got {}",
@@ -2816,6 +2850,7 @@ mod tests {
             for target_day in [1u32, 30u32] {
                 while clock.day < target_day {
                     advance_world(
+                        "380",
                         &mut clock,
                         &mut market,
                         &mut climate,
@@ -2828,6 +2863,7 @@ mod tests {
                         &mut roll,
                     );
                     tick_nexus_daily(
+                        "380",
                         &mut nexus,
                         &mut nations,
                         &mut market,

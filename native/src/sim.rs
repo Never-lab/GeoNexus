@@ -4,7 +4,7 @@
 use crate::campaign::CampaignState;
 use crate::council;
 use crate::diplomacy::DiplomacyState;
-use crate::economy::{advance_world, player_iso, ClimateState, GlobalMarket, NationEconomy};
+use crate::economy::{advance_world, ClimateState, GlobalMarket, NationEconomy};
 use crate::events::EventState;
 use crate::game::GameClock;
 use crate::intel::IntelState;
@@ -15,6 +15,8 @@ use crate::war::ActiveWars;
 
 /// Mutable view over every piece of state a day can change.
 pub struct WorldDay<'a> {
+    /// ISO code of the player's nation.
+    pub player: &'a str,
     pub clock: &'a mut GameClock,
     pub market: &'a mut GlobalMarket,
     pub climate: &'a mut ClimateState,
@@ -32,7 +34,9 @@ pub struct WorldDay<'a> {
 /// Economic tick, then Nexus tick, then mandate evaluation, then the council.
 /// `show_briefings` lets the quarterly report and the council open by themselves.
 pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl FnMut() -> f64) {
+    let player = world.player;
     let war_news = advance_world(
+        player,
         world.clock,
         world.market,
         world.climate,
@@ -48,6 +52,7 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
     let day = world.clock.day;
     let month_end = world.clock.is_month_end();
     let nexus_news = tick_nexus_daily(
+        player,
         world.nexus,
         world.nations,
         world.market,
@@ -57,8 +62,7 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
         world.campaign.player_government,
     );
     world.news.push_drafts(&nexus_news);
-    let strategic = crate::choices::strategic(world.nexus, world.diplomacy);
-    let player = player_iso();
+    let strategic = crate::choices::strategic(player, world.nexus, world.diplomacy);
     if !world.campaign.player_government {
         if let Some(item) = crate::initiative::incumbent_answers(
             world.wars,
@@ -146,7 +150,7 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
 #[cfg(test)]
 pub(crate) mod harness {
     use super::*;
-    use crate::economy::{opening_snapshot, with_test_player};
+    use crate::economy::opening_snapshot;
     use crate::nexus::{initialize_for_scenario, ScenarioId};
     use crate::rng::SimRng;
 
@@ -206,9 +210,7 @@ pub(crate) mod harness {
                 rng: SimRng::from_state(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
                 last_call: None,
             };
-            let strategic = with_test_player(iso, || {
-                crate::choices::strategic(&run.nexus, &run.diplomacy)
-            });
+            let strategic = { crate::choices::strategic(iso, &run.nexus, &run.diplomacy) };
             let nation = run.player().clone();
             mandate::open_mandate(&mut run.mandate, &nation, &run.campaign, &strategic, 0);
             council::open_books(
@@ -249,31 +251,29 @@ pub(crate) mod harness {
         }
 
         pub(crate) fn advance(&mut self, days: u32) {
-            let iso = self.iso.clone();
-            with_test_player(&iso, || {
-                for _ in 0..days {
-                    let rng = &mut self.rng;
-                    advance_day(
-                        &mut WorldDay {
-                            clock: &mut self.clock,
-                            market: &mut self.market,
-                            climate: &mut self.climate,
-                            wars: &mut self.wars,
-                            intel: &mut self.intel,
-                            diplomacy: &mut self.diplomacy,
-                            campaign: &mut self.campaign,
-                            events: &mut EventState::default(),
-                            mandate: &mut self.mandate,
-                            nexus: &mut self.nexus,
-                            nations: &mut self.nations,
-                            news: &mut self.news,
-                        },
-                        false,
-                        &mut || rng.roll(),
-                    );
-                    self.last_call = self.nexus.pending_call.take().or(self.last_call.take());
-                }
-            });
+            for _ in 0..days {
+                let rng = &mut self.rng;
+                advance_day(
+                    &mut WorldDay {
+                        player: &self.iso,
+                        clock: &mut self.clock,
+                        market: &mut self.market,
+                        climate: &mut self.climate,
+                        wars: &mut self.wars,
+                        intel: &mut self.intel,
+                        diplomacy: &mut self.diplomacy,
+                        campaign: &mut self.campaign,
+                        events: &mut EventState::default(),
+                        mandate: &mut self.mandate,
+                        nexus: &mut self.nexus,
+                        nations: &mut self.nations,
+                        news: &mut self.news,
+                    },
+                    false,
+                    &mut || rng.roll(),
+                );
+                self.last_call = self.nexus.pending_call.take().or(self.last_call.take());
+            }
         }
     }
 }
@@ -281,7 +281,6 @@ pub(crate) mod harness {
 #[cfg(test)]
 mod tests {
     use super::harness::Run;
-    use crate::economy::with_test_player;
     use crate::nexus::ScenarioId;
 
     /// Five passive years with both ticks in the order of the game clock.
@@ -426,17 +425,16 @@ mod tests {
 
     fn won_war(iso: &str) -> Run {
         let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
-        crate::economy::with_test_player("380", || {
-            crate::foreign::open_front(
-                "380",
-                iso,
-                &mut run.nations,
-                &mut run.wars,
-                &mut run.intel,
-                &mut run.diplomacy,
-                0,
-            );
-        });
+        crate::foreign::open_front(
+            "380",
+            "380",
+            iso,
+            &mut run.nations,
+            &mut run.wars,
+            &mut run.intel,
+            &mut run.diplomacy,
+            0,
+        );
         run.wars.fronts.last_mut().unwrap().attacker_progress = 100.0;
         run.nations
             .iter_mut()
@@ -509,31 +507,29 @@ mod tests {
 
         let day = run.clock.day;
         let law = crate::laws::catalog()[0].id;
-        crate::economy::with_test_player("380", || {
-            let index = run.nations.iter().position(|n| n.iso_num == "380").unwrap();
-            run.nations[index].political_capital = 100.0;
-            run.nations[index].treasury_b = 500.0;
-            let war = crate::foreign::act(
-                crate::foreign::ForeignAction::DeclareWar,
-                &mut run.intel,
-                &mut run.wars,
-                &mut run.diplomacy,
-                &mut run.nations,
-                "300",
-                true,
-                day,
-            )
-            .unwrap_err();
-            let player = &mut run.nations[index];
-            let bill = crate::laws::introduce_bill(player, true, law, false, day).unwrap_err();
-            let vote = crate::laws::propose(player, true, law, false).unwrap_err();
-            let doctrine =
-                crate::nexus::unlock_doctrine(&mut run.nexus, player, true, day, "nuc_t1")
-                    .unwrap_err();
-            for refusal in [war, bill, vote, doctrine] {
-                assert!(refusal.contains("sotto occupazione di Russia"), "{refusal}");
-            }
-        });
+        let index = run.nations.iter().position(|n| n.iso_num == "380").unwrap();
+        run.nations[index].political_capital = 100.0;
+        run.nations[index].treasury_b = 500.0;
+        let war = crate::foreign::act(
+            "380",
+            crate::foreign::ForeignAction::DeclareWar,
+            &mut run.intel,
+            &mut run.wars,
+            &mut run.diplomacy,
+            &mut run.nations,
+            "300",
+            true,
+            day,
+        )
+        .unwrap_err();
+        let player = &mut run.nations[index];
+        let bill = crate::laws::introduce_bill(player, true, law, false, day).unwrap_err();
+        let vote = crate::laws::propose(player, true, law, false).unwrap_err();
+        let doctrine =
+            crate::nexus::unlock_doctrine(&mut run.nexus, player, true, day, "nuc_t1").unwrap_err();
+        for refusal in [war, bill, vote, doctrine] {
+            assert!(refusal.contains("sotto occupazione di Russia"), "{refusal}");
+        }
 
         run.mandate.outcome = None;
         run.advance(1);
@@ -585,119 +581,118 @@ mod tests {
             ScenarioId::DebtRescue => "fis",
         };
         while run.clock.day < limit {
-            with_test_player(iso, || {
-                let day = run.clock.day;
-                let index = run
-                    .nations
-                    .iter()
-                    .position(|n| n.iso_num == iso)
-                    .expect("player");
-                let government = run.campaign.player_government;
-                let straits: Vec<_> = run
-                    .nexus
-                    .chokepoints
-                    .iter()
-                    .filter(|cp| cp.status != ChokepointStatus::Open)
-                    .map(|cp| cp.id)
-                    .collect();
-                let player = &mut run.nations[index];
-                if matches!(
-                    scenario,
-                    ScenarioId::EnergyCrisis2026 | ScenarioId::GlobalStorm
-                ) {
-                    for id in straits {
-                        let _ =
-                            nexus::escort_chokepoint(&mut run.nexus, player, government, day, id);
-                    }
+            let day = run.clock.day;
+            let index = run
+                .nations
+                .iter()
+                .position(|n| n.iso_num == iso)
+                .expect("player");
+            let government = run.campaign.player_government;
+            let straits: Vec<_> = run
+                .nexus
+                .chokepoints
+                .iter()
+                .filter(|cp| cp.status != ChokepointStatus::Open)
+                .map(|cp| cp.id)
+                .collect();
+            let player = &mut run.nations[index];
+            if matches!(
+                scenario,
+                ScenarioId::EnergyCrisis2026 | ScenarioId::GlobalStorm
+            ) {
+                for id in straits {
+                    let _ = nexus::escort_chokepoint(&mut run.nexus, player, government, day, id);
                 }
-                for tier in 1..=3 {
-                    let id = format!("{path}_t{tier}");
-                    let _ = nexus::unlock_doctrine(&mut run.nexus, player, government, day, &id);
-                }
-                if scenario == ScenarioId::AiSovereigntyRace && run.nexus.ai_datacenters.len() < 3 {
-                    let _ = nexus::build_ai_datacenter(
-                        &mut run.nexus,
-                        player,
-                        government,
-                        day,
-                        "Test".into(),
-                        0.0,
-                        0.0,
-                        None,
-                    );
-                }
-                let proposals = run.mandate.council.proposals.clone();
-                for id in proposals {
-                    let _ = crate::council::approve(
-                        &mut run.mandate.council,
-                        player,
-                        &mut run.campaign,
-                        day,
-                        &id,
-                    );
-                }
-                let in_red = run.nations[index].monthly_balance_b < 0.0;
-                let mut nudge = |field: &str, delta: f64| {
-                    let change = if crate::economy::TAX_FIELDS.contains(&field) {
-                        crate::economy::nudge_player_tax
-                    } else {
-                        crate::economy::nudge_player_budget
-                    };
-                    let _ = change(
-                        &mut run.nations,
-                        &run.market,
-                        &run.wars,
-                        &run.diplomacy,
-                        day,
-                        field,
-                        delta,
-                        government,
-                    );
+            }
+            for tier in 1..=3 {
+                let id = format!("{path}_t{tier}");
+                let _ = nexus::unlock_doctrine(&mut run.nexus, player, government, day, &id);
+            }
+            if scenario == ScenarioId::AiSovereigntyRace && run.nexus.ai_datacenters.len() < 3 {
+                let _ = nexus::build_ai_datacenter(
+                    &mut run.nexus,
+                    player,
+                    government,
+                    day,
+                    "Test".into(),
+                    0.0,
+                    0.0,
+                    None,
+                );
+            }
+            let proposals = run.mandate.council.proposals.clone();
+            for id in proposals {
+                let _ = crate::council::approve(
+                    &mut run.mandate.council,
+                    player,
+                    &mut run.campaign,
+                    day,
+                    &id,
+                );
+            }
+            let in_red = run.nations[index].monthly_balance_b < 0.0;
+            let mut nudge = |field: &str, delta: f64| {
+                let change = if crate::economy::TAX_FIELDS.contains(&field) {
+                    crate::economy::nudge_player_tax
+                } else {
+                    crate::economy::nudge_player_budget
                 };
-                let moves: &[(&str, f64)] = match (scenario, in_red) {
-                    (ScenarioId::GlobalStorm, _) => &[("defense", 0.2)],
-                    (ScenarioId::DebtRescue, true) => &[
-                        ("defense", -0.3),
-                        ("infrastructure", -0.3),
-                        ("corporate", 0.5),
-                        ("wealth", 0.5),
-                        ("vat", 0.3),
-                    ],
-                    (ScenarioId::Sandbox2026, true) => {
-                        &[("defense", -0.3), ("infrastructure", -0.3), ("wealth", 0.2)]
-                    }
-                    (ScenarioId::Sandbox2026, false) => &[
-                        ("excise", -1.0),
-                        ("vat", -0.2),
-                        ("income", -0.2),
-                        ("welfare", 0.1),
-                    ],
-                    _ => &[],
-                };
-                for (field, delta) in moves {
-                    nudge(field, *delta);
+                let _ = change(
+                    iso,
+                    &mut run.nations,
+                    &run.market,
+                    &run.wars,
+                    &run.diplomacy,
+                    day,
+                    field,
+                    delta,
+                    government,
+                );
+            };
+            let moves: &[(&str, f64)] = match (scenario, in_red) {
+                (ScenarioId::GlobalStorm, _) => &[("defense", 0.2)],
+                (ScenarioId::DebtRescue, true) => &[
+                    ("defense", -0.3),
+                    ("infrastructure", -0.3),
+                    ("corporate", 0.5),
+                    ("wealth", 0.5),
+                    ("vat", 0.3),
+                ],
+                (ScenarioId::Sandbox2026, true) => {
+                    &[("defense", -0.3), ("infrastructure", -0.3), ("wealth", 0.2)]
                 }
-                let player = &run.nations[index];
-                let (needs_plant, kind) = match scenario {
-                    ScenarioId::Sandbox2026 => (player.electricity_price_idx > 100.0, "wind"),
-                    ScenarioId::EnergyCrisis2026 | ScenarioId::AiSovereigntyRace => {
-                        (player.energy_reserve_ratio < 1.08, "gas")
-                    }
-                    _ => (false, ""),
-                };
-                if needs_plant && player.treasury_b > 0.0 {
-                    let _ = crate::economy::build_player_plant(
-                        &mut run.nations,
-                        &run.market,
-                        &run.wars,
-                        &run.diplomacy,
-                        day,
-                        kind,
-                        government,
-                        None,
-                    );
+                (ScenarioId::Sandbox2026, false) => &[
+                    ("excise", -1.0),
+                    ("vat", -0.2),
+                    ("income", -0.2),
+                    ("welfare", 0.1),
+                ],
+                _ => &[],
+            };
+            for (field, delta) in moves {
+                nudge(field, *delta);
+            }
+            let player = &run.nations[index];
+            let (needs_plant, kind) = match scenario {
+                ScenarioId::Sandbox2026 => (player.electricity_price_idx > 100.0, "wind"),
+                ScenarioId::EnergyCrisis2026 | ScenarioId::AiSovereigntyRace => {
+                    (player.energy_reserve_ratio < 1.08, "gas")
                 }
-            });
+                _ => (false, ""),
+            };
+            if needs_plant && player.treasury_b > 0.0 {
+                let _ = crate::economy::build_player_plant(
+                    iso,
+                    &mut run.nations,
+                    &run.market,
+                    &run.wars,
+                    &run.diplomacy,
+                    day,
+                    kind,
+                    government,
+                    None,
+                );
+            }
             run.advance(10);
             if let Some(won) = run.mandate.council.scenario_won {
                 let day = run.mandate.council.finales.last().map(|finale| finale.day);
@@ -835,6 +830,7 @@ mod tests {
         control.advance(10);
         run.nexus.pending_call = Some(build_spread_emergency_call(run.player()));
         resolve_red_phone_choice(
+            "380",
             &mut run.nexus,
             &mut run.nations,
             &mut run.intel,
@@ -856,16 +852,15 @@ mod tests {
     fn phone(run: &mut Run, call: crate::nexus::RedPhoneCall, choice: &str) {
         run.nexus.pending_call = Some(call);
         let day = run.clock.day;
-        crate::economy::with_test_player("380", || {
-            crate::nexus::resolve_red_phone_choice(
-                &mut run.nexus,
-                &mut run.nations,
-                &mut run.intel,
-                true,
-                day,
-                choice,
-            )
-        })
+        crate::nexus::resolve_red_phone_choice(
+            "380",
+            &mut run.nexus,
+            &mut run.nations,
+            &mut run.intel,
+            true,
+            day,
+            choice,
+        )
         .unwrap_or_else(|error| panic!("{choice}: {error}"));
     }
 
@@ -880,17 +875,16 @@ mod tests {
             player.political_capital = 100.0;
         };
         fn war_op(run: &mut Run, op: TacticalWarOp) {
-            crate::economy::with_test_player("380", || {
-                execute_tactical_war_op(
-                    &mut run.nexus,
-                    &mut run.nations,
-                    &mut run.wars,
-                    10,
-                    "643",
-                    op,
-                    true,
-                )
-            })
+            execute_tactical_war_op(
+                "380",
+                &mut run.nexus,
+                &mut run.nations,
+                &mut run.wars,
+                10,
+                "643",
+                op,
+                true,
+            )
             .unwrap();
         }
         // (days, nation touched, reserve sign, price sign, action)
@@ -928,34 +922,32 @@ mod tests {
                 war_op(run, TacticalWarOp::DronePlantStrike);
             }),
             ("energy summit", 90, "380", 0.0, -1.0, |run| {
-                crate::economy::with_test_player("380", || {
-                    crate::diplomacy::hold_summit(
-                        &mut run.diplomacy,
-                        &mut run.intel,
-                        &run.wars,
-                        &mut run.nations,
-                        10,
-                        "250",
-                        crate::diplomacy::SummitTrack::Energy,
-                        false,
-                    )
-                })
+                crate::diplomacy::hold_summit(
+                    "380",
+                    &mut run.diplomacy,
+                    &mut run.intel,
+                    &run.wars,
+                    &mut run.nations,
+                    10,
+                    "250",
+                    crate::diplomacy::SummitTrack::Energy,
+                    false,
+                )
                 .unwrap();
             }),
         ];
         for (name, days, iso, reserve, price, act) in cases {
             let mut run = Run::new("380", ScenarioId::Sandbox2026, 5);
-            crate::economy::with_test_player("380", || {
-                crate::foreign::open_front(
-                    "380",
-                    "643",
-                    &mut run.nations,
-                    &mut run.wars,
-                    &mut run.intel,
-                    &mut run.diplomacy,
-                    0,
-                );
-            });
+            crate::foreign::open_front(
+                "380",
+                "380",
+                "643",
+                &mut run.nations,
+                &mut run.wars,
+                &mut run.intel,
+                &mut run.diplomacy,
+                0,
+            );
             run.advance(10);
             rich(&mut run);
             act(&mut run);
@@ -1065,18 +1057,17 @@ mod tests {
             );
             let day = run.clock.day;
             let mut answer = |government| {
-                crate::economy::with_test_player("380", || {
-                    resolve_ultimatum_choice(
-                        &mut run.nexus,
-                        &mut run.wars,
-                        &mut run.diplomacy,
-                        &mut run.nations,
-                        &mut run.intel,
-                        government,
-                        day,
-                        choice,
-                    )
-                })
+                resolve_ultimatum_choice(
+                    "380",
+                    &mut run.nexus,
+                    &mut run.wars,
+                    &mut run.diplomacy,
+                    &mut run.nations,
+                    &mut run.intel,
+                    government,
+                    day,
+                    choice,
+                )
             };
             assert!(answer(false).is_err(), "not from the opposition");
             answer(true).expect("answered");
@@ -1111,7 +1102,7 @@ mod tests {
     fn an_ignored_ultimatum_has_consequences() {
         let mut run = run_with_ultimatum(true, 149);
         run.intel.set_relation_pair("643", "380", -80.0);
-        run.intel.remove_sanction("643", "380");
+        run.intel.remove_sanction("380", "643", "380");
         run.diplomacy
             .initiative
             .remember("643", "380", crate::initiative::MemoryKind::Attack, 5);
@@ -1267,16 +1258,15 @@ mod tests {
                 run.nexus.pending_call = Some(call.clone());
                 let refused = red_phone_refusal(&run.nexus, &poor, &choice.id).is_some();
                 let mut nations = run.nations.clone();
-                let result = crate::economy::with_test_player("380", || {
-                    resolve_red_phone_choice(
-                        &mut run.nexus,
-                        &mut nations,
-                        &mut run.intel,
-                        true,
-                        0,
-                        &choice.id,
-                    )
-                });
+                let result = resolve_red_phone_choice(
+                    "380",
+                    &mut run.nexus,
+                    &mut nations,
+                    &mut run.intel,
+                    true,
+                    0,
+                    &choice.id,
+                );
                 assert_eq!(result.is_err(), refused, "{}", choice.id);
                 if refused {
                     assert_eq!(nations[index], run.nations[index]);
@@ -1310,16 +1300,15 @@ mod tests {
 
         let mut run = rich();
         run.nexus.pending_call = Some(build_spread_emergency_call(run.player()));
-        with_test_player("840", || {
-            resolve_red_phone_choice(
-                &mut run.nexus,
-                &mut run.nations,
-                &mut run.intel,
-                true,
-                10,
-                "fiscal_shield",
-            )
-        })
+        resolve_red_phone_choice(
+            "840",
+            &mut run.nexus,
+            &mut run.nations,
+            &mut run.intel,
+            true,
+            10,
+            "fiscal_shield",
+        )
         .expect("choice");
         assert_eq!(run.player().treasury_b, CASH + 1.2);
 
@@ -1327,17 +1316,16 @@ mod tests {
         run.nexus.unlocked_doctrines.push("fis_t1".into());
         let bonus = run.nexus.doctrine_modifiers().monthly_treasury_bonus_b;
         assert!(bonus > 0.0);
-        with_test_player("840", || {
-            crate::nexus::tick_nexus_daily(
-                &mut run.nexus,
-                &mut run.nations,
-                &mut run.market,
-                &run.wars,
-                30,
-                true,
-                true,
-            );
-        });
+        crate::nexus::tick_nexus_daily(
+            "840",
+            &mut run.nexus,
+            &mut run.nations,
+            &mut run.market,
+            &run.wars,
+            30,
+            true,
+            true,
+        );
         assert!((run.player().treasury_b - CASH - bonus).abs() < 0.011);
 
         for term in [TreatyTerm::Annexation, TreatyTerm::Reparations] {
@@ -1366,17 +1354,16 @@ mod tests {
         run.clock.day = 60;
         let index = run.nations.iter().position(|n| n.iso_num == "380").unwrap();
         run.nations[index].spread_bps = 400.0;
-        crate::economy::with_test_player("380", || {
-            tick_nexus_daily(
-                &mut run.nexus,
-                &mut run.nations,
-                &mut run.market,
-                &run.wars,
-                60,
-                true,
-                true,
-            )
-        });
+        tick_nexus_daily(
+            "380",
+            &mut run.nexus,
+            &mut run.nations,
+            &mut run.market,
+            &run.wars,
+            60,
+            true,
+            true,
+        );
         assert!(run.nexus.pending_call.is_some());
     }
 
@@ -1579,7 +1566,6 @@ mod tests {
 
     #[test]
     fn issue127_three_years_live_events_no_repeat_under_cooldown() {
-        use crate::economy::with_test_player;
         use crate::events::{resolve_choice, EventState, CRISIS_REPEAT_COOLDOWN_DAYS};
         for iso in ["380", "250", "724", "276", "084"] {
             for seed in 1u64..=3 {
@@ -1588,64 +1574,64 @@ mod tests {
                 let mut seen: std::collections::HashMap<String, u32> =
                     std::collections::HashMap::new();
                 let mut roll_seed = seed.wrapping_mul(0x517C_C1B7_2722_0A95) | 1;
-                with_test_player(iso, || {
-                    for _ in 0..1080 {
-                        super::advance_day(
-                            &mut super::WorldDay {
-                                clock: &mut run.clock,
-                                market: &mut run.market,
-                                climate: &mut run.climate,
-                                wars: &mut run.wars,
-                                intel: &mut run.intel,
-                                diplomacy: &mut run.diplomacy,
-                                campaign: &mut run.campaign,
-                                events: &mut events,
-                                mandate: &mut run.mandate,
-                                nexus: &mut run.nexus,
-                                nations: &mut run.nations,
-                                news: &mut run.news,
-                            },
-                            false,
-                            &mut || {
-                                roll_seed ^= roll_seed << 13;
-                                roll_seed ^= roll_seed >> 7;
-                                roll_seed ^= roll_seed << 17;
-                                (roll_seed >> 11) as f64 / (1u64 << 53) as f64
-                            },
-                        );
-                        run.nexus.pending_call = None;
-                        run.mandate.outcome = None;
-                        if let Some(pending) = events.pending.clone() {
-                            if let Some(&prev) = seen.get(&pending.template_id) {
-                                assert!(
-                                    run.clock.day >= prev + CRISIS_REPEAT_COOLDOWN_DAYS,
-                                    "{iso}/seed {seed}: {} repeated day {prev} -> {}",
-                                    pending.template_id,
-                                    run.clock.day
-                                );
-                            }
-                            seen.insert(pending.template_id.clone(), run.clock.day);
-                            let cp = run.player().political_capital;
-                            let pick = pending
-                                .choices
-                                .iter()
-                                .find(|c| c.required_cp <= cp)
-                                .expect("every crisis must have an affordable choice");
-                            resolve_choice(
-                                &mut events,
-                                &mut run.nations,
-                                &mut run.campaign,
-                                &mut run.intel,
-                                &run.market,
-                                &run.wars,
-                                &run.diplomacy,
-                                run.clock.day,
-                                &pick.id,
-                            )
-                            .expect("affordable choice resolves");
+                for _ in 0..1080 {
+                    super::advance_day(
+                        &mut super::WorldDay {
+                            player: iso,
+                            clock: &mut run.clock,
+                            market: &mut run.market,
+                            climate: &mut run.climate,
+                            wars: &mut run.wars,
+                            intel: &mut run.intel,
+                            diplomacy: &mut run.diplomacy,
+                            campaign: &mut run.campaign,
+                            events: &mut events,
+                            mandate: &mut run.mandate,
+                            nexus: &mut run.nexus,
+                            nations: &mut run.nations,
+                            news: &mut run.news,
+                        },
+                        false,
+                        &mut || {
+                            roll_seed ^= roll_seed << 13;
+                            roll_seed ^= roll_seed >> 7;
+                            roll_seed ^= roll_seed << 17;
+                            (roll_seed >> 11) as f64 / (1u64 << 53) as f64
+                        },
+                    );
+                    run.nexus.pending_call = None;
+                    run.mandate.outcome = None;
+                    if let Some(pending) = events.pending.clone() {
+                        if let Some(&prev) = seen.get(&pending.template_id) {
+                            assert!(
+                                run.clock.day >= prev + CRISIS_REPEAT_COOLDOWN_DAYS,
+                                "{iso}/seed {seed}: {} repeated day {prev} -> {}",
+                                pending.template_id,
+                                run.clock.day
+                            );
                         }
+                        seen.insert(pending.template_id.clone(), run.clock.day);
+                        let cp = run.player().political_capital;
+                        let pick = pending
+                            .choices
+                            .iter()
+                            .find(|c| c.required_cp <= cp)
+                            .expect("every crisis must have an affordable choice");
+                        resolve_choice(
+                            iso,
+                            &mut events,
+                            &mut run.nations,
+                            &mut run.campaign,
+                            &mut run.intel,
+                            &run.market,
+                            &run.wars,
+                            &run.diplomacy,
+                            run.clock.day,
+                            &pick.id,
+                        )
+                        .expect("affordable choice resolves");
                     }
-                });
+                }
             }
         }
     }

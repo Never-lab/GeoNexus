@@ -168,6 +168,7 @@ pub(crate) fn draw_council_modal(
     notice: &mut SaveNotice,
     sfx: &mut SfxRequests,
 ) {
+    let player_iso = world.player.iso();
     // Emergencies and reports come first: the council waits for its turn.
     if !world.mandate.council.open
         || world.mandate.outcome.is_some()
@@ -178,7 +179,7 @@ pub(crate) fn draw_council_modal(
     {
         return;
     }
-    let Some(nation) = player_nation(economies) else {
+    let Some(nation) = player_nation(player_iso, economies) else {
         return;
     };
     let government = world.campaign.player_government;
@@ -412,6 +413,7 @@ pub(crate) fn draw_changes(
     world: &WorldResources,
     economies: &Query<(&Nation, &mut NationEconomy)>,
 ) {
+    let player_iso = world.player.iso();
     let Some(before) = council::reference_snapshot(&world.mandate.council) else {
         text(
             ui,
@@ -426,7 +428,7 @@ pub(crate) fn draw_changes(
     // Cash and political capital also tell apart two loaded games.
     let Some(purse) = economies
         .iter()
-        .find(|(nation, _)| nation.iso_num == player_iso())
+        .find(|(nation, _)| nation.iso_num == player_iso)
         .map(|(_, economy)| {
             (
                 economy.treasury_b.to_bits(),
@@ -436,7 +438,7 @@ pub(crate) fn draw_changes(
     else {
         return;
     };
-    let stamp = (clock.day, purse, player_iso().to_string());
+    let stamp = (clock.day, purse, player_iso.to_string());
     type Cached = ((u32, (u64, u64), String), std::sync::Arc<Vec<Change>>);
     let cached = ui.data(|data| data.get_temp::<Cached>(key));
     let changes = match cached {
@@ -452,7 +454,7 @@ pub(crate) fn draw_changes(
             let choices = council::all_choices(
                 nation,
                 &world.campaign,
-                &crate::choices::strategic(&world.nexus, &world.diplomacy),
+                &crate::choices::strategic(player_iso, &world.nexus, &world.diplomacy),
             );
             let now = council::snapshot(
                 nation,

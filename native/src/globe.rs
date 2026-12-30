@@ -20,7 +20,7 @@ use crate::{
         lat_lon_to_vec3, load_countries, ribbon_mesh_from_segments, CountryShape, GlobeSurface,
         MapSurface,
     },
-    economy::{player_iso, NationEconomy, PlantInfo, PlantKind},
+    economy::{NationEconomy, PlantInfo, PlantKind},
     game::{GameSet, GlobePresentation, MapView, PlayPhase},
     map::{fbm_wrap, hash2i, ridged_wrap, BIOME_PATCHES, MOUNTAIN_BELTS},
     picking::{HoveredPlantMarker, Ocean},
@@ -1204,7 +1204,9 @@ fn sync_plant_markers(
     markers: Query<Entity, With<PlantMarker>>,
     mut hovered: ResMut<HoveredPlantMarker>,
     mut last_signature: Local<Option<String>>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let player_iso = player.iso();
     let active = *phase == PlayPhase::Running && *view == MapView::Globe && layer.visible;
     if !active {
         if last_signature.take().is_some() || !markers.is_empty() {
@@ -1222,7 +1224,7 @@ fn sync_plant_markers(
     };
 
     // Only display the player's own energy infrastructure (never foreign nations').
-    let wanted_isos: [&str; 1] = [player_iso()];
+    let wanted_isos: [&str; 1] = [player_iso];
 
     let mut desired: Vec<(PlantMarkerInfo, f32, f32)> = Vec::new();
     for iso in wanted_isos {

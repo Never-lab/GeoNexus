@@ -151,8 +151,10 @@ pub(crate) fn perform_treaty_renew(
     index: usize,
     news: &mut NewsLog,
 ) -> String {
+    let player_iso = world.player.iso();
     let mut nations = nation_slice(economies);
     let result = renew_treaty(
+        player_iso,
         &mut world.diplomacy,
         &mut world.intel,
         &mut nations,
@@ -175,8 +177,10 @@ pub(crate) fn perform_treaty_revoke(
     index: usize,
     news: &mut NewsLog,
 ) -> String {
+    let player_iso = world.player.iso();
     let mut nations = nation_slice(economies);
     let result = revoke_treaty(
+        player_iso,
         &mut world.diplomacy,
         &mut world.intel,
         &mut nations,
@@ -199,8 +203,10 @@ pub(crate) fn perform_propose_treaty(
     kind: TreatyKind,
     news: &mut NewsLog,
 ) -> (String, bool) {
+    let player_iso = world.player.iso();
     let mut nations = nation_slice(economies);
     let result = propose_detailed_treaty(
+        player_iso,
         &mut world.diplomacy,
         &mut world.intel,
         &mut nations,
@@ -230,7 +236,7 @@ pub(crate) fn draw_active_treaties_list(
     target_iso: &str,
     role_government: bool,
 ) {
-    let player = player_iso();
+    let player = world.player.iso();
     let treaties = active_pair_treaties(&world.diplomacy, player, target_iso);
     if treaties.is_empty() {
         ui.label(
@@ -718,6 +724,7 @@ pub(crate) fn draw_inspector(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) -> bool {
+    let player_iso = world.player.iso();
     let mut closed = false;
     let width = ui.available_width();
     let header_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
@@ -748,7 +755,7 @@ pub(crate) fn draw_inspector(
                     .and_then(|economy| economy.bloc)
                     .map(|bloc| format!("Blocco {} · ", bloc.label().to_lowercase()))
                     .unwrap_or_default();
-                let relation = world.intel.relation(player_iso(), &nation.iso_num);
+                let relation = world.intel.relation(player_iso, &nation.iso_num);
                 ui.label(
                     egui::RichText::new(format!("{bloc}relazioni {relation:+.0}"))
                         .size(12.0)
@@ -962,6 +969,7 @@ pub(crate) fn opposition_notice(ui: &mut egui::Ui, government: bool) {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn perform_hold_summit(
+    player_iso: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -975,6 +983,7 @@ pub(crate) fn perform_hold_summit(
 ) -> String {
     let mut nations = nation_slice(economies);
     let message = match hold_summit(
+        player_iso,
         diplomacy,
         intel,
         wars,

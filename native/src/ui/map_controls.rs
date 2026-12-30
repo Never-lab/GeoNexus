@@ -30,7 +30,13 @@ fn paint_legend_gradient(painter: &egui::Painter, rect: egui::Rect, stops: &[Map
 /// (discrete swatches for Politica/Blocco, real-stop gradient bar for the
 /// thematic views) and the full contextual text in the tooltip. Shared by the
 /// contextual view legend and the map-only wrapper for tests.
-pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, view: MapView, mode: MapMode, detail: &str) {
+pub(crate) fn draw_legend_chip(
+    player_iso: &str,
+    ui: &mut egui::Ui,
+    view: MapView,
+    mode: MapMode,
+    detail: &str,
+) {
     const LABEL_FONT: f32 = 12.0;
     const LEGEND_FONT: f32 = 12.0;
     const GAP: f32 = 12.0;
@@ -43,7 +49,7 @@ pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, view: MapView, mode: MapMode, 
 
     // View above mode: one glance tells which view is active, without widening.
     let label = format!("{}\n{}", view.label(), mode.label());
-    let model = mode.legend_model();
+    let model = mode.legend_model(player_iso);
     let full = format!("{}: {detail}", mode.label());
     let label_galley = ui.painter().layout_no_wrap(
         label.clone(),
@@ -178,6 +184,7 @@ pub(crate) fn draw_legend_chip(ui: &mut egui::Ui, view: MapView, mode: MapMode, 
 /// Contextual bottom legend: globe vs flat map, active color mode and globe
 /// marker layer state.
 pub(crate) fn draw_view_legend(
+    player_iso: &str,
     ui: &mut egui::Ui,
     view: MapView,
     mode: MapMode,
@@ -185,17 +192,22 @@ pub(crate) fn draw_view_legend(
     markers_visible: bool,
 ) {
     let detail = view_legend_detail(view, mode, markers_visible, hovered_name);
-    draw_legend_chip(ui, view, mode, &detail);
+    draw_legend_chip(player_iso, ui, view, mode, &detail);
 }
 
 /// Map-mode legend chip kept for the existing shell widget test.
 #[cfg(test)]
-pub(crate) fn draw_map_legend(ui: &mut egui::Ui, mode: MapMode, hovered_name: Option<&str>) {
+pub(crate) fn draw_map_legend(
+    player_iso: &str,
+    ui: &mut egui::Ui,
+    mode: MapMode,
+    hovered_name: Option<&str>,
+) {
     let detail = match hovered_name {
         Some(name) => format!("{} · {}", mode.legend(), name),
         None => mode.legend().to_string(),
     };
-    draw_legend_chip(ui, MapView::Map, mode, &detail);
+    draw_legend_chip(player_iso, ui, MapView::Map, mode, &detail);
 }
 
 /// `.map-mode-btn`: segmented Mappa / Globo 3D button with 13px icon.

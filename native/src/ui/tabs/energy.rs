@@ -282,13 +282,14 @@ pub(crate) fn draw_tab_energy(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
+    let player_iso = world.player.iso();
     let government = world.campaign.player_government;
     let Some(economy) = selected_economy else {
         ui.label("Dati energetici non disponibili.");
         opposition_notice(ui, government);
         return;
     };
-    let is_foreign = economy.iso_num != player_iso();
+    let is_foreign = economy.iso_num != player_iso;
     let stats = energy_stats(economy);
     let coverage_color = hud_value_color(energy_chip_state(economy.energy_reserve_ratio));
     crate::theme::section()
@@ -470,15 +471,15 @@ pub(crate) fn draw_tab_energy(
             }
         });
     ui.add_space(6.0);
-    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
+    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso);
     opposition_notice(ui, government);
     if !(government && is_player) {
         return;
     }
-    let Some(player) = player_nation(economies) else {
+    let Some(player) = player_nation(player_iso, economies) else {
         return;
     };
-    let nuclear_locked = player_iso() == "380" && !player.has_law("nuclear_revival");
+    let nuclear_locked = player_iso == "380" && !player.has_law("nuclear_revival");
     let regions = player_energy_regions(&player, province_index);
     let selected_region_name = placement
         .selected_region
@@ -602,7 +603,8 @@ pub(crate) fn draw_tab_energy(
         });
     if let Some((reg_name, base_s)) = expand_request {
         sfx.play(SfxKind::UiClick);
-        notice.message = run_expand_region_slot(&world.campaign, economies, &reg_name, base_s);
+        notice.message =
+            run_expand_region_slot(player_iso, &world.campaign, economies, &reg_name, base_s);
     }
     ui.add_space(6.0);
 
@@ -702,7 +704,7 @@ pub(crate) fn draw_tab_energy(
         notice.message = "Scegli sulla mappa la regione dove costruire.".into();
     }
     ui.add_space(6.0);
-    let Some(economy) = player_nation(economies) else {
+    let Some(economy) = player_nation(player_iso, economies) else {
         return;
     };
     let lines = economy.plant_lines();
@@ -768,6 +770,7 @@ pub(crate) fn draw_tab_energy(
     });
     if let Some(index) = decommission_index {
         notice.message = run_decommission(
+            player_iso,
             &world.market,
             &world.wars,
             &world.diplomacy,
@@ -780,7 +783,7 @@ pub(crate) fn draw_tab_energy(
 
     // GeoNexus Pillar: Sovereign AI Super-Data Centers (Energia <-> AI <-> Economia)
     ui.add_space(7.0);
-    if let Some(economy) = player_nation(economies) {
+    if let Some(economy) = player_nation(player_iso, economies) {
         let ai_cost = crate::nexus::ai_datacenter_cost_b(&world.nexus);
         let ai_gw = world.nexus.active_ai_power_gw();
         let ai_idx = world.nexus.ai_compute_index;
@@ -900,10 +903,10 @@ pub(crate) fn draw_tab_energy(
                 .map(|r| (r.name.clone(), r.lat, r.lon))
                 .unwrap_or_else(|| (economy.name.clone(), economy.lat as f32, economy.lon as f32));
             let (site_lat, site_lon) =
-                resolve_free_region_site(&economy, player_iso(), base_lat, base_lon, land_index)
+                resolve_free_region_site(&economy, player_iso, base_lat, base_lon, land_index)
                     .unwrap_or((base_lat, base_lon));
             for (nation, mut econ) in economies.iter_mut() {
-                if nation.iso_num == player_iso() {
+                if nation.iso_num == player_iso {
                     match crate::nexus::build_ai_datacenter(
                         &mut world.nexus,
                         &mut econ,

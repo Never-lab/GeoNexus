@@ -285,6 +285,7 @@ mod tests {
         .init_asset::<StandardMaterial>()
         .init_asset::<WorldAsset>()
         .init_asset::<crate::vfx_smoke::VolumetricSmokeMaterial>()
+        .init_resource::<crate::economy::PlayerNation>()
         .init_resource::<crate::game::GameClock>()
         .init_resource::<crate::game::ClockSpeed>()
         .init_resource::<crate::game::GlobePresentation>()

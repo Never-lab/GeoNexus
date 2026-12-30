@@ -11,7 +11,7 @@ use bevy::prelude::*;
 
 use crate::camera::MapCamera;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
-use crate::economy::{player_iso, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::game::{GlobePresentation, MapView};
 use crate::globe::GLOBE_RADIUS;
 use crate::map::{flat_project, MapLandBorders, MapTerrainPbrAssets};
@@ -912,8 +912,9 @@ pub(crate) fn sync_war_front_units(
     cameras: Query<&MapCamera>,
     existing: Query<Entity, With<WarFrontEntity>>,
     mut sync: ResMut<Military3dSync>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
-    let p_iso = player_iso();
+    let p_iso = player.iso();
     let player_eco = nations
         .iter()
         .find(|(n, _)| n.iso_num == p_iso)

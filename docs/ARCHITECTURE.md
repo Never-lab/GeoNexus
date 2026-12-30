@@ -177,6 +177,10 @@ selezionata (`nation_focus_target`).
 ## UI, azioni e lettura dello stato
 
 `WorldResources` (`ui/shell.rs`) raccoglie per nome le risorse del mondo simulato.
+`PlayerNation` (`economy.rs`) è la nazione in gioco: la cambiano solo nuova partita, caricamento e
+ritorno al menu. La simulazione non la legge: riceve il codice come primo parametro, o da
+`WorldDay::player` in `sim::advance_day`. `NativeSave::apply` controlla tutto prima di scrivere:
+un caricamento fallito non cambia né la nazione né il mondo.
 `game_blocked_by_window` (`ui/clock.rs`) è l'unica definizione di «una finestra blocca il
 gioco»; `time_blocked` è lo stesso controllo senza i dialoghi del Governo, dietro ai quali il
 tempo scorre.

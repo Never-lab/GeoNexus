@@ -159,6 +159,12 @@ Only automated tests have run (507): **there has been no on-screen check**.
   helpers, `set_commit`, the always empty GLB catalogue with its startup system, and
   `ship_cargo_a.glb`, which nothing displayed. No gameplay change.
 
+## The player's nation as a resource: `#108` (2026-12-30, branch `refactor/v1.8.0-player-resource`)
+
+- The `PlayerNation` resource replaces the global variable; `advance_day` and the simulation
+  functions receive the nation as a parameter. 1095 simulated days give the same final state.
+- A load that fails leaves the nation and the world as they were: a test proves it in four cases.
+
 ## Bevy states and named resources: `#109` (2026-12-30, branch `refactor/v1.8.0-states-resources`)
 
 - `PlayPhase` and `MapView` are Bevy states: `run_if` conditions, `OnExit` cleanup and the

@@ -4,7 +4,7 @@ use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 
 use crate::{
     countries::{lat_lon_to_vec3, GlobeSurface, Nation},
-    economy::{player_iso, NationEconomy},
+    economy::NationEconomy,
     game::{despawn_all, GameSet, PlayPhase},
     globe::GLOBE_RADIUS,
     sea::{sea_path, SeaPath},
@@ -275,8 +275,9 @@ fn sync_routes(
     visuals: Query<Entity, With<RouteVisual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
-    let player_iso = player_iso();
+    let player_iso = player.iso();
     let Some(player) = nations
         .iter()
         .find(|(nation, _)| nation.iso_num == player_iso)

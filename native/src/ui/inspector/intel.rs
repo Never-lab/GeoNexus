@@ -18,16 +18,17 @@ pub(crate) fn draw_inspector_intel(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
 ) {
+    let player_iso = world.player.iso();
     if !world.campaign.player_government {
         opposition_notice(ui, false);
         return;
     }
     let target = nation.iso_num.clone();
-    let Some(agency) = world.intel.agency(player_iso()).cloned() else {
+    let Some(agency) = world.intel.agency(player_iso).cloned() else {
         ui.label("Agenzia assente");
         return;
     };
-    let (capital, treasury) = player_nation(economies)
+    let (capital, treasury) = player_nation(player_iso, economies)
         .map(|player| (player.political_capital, player.treasury_b))
         .unwrap_or((0.0, -30.0));
     let summary = agency.target_summary(&target);
@@ -111,6 +112,7 @@ pub(crate) fn draw_inspector_intel(
         });
     if let Some(kind) = launch {
         notice.message = run_intel_op(
+            player_iso,
             &mut world.intel,
             &world.wars,
             &world.campaign,
@@ -179,10 +181,22 @@ pub(crate) fn draw_inspector_intel(
         exfil = true;
     }
     if let Some(id) = assign_id {
-        notice.message =
-            run_intel_assign(&mut world.intel, &world.campaign, economies, &target, &id);
+        notice.message = run_intel_assign(
+            player_iso,
+            &mut world.intel,
+            &world.campaign,
+            economies,
+            &target,
+            &id,
+        );
     }
     if exfil {
-        notice.message = run_intel_exfil(&mut world.intel, &world.campaign, economies, &target);
+        notice.message = run_intel_exfil(
+            player_iso,
+            &mut world.intel,
+            &world.campaign,
+            economies,
+            &target,
+        );
     }
 }

@@ -10,7 +10,7 @@ use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use crate::camera::MapCamera;
 use crate::cities::WorldCities;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
-use crate::economy::{player_iso, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::game::{
     sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView,
 };
@@ -273,9 +273,10 @@ pub(crate) fn sync_map_infrastructure(
     >,
     existing_globe: Query<Entity, With<GlobeInfraRoot>>,
     mut sync: ResMut<MapInfraSync>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let p_iso = player.iso();
     // Show ONLY the player's own energy plants (never foreign nations' plants).
-    let p_iso = player_iso();
 
     // Compact deterministic fingerprint so entities are rebuilt only on actual changes.
     let mut key = String::with_capacity(256);
@@ -425,11 +426,12 @@ pub(crate) fn sync_city_skylines(
     cameras: Query<&MapCamera>,
     existing: Query<Entity, With<CitySkylineRoot>>,
     mut sync: ResMut<CitySkylineSync>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let p_iso = player.iso();
     let Some(cities) = cities else {
         return;
     };
-    let p_iso = player_iso();
     let Some((_, player)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) else {
         return;
     };
@@ -598,8 +600,9 @@ pub(crate) fn sync_map_traffic(
     existing_planes: Query<Entity, With<FlatTradePlane>>,
     existing_ribbons: Query<Entity, With<MapTradeRibbon>>,
     mut sync: ResMut<MapTrafficSync>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
-    let p_iso = player_iso();
+    let p_iso = player.iso();
     let Some((_, player)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) else {
         return;
     };

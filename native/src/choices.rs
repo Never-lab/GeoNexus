@@ -4,8 +4,7 @@
 use crate::campaign::{CampaignAction, CampaignState};
 use crate::diplomacy::{treaty_kind_label, DiplomacyState, TreatyKind};
 use crate::economy::{
-    budget_rate_of, player_iso, tax_field_label, tax_rate_of, NationEconomy, BUDGET_FIELDS,
-    TAX_FIELDS,
+    budget_rate_of, tax_field_label, tax_rate_of, NationEconomy, BUDGET_FIELDS, TAX_FIELDS,
 };
 use crate::nexus::{doctrine_node, DoctrinePath, NexusState, ScenarioId};
 
@@ -119,7 +118,7 @@ pub fn domestic(nation: &NationEconomy, campaign: &CampaignState) -> Vec<Choice>
 }
 
 /// Decisions that live outside the nation: doctrine, straits and treaties.
-pub fn strategic(nexus: &NexusState, diplomacy: &DiplomacyState) -> Vec<Choice> {
+pub fn strategic(player: &str, nexus: &NexusState, diplomacy: &DiplomacyState) -> Vec<Choice> {
     let mut choices = Vec::new();
     for node in nexus
         .unlocked_doctrines
@@ -147,7 +146,6 @@ pub fn strategic(nexus: &NexusState, diplomacy: &DiplomacyState) -> Vec<Choice> 
             true,
         ));
     }
-    let player = player_iso();
     for treaty in &diplomacy.treaties {
         if treaty.active && (treaty.a == player || treaty.b == player) {
             choices.push(Choice::new(

@@ -487,6 +487,7 @@ pub(crate) fn draw_start_new_game(
     sfx: &mut SfxRequests,
     app_exit: &mut MessageWriter<AppExit>,
 ) -> egui::Rect {
+    let player_iso = world.player.iso();
     let viewport = ctx.viewport_rect();
     let pad = 22.0;
     let panel_w = (viewport.width() - pad * 2.0).clamp(360.0, 650.0);
@@ -626,7 +627,7 @@ pub(crate) fn draw_start_new_game(
                                         .find(|(nation, _)| nation.iso_num == iso)
                                         .map(|(_, economy)| economy.clone())
                                         .or_else(|| {
-                                            crate::economy::opening_nation_for(player_iso(), iso)
+                                            crate::economy::opening_nation_for(player_iso, iso)
                                         });
                                     if let Some(economy) = economy {
                                         draw_start_dossier(ui, &economy, menu.role_government);

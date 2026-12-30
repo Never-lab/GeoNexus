@@ -520,8 +520,9 @@ pub(crate) fn advance_dispute(
         .remember(&attacker, &defender, MemoryKind::Defied, day);
     if let Some(war) = grounds.war.filter(|_| can_open_front) {
         let relation = intel.relation(&attacker, &defender);
-        let allies =
-            crate::foreign::open_front(&attacker, &defender, nations, wars, intel, diplomacy, day);
+        let allies = crate::foreign::open_front(
+            player, &attacker, &defender, nations, wars, intel, diplomacy, day,
+        );
         let cause = if war.sanctioned {
             "con sanzioni già in vigore"
         } else {
@@ -555,7 +556,7 @@ pub(crate) fn advance_dispute(
             format!("L’ultimatum scade senza seguito: le sanzioni di {att} restano, ma si torna a trattare."),
         );
     }
-    impose_sanctions(&attacker, &defender, nations, intel);
+    impose_sanctions(player, &attacker, &defender, nations, intel);
     diplomacy
         .initiative
         .remember(&defender, &attacker, MemoryKind::Sanctions, day);
@@ -567,9 +568,15 @@ pub(crate) fn advance_dispute(
     )
 }
 
-fn impose_sanctions(from: &str, to: &str, nations: &mut [NationEconomy], intel: &mut IntelState) {
+fn impose_sanctions(
+    player_iso: &str,
+    from: &str,
+    to: &str,
+    nations: &mut [NationEconomy],
+    intel: &mut IntelState,
+) {
     intel.add_sanction(from, to);
-    intel.set_sanction_instruments(from, to, &[SanctionInstrument::Trade]);
+    intel.set_sanction_instruments(player_iso, from, to, &[SanctionInstrument::Trade]);
     intel.shift_relation(from, to, -10.0);
     for nation in nations.iter_mut() {
         if nation.iso_num == from {
@@ -604,7 +611,7 @@ pub(crate) fn lift_old_sanctions(
         .map(|m| (m.about.clone(), m.holder.clone()))
         .collect();
     for (from, to) in expired {
-        intel.remove_sanction(&from, &to);
+        intel.remove_sanction(player, &from, &to);
         intel.shift_relation(&from, &to, 10.0);
         if let Some(nation) = nations.iter_mut().find(|n| n.iso_num == to) {
             nation.remove_sanctioned_by();

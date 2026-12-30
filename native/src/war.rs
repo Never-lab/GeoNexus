@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::economy::{player_iso, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 
@@ -1392,13 +1392,13 @@ fn nation_name(nations: &[NationEconomy], iso: &str) -> String {
 /// Daily war progression. Recomputes the player's staff deployment from the
 /// saved directives/priorities, updates fronts and returns war news items.
 pub fn advance_wars(
+    player: &str,
     wars: &mut ActiveWars,
     nations: &mut [NationEconomy],
     intel: &mut IntelState,
     player_government: bool,
     day: u32,
 ) -> Vec<NewsDraft> {
-    let player = player_iso();
     allocate_player_fronts(wars, player);
     let all_fronts = wars.fronts.clone();
     let snapshot = ActiveWars::with_fronts(all_fronts);
@@ -2232,7 +2232,7 @@ mod tests {
         war.attacker_directive = CampaignDirective::Offensive;
         war.attacker_priority = ReinforcementPriority::High;
         let mut wars = wars_with(vec![war]);
-        let news = advance_wars(&mut wars, &mut nations, &mut intel, true, 5);
+        let news = advance_wars("380", &mut wars, &mut nations, &mut intel, true, 5);
         assert_eq!(wars.fronts.len(), 1);
         let war = &wars.fronts[0];
         assert_eq!(war.phase, WarPhase::Capitulated);
@@ -2269,7 +2269,7 @@ mod tests {
         let mut war = front("040", "380", 0);
         war.attacker_progress = 99.6;
         let mut wars = wars_with(vec![war]);
-        let news = advance_wars(&mut wars, &mut nations, &mut intel, true, 7);
+        let news = advance_wars("380", &mut wars, &mut nations, &mut intel, true, 7);
         assert!(wars.fronts.is_empty());
         let italy = find(&nations, "380");
         assert_eq!(italy.controller_iso, "040");
@@ -2295,7 +2295,7 @@ mod tests {
         war.attacker_progress = 10.0;
         // Neither is the default player (380), so this is AI-AI.
         let mut wars = wars_with(vec![war]);
-        let news = advance_wars(&mut wars, &mut nations, &mut intel, true, 9);
+        let news = advance_wars("380", &mut wars, &mut nations, &mut intel, true, 9);
         assert!(wars.fronts.is_empty());
         let ukraine = find(&nations, "804");
         assert!(ukraine.controller_iso.is_empty());
@@ -2325,7 +2325,7 @@ mod tests {
         assert_eq!(wars.fronts[0].attacker_commit, expected);
         // A stale commit from an old save gets refreshed at the next day tick too.
         wars.fronts[0].attacker_commit = default_commit();
-        let _ = advance_wars(&mut wars, &mut nations, &mut intel, true, 1);
+        let _ = advance_wars("380", &mut wars, &mut nations, &mut intel, true, 1);
         assert_eq!(wars.fronts[0].attacker_commit, expected);
     }
 

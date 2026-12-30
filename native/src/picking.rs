@@ -417,8 +417,8 @@ fn on_nation_click(
 
 /// Ocean clicks return selection to the player's nation so government panels
 /// never go blank (#132).
-pub fn ocean_click_selection() -> Option<String> {
-    Some(crate::economy::player_iso().to_string())
+pub fn ocean_click_selection(player_iso: &str) -> Option<String> {
+    Some(player_iso.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -431,7 +431,9 @@ fn clear_selection_on_ocean_click(
     placement: Option<Res<crate::ui::PlantPlacementState>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut focus: ResMut<NationFocus>,
+    player: Res<crate::economy::PlayerNation>,
 ) {
+    let player_iso = player.iso();
     if placement.is_some_and(|p| p.pending_kind.is_some()) {
         return;
     }
@@ -442,7 +444,7 @@ fn clear_selection_on_ocean_click(
         return;
     }
     if oceans.get(click.entity).is_ok() {
-        focus.selected = ocean_click_selection();
+        focus.selected = ocean_click_selection(player_iso);
         focus.hovered_province = None;
         focus.hovered_province_index = None;
     }

@@ -43,6 +43,7 @@ pub(crate) fn advance_one_day(
     let rng = &mut *world.rng;
     crate::sim::advance_day(
         &mut crate::sim::WorldDay {
+            player: world.player.iso(),
             clock,
             market: &mut world.market,
             climate: &mut world.climate,

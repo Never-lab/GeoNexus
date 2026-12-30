@@ -371,7 +371,8 @@ pub(crate) fn draw_tab_economy(
     news: &mut NewsLog,
     economy_ui: &mut EconomyUiState,
 ) {
-    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso());
+    let player_iso = world.player.iso();
+    let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso);
     if !is_player {
         match selected_economy {
             Some(economy) => {
@@ -1047,6 +1048,7 @@ pub(crate) fn draw_tab_economy(
                     if let Some(next_idx) = chosen_research {
                         let mut nations = nation_slice(economies);
                         match crate::economy::set_player_active_research(
+                            player_iso,
                             &mut nations,
                             next_idx,
                             world.campaign.player_government,
@@ -1218,6 +1220,7 @@ pub(crate) fn draw_economy_maneuver_dock(
     news: &mut NewsLog,
     economy_ui: &mut EconomyUiState,
 ) {
+    let player_iso = world.player.iso();
     let changes = economy_ui.draft.changes(economy);
     if changes.is_empty() {
         return;
@@ -1309,6 +1312,7 @@ pub(crate) fn draw_economy_maneuver_dock(
         {
             let mut nations = nation_slice(economies);
             match confirm_tax_maneuver(
+                player_iso,
                 &mut nations,
                 &world.market,
                 &world.wars,

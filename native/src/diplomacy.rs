@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::blocs::BlocId;
 use crate::cabinet::{Ministry, Politician, TraitId};
-use crate::economy::{player_iso, NationEconomy, SocialGroupId};
+use crate::economy::{NationEconomy, SocialGroupId};
 use crate::intel::IntelState;
 use crate::war::ActiveWars;
 
@@ -256,18 +256,21 @@ impl DiplomacyState {
 
 /// Rebuild the day-zero proposal after the player nation changes.
 pub fn reseat_opening(
+    player_iso: &str,
     diplomacy: &mut DiplomacyState,
     intel: &IntelState,
     wars: &ActiveWars,
     nations: &[NationEconomy],
 ) {
     diplomacy.proposals.clear();
-    if let Some(proposal) = opening_proposal(&diplomacy.treaties, intel, wars, nations) {
+    if let Some(proposal) = opening_proposal(player_iso, &diplomacy.treaties, intel, wars, nations)
+    {
         diplomacy.proposals.push(proposal);
     }
 }
 
 pub fn settle_month(
+    player_iso: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -323,9 +326,15 @@ pub fn settle_month(
             .any(|nation| nation.iso_num == proposal.to_iso);
         from && to && !wars.at_war(&proposal.from_iso, &proposal.to_iso)
     });
-    if let Some(proposal) =
-        monthly_proposal(diplomacy, intel, wars, nations, day, player_government)
-    {
+    if let Some(proposal) = monthly_proposal(
+        player_iso,
+        diplomacy,
+        intel,
+        wars,
+        nations,
+        day,
+        player_government,
+    ) {
         diplomacy.proposals.insert(0, proposal);
     }
     diplomacy.summit_cooldowns.retain(|_, ready| *ready > day);
@@ -342,6 +351,7 @@ pub struct SummitOutcome {
 
 #[allow(clippy::too_many_arguments)]
 pub fn respond_with_news(
+    player: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -357,12 +367,11 @@ pub fn respond_with_news(
     let Some(index) = diplomacy
         .proposals
         .iter()
-        .position(|proposal| proposal.id == proposal_id && proposal.to_iso == player_iso())
+        .position(|proposal| proposal.id == proposal_id && proposal.to_iso == player)
     else {
         return Err("proposta non trovata".into());
     };
     let proposal = diplomacy.proposals.remove(index);
-    let player = player_iso();
     if !accept {
         intel.shift_relation(player, &proposal.from_iso, -3.0);
         return Ok(Vec::new());
@@ -441,6 +450,7 @@ pub fn respond_with_news(
         ProposalKind::Summit => {
             let track = proposal.track.unwrap_or(SummitTrack::Foreign);
             match hold_summit(
+                player,
                 diplomacy,
                 intel,
                 wars,
@@ -462,6 +472,7 @@ pub fn respond_with_news(
 
 #[allow(clippy::too_many_arguments)]
 pub fn hold_summit(
+    player_iso: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -472,13 +483,14 @@ pub fn hold_summit(
     free: bool,
 ) -> Result<SummitOutcome, String> {
     hold_summit_roll(
-        diplomacy, intel, wars, nations, day, target_iso, track, free, None,
+        player_iso, diplomacy, intel, wars, nations, day, target_iso, track, free, None,
     )
 }
 
 /// Test seam mirroring the web `rollOverride` option of the deterministic roll.
 #[allow(clippy::too_many_arguments)]
 pub fn hold_summit_roll(
+    player_iso: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -490,6 +502,7 @@ pub fn hold_summit_roll(
     roll_override: Option<f64>,
 ) -> Result<SummitOutcome, String> {
     hold_summit_inner(
+        player_iso,
         diplomacy,
         intel,
         wars,
@@ -504,6 +517,7 @@ pub fn hold_summit_roll(
 
 #[allow(clippy::too_many_arguments)]
 fn hold_summit_inner(
+    player: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     wars: &ActiveWars,
@@ -514,7 +528,6 @@ fn hold_summit_inner(
     free: bool,
     roll_override: Option<f64>,
 ) -> Result<SummitOutcome, String> {
-    let player = player_iso();
     if wars.at_war(player, target_iso) {
         return Err("guerra".into());
     }
@@ -940,7 +953,7 @@ fn hold_summit_inner(
     }];
     if diplomacy.eu_federation_progress >= 100.0 && !diplomacy.eu_federated {
         if let Some(milestone) =
-            crate::politics::apply_eu_federation_milestone(diplomacy, nations, day)
+            crate::politics::apply_eu_federation_milestone(player, diplomacy, nations, day)
         {
             news.push(milestone);
         }
@@ -976,12 +989,12 @@ fn track_label(track: SummitTrack) -> &'static str {
 }
 
 fn opening_proposal(
+    player: &str,
     treaties: &[Treaty],
     intel: &IntelState,
     wars: &ActiveWars,
     nations: &[NationEconomy],
 ) -> Option<Proposal> {
-    let player = player_iso();
     let preferred = ["578", "724", "250", "276", "826", "840"];
     let partner = preferred.iter().copied().find(|iso| {
         nations.iter().any(|nation| nation.iso_num == *iso)
@@ -1017,6 +1030,7 @@ fn opening_proposal(
 }
 
 fn monthly_proposal(
+    player: &str,
     diplomacy: &DiplomacyState,
     intel: &IntelState,
     wars: &ActiveWars,
@@ -1027,7 +1041,6 @@ fn monthly_proposal(
     if !player_government {
         return None;
     }
-    let player = player_iso();
     let incoming = diplomacy
         .proposals
         .iter()
@@ -1921,6 +1934,7 @@ pub fn evaluate_treaty_acceptance(
 /// relation/stability/partner/group effects, news and treaty insertion at index 0.
 #[allow(clippy::too_many_arguments)]
 pub fn propose_detailed_treaty(
+    player: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
@@ -1931,7 +1945,6 @@ pub fn propose_detailed_treaty(
     kind: TreatyKind,
     roll_override: Option<f64>,
 ) -> TreatyActionResult {
-    let player = player_iso();
     let evaluation = evaluate_treaty_acceptance(
         player,
         target_iso,
@@ -2153,6 +2166,7 @@ fn failed_treaty_action(message: impl Into<String>) -> TreatyActionResult {
 /// Web `revokeTreaty`: government-only unilateral termination with relation,
 /// stability, CP penalty and diplomacy warning news.
 pub fn revoke_treaty(
+    player: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
@@ -2160,7 +2174,6 @@ pub fn revoke_treaty(
     player_government: bool,
     treaty_index: usize,
 ) -> TreatyActionResult {
-    let player = player_iso();
     if !player_government {
         return failed_treaty_action(
             "Sei all’opposizione: solo il Governo in carica può revocare trattati internazionali.",
@@ -2237,7 +2250,9 @@ pub fn revoke_treaty(
 
 /// Web `renewTreaty`: government-only extension/upgrade with reduced CP and
 /// treasury costs, war/sanction guards and diplomacy info news.
+#[allow(clippy::too_many_arguments)]
 pub fn renew_treaty(
+    player: &str,
     diplomacy: &mut DiplomacyState,
     intel: &mut IntelState,
     nations: &mut [NationEconomy],
@@ -2246,7 +2261,6 @@ pub fn renew_treaty(
     player_government: bool,
     treaty_index: usize,
 ) -> TreatyActionResult {
-    let player = player_iso();
     if !player_government {
         return failed_treaty_action(
             "Sei all’opposizione: solo il Governo in carica può rinnovare i trattati.",
@@ -2428,7 +2442,13 @@ fn opening() -> &'static DiplomacyState {
         let intel = IntelState::default();
         let wars = ActiveWars::default();
         let mut proposals = Vec::new();
-        if let Some(proposal) = opening_proposal(&treaties, &intel, &wars, &nations) {
+        if let Some(proposal) = opening_proposal(
+            crate::economy::PlayerNation::default().iso(),
+            &treaties,
+            &intel,
+            &wars,
+            &nations,
+        ) {
             proposals.push(proposal);
         }
         DiplomacyState {
@@ -2504,6 +2524,7 @@ mod tests {
         let mut events = EventState::default();
         for day in 1..=90 {
             crate::economy::advance_world(
+                "380",
                 &mut clock,
                 &mut market,
                 &mut climate,
@@ -2572,6 +2593,7 @@ mod b3_tests {
         diplomacy.eu_federation_progress = 50.0;
         intel.set_relation_pair("380", "250", 70.0);
         let outcome = hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2593,6 +2615,7 @@ mod b3_tests {
         diplomacy.eu_federation_progress = 50.0;
         intel.set_relation_pair("380", "250", 70.0);
         hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2610,6 +2633,7 @@ mod b3_tests {
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         diplomacy.eu_federation_progress = 50.0;
         let outcome = hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2630,6 +2654,7 @@ mod b3_tests {
         intel.set_relation_pair("380", "250", 70.0);
         intel.add_sanction("380", "250");
         let outcome = hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2651,6 +2676,7 @@ mod b3_tests {
         diplomacy.eu_federation_progress = 50.0;
         intel.set_relation_pair("380", "250", 70.0);
         let outcome = hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2669,6 +2695,7 @@ mod b3_tests {
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         diplomacy.eu_federation_progress = 50.0;
         let outcome = hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2688,6 +2715,7 @@ mod b3_tests {
         diplomacy.eu_federation_progress = 50.0;
         intel.add_sanction("380", "250");
         hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2706,6 +2734,7 @@ mod b3_tests {
         diplomacy.eu_federation_progress = 98.0;
         intel.set_relation_pair("380", "250", 70.0);
         let outcome = hold_summit_roll(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2774,6 +2803,7 @@ mod b3_treaty_tests {
             .proposals
             .push(treaty_proposal(TreatyKind::PreferentialTrade));
         let err = respond_with_news(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -2804,6 +2834,7 @@ mod b3_treaty_tests {
             .proposals
             .push(treaty_proposal(TreatyKind::NonAggression));
         let drafts = respond_with_news(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -3591,6 +3622,7 @@ mod detailed_treaty_tests {
         let treaties_before = diplomacy.treaties.len();
 
         let result = propose_detailed_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3664,6 +3696,7 @@ mod detailed_treaty_tests {
         let pc_after = nations[italy_index].political_capital;
         let count_after = diplomacy.treaties.len();
         let duplicate = propose_detailed_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3695,6 +3728,7 @@ mod detailed_treaty_tests {
         let business_before = group_approval(&nations[italy_index], SocialGroupId::Business);
         let middle_before = group_approval(&nations[italy_index], SocialGroupId::MiddleClass);
         let result = propose_detailed_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3765,6 +3799,7 @@ mod detailed_treaty_tests {
             let italy_index = nation_index(&nations, "380");
             let meta = treaty_meta(kind);
             let result = propose_detailed_treaty(
+                "380",
                 &mut diplomacy,
                 &mut intel,
                 &mut nations,
@@ -3821,6 +3856,7 @@ mod detailed_treaty_tests {
         let italy_index = nation_index(&nations, "380");
         let treaties_before = diplomacy.treaties.len();
         let result = propose_detailed_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3874,6 +3910,7 @@ mod detailed_treaty_tests {
         );
         let roll = deterministic_roll("treaty:0:380:724:preferential_trade:12:68");
         let result = propose_detailed_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3900,7 +3937,16 @@ mod detailed_treaty_tests {
         assert_eq!(diplomacy.treaties[0].b, "250");
         assert_eq!(diplomacy.treaties[0].level, 2);
         assert_eq!(diplomacy.treaties[0].expires_day, 1080);
-        let result = renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 10, true, 0);
+        let result = renew_treaty(
+            "380",
+            &mut diplomacy,
+            &mut intel,
+            &mut nations,
+            &wars,
+            10,
+            true,
+            0,
+        );
         assert!(result.ok);
         assert!(!result.accepted);
         assert_eq!(result.treaty_index, Some(0));
@@ -3942,6 +3988,7 @@ mod detailed_treaty_tests {
         assert_eq!(diplomacy.treaties[index].level, 2);
         assert_eq!(diplomacy.treaties[index].expires_day, 900);
         let result = renew_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3980,6 +4027,7 @@ mod detailed_treaty_tests {
         let index = diplomacy.treaties.len() - 1;
         intel.add_sanction("380", "724");
         let result = renew_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -3998,11 +4046,22 @@ mod detailed_treaty_tests {
     fn renew_treaty_guards_match_web() {
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         assert_eq!(
-            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, false, 0).message,
+            renew_treaty(
+                "380",
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                false,
+                0
+            )
+            .message,
             "Sei all’opposizione: solo il Governo in carica può rinnovare i trattati."
         );
         assert_eq!(
             renew_treaty(
+                "380",
                 &mut diplomacy,
                 &mut intel,
                 &mut nations,
@@ -4016,7 +4075,17 @@ mod detailed_treaty_tests {
         );
         diplomacy.treaties[0].active = false;
         assert_eq!(
-            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            renew_treaty(
+                "380",
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                true,
+                0
+            )
+            .message,
             "Trattato attivo non trovato."
         );
 
@@ -4028,6 +4097,7 @@ mod detailed_treaty_tests {
             .expect("foreign treaty");
         assert_eq!(
             renew_treaty(
+                "380",
                 &mut diplomacy,
                 &mut intel,
                 &mut nations,
@@ -4043,6 +4113,7 @@ mod detailed_treaty_tests {
         let (mut diplomacy, mut intel, _wars, mut nations) = world();
         let war_world = war_between("380", "250");
         let result = renew_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -4062,7 +4133,17 @@ mod detailed_treaty_tests {
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         intel.add_sanction("380", "250");
         assert_eq!(
-            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            renew_treaty(
+                "380",
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                true,
+                0
+            )
+            .message,
             "Sanzioni attive con Francia: impossibile rinnovare il trattato."
         );
 
@@ -4070,7 +4151,17 @@ mod detailed_treaty_tests {
         let italy_index = nation_index(&nations, "380");
         nations[italy_index].political_capital = 5.0;
         assert_eq!(
-            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            renew_treaty(
+                "380",
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                true,
+                0
+            )
+            .message,
             "Capitale Politico insufficiente per il rinnovo (servono 6 CP)."
         );
         assert_eq!(nations[italy_index].political_capital, 5.0);
@@ -4087,6 +4178,7 @@ mod detailed_treaty_tests {
             })
             .expect("tech treaty");
         let result = renew_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -4105,7 +4197,17 @@ mod detailed_treaty_tests {
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         nations.retain(|nation| nation.iso_num != "250");
         assert_eq!(
-            renew_treaty(&mut diplomacy, &mut intel, &mut nations, &wars, 0, true, 0).message,
+            renew_treaty(
+                "380",
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                &wars,
+                0,
+                true,
+                0
+            )
+            .message,
             "Stato firmatario non trovato."
         );
     }
@@ -4114,7 +4216,7 @@ mod detailed_treaty_tests {
     fn revoke_treaty_penalties_news_and_guards_match_web() {
         let (mut diplomacy, mut intel, _wars, mut nations) = world();
         let italy_index = nation_index(&nations, "380");
-        let result = revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 12, true, 0);
+        let result = revoke_treaty("380", &mut diplomacy, &mut intel, &mut nations, 12, true, 0);
         assert!(result.ok);
         assert!(!result.accepted);
         assert_eq!(result.treaty_index, Some(0));
@@ -4139,7 +4241,7 @@ mod detailed_treaty_tests {
         );
         assert_eq!(draft.nation_iso, "250");
         assert_eq!(
-            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 13, true, 0).message,
+            revoke_treaty("380", &mut diplomacy, &mut intel, &mut nations, 13, true, 0).message,
             "Trattato attivo non trovato."
         );
 
@@ -4153,6 +4255,7 @@ mod detailed_treaty_tests {
         let relation_before = intel.relation("380", "840");
         let stability_before = nations[italy_index].stability_pct;
         let result = revoke_treaty(
+            "380",
             &mut diplomacy,
             &mut intel,
             &mut nations,
@@ -4169,11 +4272,20 @@ mod detailed_treaty_tests {
 
         let (mut diplomacy, mut intel, _wars, mut nations) = world();
         assert_eq!(
-            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, false, 0).message,
+            revoke_treaty("380", &mut diplomacy, &mut intel, &mut nations, 0, false, 0).message,
             "Sei all’opposizione: solo il Governo in carica può revocare trattati internazionali."
         );
         assert_eq!(
-            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, true, 999).message,
+            revoke_treaty(
+                "380",
+                &mut diplomacy,
+                &mut intel,
+                &mut nations,
+                0,
+                true,
+                999
+            )
+            .message,
             "Trattato attivo non trovato."
         );
         let foreign_index = diplomacy
@@ -4183,6 +4295,7 @@ mod detailed_treaty_tests {
             .expect("foreign treaty");
         assert_eq!(
             revoke_treaty(
+                "380",
                 &mut diplomacy,
                 &mut intel,
                 &mut nations,
@@ -4195,14 +4308,14 @@ mod detailed_treaty_tests {
         );
         diplomacy.treaties[0].active = false;
         assert_eq!(
-            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, true, 0).message,
+            revoke_treaty("380", &mut diplomacy, &mut intel, &mut nations, 0, true, 0).message,
             "Trattato attivo non trovato."
         );
 
         let (mut diplomacy, mut intel, _wars, mut nations) = world();
         nations.retain(|nation| nation.iso_num != "250");
         assert_eq!(
-            revoke_treaty(&mut diplomacy, &mut intel, &mut nations, 0, true, 0).message,
+            revoke_treaty("380", &mut diplomacy, &mut intel, &mut nations, 0, true, 0).message,
             "Stato firmatario non trovato."
         );
     }
@@ -4246,6 +4359,7 @@ mod detailed_treaty_tests {
         player.political_capital = 95.0;
         player.treasury_b = 60.0;
         let outcome = hold_summit(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -4297,6 +4411,7 @@ mod detailed_treaty_tests {
         nations[italy_idx].treasury_b = 60.0;
         let tariffs_before = nations[italy_idx].tariffs();
         let outcome = hold_summit(
+            "380",
             &mut diplomacy,
             &mut intel,
             &wars,
@@ -4316,6 +4431,7 @@ mod detailed_treaty_tests {
         let def_before = nations[italy_idx].budget_defense();
         if def_before < 2.0 {
             let def_out = hold_summit(
+                "380",
                 &mut diplomacy,
                 &mut intel,
                 &wars,

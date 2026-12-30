@@ -6,6 +6,7 @@ use crate::news::NewsDraft;
 /// Web `applyEuFederationMilestone` (`politics.ts:59-112`): at 100% UE
 /// members receive the federation bonus and the historical news fires once.
 pub fn apply_eu_federation_milestone(
+    player: &str,
     diplomacy: &mut DiplomacyState,
     nations: &mut [NationEconomy],
     day: u32,
@@ -13,7 +14,6 @@ pub fn apply_eu_federation_milestone(
     if diplomacy.eu_federated || diplomacy.eu_federation_progress < 100.0 {
         return None;
     }
-    let player = crate::economy::player_iso();
     for nation in nations.iter_mut() {
         if !nation.has_alliance("UE") {
             continue;
@@ -56,6 +56,7 @@ pub fn apply_eu_federation_milestone(
 
 /// Parliamentary elections and coalition math.
 pub fn run_due_elections(
+    player: &str,
     nations: &mut [NationEconomy],
     order: &[String],
     day: u32,
@@ -63,7 +64,6 @@ pub fn run_due_elections(
     campaign: &mut crate::campaign::CampaignState,
     rng: &mut impl FnMut() -> f64,
 ) {
-    let player = crate::economy::player_iso();
     for iso in order {
         if player_only && iso != player {
             continue;

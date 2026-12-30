@@ -245,6 +245,7 @@ fn globe_badge_visible(world: Vec3, cam_pos: Vec3) -> bool {
 /// positions so clicking any 3D power plant opens Energia directly.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_plant_badges_overlay(
+    player_iso: &str,
     ctx: &egui::Context,
     view: MapView,
     visible: bool,
@@ -271,7 +272,7 @@ pub(crate) fn draw_plant_badges_overlay(
     };
 
     // Only render energy badges/hitboxes for the player's own nation (never foreign nations').
-    let wanted_isos: [&str; 1] = [player_iso()];
+    let wanted_isos: [&str; 1] = [player_iso];
     let _ = selected_iso;
 
     let painter = ctx.layer_painter(egui::LayerId::new(
@@ -368,7 +369,7 @@ pub(crate) fn draw_plant_badges_overlay(
                     economy.population_m,
                     plant,
                 ));
-                if clicked_frame && iso == player_iso() {
+                if clicked_frame && iso == player_iso {
                     clicked_plant_region = Some(None);
                 }
             }
@@ -450,6 +451,7 @@ pub(crate) fn draw_plant_placement_overlay(
     sfx: &mut SfxRequests,
     block: &ShellPointerBlock,
 ) {
+    let player_iso = world.player.iso();
     let Some(kind_key) = placement.pending_kind else {
         return;
     };
@@ -523,6 +525,7 @@ pub(crate) fn draw_plant_placement_overlay(
         sfx.play(SfxKind::UiClick);
         placement.pending_kind = None;
         notice.message = run_plant(
+            player_iso,
             &world.market,
             &world.wars,
             &world.diplomacy,
@@ -571,8 +574,8 @@ pub(crate) fn draw_plant_placement_overlay(
     if !block.modal_open {
         if let (Some(idx), Some(econ), Some(iso2)) = (
             province_index,
-            player_nation(economies),
-            crate::cities::iso_num_to_iso2(player_iso()),
+            player_nation(player_iso, economies),
+            crate::cities::iso_num_to_iso2(player_iso),
         ) {
             let rect = ctx.viewport_rect();
             let cam_pos = cam_transform.translation();
@@ -679,13 +682,14 @@ pub(crate) fn draw_plant_placement_overlay(
     if let Some((reg_name, reg_max, lat, lon)) = clicked_region_badge {
         sfx.play(SfxKind::UiClick);
         placement.selected_region = Some(reg_name.clone());
-        let resolved_coords = player_nation(economies)
-            .and_then(|econ| resolve_free_region_site(&econ, player_iso(), lat, lon, land_index));
+        let resolved_coords = player_nation(player_iso, economies)
+            .and_then(|econ| resolve_free_region_site(&econ, player_iso, lat, lon, land_index));
         let (site_lat, site_lon) = match resolved_coords {
             Some((la, lo)) => (Some(la), Some(lo)),
             None => (None, None),
         };
         notice.message = run_plant_in_region(
+            player_iso,
             &world.market,
             &world.wars,
             &world.diplomacy,
@@ -714,10 +718,10 @@ pub(crate) fn draw_plant_placement_overlay(
     let hit = pointer_to_lat_lon(view, camera, cam_transform, pointer);
     let valid_land = hit.is_some_and(|(lat, lon)| {
         land_index.is_none_or(|idx| {
-            idx.contains_point(player_iso(), f64::from(lon), f64::from(lat))
+            idx.contains_point(player_iso, f64::from(lon), f64::from(lat))
                 || economies.iter().any(|(_, e)| {
                     e.annexed
-                        && e.controller_iso == player_iso()
+                        && e.controller_iso == player_iso
                         && idx.contains_point(&e.iso_num, f64::from(lon), f64::from(lat))
                 })
         })
@@ -731,7 +735,7 @@ pub(crate) fn draw_plant_placement_overlay(
                 crate::map::find_province_with_index(idx, f64::from(lon), f64::from(lat))?;
             let (_, _, _, area) = crate::map::province_anchor(prov);
             let base = crate::economy::base_region_slots(&prov.name, area);
-            let econ = player_nation(economies)?;
+            let econ = player_nation(player_iso, economies)?;
             let max_s = econ.region_max_slots(&prov.name, base);
             let used = econ.region_used_slots(&prov.name);
             Some((prov.name.clone(), used, max_s))
@@ -790,6 +794,7 @@ pub(crate) fn draw_plant_placement_overlay(
                     placement.selected_region = Some(r.clone());
                 }
                 notice.message = run_plant_in_region(
+                    player_iso,
                     &world.market,
                     &world.wars,
                     &world.diplomacy,
@@ -825,6 +830,7 @@ pub(crate) fn draw_plant_placement_overlay(
 /// Protests/Grid Stress onto both 2D Map & 3D Globe.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_nexus_map_overlay(
+    player_iso: &str,
     ctx: &egui::Context,
     view: MapView,
     map_mode: MapMode,
@@ -918,7 +924,7 @@ pub(crate) fn draw_nexus_map_overlay(
     let mut sites: Vec<_> = plants.iter().map(|&(_, lat, lon)| (lat, lon)).collect();
     sites.extend(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon)));
     if view == MapView::Map {
-        sites = separate_sites(player_iso(), sites, cities, land_index);
+        sites = separate_sites(player_iso, sites, cities, land_index);
     }
     let (plant_sites, ai_sites) = sites.split_at(plants.len());
 
@@ -1506,6 +1512,7 @@ mod tests {
                 );
             }
             let res = crate::economy::build_player_plant_in_region(
+                "380",
                 &mut nations,
                 &market,
                 &wars,

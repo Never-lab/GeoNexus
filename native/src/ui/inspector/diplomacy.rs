@@ -14,7 +14,8 @@ pub(crate) fn draw_inspector_diplomacy(
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
-    let player_econ = player_nation(economies);
+    let player_iso = world.player.iso();
+    let player_econ = player_nation(player_iso, economies);
     let both_eu = player_econ
         .as_ref()
         .is_some_and(|economy| economy.has_alliance("UE"))
@@ -94,7 +95,7 @@ pub(crate) fn draw_inspector_diplomacy(
         .diplomacy
         .proposals
         .iter()
-        .filter(|proposal| proposal.to_iso == player_iso() && proposal.from_iso == nation.iso_num)
+        .filter(|proposal| proposal.to_iso == player_iso && proposal.from_iso == nation.iso_num)
         .cloned()
         .collect();
     if !incoming.is_empty() {
@@ -132,6 +133,7 @@ pub(crate) fn draw_inspector_diplomacy(
             if let Some(accept) = answer {
                 sfx.play(SfxKind::UiClick);
                 answer_proposal(
+                    player_iso,
                     &mut world.diplomacy,
                     &mut world.intel,
                     &world.wars,
@@ -149,22 +151,21 @@ pub(crate) fn draw_inspector_diplomacy(
     }
     let government = world.campaign.player_government;
     let target = nation.iso_num.clone();
-    let player_iso_value = player_iso();
     let player_cp = player_econ
         .as_ref()
         .map(|economy| economy.political_capital)
         .unwrap_or(0.0);
-    let at_war = world.wars.at_war(player_iso_value, &target);
+    let at_war = world.wars.at_war(player_iso, &target);
     let target_annexed = selected_economy
         .as_ref()
         .is_some_and(|economy| economy.is_annexed());
     let player_war = world.wars.fronts.iter().find(|war| {
-        (war.attacker == player_iso_value && war.defender == target)
-            || (war.defender == player_iso_value && war.attacker == target)
+        (war.attacker == player_iso && war.defender == target)
+            || (war.defender == player_iso && war.attacker == target)
     });
     let war_capitulated = player_war.is_some_and(|war| war.is_capitulated());
     if let Some(war) = player_war {
-        let progress = war::player_front_progress(war, player_iso_value);
+        let progress = war::player_front_progress(war, player_iso);
         ui.label(
             egui::RichText::new(format!(
                 "Guerra: {} · progresso {:+.0}% · intensità {:.0}%",
@@ -245,6 +246,7 @@ pub(crate) fn draw_inspector_diplomacy(
             });
         if let Some(track) = clicked_track {
             notice.message = perform_hold_summit(
+                player_iso,
                 &mut world.diplomacy,
                 &mut world.intel,
                 &world.wars,
@@ -293,8 +295,8 @@ pub(crate) fn draw_inspector_diplomacy(
     };
     theme::section_title(ui, section_title);
     ui.add_space(3.0);
-    let is_sanctioned = world.intel.sanctions_against(player_iso_value, &target);
-    let active_instruments = world.intel.instruments_from(player_iso_value, &target);
+    let is_sanctioned = world.intel.sanctions_against(player_iso, &target);
+    let active_instruments = world.intel.instruments_from(player_iso, &target);
     let intl_sanctions = selected_economy
         .as_ref()
         .map(|economy| economy.sanction_labels())
@@ -352,6 +354,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 sfx.play(SfxKind::UiClick);
                 let selected = [instrument];
                 notice.message = run_foreign_action(
+                    player_iso,
                     &mut world.intel,
                     &mut world.wars,
                     &mut world.diplomacy,
@@ -378,6 +381,7 @@ pub(crate) fn draw_inspector_diplomacy(
             if response.clicked() && government {
                 sfx.play(SfxKind::UiClick);
                 notice.message = run_foreign_action(
+                    player_iso,
                     &mut world.intel,
                     &mut world.wars,
                     &mut world.diplomacy,
@@ -411,6 +415,7 @@ pub(crate) fn draw_inspector_diplomacy(
         if response.clicked() && government {
             sfx.play(SfxKind::UiClick);
             notice.message = run_foreign_action(
+                player_iso,
                 &mut world.intel,
                 &mut world.wars,
                 &mut world.diplomacy,
@@ -493,7 +498,7 @@ pub(crate) fn draw_inspector_diplomacy(
             let response = themed_tooltip(response, enabled, &tooltip);
             if response.clicked() && enabled {
                 sfx.play(SfxKind::UiClick);
-                notice.message = run_foreign_action(
+                notice.message = run_foreign_action(player_iso,
                     &mut world.intel,
                     &mut world.wars,
                     &mut world.diplomacy,
@@ -584,6 +589,7 @@ pub(crate) fn draw_inspector_diplomacy(
                         sfx.play(SfxKind::UiClick);
                         world_ui.war_declare_confirm = None;
                         notice.message = run_foreign_action(
+                            player_iso,
                             &mut world.intel,
                             &mut world.wars,
                             &mut world.diplomacy,

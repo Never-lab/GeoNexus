@@ -128,7 +128,7 @@ impl MapMode {
     /// Modello puro della legenda dock: campioni discreti per Politica/Blocco,
     /// barra gradiente con gli stop reali di `countries::paint_color` per le
     /// viste tematiche. Etichette allineate con `legend()`.
-    pub fn legend_model(self) -> MapLegendModel {
+    pub fn legend_model(self, player: &str) -> MapLegendModel {
         // Real-world samples: political palette colour of each named nation.
         const POLITICAL_SAMPLES: [(&str, &str); 4] = [
             ("380", "Italia"),
@@ -140,10 +140,7 @@ impl MapMode {
             Self::Politica => discrete_legend(
                 POLITICAL_SAMPLES
                     .into_iter()
-                    .map(|(iso, label)| {
-                        let player = crate::economy::player_iso();
-                        (crate::countries::political_rgb(iso, player), label)
-                    })
+                    .map(|(iso, label)| (crate::countries::political_rgb(iso, player), label))
                     .collect(),
             ),
             Self::PilProCapite => gradient_legend(
@@ -797,7 +794,7 @@ mod tests {
     #[test]
     fn map_legend_models_cover_all_six_modes() {
         for mode in MapMode::ALL {
-            let model = mode.legend_model();
+            let model = mode.legend_model("380");
             assert!(!model.stops.is_empty(), "{mode:?} needs legend stops");
             match mode {
                 MapMode::Politica | MapMode::Blocco => {
@@ -837,7 +834,7 @@ mod tests {
     #[test]
     fn block_legend_has_all_three_blocs_with_real_colors() {
         use crate::blocs::BlocId;
-        let model = MapMode::Blocco.legend_model();
+        let model = MapMode::Blocco.legend_model("380");
         assert_eq!(model.kind, MapLegendKind::Discrete);
         assert!(model.stops.len() >= 3);
         for bloc in [BlocId::Western, BlocId::Eastern, BlocId::Nonaligned] {
@@ -860,7 +857,7 @@ mod tests {
 
     #[test]
     fn political_legend_samples_use_real_atlas_palette() {
-        let model = crate::economy::with_test_player("380", || MapMode::Politica.legend_model());
+        let model = MapMode::Politica.legend_model("380");
         assert_eq!(model.kind, MapLegendKind::Discrete);
         let samples = [
             ("380", "Italia"),
@@ -916,7 +913,7 @@ mod tests {
             MapMode::Debito,
             MapMode::Clima,
         ] {
-            let model = mode.legend_model();
+            let model = mode.legend_model("380");
             let first = model.stops.first().expect("first stop").color;
             let last = model.stops.last().expect("last stop").color;
             assert_eq!(legend_gradient_color(&model.stops, 0.0), first, "{mode:?}");
