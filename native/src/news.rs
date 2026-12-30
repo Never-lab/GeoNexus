@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// Structured news item produced by war, foreign and cabinet systems. Mirrors
 /// the web `NewsItem` (minus id/dateStr) and is rendered into `NewsLog` text.
@@ -20,7 +21,7 @@ impl NewsDraft {
 
 /// Structured entry exposed to the ticker/News tab (web `NewsItem` without id
 /// and dateStr; the formatted date is derived from `day`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewsItem {
     pub day: u32,
     pub category: String,
@@ -93,7 +94,9 @@ impl NewsItem {
 }
 
 /// In-memory news feed: (day, text) entries, oldest first.
-/// Persisted in saves as `Vec<(u32, String)>` via `to_save_items`/`from_save_items`.
+/// Persisted in saves as `Vec<(u32, String)>` via `to_save_items`/`from_save_items`,
+/// with the structured entries beside it since 1.8.0: the text alone loses the
+/// nation and cannot tell a dash in the title from the start of the body.
 /// Structured entries stay in sync with the flattened tuples (parsed on legacy
 /// load) so the ticker/News tab can read day/category/severity/title/body/nation.
 #[derive(Resource, Default)]
@@ -167,6 +170,15 @@ impl NewsLog {
         let mut log = Self::default();
         for (day, text) in items {
             log.push(day, text);
+        }
+        log
+    }
+
+    /// `structured` is empty in saves older than 1.8.0: the text is parsed.
+    pub fn restore(items: Vec<(u32, String)>, structured: Vec<NewsItem>) -> Self {
+        let mut log = Self::from_save_items(items);
+        if structured.len() == log.items.len() {
+            log.structured = structured;
         }
         log
     }

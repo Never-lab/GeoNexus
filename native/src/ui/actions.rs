@@ -1,5 +1,6 @@
 use super::*;
 use crate::countries::CountryLandIndex;
+use std::collections::HashMap;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn answer_proposal(
@@ -368,16 +369,46 @@ pub(crate) fn run_expand_region_slot(
     message
 }
 
+/// Moves every economy out of its entity, in ISO order. The entities stay empty
+/// until `put_nations`, which must run in the same system.
+pub(crate) fn take_nations(
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+) -> Vec<NationEconomy> {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter_mut()
+        .map(|(_, mut economy)| std::mem::take(&mut *economy))
+        .collect();
+    nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+    nations
+}
+
+/// Moves the economies back and marks them all as changed.
+pub(crate) fn put_nations(
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    nations: Vec<NationEconomy>,
+) {
+    let mut by_iso: HashMap<String, NationEconomy> = nations
+        .into_iter()
+        .map(|nation| (nation.iso_num.clone(), nation))
+        .collect();
+    for (nation, mut economy) in economies.iter_mut() {
+        if let Some(next) = by_iso.remove(&nation.iso_num) {
+            *economy = next;
+        }
+    }
+}
+
 pub(crate) fn write_back(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     nations: &[NationEconomy],
 ) {
-    for (_, mut economy) in economies.iter_mut() {
-        if let Some(next) = nations
-            .iter()
-            .find(|nation| nation.iso_num == economy.iso_num)
-        {
-            *economy = next.clone();
+    let by_iso: HashMap<&str, &NationEconomy> = nations
+        .iter()
+        .map(|nation| (nation.iso_num.as_str(), nation))
+        .collect();
+    for (nation, mut economy) in economies.iter_mut() {
+        if let Some(next) = by_iso.get(nation.iso_num.as_str()) {
+            *economy = (*next).clone();
         }
     }
 }

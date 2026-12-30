@@ -1118,7 +1118,7 @@ pub fn run_ai(intel: &mut IntelState, nations: &mut [NationEconomy], wars: &Acti
         let recent = intel
             .incidents
             .iter()
-            .any(|incident| incident.target == iso && day.saturating_sub(incident.day) <= 30);
+            .any(|incident| incident.target == iso && day.saturating_sub(incident.day) <= 31);
         let Some(agency) = intel.agency(&iso) else {
             continue;
         };
@@ -1139,7 +1139,7 @@ pub fn run_ai(intel: &mut IntelState, nations: &mut [NationEconomy], wars: &Acti
         let sweep_ready = intel.agency(&iso).is_some_and(|agency| {
             (at_war || recent)
                 && agency.intel_points >= 15.0
-                && day as i32 - agency.last_sweep_day >= 30
+                && day as i32 - agency.last_sweep_day >= 28
         });
         if sweep_ready {
             run_sweep(intel, nations, &iso, day);

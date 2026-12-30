@@ -33,7 +33,7 @@ pub fn apply_eu_federation_milestone(
         nation.stability_pct = round2(clamp(nation.stability_pct + 14.0, 0.0, 100.0));
         nation.unrest_pct = round2(clamp(nation.unrest_pct - 10.0, 0.0, 100.0));
         let bonus = if nation.iso_num == player { 25.0 } else { 10.0 };
-        nation.treasury_b = round2(nation.treasury_b + bonus);
+        nation.move_treasury(bonus);
     }
     diplomacy.eu_federation_progress = 100.0;
     diplomacy.eu_federated = true;
