@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
@@ -43,6 +43,9 @@ pub struct DiplomacyState {
     pub exchange_log: Vec<ExchangeRecord>,
     #[serde(default)]
     pub summit_cooldowns: HashMap<String, u32>,
+    /// Day each nation at war can receive the player's next aid package (#148).
+    #[serde(default)]
+    pub aid_ready: BTreeMap<String, u32>,
     /// Web `WorldState.euFederationProgress` (0..=100, seed 22).
     #[serde(default = "opening_eu_progress")]
     pub eu_federation_progress: f64,
@@ -338,6 +341,7 @@ pub fn settle_month(
         diplomacy.proposals.insert(0, proposal);
     }
     diplomacy.summit_cooldowns.retain(|_, ready| *ready > day);
+    diplomacy.aid_ready.retain(|_, ready| *ready > day);
 }
 
 /// Result of a bilateral official summit, exposed for the UI and tests.
@@ -2457,6 +2461,7 @@ fn opening() -> &'static DiplomacyState {
             exchanges: 0,
             exchange_log: Vec::new(),
             summit_cooldowns: HashMap::new(),
+            aid_ready: BTreeMap::new(),
             eu_federation_progress: opening_eu_progress(),
             eu_federated: false,
             initiative: Default::default(),

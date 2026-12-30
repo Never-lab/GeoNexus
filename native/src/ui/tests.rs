@@ -1046,6 +1046,7 @@ fn active_pair_treaties_filters_pair_and_keeps_real_indices() {
         exchanges: 0,
         exchange_log: Vec::new(),
         summit_cooldowns: Default::default(),
+        aid_ready: Default::default(),
         eu_federation_progress: 22.0,
         eu_federated: false,
         initiative: Default::default(),

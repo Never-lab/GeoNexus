@@ -192,6 +192,9 @@ pub struct NationEconomy {
     pub(crate) cab_political_capital: f64,
     #[serde(default)]
     pub(crate) defense_posture: DefensePosture,
+    /// Posture change under way: the current one holds until it is ready (#139).
+    #[serde(default)]
+    pub(crate) pending_posture: Option<crate::war::PostureChange>,
     #[serde(default)]
     pub(crate) defense_priority: DefensePriority,
     resources: [ResourceBalance; 8],
@@ -3580,6 +3583,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         cab_military: seed.cab_military,
         cab_political_capital: seed.cab_political_capital,
         defense_posture: DefensePosture::default(),
+        pending_posture: None,
         defense_priority: DefensePriority::default(),
         resources,
         social_groups: seed.social_groups.clone(),
@@ -5667,7 +5671,11 @@ fn run_ai_geopolitics_step(
     // A dispute takes months and there is one at a time: without this weight the
     // quarrels that cannot become a war would crowd out those that can.
     let weight = if grounds.war.is_some() { 2.0 } else { 0.6 };
-    if rng() < chance * weight {
+    let posture = nations
+        .iter()
+        .find(|nation| nation.iso_num == grounds.defender)
+        .map_or(1.0, |nation| nation.defense_posture.dispute_mult());
+    if rng() < chance * weight * posture {
         drafts.push(crate::initiative::open_dispute(
             grounds, wars, nations, intel, player, day,
         ));
@@ -10188,6 +10196,50 @@ mod issue_42_laffer_tests {
                 "seed {init_seed:#x}: expected 1..=10 new AI wars over 5 years, got {new_ai_wars}"
             );
         }
+    }
+
+    /// Issue #139: same world and same dice, only the player's posture differs.
+    #[test]
+    fn deterrence_lowers_the_chance_that_an_ai_attacks_the_player() {
+        let wars_on_player = |posture| {
+            (1..=300u64)
+                .filter(|&seed| {
+                    let mut nations = opening_snapshot("158", true).nations;
+                    let mut wars = ActiveWars::default();
+                    let mut diplomacy = DiplomacyState::default();
+                    let mut intel = IntelState::default();
+                    nations
+                        .iter_mut()
+                        .find(|n| n.iso_num == "158")
+                        .expect("player")
+                        .defense_posture = posture;
+                    let mut rng = crate::rng::SimRng::from_state(
+                        seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+                    );
+                    for month in 0..6 {
+                        intel.set_relation_pair("156", "158", -60.0);
+                        run_ai_geopolitics_step(
+                            "158",
+                            &mut nations,
+                            &mut wars,
+                            &mut diplomacy,
+                            &mut intel,
+                            &["156".to_string()],
+                            150 + month * 30,
+                            &mut || rng.roll(),
+                        );
+                    }
+                    wars.at_war("156", "158")
+                })
+                .count()
+        };
+        let deterrence = wars_on_player(DefensePosture::Deterrence);
+        let readiness = wars_on_player(DefensePosture::Readiness);
+        assert!(deterrence > 0);
+        assert!(
+            readiness > deterrence + 15,
+            "wars in 300 games: deterrence {deterrence}, readiness {readiness}"
+        );
     }
 
     #[test]

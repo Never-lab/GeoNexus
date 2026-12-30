@@ -179,6 +179,29 @@ pub(crate) fn draw_tab_war(
                     .size(12.0)
                     .color(crate::theme::TEXT_SECONDARY),
             );
+            let change = match economy.pending_posture {
+                Some(change) => format!(
+                    "Passaggio a {} in corso: operativo tra {} giorni. Fino ad allora vale la postura {}.",
+                    change.posture.label(),
+                    change.ready_day.saturating_sub(clock.day),
+                    economy.defense_posture.label()
+                ),
+                None => format!(
+                    "Cambiare postura costa {:.0} CP e richiede {} giorni.",
+                    crate::war::POSTURE_CHANGE_COST,
+                    crate::war::POSTURE_CHANGE_DAYS
+                ),
+            };
+            ui.add(
+                egui::Label::new(egui::RichText::new(change).size(12.0).color(
+                    if economy.pending_posture.is_some() {
+                        crate::theme::ACCENT_AMBER
+                    } else {
+                        crate::theme::TEXT_SECONDARY
+                    },
+                ))
+                .wrap(),
+            );
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new("Priorità di modernizzazione")
@@ -232,6 +255,14 @@ pub(crate) fn draw_tab_war(
                 );
             }
             for target in targets {
+                let reaction = crate::war::aid_reaction(
+                    player,
+                    &target.iso_num,
+                    economies.iter().map(|(_, economy)| economy),
+                    &wars_snapshot,
+                    &world.intel,
+                );
+                let wait = crate::war::aid_days_left(&world.diplomacy, &target.iso_num, clock.day);
                 crate::theme::row().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         crate::flags::draw_flag(ui, &target.iso_num, 14.0);
@@ -247,7 +278,9 @@ pub(crate) fn draw_tab_war(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             for kind in AidKind::ALL {
-                                let affordable = economy.treasury_b >= kind.cost_b();
+                                let affordable = economy.treasury_b >= kind.cost_b()
+                                    && economy.political_capital >= reaction.cost_cp
+                                    && wait == 0;
                                 let label = format!("{} (${:.1}B)", kind.label(), kind.cost_b());
                                 let hint = match kind {
                                     AidKind::Military => format!(
@@ -265,6 +298,7 @@ pub(crate) fn draw_tab_war(
                                         kind.relation_gain()
                                     ),
                                 };
+                                let hint = format!("{hint}\nReazioni: {}", reaction.summary(kind));
                                 let resp = theme::button_enabled(
                                     ui,
                                     &label,
@@ -283,6 +317,23 @@ pub(crate) fn draw_tab_war(
                             }
                         });
                     });
+                    let note = if wait > 0 {
+                        format!("Prossimo pacchetto tra {wait} giorni.")
+                    } else {
+                        format!(
+                            "Se invii aiuti militari: {}. Poi {} giorni di attesa.",
+                            reaction.summary(AidKind::Military),
+                            crate::war::AID_WAIT_DAYS
+                        )
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(note)
+                                .size(12.0)
+                                .color(crate::theme::ACCENT_AMBER),
+                        )
+                        .wrap(),
+                    );
                 });
             }
         }
@@ -664,9 +715,13 @@ pub(crate) fn draw_tab_war(
                 }
                 Err(message) => Err(message),
             },
-            WarUiAction::Posture(posture) => {
-                crate::war::set_defense_posture(&mut nations, player, government, posture)
-            }
+            WarUiAction::Posture(posture) => crate::war::set_defense_posture(
+                &mut nations,
+                player,
+                government,
+                posture,
+                clock.day,
+            ),
             WarUiAction::Modernization(priority) => {
                 crate::war::set_defense_priority(&mut nations, player, government, priority)
             }
@@ -674,6 +729,7 @@ pub(crate) fn draw_tab_war(
                 &mut nations,
                 &world.wars,
                 &mut world.intel,
+                &mut world.diplomacy,
                 player,
                 &target,
                 kind,

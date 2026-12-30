@@ -412,6 +412,24 @@ pub fn act_detailed(
             if nations[player_index].treasury_b <= -25.0 {
                 return Err("Cassa insufficiente".into());
             }
+            // Helping a belligerent follows the same rules as the war room.
+            let side_taken = crate::war::in_active_war(wars, target_iso);
+            let mut reaction = crate::war::AidReaction::default();
+            if side_taken {
+                if let Some(refusal) =
+                    crate::war::aid_wait_refusal(diplomacy, &nations[target_index], day)
+                {
+                    return Err(refusal);
+                }
+                reaction =
+                    crate::war::aid_reaction(player, target_iso, nations.iter(), wars, intel);
+                let needed = 4.0 + reaction.cost_cp;
+                if reaction.cost_cp > 0.0 && nations[player_index].political_capital < needed {
+                    return Err(format!(
+                        "Servono {needed:.0} CP: aiutare un aggressore ostile al nostro blocco ha un prezzo."
+                    ));
+                }
+            }
             spend(nations, player_index, 4.0)?;
             nations[player_index].treasury_b = round2(nations[player_index].treasury_b - 4.0);
             nations[target_index].move_treasury(4.0);
@@ -424,7 +442,18 @@ pub fn act_detailed(
                 crate::initiative::MemoryKind::Aid,
                 day,
             );
-            completed("Aiuti inviati".into())
+            if !side_taken {
+                return completed("Aiuti inviati".into());
+            }
+            let kind = crate::war::AidKind::Financial;
+            reaction.apply(kind, &mut nations[player_index], intel);
+            diplomacy
+                .aid_ready
+                .insert(target_iso.to_string(), day + crate::war::AID_WAIT_DAYS);
+            completed(format!(
+                "Aiuti inviati. Reazioni: {}.",
+                reaction.summary(kind)
+            ))
         }
         ForeignAction::DeclareWar => {
             if let Some(refusal) = nations[player_index].occupation_refusal() {
@@ -1065,6 +1094,37 @@ mod tests {
         assert_eq!(intel.relation("380", "040"), -100.0);
         assert_eq!(nation(&nations, "380").stability_pct, 61.0);
         assert_eq!(nation(&nations, "380").unrest_pct, unrest + 8.0);
+    }
+
+    /// The inspector button cannot be used to get around the war room (#148).
+    #[test]
+    fn aid_to_a_belligerent_waits_and_angers_the_other_side() {
+        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+        let mut send = |iso: &str, intel: &mut IntelState, nations: &mut [NationEconomy], day| {
+            act(
+                "380",
+                ForeignAction::Aid,
+                intel,
+                &mut wars,
+                &mut diplomacy,
+                nations,
+                iso,
+                true,
+                day,
+            )
+        };
+        let (kyiv, cp) = (
+            intel.relation("380", "804"),
+            nation(&nations, "380").political_capital,
+        );
+        send("643", &mut intel, &mut nations, 0).expect("first package");
+        assert_eq!(intel.relation("380", "804"), kyiv - 6.0);
+        assert_eq!(nation(&nations, "380").political_capital, cp - 10.0);
+        assert!(send("643", &mut intel, &mut nations, 29).is_err());
+        send("643", &mut intel, &mut nations, 30).expect("a month later");
+        // A country at peace is not a side.
+        send("756", &mut intel, &mut nations, 30).expect("peace");
+        send("756", &mut intel, &mut nations, 30).expect("peace again");
     }
 
     #[test]
