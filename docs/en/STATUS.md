@@ -18,12 +18,12 @@ audio.
 | Area | Current state |
 |---|---|
 | World simulation | 173 nations seeded from `native/assets/world_2026.json`; daily tick and monthly close |
-| Economy and taxes | GDP, growth, inflation, unemployment, debt, spread and cash; sovereign rating; 6 tax levers and 7 spending items confirmed together as a budget package; bell-shaped Laffer curve; 3 selectable research programmes; AI retaliation to sanctions |
-| Energy | Six plant types; base load versus intermittent balance; supplier reliability; 1–10 slots per real region, expandable; interactive placement on land only |
-| Politics | Bills take 15–30 days, with defectors, negotiation with single parties and coalition cohesion; elections and campaign; playable opposition after a government falls; debt crisis with 3 choices; optional quarterly report; 9 ministries |
-| Diplomacy and intelligence | 11 diplomatic actions; treaties to propose, renew and revoke; official summits on 6 tracks; alliances; trade, finance and energy sanctions; agencies and operations |
-| Strategic layer | 5 playable 2026 scenarios, National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
-| War | Active fronts, peacetime defence, co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation |
+| Economy and taxes | GDP, growth, inflation, NAIRU unemployment recovery, debt, spread and GDP-scaled cash bounds; hydrocarbon royalties, financial-hub non-tax revenue and G7 domestic debt relief; GDP-proportional sovereign default thresholds with pre-default warning (`#84`) and persistent oil shocks (`#85`); 6 tax levers and 7 spending items confirmed together; bell-shaped Laffer curve; 3 selectable research programmes; AI retaliation to sanctions |
+| Energy | Six plant types; real daily grid load from active AI data centres (`#86`); base load versus intermittent balance; supplier reliability; 1–10 slots per real region, expandable; interactive placement on land only; blackout protection on plant decommissioning |
+| Politics | Bills take 15–30 days, with defectors, negotiation with single parties and coalition cohesion; elections and campaign; 30-day sustained legislature promises with causal news (`#87`); playable opposition with monthly CP recovery and 90-day outcome grace; debt crisis with GDP-scaled bailouts; optional quarterly report; 9 ministries |
+| Diplomacy and intelligence | 11 diplomatic actions; treaties to propose, renew and revoke; official summits on 6 tracks; alliances; trade, finance and energy sanctions; operational intelligence agency for all 173 playable nations with GDP-scaled covert budget floor |
+| Strategic layer | 5 playable 2026 scenarios calibrated per nation, GDP-scaled National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
+| War | Active fronts, peacetime defence, co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
 | 3D world | 20 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
 | Interface | HUD with 5 KPIs and their breakdown, rail, drawer, foreign inspector, news ticker, 103 invented portraits, 173 vector flags |

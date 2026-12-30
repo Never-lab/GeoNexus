@@ -9,6 +9,10 @@ pub(crate) fn draw_tab_intelligence(
     notice: &mut SaveNotice,
 ) {
     let is_gov = world.5.player_government;
+    if world.3.agency(player_iso()).is_none() {
+        let snapshot: Vec<NationEconomy> = economies.iter().map(|(_, e)| e.clone()).collect();
+        crate::intel::ensure_player_agency(&mut world.3, &snapshot);
+    }
     let Some(agency) = world.3.agency(player_iso()).cloned() else {
         crate::theme::section()
             .show(ui, |ui| {

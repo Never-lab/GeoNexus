@@ -39,6 +39,15 @@ pub struct LegislaturePromise {
     pub status: PromiseStatus,
     #[serde(default)]
     pub settled: bool,
+    /// Consecutive days the promise condition has been satisfied (Issue #87).
+    #[serde(default)]
+    pub hold_days: u32,
+    /// Last simulation day on which `hold_days` was updated.
+    #[serde(default)]
+    pub last_eval_day: u32,
+    /// Causal explanation recorded when the promise is fulfilled (Issue #87).
+    #[serde(default)]
+    pub completion_reason: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +157,27 @@ pub struct MandateState {
     pub quarterly_baseline: Option<QuarterlyBaseline>,
     #[serde(default)]
     pub last_quarterly_day: u32,
+    #[serde(default)]
+    pub last_default_warning_day: u32,
+    /// Simulation day of the last resolved defeat/mandate outcome (90-day grace guard).
+    #[serde(default)]
+    pub last_outcome_day: u32,
+    /// Opening monthly fiscal balance captured when the mandate opens.
+    #[serde(default)]
+    pub baseline_balance: f64,
+}
+
+/// GDP-proportional sovereign default thresholds `(hard_floor, spread_floor, debt_floor)`
+/// in billions of USD (Issue #84). Calibrated so a medium economy (~$2.3T like Italy)
+/// matches classic levels (-$120B / -$80B / -$45B), small economies fail when truly
+/// insolvent instead of needing -$120B, and large economies (~$29T like USA) do not
+/// default on two months of ordinary deficit.
+pub fn default_thresholds(gdp_b: f64) -> (f64, f64, f64) {
+    let gdp = gdp_b.max(20.0);
+    let hard_floor = -(gdp * 0.052).max(10.0);
+    let spread_floor = -(gdp * 0.035).max(6.5);
+    let debt_floor = -(gdp * 0.020).max(4.0);
+    (hard_floor, spread_floor, debt_floor)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,12 +241,20 @@ pub fn evaluate(
         let fulfilled = match objective.metric.as_str() {
             "energy_security" => {
                 let pct = js_round(nation.energy_reserve_ratio * 100.0);
+                let new_plants = nation.plant_count().saturating_sub(mandate.baseline_plants);
                 objective.current = pct;
-                let span = (objective.target - 90.0).max(4.0);
-                let ratio = clamp((pct - 90.0) / span, 0.0, 1.0);
-                objective.progress =
-                    js_round(ratio * 70.0 + if energy_action { 30.0 } else { 0.0 }) as u32;
-                pct >= objective.target && energy_action
+                if objective.target >= 116.0 && pct >= 114.0 {
+                    // Surplus nations (e.g. France 125%, USA 114%) must expand real
+                    // capacity instead of auto-completing on Day 1 (Issue #87).
+                    objective.progress = if new_plants >= 1 { 100 } else { 40 };
+                    new_plants >= 1 && pct >= 106.0
+                } else {
+                    let span = (objective.target - 90.0).max(4.0);
+                    let ratio = clamp((pct - 90.0) / span, 0.0, 1.0);
+                    objective.progress =
+                        js_round(ratio * 70.0 + if energy_action { 30.0 } else { 0.0 }) as u32;
+                    pct >= objective.target && energy_action
+                }
             }
             "key_reform" => {
                 objective.current = f64::from(new_laws);
@@ -227,7 +265,10 @@ pub fn evaluate(
             }
             "fiscal_sustainability" => {
                 objective.current = round1(nation.monthly_balance_b);
-                let balanced = nation.monthly_balance_b >= 0.0 && nation.spread_bps <= 145.0;
+                let needs_balance_fix = mandate.baseline_balance < -0.05;
+                let balanced = needs_balance_fix
+                    && nation.monthly_balance_b >= 0.0
+                    && nation.spread_bps <= 145.0;
                 let debt_cut = nation.debt_to_gdp_pct <= mandate.baseline_debt - 3.0
                     && nation.treasury_b >= 0.0;
                 let bal = clamp((nation.monthly_balance_b + 8.0) / 8.0, 0.0, 1.0);
@@ -243,10 +284,15 @@ pub fn evaluate(
             }
             "consensus_stability" => {
                 objective.current = round1(nation.approval_pct);
-                let approval = clamp((nation.approval_pct - 40.0) / 18.0, 0.0, 1.0);
+                let approval_target = objective.target.max(58.0);
+                let approval = clamp(
+                    (nation.approval_pct - 40.0) / (approval_target - 40.0).max(6.0),
+                    0.0,
+                    1.0,
+                );
                 let stability = clamp((nation.stability_pct - 55.0) / 21.0, 0.0, 1.0);
                 objective.progress = js_round(approval * 55.0 + stability * 45.0) as u32;
-                nation.approval_pct >= 58.0
+                nation.approval_pct >= approval_target
                     && nation.stability_pct >= 76.0
                     && nation.treasury_b >= 0.0
             }
@@ -259,9 +305,13 @@ pub fn evaluate(
             }
             "opp_weaken_incumbent" => {
                 objective.current = round1(nation.approval_pct);
-                objective.progress =
-                    js_round((56.0 - nation.approval_pct) / 14.0 * 100.0).clamp(0.0, 100.0) as u32;
-                nation.approval_pct <= 42.0 || campaign.player_government
+                let start_ref = (objective.target + 14.0).max(56.0);
+                objective.progress = js_round(
+                    (start_ref - nation.approval_pct) / (start_ref - objective.target).max(6.0)
+                        * 100.0,
+                )
+                .clamp(0.0, 100.0) as u32;
+                nation.approval_pct <= objective.target || campaign.player_government
             }
             "opp_win_election" => {
                 objective.current = if campaign.player_government { 1.0 } else { 0.0 };
@@ -301,9 +351,10 @@ pub fn evaluate(
     if !campaign.player_government || !month_end {
         return;
     }
-    let default = (nation.treasury_b <= -80.0 && nation.spread_bps >= 360.0)
-        || (nation.debt_to_gdp_pct >= 180.0 && nation.treasury_b <= -45.0)
-        || nation.treasury_b <= -120.0;
+    let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
+    let default = (nation.treasury_b <= spread_floor && nation.spread_bps >= 360.0)
+        || (nation.debt_to_gdp_pct >= 180.0 && nation.treasury_b <= debt_floor)
+        || nation.treasury_b <= hard_floor;
     let collapse = nation.unrest_pct >= 88.0 && nation.stability_pct <= 20.0;
     let red = nation.approval_pct <= 26.0
         || nation.stability_pct <= 24.0
@@ -319,11 +370,12 @@ pub fn evaluate(
     {
         mandate.streak = 0;
     }
+    let grace_over = mandate.last_outcome_day == 0 || day >= mandate.last_outcome_day + 90;
     if default {
         mandate.outcome = Some("Default sovrano".into());
-    } else if collapse {
+    } else if grace_over && collapse {
         mandate.outcome = Some("Collasso istituzionale".into());
-    } else if mandate.streak >= 2 || acute {
+    } else if grace_over && (mandate.streak >= 2 || acute) {
         mandate.outcome = Some("Caduta del governo".into());
     }
 }
@@ -342,6 +394,29 @@ pub fn evaluate_live(
 ) -> Vec<NewsDraft> {
     evaluate(mandate, nation, campaign, day, month_end);
     let mut drafts = Vec::new();
+    // Issue #84: warn the player before sovereign default triggers so they can react!
+    if campaign.player_government && month_end && mandate.outcome.is_none() {
+        let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
+        let warn_hard = nation.treasury_b <= hard_floor * 0.65;
+        let warn_spread = nation.spread_bps >= 320.0 && nation.treasury_b <= spread_floor * 0.65;
+        let warn_debt = nation.debt_to_gdp_pct >= 170.0 && nation.treasury_b <= debt_floor * 0.65;
+        let cooldown_ok =
+            mandate.last_default_warning_day == 0 || day >= mandate.last_default_warning_day + 60;
+        if (warn_hard || warn_spread || warn_debt) && cooldown_ok {
+            mandate.last_default_warning_day = day;
+            drafts.push(NewsDraft {
+                day,
+                category: "economy",
+                severity: "critical",
+                title: "Allarme tesoreria: rischio default sovrano".to_string(),
+                body: format!(
+                    "Cassa a {:.1}B (soglia critica {:.1}B per un PIL di {:.0}B; spread {:.0} bps). Correggi bilancio o debito prima della chiusura del mese successivo.",
+                    nation.treasury_b, hard_floor, nation.gdp_b, nation.spread_bps
+                ),
+                nation_iso: nation.iso_num.clone(),
+            });
+        }
+    }
     for promise in &mut mandate.promises {
         if promise.settled {
             continue;
@@ -351,12 +426,17 @@ pub fn evaluate_live(
                 promise.settled = true;
                 campaign.credibility = clamp(campaign.credibility + 6.0, 10.0, 100.0).round();
                 nation.shift_all_groups(1.8, &[]);
+                let detail = if promise.completion_reason.is_empty() {
+                    "Il contratto di legislatura segna un punto chiave.".to_string()
+                } else {
+                    promise.completion_reason.clone()
+                };
                 drafts.push(NewsDraft {
                     day,
                     category: "politics",
                     severity: "info",
                     title: format!("Promessa mantenuta: {}", promise.title),
-                    body: "Il contratto di legislatura segna un punto chiave (+6 Credibilità, +1.8% Consenso).".to_string(),
+                    body: format!("{detail} (+6 Credibilità, +1.8% Consenso)."),
                     nation_iso: nation.iso_num.clone(),
                 });
             }
@@ -474,42 +554,91 @@ fn update_promises(
     support: f64,
 ) {
     let services = services_avg(nation);
+    let new_plants = nation.plant_count().saturating_sub(mandate.baseline_plants);
     for promise in &mut mandate.promises {
         if promise.status != PromiseStatus::Active {
             continue;
         }
-        let kept = match promise.metric.as_str() {
+        let (condition_met, reason) = match promise.metric.as_str() {
             "promise_energy" => {
                 let pct = js_round(nation.energy_reserve_ratio * 100.0);
                 promise.current = pct;
                 let ratio = clamp((pct - 90.0) / (promise.target - 90.0).max(4.0), 0.0, 1.0);
                 let bill_ok = nation.electricity_price_idx <= 114.0;
                 promise.progress = js_round(ratio * 75.0 + if bill_ok { 25.0 } else { 0.0 }) as u32;
-                pct >= promise.target && bill_ok
+                (
+                    pct >= promise.target && bill_ok,
+                    format!(
+                        "Riserva elettrica mantenuta a {pct:.0}% (target {:.0}%) con indice bollette {:.0}.",
+                        promise.target, nation.electricity_price_idx
+                    ),
+                )
+            }
+            "promise_energy_invest" => {
+                let pct = js_round(nation.energy_reserve_ratio * 100.0);
+                promise.current = f64::from(new_plants);
+                let bill_ok = nation.electricity_price_idx <= 114.0;
+                let grid_ok = pct >= 106.0;
+                let plant_ratio = clamp(f64::from(new_plants) / promise.target.max(1.0), 0.0, 1.0);
+                promise.progress = js_round(
+                    plant_ratio * 70.0
+                        + if grid_ok { 15.0 } else { 0.0 }
+                        + if bill_ok { 15.0 } else { 0.0 },
+                ) as u32;
+                (
+                    f64::from(new_plants) >= promise.target && grid_ok && bill_ok,
+                    format!(
+                        "Completate {new_plants} nuove centrali con rete a {pct:.0}% e bollette a {:.0}.",
+                        nation.electricity_price_idx
+                    ),
+                )
             }
             "promise_fiscal" => {
                 promise.current = round1(nation.spread_bps);
-                let spread_ok = nation.spread_bps <= promise.target;
-                let balance_ok = nation.monthly_balance_b >= 0.0;
-                let spread_ratio = clamp(
-                    (mandate.baseline_spread + 20.0 - nation.spread_bps)
-                        / ((mandate.baseline_spread + 20.0 - promise.target).max(15.0)),
-                    0.0,
-                    1.0,
-                );
+                let spread_ok = promise.target > 0.0
+                    && nation.spread_bps <= promise.target
+                    && nation.spread_bps <= mandate.baseline_spread - 5.0;
+                let balance_ok = mandate.baseline_balance < -0.2 && nation.monthly_balance_b >= 0.0;
+                let spread_ratio = if promise.target > 0.0 {
+                    clamp(
+                        (mandate.baseline_spread + 20.0 - nation.spread_bps)
+                            / ((mandate.baseline_spread + 20.0 - promise.target).max(15.0)),
+                        0.0,
+                        1.0,
+                    )
+                } else {
+                    0.0
+                };
                 let bal_ratio = clamp((nation.monthly_balance_b + 6.0) / 6.0, 0.0, 1.0);
                 promise.progress =
                     js_round((spread_ratio * 60.0 + bal_ratio * 40.0).clamp(0.0, 100.0)) as u32;
-                spread_ok || balance_ok
+                let reason = if balance_ok {
+                    format!(
+                        "Saldo mensile portato stabilmente in attivo ({:+.1}B) per 30 giorni.",
+                        nation.monthly_balance_b
+                    )
+                } else {
+                    format!(
+                        "Spread sovrano ridotto stabilmente a {:.0} bps (target {:.0} bps) per 30 giorni.",
+                        nation.spread_bps, promise.target
+                    )
+                };
+                (spread_ok || balance_ok, reason)
             }
             "promise_growth" => {
                 promise.current = round1(nation.gdp_growth_pct);
                 let growth_ratio = clamp(nation.gdp_growth_pct / promise.target.max(0.5), 0.0, 1.0);
-                let unemp_ok =
-                    nation.unemployment_pct <= (mandate.baseline_unemployment - 0.4).max(3.5);
+                let unemp_target = (mandate.baseline_unemployment - 0.4).max(1.5);
+                let unemp_ok = nation.unemployment_pct <= unemp_target;
                 promise.progress =
                     js_round(growth_ratio * 70.0 + if unemp_ok { 30.0 } else { 0.0 }) as u32;
-                nation.gdp_growth_pct >= promise.target && unemp_ok
+                (
+                    nation.gdp_growth_pct >= promise.target && unemp_ok,
+                    format!(
+                        "Crescita PIL a {:+.1}% (target {:+.1}%) e disoccupazione scesa a {:.1}% per 30 giorni.",
+                        nation.gdp_growth_pct, promise.target, nation.unemployment_pct
+                    ),
+                )
             }
             "promise_reforms" => {
                 promise.current = f64::from(new_laws);
@@ -517,20 +646,41 @@ fn update_promises(
                 let srv_ok = services >= mandate.baseline_services + 0.5;
                 promise.progress =
                     js_round(law_ratio * 75.0 + if srv_ok { 25.0 } else { 0.0 }) as u32;
-                f64::from(new_laws) >= promise.target && srv_ok
+                (
+                    f64::from(new_laws) >= promise.target && srv_ok,
+                    format!(
+                        "Approvate {new_laws} riforme parlamentari migliorando sanità e istruzione ({services:.1}%)."
+                    ),
+                )
             }
             "promise_opp_polls" => {
                 promise.current = round1(support);
                 let gained = support - mandate.baseline_support;
                 let needed = (promise.target - mandate.baseline_support).max(1.0);
                 promise.progress = js_round(gained / needed * 100.0).clamp(0.0, 100.0) as u32;
-                support >= promise.target
+                (
+                    support >= promise.target,
+                    format!(
+                        "Partito stabilmente al {support:.1}% nei sondaggi (target {:.1}%).",
+                        promise.target
+                    ),
+                )
             }
             "promise_opp_pressure" => {
                 promise.current = round1(nation.approval_pct);
-                promise.progress =
-                    js_round((56.0 - nation.approval_pct) / 12.0 * 100.0).clamp(0.0, 100.0) as u32;
-                nation.approval_pct <= promise.target || campaign.player_government
+                let start_ref = (promise.target + 12.0).max(56.0);
+                promise.progress = js_round(
+                    (start_ref - nation.approval_pct) / (start_ref - promise.target).max(6.0)
+                        * 100.0,
+                )
+                .clamp(0.0, 100.0) as u32;
+                (
+                    nation.approval_pct <= promise.target || campaign.player_government,
+                    format!(
+                        "Consenso dell'esecutivo sceso sotto {:.0}% ({:.1}%).",
+                        promise.target, nation.approval_pct
+                    ),
+                )
             }
             "promise_opp_win" => {
                 promise.current = if campaign.player_government { 1.0 } else { 0.0 };
@@ -541,13 +691,43 @@ fn update_promises(
                         clamp((support - mandate.baseline_support + 2.0) / 10.0, 0.0, 0.85) * 100.0,
                     ) as u32
                 };
-                campaign.player_government
+                (
+                    campaign.player_government,
+                    "Maggioranza parlamentare conquistata alle urne.".to_string(),
+                )
             }
-            _ => false,
+            _ => (false, String::new()),
+        };
+        let needs_hold = matches!(
+            promise.metric.as_str(),
+            "promise_energy"
+                | "promise_fiscal"
+                | "promise_growth"
+                | "promise_opp_polls"
+                | "promise_opp_pressure"
+        );
+        let kept = if condition_met {
+            if !needs_hold {
+                true
+            } else if day == 0 {
+                promise.hold_days = 0;
+                promise.last_eval_day = 0;
+                false
+            } else {
+                let step = day.saturating_sub(promise.last_eval_day).clamp(1, 30);
+                promise.hold_days = promise.hold_days.saturating_add(step);
+                promise.last_eval_day = day;
+                promise.hold_days >= 30
+            }
+        } else {
+            promise.hold_days = 0;
+            promise.last_eval_day = day;
+            false
         };
         if kept {
             promise.status = PromiseStatus::Kept;
             promise.progress = 100;
+            promise.completion_reason = reason;
         } else {
             promise.progress = promise.progress.min(99);
             if day > promise.deadline_day {
@@ -565,10 +745,12 @@ fn open(mandate: &mut MandateState, nation: &NationEconomy, campaign: &CampaignS
     mandate.baseline_spread = nation.spread_bps;
     mandate.baseline_unemployment = nation.unemployment_pct;
     mandate.baseline_services = services_avg(nation);
+    mandate.baseline_balance = nation.monthly_balance_b;
     let deadline_gov = (day + 360).max(nation.next_election_day.min(day + 720));
     if !campaign.player_government {
         let start = round1(mandate.baseline_support);
         let target = round1((start + 6.0).min(54.0));
+        let weaken_target = round1((nation.approval_pct - 6.0).clamp(6.0, 42.0));
         let deadline = (day + 180).max(nation.next_election_day);
         mandate.objectives = vec![
             objective(
@@ -581,7 +763,7 @@ fn open(mandate: &mut MandateState, nation: &NationEconomy, campaign: &CampaignS
             objective(
                 "opp_weaken_incumbent",
                 "Logoramento dell’Esecutivo",
-                42.0,
+                weaken_target,
                 round1(nation.approval_pct),
                 deadline,
             ),
@@ -626,10 +808,11 @@ fn open(mandate: &mut MandateState, nation: &NationEconomy, campaign: &CampaignS
             deadline_gov,
         ));
     } else {
+        let target_approval = round1((nation.approval_pct + 4.0).clamp(58.0, 82.0));
         objectives.push(objective(
             "consensus_stability",
             "Crescita & Consenso Nazionale",
-            58.0,
+            target_approval,
             round1(nation.approval_pct),
             deadline_gov,
         ));
@@ -646,6 +829,7 @@ fn open_promises(
     mandate.baseline_spread = nation.spread_bps;
     mandate.baseline_unemployment = nation.unemployment_pct;
     mandate.baseline_services = services_avg(nation);
+    mandate.baseline_balance = nation.monthly_balance_b;
     mandate.promises = build_promises(
         nation,
         campaign.player_government,
@@ -669,6 +853,7 @@ fn build_promises(
     if !government {
         let start = round1(baseline_support);
         let target = round1((start + 5.0).min(54.0));
+        let pressure_target = round1((nation.approval_pct - 5.0).clamp(8.0, 44.0));
         let deadline = (day + 180).max(nation.next_election_day);
         return vec![
             LegislaturePromise {
@@ -682,18 +867,26 @@ fn build_promises(
                 deadline_day: deadline,
                 status: PromiseStatus::Active,
                 settled: false,
+                hold_days: 0,
+                last_eval_day: day,
+                completion_reason: String::new(),
             },
             LegislaturePromise {
                 id: "promise_opp_pressure".into(),
                 title: "Pressione sull'Esecutivo".into(),
-                summary: "Fai scendere il consenso del governo in carica sotto il 44%.".into(),
+                summary: format!(
+                    "Fai scendere il consenso del governo in carica sotto il {pressure_target:.0}%."
+                ),
                 metric: "promise_opp_pressure".into(),
-                target: 44.0,
+                target: pressure_target,
                 current: round1(nation.approval_pct),
                 progress: 0,
                 deadline_day: deadline,
                 status: PromiseStatus::Active,
                 settled: false,
+                hold_days: 0,
+                last_eval_day: day,
+                completion_reason: String::new(),
             },
             LegislaturePromise {
                 id: "promise_opp_win".into(),
@@ -706,52 +899,42 @@ fn build_promises(
                 deadline_day: deadline + 30,
                 status: PromiseStatus::Active,
                 settled: false,
+                hold_days: 0,
+                last_eval_day: day,
+                completion_reason: String::new(),
             },
         ];
     }
     let deadline_gov = (day + 360).max(nation.next_election_day.min(day + 720));
     let start_energy = js_round(nation.energy_reserve_ratio * 100.0);
-    let target_energy = if start_energy < 102.0 {
-        104.0
-    } else {
-        (start_energy + 3.0).min(114.0)
-    };
-    let second = if nation.debt_to_gdp_pct >= 95.0 || nation.monthly_balance_b < -0.5 {
-        let target_spread = (baseline_spread - 15.0).clamp(45.0, 145.0).round();
+    let first = if start_energy >= 112.0 {
         LegislaturePromise {
-            id: "promise_fiscal".into(),
-            title: "Conti in Sicurezza & Spread".into(),
-            summary: format!(
-                "Porta il saldo mensile in attivo oppure riduci lo spread sotto {target_spread:.0} bps."
-            ),
-            metric: "promise_fiscal".into(),
-            target: target_spread,
-            current: round1(nation.spread_bps),
+            id: "promise_energy_invest".into(),
+            title: "Potenziamento Rete Energetica".into(),
+            summary: "Costruisci almeno 1 nuova centrale mantenendo la riserva >= 106% e bollette <= 114."
+                .into(),
+            metric: "promise_energy_invest".into(),
+            target: 1.0,
+            current: 0.0,
             progress: 0,
             deadline_day: deadline_gov,
             status: PromiseStatus::Active,
             settled: false,
+            hold_days: 0,
+            last_eval_day: day,
+            completion_reason: String::new(),
         }
     } else {
-        LegislaturePromise {
-            id: "promise_growth".into(),
-            title: "Crescita & Occupazione".into(),
-            summary: "Raggiungi crescita PIL >= +1.8% riducendo la disoccupazione.".into(),
-            metric: "promise_growth".into(),
-            target: 1.8,
-            current: round1(nation.gdp_growth_pct),
-            progress: 0,
-            deadline_day: deadline_gov,
-            status: PromiseStatus::Active,
-            settled: false,
-        }
-    };
-    vec![
+        let target_energy = if start_energy < 102.0 {
+            104.0
+        } else {
+            (start_energy + 3.0).min(115.0)
+        };
         LegislaturePromise {
             id: "promise_energy".into(),
             title: "Scudo Rete & Bollette".into(),
             summary: format!(
-                "Rete elettrica almeno al {target_energy:.0}% con indice bollette <= 114."
+                "Mantieni la rete elettrica almeno al {target_energy:.0}% con indice bollette <= 114 per 30 giorni."
             ),
             metric: "promise_energy".into(),
             target: target_energy,
@@ -760,7 +943,63 @@ fn build_promises(
             deadline_day: deadline_gov,
             status: PromiseStatus::Active,
             settled: false,
-        },
+            hold_days: 0,
+            last_eval_day: day,
+            completion_reason: String::new(),
+        }
+    };
+    let needs_fiscal = nation.monthly_balance_b < -0.2
+        || (nation.debt_to_gdp_pct >= 95.0 && baseline_spread >= 55.0);
+    let second = if needs_fiscal {
+        let target_spread = if baseline_spread > 25.0 {
+            (baseline_spread - 15.0).clamp(10.0, 145.0).round()
+        } else {
+            0.0
+        };
+        let summary = if target_spread > 0.0 {
+            format!(
+                "Porta il saldo mensile in attivo oppure riduci lo spread sotto {target_spread:.0} bps per 30 giorni."
+            )
+        } else {
+            "Porta il saldo mensile in attivo per almeno 30 giorni consecutivi.".into()
+        };
+        LegislaturePromise {
+            id: "promise_fiscal".into(),
+            title: "Conti in Sicurezza & Spread".into(),
+            summary,
+            metric: "promise_fiscal".into(),
+            target: target_spread,
+            current: round1(nation.spread_bps),
+            progress: 0,
+            deadline_day: deadline_gov,
+            status: PromiseStatus::Active,
+            settled: false,
+            hold_days: 0,
+            last_eval_day: day,
+            completion_reason: String::new(),
+        }
+    } else {
+        let target_growth = round1((nation.gdp_growth_pct + 0.5).clamp(1.8, 7.5));
+        LegislaturePromise {
+            id: "promise_growth".into(),
+            title: "Crescita & Occupazione".into(),
+            summary: format!(
+                "Raggiungi crescita PIL >= +{target_growth:.1}% riducendo la disoccupazione per 30 giorni."
+            ),
+            metric: "promise_growth".into(),
+            target: target_growth,
+            current: round1(nation.gdp_growth_pct),
+            progress: 0,
+            deadline_day: deadline_gov,
+            status: PromiseStatus::Active,
+            settled: false,
+            hold_days: 0,
+            last_eval_day: day,
+            completion_reason: String::new(),
+        }
+    };
+    vec![
+        first,
         second,
         LegislaturePromise {
             id: "promise_reforms".into(),
@@ -774,6 +1013,9 @@ fn build_promises(
             deadline_day: deadline_gov,
             status: PromiseStatus::Active,
             settled: false,
+            hold_days: 0,
+            last_eval_day: day,
+            completion_reason: String::new(),
         },
     ]
 }
@@ -819,9 +1061,13 @@ pub fn acknowledge_with_transition(
         return Vec::new();
     };
     let mut news = Vec::new();
+    mandate.last_outcome_day = day;
     match outcome.as_str() {
         "Caduta del governo" => {
             nation.apply_regime_stabilize();
+            // Bug #9: keep playable opposition CP floor so the player is not paralyzed
+            // immediately after falling into opposition.
+            nation.political_capital = nation.political_capital.max(18.0);
             nation.coalition_cohesion = 65.0;
             crate::politics::form_caretaker_opposition_government(nation);
             campaign.player_government = false;
@@ -867,6 +1113,19 @@ pub fn acknowledge_with_transition(
             nation.apply_default_bailout();
             mandate.streak = 0;
         }
+        "Mandato compiuto" => {
+            let was_opposition_mandate = mandate
+                .objectives
+                .iter()
+                .any(|o| o.metric.starts_with("opp_"));
+            if was_opposition_mandate && campaign.player_government {
+                mandate.streak = 0;
+                mandate.objectives.clear();
+                mandate.promises.clear();
+                open(mandate, nation, campaign, day);
+                open_promises(mandate, nation, campaign, day);
+            }
+        }
         _ => {}
     }
     news
@@ -881,19 +1140,28 @@ pub fn resolve_debt_crisis(
 ) -> Vec<NewsDraft> {
     mandate.outcome = None;
     mandate.streak = 0;
+    mandate.last_outcome_day = day;
     let (title, body) = match choice {
         DebtCrisisChoice::TroikaAusterity => {
-            nation.treasury_b = round2(nation.treasury_b.max(0.0) + 14.0);
-            nation.debt_to_gdp_pct = round2((nation.debt_to_gdp_pct - 14.0).max(45.0));
+            let bailout_b = round2((nation.gdp_b * 0.018).clamp(14.0, 180.0));
+            let debt_cut = if nation.debt_to_gdp_pct <= 95.0 {
+                6.0
+            } else {
+                14.0
+            };
+            nation.treasury_b = round2(nation.treasury_b.max(0.0) + bailout_b);
+            nation.debt_to_gdp_pct = round2((nation.debt_to_gdp_pct - debt_cut).max(45.0));
             nation.spread_bps = round2(nation.spread_bps.min(195.0));
             nation.apply_troika_austerity_cuts();
-            nation.stability_pct = round2(clamp(nation.stability_pct - 8.0, 20.0, 95.0));
-            nation.unrest_pct = round2(clamp(nation.unrest_pct + 14.0, 0.0, 95.0));
+            nation.stability_pct = round2(clamp(nation.stability_pct - 6.0, 32.0, 95.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct + 10.0, 0.0, 82.0));
             nation.political_capital = 12.0;
-            nation.shift_all_groups(-10.0, &[]);
+            nation.shift_all_groups(-8.0, &[]);
             (
                 format!("{}: commissariamento Troika e piano di austerità", nation.name),
-                "Linea di credito sbloccata (+$14B, spread calato a 195 bps) a fronte di tagli draconiani a welfare, sanità e infrastrutture.".into(),
+                format!(
+                    "Linea di credito sbloccata (+${bailout_b:.0}B, debito -{debt_cut:.0} pt, spread 195 bps) a fronte di tagli strutturali a welfare, sanità e infrastrutture."
+                ),
             )
         }
         DebtCrisisChoice::DebtRestructuring => {
@@ -916,12 +1184,18 @@ pub fn resolve_debt_crisis(
             )
         }
         DebtCrisisChoice::EmergencyWealthLevy => {
-            nation.treasury_b = 12.0;
-            nation.debt_to_gdp_pct = round2((nation.debt_to_gdp_pct - 10.0).max(45.0));
+            let levy_b = round2((nation.gdp_b * 0.012).clamp(12.0, 120.0));
+            let debt_cut = if nation.debt_to_gdp_pct <= 95.0 {
+                5.0
+            } else {
+                10.0
+            };
+            nation.treasury_b = round2(nation.treasury_b.max(0.0) + levy_b);
+            nation.debt_to_gdp_pct = round2((nation.debt_to_gdp_pct - debt_cut).max(45.0));
             nation.spread_bps = round2(nation.spread_bps.min(225.0));
             nation.apply_emergency_wealth_levy(4.0);
-            nation.stability_pct = round2(clamp(nation.stability_pct - 7.0, 20.0, 95.0));
-            nation.unrest_pct = round2(clamp(nation.unrest_pct + 12.0, 0.0, 95.0));
+            nation.stability_pct = round2(clamp(nation.stability_pct - 7.0, 28.0, 95.0));
+            nation.unrest_pct = round2(clamp(nation.unrest_pct + 10.0, 0.0, 85.0));
             nation.political_capital = 14.0;
             nation.shift_groups(&[
                 (SocialGroupId::Business, -18.0),
@@ -932,7 +1206,9 @@ pub fn resolve_debt_crisis(
             ]);
             (
                 format!("{}: patrimoniale straordinaria per evitare il default", nation.name),
-                "Prelievo forzoso straordinario (+4 pp patrimoniale) salva la tesoreria (+$12B) ma scatena la rivolta di imprese e ceto medio.".into(),
+                format!(
+                    "Prelievo forzoso straordinario (+4 pp patrimoniale) salva la tesoreria (+${levy_b:.0}B) ma scatena la rivolta di imprese e ceto medio."
+                ),
             )
         }
     };
@@ -1183,5 +1459,452 @@ mod tests {
         assert_eq!(restructuring_nation.debt_to_gdp_pct, 146.0);
         assert_eq!(restructuring_nation.treasury_b, 4.0);
         assert_eq!(restructuring_nation.spread_bps, 290.0);
+    }
+
+    #[test]
+    fn issue84_default_thresholds_scale_with_gdp_and_warn_before_default() {
+        let mut small = economy_for("233").expect("estonia");
+        let mut medium = economy_for("380").expect("italy");
+        let mut large = economy_for("840").expect("usa");
+        let (s_hard, _, _) = default_thresholds(small.gdp_b);
+        let (m_hard, _, _) = default_thresholds(medium.gdp_b);
+        let (l_hard, _, _) = default_thresholds(large.gdp_b);
+        assert!(
+            s_hard.abs() < m_hard.abs() && m_hard.abs() < l_hard.abs(),
+            "thresholds must scale with GDP: small={s_hard}, med={m_hard}, large={l_hard}"
+        );
+
+        // Small nation defaults at -$15B (previously impossible until -$120B)
+        let campaign = CampaignState::default();
+        let mut small_m = MandateState::default();
+        evaluate(&mut small_m, &small, &campaign, 0, false);
+        small.treasury_b = s_hard - 1.0;
+        evaluate(&mut small_m, &small, &campaign, 30, true);
+        assert_eq!(small_m.outcome.as_deref(), Some("Default sovrano"));
+
+        // Large nation (USA) does NOT default at -$130B (would have failed in 2 months before)
+        let mut large_m = MandateState::default();
+        evaluate(&mut large_m, &large, &campaign, 0, false);
+        large.treasury_b = -130.0;
+        large.spread_bps = 120.0;
+        evaluate(&mut large_m, &large, &campaign, 60, true);
+        assert!(
+            large_m.outcome.is_none(),
+            "USA must not default on -$130B: {:?}",
+            large_m.outcome
+        );
+
+        // Medium nation receives pre-default warning BEFORE hitting default
+        let mut med_m = MandateState::default();
+        let mut med_camp = CampaignState::default();
+        let news = NewsLog::default();
+        evaluate(&mut med_m, &medium, &med_camp, 0, false);
+        medium.treasury_b = m_hard * 0.72;
+        let drafts = evaluate_live(
+            &mut med_m,
+            &mut medium,
+            &mut med_camp,
+            &news,
+            30,
+            true,
+            false,
+        );
+        assert!(med_m.outcome.is_none(), "must warn before defaulting");
+        assert!(
+            drafts
+                .iter()
+                .any(|d| d.title.contains("rischio default sovrano")),
+            "expected pre-default warning news, got {drafts:?}"
+        );
+    }
+
+    #[test]
+    fn issue84_multi_year_simulation_with_economy_nexus_and_mandate_in_clock_order() {
+        use crate::diplomacy::DiplomacyState;
+        use crate::economy::{advance_world, opening_snapshot, ClimateState, GlobalMarket};
+        use crate::events::EventState;
+        use crate::game::GameClock;
+        use crate::intel::IntelState;
+        use crate::nexus::{tick_nexus_daily, NexusState};
+        use crate::war::ActiveWars;
+
+        // Run a 2-year (720-day) headless simulation in the exact tick order of `ui/clock.rs`
+        // for Italy with forced heavy deficit to verify negative treasury accumulates cleanly
+        // through both `advance_world` and `tick_nexus_daily` and triggers warning -> default.
+        let snapshot = opening_snapshot("380", true);
+        let mut nations = snapshot.nations;
+        let mut clock = GameClock::default();
+        let mut market = GlobalMarket::default();
+        let mut climate = ClimateState::default();
+        let mut wars = ActiveWars::default();
+        let mut intel = IntelState::default();
+        let mut diplomacy = DiplomacyState::default();
+        let mut campaign = CampaignState::default();
+        let mut events = EventState::default();
+        let mut nexus = NexusState::default();
+        let mut mandate = MandateState::default();
+        let mut news = NewsLog::default();
+
+        // Push Italy into a realistic chronic deficit so negative treasury accumulates
+        if let Some(it) = nations.iter_mut().find(|n| n.iso_num == "380") {
+            it.treasury_b = -25.0;
+            it.debt_to_gdp_pct = 210.0;
+        }
+        let mut saw_negative_after_month_end = false;
+        let mut saw_warning = false;
+        let mut saw_default = false;
+        let mut seed: u64 = 0x5EED_0084;
+        let mut roll = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+
+        for _ in 0..720 {
+            advance_world(
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut nations,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut events,
+                &mut roll,
+            );
+            events.pending = None;
+            let month_end = clock.is_month_end();
+            tick_nexus_daily(
+                &mut nexus,
+                &mut nations,
+                &mut market,
+                &wars,
+                clock.day,
+                month_end,
+                campaign.player_government,
+            );
+            nexus.pending_call = None;
+            if let Some(it) = nations.iter_mut().find(|n| n.iso_num == "380") {
+                if month_end && it.treasury_b < 0.0 {
+                    saw_negative_after_month_end = true;
+                }
+                let drafts = evaluate_live(
+                    &mut mandate,
+                    it,
+                    &mut campaign,
+                    &news,
+                    clock.day,
+                    month_end,
+                    false,
+                );
+                if drafts.iter().any(|d| d.title.contains("rischio default")) {
+                    saw_warning = true;
+                }
+                for d in &drafts {
+                    news.push(d.day, d.title.clone());
+                }
+                if mandate.outcome.as_deref() == Some("Default sovrano") {
+                    saw_default = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_negative_after_month_end,
+            "negative treasury must remain negative after month-end nexus tick"
+        );
+        assert!(
+            saw_warning || saw_default,
+            "chronic deficit over 2 years must trigger warning or default"
+        );
+    }
+
+    #[test]
+    fn issue87_no_major_nation_keeps_promise_or_objective_on_day_1_and_requires_sustained_hold() {
+        use crate::economy::opening_snapshot;
+
+        let world = opening_snapshot("380", true).nations;
+        let majors: Vec<&NationEconomy> = world.iter().filter(|n| n.is_major).collect();
+        assert!(majors.len() >= 50, "expected >=50 major nations");
+
+        for nation in &majors {
+            let campaign = CampaignState::default();
+            let mut mandate = MandateState::default();
+            evaluate(&mut mandate, nation, &campaign, 0, false);
+            evaluate(&mut mandate, nation, &campaign, 1, false);
+            let kept_day1: Vec<&str> = mandate
+                .promises
+                .iter()
+                .filter(|p| p.status == PromiseStatus::Kept)
+                .map(|p| p.id.as_str())
+                .collect();
+            assert!(
+                kept_day1.is_empty(),
+                "{} ({}) auto-kept promises on Day 1: {:?}",
+                nation.name,
+                nation.iso_num,
+                kept_day1
+            );
+            let done_day1: Vec<&str> = mandate
+                .objectives
+                .iter()
+                .filter(|o| o.done)
+                .map(|o| o.metric.as_str())
+                .collect();
+            assert!(
+                done_day1.is_empty(),
+                "{} ({}) auto-completed objectives on Day 1: {:?}",
+                nation.name,
+                nation.iso_num,
+                done_day1
+            );
+        }
+
+        // France opens at 125% energy reserve and must get the capacity investment promise
+        let france = economy_for("250").expect("france");
+        let mut fr_mandate = MandateState::default();
+        evaluate(
+            &mut fr_mandate,
+            &france,
+            &CampaignState::default(),
+            0,
+            false,
+        );
+        assert_eq!(fr_mandate.promises[0].id, "promise_energy_invest");
+
+        // Sustained 30-day hold required for fiscal promise + causal news message
+        let mut it = italy();
+        let mut camp = CampaignState::default();
+        let mut m = MandateState::default();
+        let news = NewsLog::default();
+        evaluate(&mut m, &it, &camp, 0, false);
+        it.monthly_balance_b = 1.5;
+        for d in 1..30 {
+            let drafts = evaluate_live(&mut m, &mut it, &mut camp, &news, d, false, false);
+            assert!(
+                m.promises.iter().all(|p| p.status == PromiseStatus::Active),
+                "must not keep promise before 30 consecutive days (day {d})"
+            );
+            assert!(drafts.is_empty());
+        }
+        let drafts = evaluate_live(&mut m, &mut it, &mut camp, &news, 30, true, false);
+        assert!(m
+            .promises
+            .iter()
+            .any(|p| p.id == "promise_fiscal" && p.status == PromiseStatus::Kept));
+        assert!(
+            drafts
+                .iter()
+                .any(|d| d.title.contains("Promessa mantenuta") && d.body.contains("Saldo mensile")),
+            "kept promise news must explain what triggered it: {drafts:?}"
+        );
+    }
+
+    #[test]
+    fn audit_fixes_party_sum_treasury_floor_troika_budget_and_scenarios() {
+        use crate::economy::opening_snapshot;
+        use crate::nexus::{initialize_for_scenario, ScenarioId};
+
+        // Bug #4: Italy's seeded parties must sum to 100.0%
+        let it = italy();
+        let party_sum: f64 = it.parties.iter().map(|p| p.support_pct).sum();
+        assert!(
+            (party_sum - 100.0).abs() <= 0.15,
+            "Italy parties should sum to 100%, got {party_sum:.2}"
+        );
+
+        // Bug #3: Troika austerity cuts must reduce budget_pct as well as spending ratios
+        let mut fr = economy_for("250").expect("france");
+        let budget_before = fr.budget_pct;
+        let mut fr_mandate = MandateState {
+            outcome: Some("Default sovrano".into()),
+            ..Default::default()
+        };
+        resolve_debt_crisis(
+            &mut fr_mandate,
+            &mut fr,
+            DebtCrisisChoice::TroikaAusterity,
+            120,
+        );
+        assert!(
+            fr.budget_pct < budget_before - 2.0,
+            "Troika cuts must reduce budget_pct: before={budget_before}, after={}",
+            fr.budget_pct
+        );
+        assert!(
+            fr.treasury_b >= 40.0,
+            "Troika bailout for France should scale with GDP, got {}",
+            fr.treasury_b
+        );
+
+        // Bug #7: EnergyCrisis2026 calibrates for USA, DebtRescue calibrates for Estonia
+        let mut world = opening_snapshot("840", true).nations;
+        let mut market = crate::economy::GlobalMarket::default();
+        initialize_for_scenario(ScenarioId::EnergyCrisis2026, &mut world, &mut market, "840");
+        let usa = world.iter().find(|n| n.iso_num == "840").expect("usa");
+        assert!(
+            usa.energy_reserve_ratio <= 0.92,
+            "EnergyCrisis2026 must actually stress USA energy reserve, got {:.2}",
+            usa.energy_reserve_ratio
+        );
+
+        let mut world2 = opening_snapshot("233", true).nations;
+        let mut market2 = crate::economy::GlobalMarket::default();
+        initialize_for_scenario(ScenarioId::DebtRescue, &mut world2, &mut market2, "233");
+        let est = world2.iter().find(|n| n.iso_num == "233").expect("estonia");
+        assert!(
+            est.spread_bps >= 230.0,
+            "DebtRescue must actually stress Estonia spread, got {:.1}",
+            est.spread_bps
+        );
+    }
+
+    #[test]
+    fn full_world_audit_fixes_intel_nexus_decommission_petrostates_and_opposition_cp() {
+        use crate::economy::{decommission_player_plant, opening_snapshot, set_player_iso};
+        use crate::intel::{
+            ensure_player_agency, launch_player_op, recruit_agent, set_budget_level, BudgetLevel,
+            IntelState, OpKind,
+        };
+        use crate::nexus::{build_ai_datacenter, can_unlock_doctrine, unlock_doctrine, NexusState};
+
+        // Bug #2: Minor nations (e.g. Luxembourg 442, Burundi 108) get a live intel agency
+        set_player_iso("442");
+        let mut snap = opening_snapshot("442", true);
+        let mut intel = IntelState::default();
+        let wars = crate::war::ActiveWars::default();
+        ensure_player_agency(&mut intel, &snap.nations);
+        assert!(intel.agency("442").is_some());
+        set_budget_level(&mut intel, &snap.nations, true, BudgetLevel::Standard)
+            .expect("minor nation can adjust intel budget");
+        recruit_agent(&mut intel, &mut snap.nations, 10, true)
+            .expect("minor nation can recruit intel agent");
+        launch_player_op(
+            &mut intel,
+            &mut snap.nations,
+            &wars,
+            10,
+            true,
+            "643",
+            OpKind::InfiltrateNetwork,
+        )
+        .expect("minor nation can launch intel op");
+
+        // Bug #7: Giant economy (USA) at -$50B is NOT blocked by legacy -$30B intel wall
+        set_player_iso("840");
+        let mut usa_snap = opening_snapshot("840", true);
+        let mut usa_intel = IntelState::default();
+        let usa_idx = usa_snap
+            .nations
+            .iter()
+            .position(|n| n.iso_num == "840")
+            .unwrap();
+        usa_snap.nations[usa_idx].treasury_b = -50.0;
+        recruit_agent(&mut usa_intel, &mut usa_snap.nations, 10, true)
+            .expect("USA at -$50B must not be blocked by hardcoded -$30B intel floor");
+
+        // Bug #3 & #6: Nexus GDP-scaled costs, deficit credit floor, and floored CP error
+        let mut nexus = NexusState::default();
+        let mut burundi = economy_for("108").expect("burundi");
+        burundi.treasury_b = -2.0;
+        burundi.political_capital = 7.8;
+        let cp_err = can_unlock_doctrine(&nexus, &burundi, true, "fis_t1").unwrap_err();
+        assert!(
+            cp_err.contains("hai 7 CP"),
+            "CP shortage must floor 7.8 to 7, got: {cp_err}"
+        );
+        burundi.political_capital = 20.0;
+        unlock_doctrine(&mut nexus, &mut burundi, true, 10, "fis_t1")
+            .expect("small nation in mild deficit can unlock tier-1 doctrine");
+        assert!(
+            burundi.treasury_b < -2.0,
+            "unlock_doctrine must deduct from negative treasury, not erase deficit"
+        );
+        let (bi_lat, bi_lon) = (burundi.lat as f32, burundi.lon as f32);
+        build_ai_datacenter(
+            &mut nexus,
+            &mut burundi,
+            true,
+            15,
+            "Bujumbura".into(),
+            bi_lat,
+            bi_lon,
+            None,
+        )
+        .expect("small nation can build GDP-scaled AI data center within credit floor");
+
+        // Bug #5: Decommissioning a baseload plant that causes blackout is blocked
+        set_player_iso("380");
+        let mut it_snap = opening_snapshot("380", true);
+        let market = crate::economy::GlobalMarket::default();
+        let diplomacy = crate::diplomacy::DiplomacyState::default();
+        let block_err = decommission_player_plant(
+            &mut it_snap.nations,
+            &market,
+            &wars,
+            &diplomacy,
+            10,
+            0,
+            true,
+        );
+        assert!(
+            block_err.is_err(),
+            "decommissioning Italy's primary gas baseload (plunging grid <85%) must be blocked"
+        );
+
+        // Bug #4: UAE, Saudi, Qatar, Switzerland, Japan have sustainable recalculated balances
+        let mut check_snap = opening_snapshot("784", true);
+        let market2 = crate::economy::GlobalMarket::default();
+        crate::economy::recalc_nations(
+            &mut check_snap.nations,
+            &market2,
+            &wars,
+            &diplomacy,
+            1,
+            0,
+            &["784".to_string(), "392".to_string()],
+        );
+        let uae = check_snap
+            .nations
+            .iter()
+            .find(|n| n.iso_num == "784")
+            .unwrap();
+        assert!(
+            uae.monthly_balance_b > -4.0,
+            "UAE with hydrocarbon royalties should not bleed -$12B/month, got {}",
+            uae.monthly_balance_b
+        );
+        let jpn = check_snap
+            .nations
+            .iter()
+            .find(|n| n.iso_num == "392")
+            .unwrap();
+        assert!(
+            jpn.spread_bps < 220.0,
+            "Japan domestic Yen debt should not carry panic spread, got {}",
+            jpn.spread_bps
+        );
+
+        // Bug #8: Micro-territories have realistic 2026 baselines
+        let falk = economy_for("238").expect("falkland");
+        assert!(falk.gdp_b <= 2.0 && falk.population_m <= 0.1);
+        let grl = economy_for("304").expect("greenland");
+        assert!(grl.gdp_b <= 10.0 && grl.population_m <= 0.2);
+
+        // Bug #9: Government fall preserves playable Opposition CP floor (>= 18 CP)
+        let mut it = italy();
+        it.political_capital = 0.0;
+        let mut camp = CampaignState::default();
+        let mut m = MandateState {
+            outcome: Some("Caduta del governo".into()),
+            ..Default::default()
+        };
+        acknowledge_with_transition(&mut m, &mut it, &mut camp, 90);
+        assert!(
+            it.political_capital >= 18.0,
+            "falling into opposition must keep >=18 CP, got {}",
+            it.political_capital
+        );
+        set_player_iso("380");
     }
 }

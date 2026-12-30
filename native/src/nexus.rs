@@ -794,17 +794,24 @@ pub fn initialize_for_scenario(
             nexus.set_chokepoint(
                 ChokepointId::Hormuz,
                 ChokepointStatus::Blockaded,
-                140,
+                360,
                 "Crisi nel Golfo: petroliere e metaniere bloccate a Hormuz",
             );
             nexus.set_chokepoint(
                 ChokepointId::Suez,
                 ChokepointStatus::Tension,
-                110,
+                300,
                 "Attacchi droni nel Mar Rosso: dirottamenti dal Canale di Suez",
             );
             market.oil_shock = OIL_SHOCK_MAX;
-            player.energy_reserve_ratio = (player.energy_reserve_ratio - 0.06).clamp(0.84, 0.96);
+            market.scenario_oil_shock_floor = 3.5;
+            // Scale energy shock to the chosen nation (Bug #7) so even high-surplus
+            // countries like USA (114%) drop clearly below the 104% scenario goal!
+            let reserve_drop = (player.energy_reserve_ratio - 0.91).max(0.09);
+            player.scenario_reserve_shock = -reserve_drop;
+            player.scenario_elec_price_shock = 24.0;
+            player.energy_reserve_ratio =
+                (player.energy_reserve_ratio - reserve_drop).clamp(0.82, 0.95);
             player.electricity_price_idx = (player.electricity_price_idx + 24.0).min(240.0);
             drafts.push(make_news(
                 0,
@@ -826,7 +833,7 @@ pub fn initialize_for_scenario(
             nexus.set_chokepoint(
                 ChokepointId::TaiwanStrait,
                 ChokepointStatus::Tension,
-                120,
+                240,
                 "Corsa ai chip AI: controlli export e tensione nello Stretto di Taiwan",
             );
             drafts.push(make_news(
@@ -839,7 +846,11 @@ pub fn initialize_for_scenario(
             ));
         }
         ScenarioId::DebtRescue => {
-            player.spread_bps = (player.spread_bps + 115.0).min(460.0);
+            // Scale spread panic to the chosen nation (Bug #7) so low-spread nations
+            // like Estonia (15 bps) still experience a genuine sovereign spread crisis!
+            let spread_shock = (235.0 - player.spread_bps).max(115.0);
+            player.scenario_spread_shock_bps = spread_shock;
+            player.spread_bps = (player.spread_bps + spread_shock).min(460.0);
             player.treasury_b = (player.treasury_b * 0.55).max(4.5);
             player.debt_to_gdp_pct = (player.debt_to_gdp_pct + 9.0).min(220.0);
             drafts.push(make_news(
@@ -856,16 +867,17 @@ pub fn initialize_for_scenario(
             nexus.set_chokepoint(
                 ChokepointId::TaiwanStrait,
                 ChokepointStatus::Blockaded,
-                150,
+                320,
                 "Blocco aeronavale sullo Stretto di Taiwan: shock microchip globale",
             );
             nexus.set_chokepoint(
                 ChokepointId::BalticSpine,
                 ChokepointStatus::Tension,
-                130,
+                260,
                 "Sabotaggi sospetti ai cavi sottomarini nel Mar Baltico",
             );
             market.oil_shock = OIL_SHOCK_MAX;
+            market.scenario_oil_shock_floor = 3.2;
             drafts.push(make_news(
                 0,
                 "war",
@@ -988,6 +1000,31 @@ pub fn evaluate_scenario_progress(
 // Player actions: Doctrine Unlock, AI Data Centers, Chokepoint Escort, War Ops
 // ---------------------------------------------------------------------------
 
+/// GDP scaling factor for strategic Nexus investments (`0.12..=1.0`, Bug #3):
+/// economies >= $400B keep classic prices; smaller nations scale proportionally.
+pub fn nexus_gdp_scale(gdp_b: f64) -> f64 {
+    (gdp_b / 400.0).clamp(0.12, 1.0)
+}
+
+/// Sovereign credit floor for Nexus investments (Bug #3): allows modest deficit
+/// financing up to `-3%` of GDP (min `-$15B`) so normal sovereign deficits do not
+/// permanently freeze Doctrines, AI Data Centers, Chokepoint Escorts, or War Ops.
+fn nexus_credit_floor(gdp_b: f64) -> f64 {
+    -(gdp_b * 0.030).max(15.0)
+}
+
+fn scaled_nexus_cost_b(base_b: f64, gdp_b: f64) -> f64 {
+    ((base_b * nexus_gdp_scale(gdp_b)) * 10.0).round().max(1.0) / 10.0
+}
+
+fn charge_nexus_investment(player: &mut NationEconomy, cost_b: f64) {
+    let (floor, cap) = crate::economy::treasury_bounds_for_gdp(player.gdp_b);
+    let safe_floor = (floor * 100.0).ceil() / 100.0;
+    let safe_cap = (cap * 100.0).floor() / 100.0;
+    let next = ((player.treasury_b - cost_b) * 100.0).round() / 100.0;
+    player.treasury_b = next.clamp(safe_floor, safe_cap);
+}
+
 pub fn can_unlock_doctrine(
     nexus: &NexusState,
     player: &NationEconomy,
@@ -1023,13 +1060,16 @@ pub fn can_unlock_doctrine(
     if player.political_capital < node.cp_cost {
         return Err(format!(
             "Servono {:.0} CP (hai {:.0} CP).",
-            node.cp_cost, player.political_capital
+            node.cp_cost,
+            player.political_capital.floor()
         ));
     }
-    if player.treasury_b < node.treasury_cost_b {
+    let cost_b = scaled_nexus_cost_b(node.treasury_cost_b, player.gdp_b);
+    let credit_floor = nexus_credit_floor(player.gdp_b);
+    if player.treasury_b - cost_b < credit_floor {
         return Err(format!(
-            "Servono ${:.1}B in cassa (hai ${:.1}B).",
-            node.treasury_cost_b, player.treasury_b
+            "Cassa oltre il limite di credito (${credit_floor:.0}B): servono ${cost_b:.1}B (hai ${:.1}B).",
+            player.treasury_b
         ));
     }
     Ok(node)
@@ -1043,8 +1083,9 @@ pub fn unlock_doctrine(
     node_id: &str,
 ) -> Result<(String, NewsDraft), String> {
     let node = can_unlock_doctrine(nexus, player, government, node_id)?;
+    let cost_b = scaled_nexus_cost_b(node.treasury_cost_b, player.gdp_b);
     player.political_capital = (player.political_capital - node.cp_cost).max(0.0);
-    player.treasury_b = (player.treasury_b - node.treasury_cost_b).max(0.0);
+    charge_nexus_investment(player, cost_b);
     nexus.active_doctrine = Some(node.path);
     nexus.unlocked_doctrines.push(node.id.to_string());
 
@@ -1156,10 +1197,11 @@ pub fn build_ai_datacenter(
     if !government {
         return Err("Solo il Governo può autorizzare un Super-Data Center AI.".into());
     }
-    let cost = ai_datacenter_cost_b(nexus);
-    if player.treasury_b < cost {
+    let cost = scaled_nexus_cost_b(ai_datacenter_cost_b(nexus), player.gdp_b);
+    let credit_floor = nexus_credit_floor(player.gdp_b);
+    if player.treasury_b - cost < credit_floor {
         return Err(format!(
-            "Cassa insufficiente: servono ${cost:.1}B (hai ${:.1}B).",
+            "Cassa oltre il limite di credito (${credit_floor:.0}B): servono ${cost:.1}B (hai ${:.1}B).",
             player.treasury_b
         ));
     }
@@ -1168,7 +1210,7 @@ pub fn build_ai_datacenter(
             return Err("Posizione non valida: scegli una regione su terraferma.".into());
         }
     }
-    player.treasury_b -= cost;
+    charge_nexus_investment(player, cost);
     nexus.ai_datacenters.push(AiDataCenter {
         region: region.clone(),
         lat,
@@ -1238,15 +1280,21 @@ pub fn escort_chokepoint(
     }
     let mods = nexus.doctrine_modifiers();
     let cp_cost = (8.0 * mods.chokepoint_escort_cost_mult).round().max(4.0);
-    let cash_cost = ((1.8 * mods.chokepoint_escort_cost_mult) * 10.0).round() / 10.0;
+    let cash_cost = scaled_nexus_cost_b(1.8 * mods.chokepoint_escort_cost_mult, player.gdp_b);
     if player.political_capital < cp_cost {
-        return Err(format!("Servono {cp_cost:.0} CP per la missione navale."));
+        return Err(format!(
+            "Servono {cp_cost:.0} CP per la missione navale (hai {:.0} CP).",
+            player.political_capital.floor()
+        ));
     }
-    if player.treasury_b < cash_cost {
-        return Err(format!("Servono ${cash_cost:.1}B per la missione navale."));
+    let credit_floor = nexus_credit_floor(player.gdp_b);
+    if player.treasury_b - cash_cost < credit_floor {
+        return Err(format!(
+            "Cassa oltre il limite (${credit_floor:.0}B): servono ${cash_cost:.1}B per la missione navale."
+        ));
     }
     player.political_capital -= cp_cost;
-    player.treasury_b -= cash_cost;
+    charge_nexus_investment(player, cash_cost);
 
     let new_status = if current == ChokepointStatus::Blockaded && player.military_strength < 58.0 {
         ChokepointStatus::Tension
@@ -1349,8 +1397,6 @@ pub fn execute_tactical_war_op(
         TacticalWarOp::DronePlantStrike => (9.0, 2.2),
     };
     let cp_cost = (base_cp * mods.war_ops_cost_mult).round().max(4.0);
-    let cash_cost = ((base_cash * mods.war_ops_cost_mult) * 10.0).round() / 10.0;
-
     let player_idx = nations
         .iter()
         .position(|n| n.iso_num == player_id)
@@ -1359,15 +1405,25 @@ pub fn execute_tactical_war_op(
         .iter()
         .position(|n| n.iso_num == target_iso)
         .ok_or_else(|| "Nazione bersaglio non trovata.".to_string())?;
+    let cash_cost = scaled_nexus_cost_b(
+        base_cash * mods.war_ops_cost_mult,
+        nations[player_idx].gdp_b,
+    );
     if nations[player_idx].political_capital < cp_cost {
-        return Err(format!("Servono {cp_cost:.0} CP."));
+        return Err(format!(
+            "Servono {cp_cost:.0} CP (hai {:.0} CP).",
+            nations[player_idx].political_capital.floor()
+        ));
     }
-    if nations[player_idx].treasury_b < cash_cost {
-        return Err(format!("Servono ${cash_cost:.1}B."));
+    let credit_floor = nexus_credit_floor(nations[player_idx].gdp_b);
+    if nations[player_idx].treasury_b - cash_cost < credit_floor {
+        return Err(format!(
+            "Cassa oltre il limite (${credit_floor:.0}B): servono ${cash_cost:.1}B."
+        ));
     }
 
     nations[player_idx].political_capital -= cp_cost;
-    nations[player_idx].treasury_b -= cash_cost;
+    charge_nexus_investment(&mut nations[player_idx], cash_cost);
     nexus.last_war_op_day = day;
 
     let ai_bonus = 1.0 + (nexus.ai_compute_index / 200.0);
@@ -1495,9 +1551,10 @@ pub fn tick_nexus_daily(
         }
     }
 
-    // Periodic deterministic chokepoint flare-up every ~75 days if world is calm.
-    if day > 20 && day.is_multiple_of(75) && nexus.active_chokepoint_alerts() < 2 {
-        let idx = ((day / 75) as usize + wars.fronts.len()) % ChokepointId::ALL.len();
+    // Periodic deterministic chokepoint flare-up every ~135 days if world is calm
+    // (Bug #9: avoids pinning global oil_shock permanently around 1.5 during peace).
+    if day > 30 && day.is_multiple_of(135) && nexus.active_chokepoint_alerts() < 2 {
+        let idx = ((day / 135) as usize + wars.fronts.len()) % ChokepointId::ALL.len();
         let target_cp = ChokepointId::ALL[idx];
         let is_open = nexus
             .chokepoints
@@ -1540,38 +1597,67 @@ pub fn tick_nexus_daily(
         }
     }
 
-    // 3. Monthly Nexus economic / energy / AI / chokepoint effects on player.
-    if month_end {
-        let mods = nexus.doctrine_modifiers();
-        let blockaded_count = nexus
-            .chokepoints
-            .iter()
-            .filter(|c| c.status == ChokepointStatus::Blockaded)
-            .count() as f64;
-        let tension_count = nexus
-            .chokepoints
-            .iter()
-            .filter(|c| c.status == ChokepointStatus::Tension)
-            .count() as f64;
-        let chokepoint_stress =
-            (blockaded_count * 1.0 + tension_count * 0.4) * mods.chokepoint_damage_mult;
+    // Sync persistent GeoNexus grid/spread/price factors onto the player nation
+    // EVERY day so `economy.rs` includes active AI data center GW draw, doctrine
+    // reserve/spread bonuses, and chokepoint electricity surcharges continuously
+    // instead of losing them on Day 31 (Issue #86).
+    let mods = nexus.doctrine_modifiers();
+    let blockaded_count = nexus
+        .chokepoints
+        .iter()
+        .filter(|c| c.status == ChokepointStatus::Blockaded)
+        .count() as f64;
+    let tension_count = nexus
+        .chokepoints
+        .iter()
+        .filter(|c| c.status == ChokepointStatus::Tension)
+        .count() as f64;
+    let chokepoint_stress =
+        (blockaded_count * 1.0 + tension_count * 0.4) * mods.chokepoint_damage_mult;
+    let ai_gw = nexus.active_ai_power_gw();
+    let energy_straits_open = nexus
+        .chokepoints
+        .iter()
+        .filter(|c| {
+            matches!(c.id, ChokepointId::Hormuz | ChokepointId::Suez)
+                && c.status == ChokepointStatus::Open
+        })
+        .count()
+        == 2;
+    let has_blockades = blockaded_count > 0.0;
+    // Issue #85: release scenario oil/energy shock floor once the player resolves the chokepoint crisis.
+    if (nexus.scenario == ScenarioId::EnergyCrisis2026 && energy_straits_open)
+        || (nexus.scenario == ScenarioId::GlobalStorm && !has_blockades)
+    {
+        market.scenario_oil_shock_floor = 0.0;
+    }
+    if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
+        player.ai_datacenter_load_gw = ai_gw;
+        player.nexus_reserve_bonus = mods.energy_reserve_bonus;
+        player.nexus_spread_bps_delta = mods.spread_bps_delta;
+        player.nexus_elec_price_surcharge = if chokepoint_stress > 0.1 {
+            chokepoint_stress * 4.5
+        } else {
+            0.0
+        };
+        if nexus.scenario == ScenarioId::EnergyCrisis2026 && energy_straits_open {
+            player.scenario_reserve_shock = 0.0;
+            player.scenario_elec_price_shock = 0.0;
+        }
+    }
 
-        if chokepoint_stress > 0.05 {
-            market.oil_shock = (market.oil_shock + chokepoint_stress * 3.5).min(OIL_SHOCK_MAX);
+    // 3. Monthly Nexus economic / AI compute / doctrine effects on player.
+    if month_end {
+        let oil_stress =
+            (blockaded_count * 0.40 + tension_count * 0.12) * mods.chokepoint_damage_mult;
+        if oil_stress > 0.05 {
+            market.oil_shock = (market.oil_shock + oil_stress).min(OIL_SHOCK_MAX);
         }
 
         if let Some(player) = nations.iter_mut().find(|n| n.iso_num == player_id) {
-            // Real GW draw from operational Sovereign AI Data Centers!
-            let ai_gw = nexus.active_ai_power_gw();
-            let total_gw = player.energy_supply_gw().max(8.0);
-            let ai_grid_load_ratio = (ai_gw / total_gw).clamp(0.0, 0.35);
-            let net_reserve_delta = mods.energy_reserve_bonus * 0.25
-                - ai_grid_load_ratio * 0.42
-                - chokepoint_stress * 0.018;
-            player.energy_reserve_ratio =
-                (player.energy_reserve_ratio + net_reserve_delta).clamp(0.70, 1.45);
-
-            // AI compute growth & GDP/CP/Spread doctrine dividends.
+            // AI compute growth & GDP/CP doctrine dividends.
+            // Grid GW draw, reserve bonus, spread delta, and chokepoint price
+            // surcharge are applied daily inside `economy.rs` (no double-count!).
             let active_dcs = nexus
                 .ai_datacenters
                 .iter()
@@ -1606,17 +1692,9 @@ pub fn tick_nexus_daily(
                 (player.treasury_b + mods.monthly_treasury_bonus_b).min(TREASURY_MAX_B);
             player.political_capital =
                 (player.political_capital + mods.monthly_cp_bonus).clamp(0.0, 100.0);
-            if mods.spread_bps_delta.abs() > 0.01 {
-                player.spread_bps =
-                    (player.spread_bps + mods.spread_bps_delta * 0.10).clamp(20.0, 650.0);
-            }
             if mods.inflation_delta.abs() > 0.01 {
                 player.inflation_pct =
                     (player.inflation_pct + mods.inflation_delta * 0.15).clamp(0.2, 25.0);
-            }
-            if chokepoint_stress > 0.1 {
-                player.electricity_price_idx =
-                    (player.electricity_price_idx + chokepoint_stress * 4.5).min(260.0);
             }
 
             // Trigger an immersive Red Phone briefing if spread or grid hits critical stress!
@@ -2282,5 +2360,295 @@ mod tests {
             true,
         )
         .is_err());
+    }
+
+    #[test]
+    fn ai_datacenters_and_nexus_factors_persist_daily_and_drop_on_standby() {
+        use crate::campaign::CampaignState;
+        use crate::diplomacy::DiplomacyState;
+        use crate::economy::{advance_world, ClimateState};
+        use crate::events::EventState;
+        use crate::game::GameClock;
+        use crate::intel::IntelState;
+
+        let step_pair = |nexus: &mut NexusState,
+                         nations: &mut Vec<NationEconomy>,
+                         clock: &mut GameClock,
+                         market: &mut GlobalMarket,
+                         climate: &mut ClimateState,
+                         wars: &mut ActiveWars,
+                         intel: &mut IntelState,
+                         diplomacy: &mut DiplomacyState,
+                         campaign: &mut CampaignState,
+                         events: &mut EventState| {
+            let mut roll = || 0.5;
+            advance_world(
+                clock, market, climate, wars, nations, intel, diplomacy, campaign, events,
+                &mut roll,
+            );
+            tick_nexus_daily(
+                nexus,
+                nations,
+                market,
+                wars,
+                clock.day,
+                clock.is_month_end(),
+                true,
+            );
+        };
+
+        let run_baseline = |with_ai: bool| {
+            let mut nations = vec![economy_for("380").expect("italy")];
+            let mut nexus = NexusState::default();
+            if with_ai {
+                for i in 0..3 {
+                    nexus.ai_datacenters.push(AiDataCenter {
+                        region: format!("Regione {i}"),
+                        lat: 44.0 + i as f32 * 0.5,
+                        lon: 11.0,
+                        power_gw: AI_DATACENTER_POWER_GW,
+                        build_days_left: 0,
+                        active: true,
+                    });
+                }
+            }
+            let mut clock = GameClock::default();
+            let mut market = GlobalMarket::default();
+            let mut climate = ClimateState::default();
+            let mut wars = ActiveWars::default();
+            let mut intel = IntelState::default();
+            let mut diplomacy = DiplomacyState::default();
+            let mut campaign = CampaignState::default();
+            let mut events = EventState::default();
+
+            let mut samples = Vec::new();
+            for _ in 0..33 {
+                step_pair(
+                    &mut nexus,
+                    &mut nations,
+                    &mut clock,
+                    &mut market,
+                    &mut climate,
+                    &mut wars,
+                    &mut intel,
+                    &mut diplomacy,
+                    &mut campaign,
+                    &mut events,
+                );
+                if matches!(clock.day, 2 | 15 | 30 | 31 | 32) {
+                    samples.push((
+                        clock.day,
+                        nations[0].energy_demand_gw(),
+                        nations[0].energy_reserve_ratio,
+                        nations[0].electricity_price_idx,
+                    ));
+                }
+            }
+            (
+                samples, nexus, nations, clock, market, climate, wars, intel, diplomacy, campaign,
+                events,
+            )
+        };
+
+        let (base_samples, ..) = run_baseline(false);
+        let (
+            ai_samples,
+            mut nexus,
+            mut nations,
+            mut clock,
+            mut market,
+            mut climate,
+            mut wars,
+            mut intel,
+            mut diplomacy,
+            mut campaign,
+            mut events,
+        ) = run_baseline(true);
+
+        // Across the ENTIRE month (including day 31 right after month end!)
+        // 3 active AI data centers (4.2 GW) MUST increase demand and lower reserve!
+        for (base, ai) in base_samples.iter().zip(ai_samples.iter()) {
+            assert_eq!(base.0, ai.0);
+            assert!(
+                ai.1 > base.1 + 3.5,
+                "day {}: AI demand ({}) must include ~4.2 GW above base ({})",
+                ai.0,
+                ai.1,
+                base.1
+            );
+            assert!(
+                ai.2 < base.2 - 0.03,
+                "day {}: AI reserve ({}) must stay lower than base ({})",
+                ai.0,
+                ai.2,
+                base.2
+            );
+            assert!(
+                ai.3 >= base.3,
+                "day {}: AI electricity price ({}) must not be lower than base ({})",
+                ai.0,
+                ai.3,
+                base.3
+            );
+        }
+
+        // Switching all 3 data centers to standby frees the 4.2 GW and restores reserve!
+        for i in 0..3 {
+            toggle_ai_datacenter(&mut nexus, i).expect("toggle standby");
+        }
+        assert_eq!(nexus.active_ai_power_gw(), 0.0);
+        let loaded_demand = nations[0].energy_demand_gw();
+        let loaded_reserve = nations[0].energy_reserve_ratio;
+        for _ in 0..2 {
+            step_pair(
+                &mut nexus,
+                &mut nations,
+                &mut clock,
+                &mut market,
+                &mut climate,
+                &mut wars,
+                &mut intel,
+                &mut diplomacy,
+                &mut campaign,
+                &mut events,
+            );
+        }
+        assert!(
+            nations[0].energy_demand_gw() < loaded_demand - 3.5,
+            "standby must drop demand by ~4.2 GW: {} -> {}",
+            loaded_demand,
+            nations[0].energy_demand_gw()
+        );
+        assert!(
+            nations[0].energy_reserve_ratio > loaded_reserve + 0.03,
+            "standby must restore reserve ratio: {} -> {}",
+            loaded_reserve,
+            nations[0].energy_reserve_ratio
+        );
+    }
+
+    #[test]
+    fn issue84_negative_treasury_survives_month_end_nexus_tick() {
+        let mut nations = vec![economy_for("380").expect("italy")];
+        nations[0].treasury_b = -42.5;
+        let mut nexus = NexusState::default();
+        let mut market = GlobalMarket::default();
+        let wars = ActiveWars::default();
+        tick_nexus_daily(&mut nexus, &mut nations, &mut market, &wars, 30, true, true);
+        assert!(
+            nations[0].treasury_b < -40.0,
+            "negative treasury must remain negative after month-end nexus tick, got {}",
+            nations[0].treasury_b
+        );
+    }
+
+    #[test]
+    fn issue85_every_scenario_persists_through_day_1_day_30_and_save_roundtrip() {
+        use crate::campaign::CampaignState;
+        use crate::diplomacy::DiplomacyState;
+        use crate::economy::{advance_world, ClimateState};
+        use crate::events::EventState;
+        use crate::game::GameClock;
+        use crate::intel::IntelState;
+
+        let baseline_it = economy_for("380").expect("italy");
+        let base_reserve = baseline_it.energy_reserve_ratio;
+        let base_spread = baseline_it.spread_bps;
+
+        for scenario in ScenarioId::ALL {
+            let mut nations = vec![economy_for("380").expect("italy")];
+            let mut market = GlobalMarket::default();
+            let (mut nexus, _) =
+                initialize_for_scenario(scenario, &mut nations, &mut market, "380");
+
+            // Verify JSON save/load roundtrip preserves all scenario shock fields!
+            let nation_json = serde_json::to_string(&nations[0]).expect("serialize nation");
+            nations[0] = serde_json::from_str(&nation_json).expect("deserialize nation");
+            let market_json = serde_json::to_string(&market).expect("serialize market");
+            market = serde_json::from_str(&market_json).expect("deserialize market");
+
+            let mut clock = GameClock::default();
+            let mut climate = ClimateState::default();
+            let mut wars = ActiveWars::default();
+            let mut intel = IntelState::default();
+            let mut diplomacy = DiplomacyState::default();
+            let mut campaign = CampaignState::default();
+            let mut events = EventState::default();
+            let mut roll = || 0.5;
+
+            for target_day in [1u32, 30u32] {
+                while clock.day < target_day {
+                    advance_world(
+                        &mut clock,
+                        &mut market,
+                        &mut climate,
+                        &mut wars,
+                        &mut nations,
+                        &mut intel,
+                        &mut diplomacy,
+                        &mut campaign,
+                        &mut events,
+                        &mut roll,
+                    );
+                    tick_nexus_daily(
+                        &mut nexus,
+                        &mut nations,
+                        &mut market,
+                        &wars,
+                        clock.day,
+                        clock.is_month_end(),
+                        true,
+                    );
+                }
+                let prog = evaluate_scenario_progress(&nexus, &nations[0], clock.day);
+                if target_day == 1 {
+                    assert!(
+                        !prog.completed,
+                        "scenario {scenario:?} must not auto-complete on Day 1 without player actions"
+                    );
+                }
+                match scenario {
+                    ScenarioId::EnergyCrisis2026 => {
+                        assert!(
+                            market.oil_shock >= 3.4,
+                            "EnergyCrisis day {target_day}: oil_shock dropped to {}",
+                            market.oil_shock
+                        );
+                        assert!(
+                            nations[0].energy_reserve_ratio < base_reserve - 0.04,
+                            "EnergyCrisis day {target_day}: reserve ({}) must stay depressed below {base_reserve}",
+                            nations[0].energy_reserve_ratio
+                        );
+                        assert_eq!(nexus.active_chokepoint_alerts(), 2);
+                    }
+                    ScenarioId::DebtRescue => {
+                        assert!(
+                            nations[0].spread_bps > base_spread + 60.0,
+                            "DebtRescue day {target_day}: spread ({}) vanished back toward {base_spread}",
+                            nations[0].spread_bps
+                        );
+                        assert!(
+                            nations[0].spread_bps > 135.0,
+                            "DebtRescue day {target_day}: spread goal must NOT auto-complete ({})",
+                            nations[0].spread_bps
+                        );
+                    }
+                    ScenarioId::GlobalStorm => {
+                        assert!(
+                            market.oil_shock >= 3.1,
+                            "GlobalStorm day {target_day}: oil_shock dropped to {}",
+                            market.oil_shock
+                        );
+                        assert!(nexus.active_chokepoint_alerts() >= 2);
+                    }
+                    ScenarioId::AiSovereigntyRace => {
+                        assert!(nexus.ai_compute_index >= 26.0);
+                    }
+                    ScenarioId::Sandbox2026 => {
+                        assert!(nexus.active_chokepoint_alerts() >= 1);
+                    }
+                }
+            }
+        }
     }
 }

@@ -465,6 +465,70 @@ impl IntelState {
     }
 }
 
+/// GDP-scaled treasury floor for covert operations and agent recruitment (Bug #7):
+/// keeps classic `-$30B` floor for small/medium states while scaling with GDP for majors.
+fn intel_treasury_floor(gdp_b: f64) -> f64 {
+    -(gdp_b * 0.045).max(30.0)
+}
+
+/// Ensure the player's chosen nation always has an operational intelligence agency,
+/// even if it is one of the 122 minor nations (`is_major == false`, Bug #2).
+pub fn ensure_player_agency(intel: &mut IntelState, nations: &[NationEconomy]) {
+    let player = player_iso();
+    if intel.agencies.iter().any(|a| a.iso == player) {
+        return;
+    }
+    let Some(nation) = nations.iter().find(|n| n.iso_num == player) else {
+        return;
+    };
+    if nation.is_annexed() {
+        return;
+    }
+    let spec_idx = seeded_int(&format!("minor_spec:{player}"), 0, 3);
+    let specialty = match spec_idx {
+        0 => Specialty::Humint,
+        1 => Specialty::Sigint,
+        2 => Specialty::Sabotage,
+        _ => Specialty::Counterintel,
+    };
+    let director = nation
+        .politicians
+        .iter()
+        .find(|p| p.ministry == Some(crate::cabinet::Ministry::Intelligence));
+    intel.agencies.push(Agency {
+        iso: player.to_string(),
+        specialty,
+        intel_points: 25.0,
+        budget_level: BudgetLevel::Minimal,
+        posture: Posture::Passive,
+        last_sweep_day: -999,
+        director_competence: director.map(|p| p.competence),
+        spymaster: director.is_some_and(|p| p.traits.contains(&crate::cabinet::TraitId::Spymaster)),
+        agents: vec![
+            Agent {
+                id: format!("agent_{player}_0_1"),
+                skill: seeded_int(&format!("minor_ag1_sk:{player}"), 60, 78) as f64,
+                stealth: seeded_int(&format!("minor_ag1_st:{player}"), 62, 78) as f64,
+                status: AgentStatus::Ready,
+                assigned: None,
+                completed: 0,
+            },
+            Agent {
+                id: format!("agent_{player}_0_2"),
+                skill: seeded_int(&format!("minor_ag2_sk:{player}"), 58, 76) as f64,
+                stealth: seeded_int(&format!("minor_ag2_st:{player}"), 60, 76) as f64,
+                status: AgentStatus::Ready,
+                assigned: None,
+                completed: 0,
+            },
+        ],
+        networks: HashMap::new(),
+        dossiers: HashMap::new(),
+        operations: Vec::new(),
+        cooldowns: HashMap::new(),
+    });
+}
+
 fn refresh_directors(intel: &mut IntelState, nations: &[NationEconomy]) {
     for agency in &mut intel.agencies {
         let Some(nation) = nations.iter().find(|nation| nation.iso_num == agency.iso) else {
@@ -755,6 +819,7 @@ pub fn launch_player_op(
     if target == player_iso() {
         return Err("Non puoi operare contro la tua nazione".into());
     }
+    ensure_player_agency(intel, nations);
     if let Some(reason) = launch_block(intel, nations, player_iso(), target, kind, day) {
         return Err(reason.into());
     }
@@ -793,8 +858,9 @@ pub fn recruit_agent(
     let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
-    if nation.treasury_b <= -30.0 {
-        return Err("Cassa al limite di -30 mld".into());
+    let floor = intel_treasury_floor(nation.gdp_b);
+    if nation.treasury_b <= floor {
+        return Err(format!("Cassa al limite di {:.0} mld", floor));
     }
     nation.treasury_b = round2(nation.treasury_b - 0.4);
     let seed = format!("agent:{player}:{}:{day}", slot + 1);
@@ -859,9 +925,10 @@ fn player_agency<'a>(
     let Some(nation) = nations.iter().find(|nation| nation.iso_num == player) else {
         return Err("Nazione giocatore assente".into());
     };
-    if !nation.is_major || nation.is_annexed() {
+    if nation.is_annexed() {
         return Err("Questa nazione non ha un servizio autonomo".into());
     }
+    ensure_player_agency(intel, nations);
     intel
         .agencies
         .iter_mut()
@@ -908,7 +975,9 @@ pub fn advance_day(
 }
 
 pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: u32) {
+    ensure_player_agency(intel, nations);
     refresh_directors(intel, nations);
+    let player = player_iso().to_string();
     let snapshot: Vec<(String, Posture)> = intel
         .agencies
         .iter()
@@ -919,15 +988,20 @@ pub fn settle_month(intel: &mut IntelState, nations: &mut [NationEconomy], day: 
         let Some(nation_index) = nations.iter().position(|nation| nation.iso_num == iso) else {
             continue;
         };
-        if !nations[nation_index].is_major || nations[nation_index].is_annexed() {
+        if (!nations[nation_index].is_major && iso != player) || nations[nation_index].is_annexed()
+        {
             continue;
         }
         let budget = intel.agencies[index].budget_level;
-        nations[nation_index].treasury_b = round2(clamp(
-            nations[nation_index].treasury_b - budget.monthly_cost(),
-            -250.0,
-            2500.0,
-        ));
+        let (treasury_floor, treasury_cap) =
+            crate::economy::treasury_bounds_for_gdp(nations[nation_index].gdp_b);
+        let safe_floor = (treasury_floor * 100.0).ceil() / 100.0;
+        let safe_cap = (treasury_cap * 100.0).floor() / 100.0;
+        nations[nation_index].treasury_b = clamp(
+            round2(nations[nation_index].treasury_b - budget.monthly_cost()),
+            safe_floor,
+            safe_cap,
+        );
         let security = js_round(nations[nation_index].budget_security * 0.8);
         let director = intel.agencies[index]
             .director_competence
@@ -1269,7 +1343,7 @@ fn launch_block(
     let Some(agency) = intel.agency(actor) else {
         return Some("Agenzia assente");
     };
-    if !actor_nation.is_major
+    if (!actor_nation.is_major && actor != player_iso())
         || actor_nation.is_annexed()
         || target_nation.is_annexed()
         || actor == target
@@ -1311,8 +1385,13 @@ fn launch_block(
     if agency.intel_points < blueprint.cost_ip {
         return Some("Punti intelligence insufficienti");
     }
-    if actor_nation.treasury_b <= -30.0 {
-        return Some("Cassa al limite di -30 mld");
+    let floor = if actor == player_iso() || day > 60 {
+        intel_treasury_floor(actor_nation.gdp_b)
+    } else {
+        -30.0
+    };
+    if actor_nation.treasury_b <= floor {
+        return Some("Cassa al limite per operazioni coperte");
     }
     if actor_nation.political_capital < blueprint.cost_cp {
         return Some("Capitale politico insufficiente");
