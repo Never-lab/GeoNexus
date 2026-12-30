@@ -355,6 +355,16 @@ pub(crate) fn draw_tab_energy(
                         .color(crate::theme::TEXT_WARN),
                 );
             }
+            for power in &economy.emergency_power {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Fornitura temporanea: +{:.2} GW ancora per {} giorni ({})",
+                        power.gw, power.days_left, power.source
+                    ))
+                    .size(12.0)
+                    .color(crate::theme::TEXT_WARN),
+                );
+            }
             let lines = economy.plant_lines();
             let mix = energy_mix(&lines);
             if !mix.is_empty() {

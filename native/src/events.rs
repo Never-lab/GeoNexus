@@ -54,6 +54,21 @@ fn format_scaled_cash(value_b: f64) -> String {
     }
 }
 
+/// What a choice does to the grid: a supply that ends, or a plant to be built.
+fn capacity_preview(choice: &Choice, gw: f64) -> String {
+    if choice.energy_days > 0 {
+        format!(
+            "+{gw:.2} GW per {} giorni, poi finiscono",
+            choice.energy_days
+        )
+    } else {
+        format!(
+            "Nuova centrale a gas permanente da {gw:.2} GW, cantiere di {} giorni",
+            crate::economy::gas_site_days()
+        )
+    }
+}
+
 fn format_choice_preview(choice: &Choice, player: &NationEconomy) -> String {
     let scaled_t = scale_treasury_b(choice.treasury, player.gdp_b);
     let scaled_gw = scale_energy_gw(choice.energy_gw, player.energy_demand_gw());
@@ -65,11 +80,7 @@ fn format_choice_preview(choice: &Choice, player: &NationEconomy) -> String {
             if trimmed.starts_with("Cassa ") && choice.treasury != 0.0 {
                 format!("Cassa {}", format_scaled_cash(scaled_t))
             } else if trimmed.contains("GW") && choice.energy_gw > 0.0 {
-                if trimmed.contains("temporanei") {
-                    format!("+{scaled_gw:.2} GW temporanei")
-                } else {
-                    format!("+{scaled_gw:.2} GW")
-                }
+                capacity_preview(choice, scaled_gw)
             } else {
                 trimmed.to_string()
             }
@@ -164,6 +175,8 @@ struct Choice {
     inflation: f64,
     unrest: f64,
     energy_gw: f64,
+    /// Days an emergency supply lasts; `0` opens the building site of a real plant.
+    energy_days: u32,
     storm_days: u32,
     party: f64,
     momentum: f64,
@@ -572,7 +585,11 @@ fn apply_choice(
     nation.unrest_pct = round2(clamp(nation.unrest_pct + choice.unrest, 0.0, 100.0));
     if choice.energy_gw > 0.0 {
         let scaled_gw = scale_energy_gw(choice.energy_gw, nation.energy_demand_gw());
-        nation.add_emergency_gas(scaled_gw);
+        if choice.energy_days > 0 {
+            nation.add_emergency_power(choice.label, scaled_gw, choice.energy_days);
+        } else {
+            nation.open_gas_site(scaled_gw);
+        }
     }
     let broad = choice.approval * 0.7;
     if choice.approval != 0.0 || !choice.groups.is_empty() {
@@ -697,6 +714,7 @@ const fn c(
         inflation: 0.0,
         unrest: 0.0,
         energy_gw: 0.0,
+        energy_days: 0,
         storm_days: 0,
         party: 0.0,
         momentum: 0.0,
@@ -757,11 +775,12 @@ const TEMPLATES: &[Template] = &[
                 stability: 4.0,
                 approval: 3.0,
                 energy_gw: 3.0,
+                energy_days: 120,
                 ..c(
                     "import_emergency",
                     "Acquisto d’emergenza energia e gas all’estero",
                     "Scongiura subito i distacchi pagando un forte sovrapprezzo sui mercati spot.",
-                    "Cassa -$7B | Stabilità +4 | Consenso +3 | +3.0 GW temporanei",
+                    "Cassa -$7B | Stabilità +4 | Consenso +3 | +3.0 GW per 120 giorni",
                 )
             },
             Choice {
@@ -786,11 +805,12 @@ const TEMPLATES: &[Template] = &[
                 approval: 6.0,
                 stability: 5.0,
                 energy_gw: 4.2,
+                energy_days: 180,
                 ..c(
                     "emergency_fasttrack",
                     "Decreto d’urgenza: turbine mobili + crediti bolletta",
                     "Intervento misto rapido per proteggere le famiglie mentre si potenzia la rete.",
-                    "Cassa -$11B | Capitale Politico -9 | Consenso +6 | +4.2 GW",
+                    "Cassa -$11B | Capitale Politico -9 | Consenso +6 | +4.2 GW per 180 giorni",
                 )
             },
         ],
@@ -832,11 +852,12 @@ const TEMPLATES: &[Template] = &[
                 political: -8.0,
                 relations: 4.0,
                 energy_gw: 2.0,
+                energy_days: 120,
                 ..c(
                     "diversify_lng",
                     "Contratti GNL spot con nuovi partner esteri",
                     "Riduce il rischio forniture e rafforza i legami diplomatici, ma costa in cassa e CP.",
-                    "Cassa -$4.5B | Capitale Politico -8 | Relazioni +4 | +2.0 GW",
+                    "Cassa -$4.5B | Capitale Politico -8 | Relazioni +4 | +2.0 GW per 120 giorni",
                 )
             },
             Choice {
@@ -944,8 +965,8 @@ const TEMPLATES: &[Template] = &[
                 ..c(
                     "compensate_municipalities",
                     "Compensazioni economiche e sconti bolletta ai Comuni",
-                    "Sblocca rapidamente il cantiere conquistando il consenso locale.",
-                    "Cassa -$4.0B | +2.2 GW | Stabilità +3 | Ceto Medio +4",
+                    "Il consenso locale sblocca il cantiere di una nuova centrale a gas.",
+                    "Cassa -$4.0B | Centrale a gas da 2.2 GW | Stabilità +3 | Ceto Medio +4",
                 )
             },
             Choice {
@@ -961,8 +982,8 @@ const TEMPLATES: &[Template] = &[
                 ..c(
                     "override_decree",
                     "Commissariamento statale per interesse strategico",
-                    "Impone il progetto con la forza della legge: rapido ma impopolare.",
-                    "Capitale Politico -12 | +2.2 GW | Proteste +7% | Ambientalisti -8",
+                    "Apre il cantiere della nuova centrale a gas con la forza della legge: impopolare.",
+                    "Capitale Politico -12 | Centrale a gas da 2.2 GW | Proteste +7% | Ambientalisti -8",
                 )
             },
             Choice {
@@ -2957,5 +2978,158 @@ mod crisis_alert_tests {
                 ev2.last_event_day = d;
             }
         }
+    }
+
+    /// Answer `choice` to `template` in a live game, with the political capital to do it.
+    fn answer(run: &mut crate::sim::harness::Run, template: &str, choice: &str) -> String {
+        let iso = run.iso.clone();
+        let index = run.nations.iter().position(|n| n.iso_num == iso).unwrap();
+        run.nations[index].political_capital = 60.0;
+        let template = TEMPLATES.iter().find(|t| t.id == template).unwrap();
+        let pending = build_event(template, &run.nations[index]);
+        let preview = pending
+            .choices
+            .iter()
+            .find(|c| c.id == choice)
+            .unwrap()
+            .preview
+            .clone();
+        let mut events = EventState {
+            pending: Some(pending),
+            ..Default::default()
+        };
+        resolve_choice(
+            &iso,
+            &mut events,
+            &mut run.nations,
+            &mut run.campaign,
+            &mut run.intel,
+            &run.market,
+            &run.wars,
+            &run.diplomacy,
+            run.clock.day,
+            choice,
+        )
+        .expect(choice);
+        preview
+    }
+
+    /// Issue #126: emergency GW end on the declared day and leave nothing behind.
+    #[test]
+    fn issue126_emergency_power_expires_and_is_never_a_plant() {
+        use crate::nexus::ScenarioId;
+        use crate::sim::harness::Run;
+        for (iso, template, choice, days) in [
+            ("380", "gov_blackout_risk", "import_emergency", 120),
+            ("840", "gov_blackout_risk", "import_emergency", 120),
+            ("380", "gov_blackout_risk", "emergency_fasttrack", 180),
+            ("380", "gov_gas_corridor_shock", "diversify_lng", 120),
+        ] {
+            let mut run = Run::new(iso, ScenarioId::Sandbox2026, 9);
+            run.advance(1);
+            let plants = run.player().plant_count();
+            let goals: Vec<_> = run.mandate.objectives.iter().map(|o| o.done).collect();
+            let known = crate::choices::domestic(run.player(), &run.campaign).len();
+            let supply = run.player().energy_supply_gw();
+            let preview = answer(&mut run, template, choice);
+            assert!(
+                preview.contains(&format!("GW per {days} giorni")),
+                "{preview}"
+            );
+            let gw = run.player().emergency_gw();
+            assert!(gw > 0.0);
+            assert!((run.player().energy_supply_gw() - supply - gw).abs() < 0.02);
+            assert_eq!(run.player().plant_count(), plants);
+            assert_eq!(
+                crate::choices::domestic(run.player(), &run.campaign).len(),
+                known
+            );
+
+            // The same game, without the emergency GW from here on.
+            let mut base = Run::new(iso, ScenarioId::Sandbox2026, 9);
+            base.clone_world(&run);
+            for nation in &mut base.nations {
+                nation.emergency_power.clear();
+            }
+            run.advance(1);
+            base.advance(1);
+            assert!(run.player().energy_reserve_ratio > base.player().energy_reserve_ratio);
+            let now: Vec<_> = run.mandate.objectives.iter().map(|o| o.done).collect();
+            assert_eq!(now, goals, "{iso} {choice}: goals moved overnight");
+            assert!(run
+                .mandate
+                .promises
+                .iter()
+                .all(|p| p.metric != "promise_energy_invest" || p.current == 0.0));
+
+            run.advance(days - 2);
+            assert_eq!(run.player().emergency_power[0].days_left, 1);
+            run.advance(1);
+            assert_eq!(run.player().emergency_gw(), 0.0);
+            assert_eq!(run.player().plant_count(), plants);
+            // Supply over demand and nothing else: the reserve has no trace of it.
+            let kept = run.player().energy_reserve_ratio;
+            let mut fresh = run.nations.clone();
+            refresh_nation(
+                &mut fresh,
+                iso,
+                &run.market,
+                &run.wars,
+                &run.diplomacy,
+                run.clock.day,
+            );
+            let clean = fresh.iter().find(|n| n.iso_num == iso).unwrap();
+            assert_eq!(clean.energy_reserve_ratio, kept);
+            base.advance(days - 1);
+            assert!(
+                (base.player().energy_reserve_ratio - kept).abs() <= 0.02,
+                "{iso} {choice}: {} vs {kept}",
+                base.player().energy_reserve_ratio
+            );
+        }
+    }
+
+    /// Issue #126: the permanent choices say so and go through a building site.
+    #[test]
+    fn issue126_permanent_choices_open_a_building_site() {
+        use crate::nexus::ScenarioId;
+        use crate::sim::harness::Run;
+        for choice in ["compensate_municipalities", "override_decree"] {
+            let mut run = Run::new("380", ScenarioId::Sandbox2026, 9);
+            run.advance(1);
+            let (plants, working) = (
+                run.player().plant_count(),
+                run.player().operational_plant_count(),
+            );
+            let supply = run.player().energy_supply_gw();
+            let preview = answer(&mut run, "gov_nimby_energy_site", choice);
+            assert!(
+                preview.contains("permanente") && preview.contains("cantiere di 140 giorni"),
+                "{preview}"
+            );
+            assert_eq!(run.player().energy_supply_gw(), supply);
+            assert_eq!(run.player().plant_count(), plants + 1);
+            assert_eq!(run.player().operational_plant_count(), working);
+            assert_eq!(
+                run.player().plant_infos().pop().unwrap().build_days_left,
+                140
+            );
+            run.advance(140);
+            assert_eq!(run.player().operational_plant_count(), working + 1);
+        }
+    }
+
+    /// Issue #126: the expiry is saved, and saves from before it still load.
+    #[test]
+    fn issue126_emergency_power_survives_a_save_and_old_saves_load() {
+        let mut nation = economy_for("380").expect("italy");
+        nation.add_emergency_power("prova", 3.0, 40);
+        let mut json = serde_json::to_value(&nation).unwrap();
+        let back: NationEconomy = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back.emergency_power, nation.emergency_power);
+        json.as_object_mut().unwrap().remove("emergency_power");
+        let old: NationEconomy = serde_json::from_value(json).unwrap();
+        assert_eq!(old.emergency_gw(), 0.0);
+        assert_eq!(old.plant_count(), nation.plant_count());
     }
 }
