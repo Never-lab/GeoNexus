@@ -616,6 +616,7 @@ impl Plugin for NationUiPlugin {
             .init_resource::<InspectorTab>()
             .init_resource::<NewsLog>()
             .init_resource::<crate::nexus::NexusState>()
+            .init_resource::<crate::rng::SimRng>()
             .init_resource::<StateUiState>()
             .init_resource::<GovernmentUiState>()
             .init_resource::<StartMenuState>()

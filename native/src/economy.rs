@@ -148,6 +148,12 @@ pub struct NationEconomy {
     /// Persistent scenario spread panic shock (bps) for DebtRescue (Issue #85).
     #[serde(default)]
     pub(crate) scenario_spread_shock_bps: f64,
+    /// Market penalty (bps) left by sovereign defaults: it fades every month (Issue #117).
+    #[serde(default)]
+    pub(crate) default_spread_bps: f64,
+    /// Defaults the markets still remember: cleared when the penalty has faded (Issue #117).
+    #[serde(default)]
+    pub(crate) recent_defaults: u32,
     /// Persistent scenario energy reserve shock for EnergyCrisis2026 (Issue #85).
     #[serde(default)]
     pub(crate) scenario_reserve_shock: f64,
@@ -596,6 +602,28 @@ pub(crate) fn treasury_bounds_for_gdp(gdp_b: f64) -> (f64, f64) {
     let floor = -(gdp_b * 0.25).max(250.0);
     let cap = (gdp_b * 0.50).max(TREASURY_MAX_B);
     (floor, cap)
+}
+
+/// Monthly fade of `NationEconomy::default_spread_bps` (Issue #117).
+pub(crate) const DEFAULT_SPREAD_FADE_BPS_PER_MONTH: f64 = 10.0;
+
+/// Net general-government flows the slider model cannot see (payroll contributions,
+/// state and local budgets, property income), as a share of GDP. They bring the
+/// opening balance of the large economies onto the IMF figure for 2026: sources and
+/// method in `docs/research/2026-12-30-opening-budgets.md`. Keyed by nation and not
+/// saved, so running games pick it up as well.
+fn off_model_revenue_share(iso_num: &str) -> f64 {
+    match iso_num {
+        "840" => 0.054,
+        "392" => 0.085,
+        "643" => 0.085,
+        "410" => 0.075,
+        "250" => 0.021,
+        "276" => -0.035,
+        "356" => -0.073,
+        "076" => -0.062,
+        _ => 0.0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1270,6 +1298,14 @@ impl NationEconomy {
         } else {
             0.0
         };
+        // An exporter at war (Russia) earns its oil income off model: once peace turns
+        // the royalties on, the larger of the two counts, never the sum.
+        let off_model_share = off_model_revenue_share(&self.iso_num);
+        let non_tax_share = if hydrocarbon_royalty_share > 0.0 && off_model_share > 0.0 {
+            hydrocarbon_royalty_share.max(off_model_share)
+        } else {
+            hydrocarbon_royalty_share + off_model_share
+        };
         let gdp_per_cap_k = self.gdp_b / self.population_m.max(0.2);
         let financial_hub_share =
             if self.endowment[SERVICES] >= 1.75 && gdp_per_cap_k >= 75.0 && self.war_count == 0.0 {
@@ -1279,7 +1315,7 @@ impl NationEconomy {
             };
         let revenue = round2(
             (monthly_gdp
-                * (base_tax_share + hydrocarbon_royalty_share + financial_hub_share)
+                * (base_tax_share + financial_hub_share + non_tax_share)
                 * compliance
                 * clamp(self.cab_revenue_mult, 0.9, 1.12)
                 * if self.has_law("anti_corruption_digital") {
@@ -1299,11 +1335,7 @@ impl NationEconomy {
         } else {
             0.0
         };
-        let overdraft = if self.treasury_b < 0.0 {
-            (-self.treasury_b * 1.25).min(180.0)
-        } else {
-            0.0
-        };
+        let overdraft = self.overdraft_spread_bps();
         let mut spread = 34.0
             + (self.debt_to_gdp_pct - 55.0).max(0.0) * 1.18
             + (self.debt_to_gdp_pct - 120.0).max(0.0) * 1.28
@@ -1330,6 +1362,7 @@ impl NationEconomy {
         spread += self.cab_spread_bps;
         spread += self.nexus_spread_bps_delta;
         spread += self.scenario_spread_shock_bps;
+        spread += self.default_spread_bps;
         if treaty.spread_reduction_bps > 0.0 {
             spread -= treaty.spread_reduction_bps;
         }
@@ -1761,6 +1794,11 @@ impl NationEconomy {
         self.approval_pct = next_approval;
         self.unrest_pct = next_unrest;
         self.stability_pct = next_stability;
+        self.default_spread_bps =
+            (self.default_spread_bps - DEFAULT_SPREAD_FADE_BPS_PER_MONTH).max(0.0);
+        if self.default_spread_bps == 0.0 {
+            self.recent_defaults = 0;
+        }
         self.recalculate(market, day, month, treaty);
         if detailed {
             let year = crate::game::GameClock { day }.date_parts().0;
@@ -2952,6 +2990,7 @@ pub fn compute_nation_breakdowns(
             nation.scenario_spread_shock_bps,
         ),
         ("Dottrina & Telefono Rosso", nation.nexus_spread_bps_delta),
+        ("Memoria del default", nation.default_spread_bps),
     ] {
         if bps.abs() >= 2.0 {
             spread_factors.push(make_factor(label, bps, format!("{bps:+.0} bps"), true));
@@ -3489,6 +3528,8 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         ai_datacenter_load_gw: 0.0,
         nexus_reserve_bonus: 0.0,
         nexus_spread_bps_delta: 0.0,
+        default_spread_bps: 0.0,
+        recent_defaults: 0,
         nexus_elec_price_surcharge: 0.0,
         scenario_spread_shock_bps: 0.0,
         scenario_reserve_shock: 0.0,
@@ -4139,6 +4180,12 @@ impl NationEconomy {
         self.approval_pct = weighted_approval(&self.social_groups);
     }
 
+    /// Spread paid on a negative treasury.
+    pub(crate) fn overdraft_spread_bps(&self) -> f64 {
+        (-self.treasury_b * 1.25).clamp(0.0, 180.0)
+    }
+
+    #[cfg(test)]
     pub(crate) fn apply_default_bailout(&mut self) {
         self.treasury_b = 6.0;
         self.debt_to_gdp_pct = round2((self.debt_to_gdp_pct - 12.0).max(45.0));
@@ -7600,9 +7647,10 @@ mod tests {
         let (_, _, _, _, nations, _, _) = run_days(240);
         let russia = nation(&nations, "643");
         assert!(russia.gdp_b > 2065.0 && russia.gdp_b < 2090.0);
-        // Updated for Bug #4 (hydrocarbon royalties for oil exporters).
+        // Updated for Bug #4 (hydrocarbon royalties for oil exporters) and issue #114
+        // (opening balance on the IMF figure).
         assert!(
-            russia.treasury_b < -75.0 && russia.treasury_b > -170.0,
+            russia.treasury_b < -8.0 && russia.treasury_b > -19.0,
             "unexpected day 240 russia treasury={}",
             russia.treasury_b
         );
@@ -7611,7 +7659,7 @@ mod tests {
         let (_, _, _, _, nations, _, _) = run_days(270);
         let russia = nation(&nations, "643");
         assert!(russia.gdp_b > 2050.0 && russia.gdp_b < 2075.0);
-        assert!(russia.treasury_b < -95.0 && russia.treasury_b > -180.0);
+        assert!(russia.treasury_b < -15.0 && russia.treasury_b > -27.0);
         assert!(russia.gdp_growth_pct < -8.0 && russia.gdp_growth_pct > -9.6);
         assert!(russia.unrest_pct > 45.0 && russia.unrest_pct < 60.0);
         assert!(russia.approval_pct > 15.0 && russia.approval_pct < 24.0);
@@ -7640,7 +7688,7 @@ mod tests {
         assert_eq!(korea.cab_growth, 0.81);
         let russia = nation(&nations, "643");
         assert!(russia.gdp_b > 2035.0 && russia.gdp_b < 2060.0);
-        assert!(russia.treasury_b < -110.0 && russia.treasury_b > -205.0);
+        assert!(russia.treasury_b < -21.0 && russia.treasury_b > -34.0);
         let italy = nation(&nations, "380");
         assert!(italy.gdp_b > 2390.0 && italy.gdp_b < 2396.0);
         assert!(italy.treasury_b < -82.0 && italy.treasury_b > -90.0);
@@ -7648,17 +7696,18 @@ mod tests {
         let (_, _, _, _, nations, _, _) = run_days(330);
         let usa = nation(&nations, "840");
         // Updated for #10 and GDP-proportional treasury floor: USA no longer artificially clamps at -$250B.
-        assert!(usa.gdp_b > 30075.0 && usa.gdp_b < 30100.0);
+        assert!(usa.gdp_b > 30210.0 && usa.gdp_b < 30240.0);
         assert!(
             usa.treasury_b < -250.0,
             "USA treasury must descend below -$250B under GDP-scaled floor, got {}",
             usa.treasury_b
         );
         assert_eq!(usa.next_election_day, 1790);
-        assert_eq!(usa.cab_growth, 0.87);
-        assert_eq!(usa.cab_revenue_mult, 1.05);
-        assert_eq!(usa.cab_spread_bps, -14.8);
-        assert!(usa.stability_pct > 69.0 && usa.stability_pct < 72.0);
+        // Issue #114: with sound books the opening government wins the election.
+        assert_eq!(usa.cab_growth, 0.85);
+        assert_eq!(usa.cab_revenue_mult, 1.1);
+        assert_eq!(usa.cab_spread_bps, -41.7);
+        assert!(usa.stability_pct > 74.0 && usa.stability_pct < 78.0);
         let italy = nation(&nations, "380");
         assert!(italy.gdp_b > 2392.0 && italy.gdp_b < 2398.0);
         assert!(italy.treasury_b < -95.0 && italy.treasury_b > -104.0);
@@ -7673,7 +7722,7 @@ mod tests {
         assert!(ukraine.treasury_b < -55.0 && ukraine.treasury_b > -64.0);
         let russia = nation(&nations, "643");
         assert!(russia.gdp_b > 2000.0 && russia.gdp_b < 2030.0);
-        assert!(russia.treasury_b < -140.0 && russia.treasury_b > -255.0);
+        assert!(russia.treasury_b < -35.0 && russia.treasury_b > -51.0);
         let (_, _, _, _, nations, intel, diplomacy) = run_days(360);
         assert_eq!(diplomacy.active_count(), 12);
         let russia_director = nation(&nations, "643")
@@ -7687,7 +7736,7 @@ mod tests {
         assert!(russia_director.competence > 0.0);
         assert_eq!(intel.agency("643").expect("russia").intel_points(), 49.0);
         let usa = nation(&nations, "840");
-        assert!(usa.gdp_b > 30085.0 && usa.gdp_b < 30120.0);
+        assert!(usa.gdp_b > 30235.0 && usa.gdp_b < 30270.0);
         let hungary = nation(&nations, "348");
         // Updated for #42: Hungary starts at 27% VAT (> 24% Laffer peak).
         assert!(hungary.gdp_b > 243.0 && hungary.gdp_b < 245.5);

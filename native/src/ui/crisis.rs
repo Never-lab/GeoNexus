@@ -491,6 +491,10 @@ pub(crate) fn draw_outcome_modal(
         .max(280.0);
     let mut continue_clicked = false;
     let mut chosen_debt: Option<mandate::DebtCrisisChoice> = None;
+    let player = economies
+        .iter()
+        .map(|(_, economy)| economy)
+        .find(|economy| economy.iso_num == player_iso());
     egui::Window::new("Esito mandato")
         .id(egui::Id::new("outcome-modal"))
         .title_bar(false)
@@ -539,7 +543,7 @@ pub(crate) fn draw_outcome_modal(
                                 id: String::new(),
                                 label: choice.label().into(),
                                 description: choice.description().into(),
-                                preview: choice.preview().into(),
+                                preview: player.map(|nation| choice.preview(nation)).unwrap_or_default(),
                                 required_cp: 0.0,
                                 treasury_delta_b: 0.0,
                                 creates_debt: false,

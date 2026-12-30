@@ -1,17 +1,5 @@
 use super::*;
 
-pub(crate) fn live_roll() -> f64 {
-    // shortcut: the live roll is not saved, so a load starts a new sequence
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static STATE: AtomicU64 = AtomicU64::new(0xA5A5_1F3C_9E37_79B9);
-    let mut state = STATE.load(Ordering::Relaxed);
-    state ^= state << 13;
-    state ^= state >> 7;
-    state ^= state << 17;
-    STATE.store(state, Ordering::Relaxed);
-    (state >> 11) as f64 / ((1u64 << 53) as f64)
-}
-
 /// Gate del tempo, unico per i bottoni manuali e per il continuo:
 /// evento in attesa di scelta, outcome o rapporto trimestrale fermano il mondo.
 pub(crate) fn time_blocked(world: &WorldResources) -> bool {
@@ -36,6 +24,7 @@ pub(crate) fn advance_one_day(
         .map(|(_, economy)| economy.clone())
         .collect();
     nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+    let rng = &mut *world.9;
     crate::sim::advance_day(
         &mut crate::sim::WorldDay {
             clock,
@@ -52,7 +41,7 @@ pub(crate) fn advance_one_day(
             news,
         },
         show_quarterly_briefing,
-        &mut live_roll,
+        &mut || rng.roll(),
     );
     write_back(economies, &nations);
     push_outcome_if_new(news, world, had_outcome, clock.day);

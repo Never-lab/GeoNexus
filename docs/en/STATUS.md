@@ -58,8 +58,21 @@ Only automated tests have run: **there has been no on-screen check**.
 - KPI breakdowns show data centres, doctrines and scenario shocks.
 - `sim.rs` holds the full game day, used by the clock and by multi-year tests.
 
-Known limit: with no action the United States defaults on day 120, because of the deficit
-in the opening data.
+## Simulation v1.6.0, block 1 (2026-12-30, branch `fix/v1.6.0-rng-budgets-default`)
+
+Issues #101, #114 and #117. Only automated tests have run: **there has been no on-screen
+check**.
+
+- **Random events (#101)**: every new game has its own seed (`rng.rs`), logged and saved
+  with the game. Loading continues the same sequence. Older saves get a seed on load.
+- **Opening budgets (#114)**: the 12 large economies open within 1 point of GDP of the IMF
+  balance for 2026. A passive player does not default before day 240 (120 before). India,
+  Brazil and Germany become harder. Source, method and table (in Italian):
+  [research/2026-12-30-opening-budgets.md](../research/2026-12-30-opening-budgets.md).
+- **Sovereign default (#117)**: the cash hole becomes debt, except for the haircut or levy
+  declared in the choice. Markets ask for 200 to 300 bps more, fading by 10 a month. A second
+  default soon after costs more, and the third brings the government down. The preview of
+  each choice uses the same books as the engine.
 
 ## Group B and P1 UI audit: domestic politics, crises, opposition, elections and interface (2026-12-30, `main`)
 

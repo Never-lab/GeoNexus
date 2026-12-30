@@ -80,8 +80,22 @@ Verificate solo con i test automatici: **la prova a schermo non è stata eseguit
 - I dettagli degli indicatori mostrano data center, dottrine e shock di scenario.
 - `sim.rs` contiene il giorno di gioco completo, usato dall'orologio e dai test su più anni.
 
-Limite noto: senza agire gli Stati Uniti falliscono al giorno 120, per il deficit nei dati
-iniziali.
+## Simulazione v1.6.0, blocco 1 (2026-12-30, branch `fix/v1.6.0-rng-budgets-default`)
+
+Issue #101, #114 e #117. Verificate solo con i test automatici: **la prova a schermo non
+è stata eseguita**.
+
+- **Eventi casuali (#101)**: ogni partita nuova ha un seme diverso (`rng.rs`), scritto nel
+  log e salvato con la partita. Ricaricare continua la stessa sequenza. I salvataggi
+  precedenti ricevono un seme al caricamento.
+- **Bilanci iniziali (#114)**: le 12 grandi economie partono entro 1 punto di PIL dal saldo
+  FMI 2026. Chi non agisce non fallisce prima del giorno 240 (prima 120). India, Brasile e
+  Germania diventano più difficili. Fonte, metodo e tabella:
+  [research/2026-12-30-opening-budgets.md](research/2026-12-30-opening-budgets.md).
+- **Default sovrano (#117)**: il buco di cassa diventa debito, salvo la quota tagliata o
+  prelevata dichiarata nella scelta. I mercati chiedono da 200 a 300 bps in più, riassorbiti
+  di 10 al mese. Un secondo default ravvicinato costa di più, al terzo il governo cade.
+  L'anteprima delle scelte usa gli stessi conti del motore.
 
 ## Blocco B e audit UI P1: politica interna, crisi, opposizione, elezioni e interfaccia (2026-12-30, `main`)
 
