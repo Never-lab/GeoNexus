@@ -560,7 +560,7 @@ fn apply_choice(
     if choice.debt != 0.0 {
         nation.debt_to_gdp_pct = round2(clamp(nation.debt_to_gdp_pct + choice.debt, 0.0, 320.0));
     }
-    nation.treasury_b = next_treasury;
+    nation.move_treasury(scaled_treasury);
     if choice.growth != 0.0 {
         nation.gdp_growth_pct = round2(clamp(nation.gdp_growth_pct + choice.growth, -9.5, 11.0));
     }
@@ -2573,6 +2573,7 @@ mod tests {
 
     #[test]
     fn solar_storm_waits_for_a_player_choice() {
+        let _web = crate::game::WebCalendar::start();
         let mut clock = GameClock::default();
         let mut market = GlobalMarket {
             oil_shock: 8.0,

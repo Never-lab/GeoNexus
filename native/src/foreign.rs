@@ -413,7 +413,7 @@ pub fn act_detailed(
             }
             spend(nations, player_index, 4.0)?;
             nations[player_index].treasury_b = round2(nations[player_index].treasury_b - 4.0);
-            nations[target_index].treasury_b = round2(nations[target_index].treasury_b + 4.0);
+            nations[target_index].move_treasury(4.0);
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, clamp(relation + 24.0, -100.0, 100.0));

@@ -498,9 +498,9 @@ fn enter_loaded_world_keeps_drawer_open_and_pause() {
         hour: 9,
         carry_secs: 0.2,
     };
-    enter_loaded_world(&mut overlay, &mut speed);
+    enter_loaded_world(&mut overlay, &mut speed, 14);
     assert_eq!(speed.speed, GameSpeed::Paused);
-    assert_eq!(speed.hour, 0);
+    assert_eq!(speed.hour, 14);
     assert_eq!(speed.carry_secs, 0.0);
     assert!(overlay.drawer_open);
     assert!(!overlay.pause_open);

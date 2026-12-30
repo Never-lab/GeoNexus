@@ -175,6 +175,17 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Calendario, salvataggi e cassa v1.8.0: `#102`, `#103`, `#128` (2026-12-30, branch `fix/v1.8.0-calendar-save-treasury`)
+
+- **Mese (`#102`)**: conti, ricerca, gabinetto, IA e Consiglio si chiudono nell'ultimo
+  giorno del mese mostrato, 12 volte l'anno; il rapporto trimestrale a fine marzo, giugno,
+  settembre e dicembre. Prima ogni 30 e 90 giorni.
+- **Salvataggi (`#103`)**: una partita ricaricata è identica a quella salvata e resta
+  uguale nei 75 giorni successivi (test con Italia, USA e Russia). Si conservano l'ora in
+  HUD e le notizie complete di titolo e nazione. I salvataggi vecchi si caricano ancora.
+- **Cassa (`#128`)**: tutte le entrate fuori dalla chiusura mensile passano da
+  `NationEconomy::move_treasury`: tetto proporzionale al PIL, mai una perdita.
+
 ## Difetti UI dopo la v1.7.0 (2026-12-30, branch `fix/ui-small-defects`)
 
 - **Salvataggi**: la riga dello slot va a capo prima dei pulsanti, la data resta leggibile.

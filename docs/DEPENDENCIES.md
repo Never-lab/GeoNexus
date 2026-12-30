@@ -14,13 +14,15 @@ non ci sono bump da fare in questo giro.
 | `geo` | 0.34.0 | MIT OR Apache-2.0 | Geometria poligoni (earcut, triangolazione) | https://github.com/georust/geo |
 | `geojson` | 1.0.0 | MIT/Apache-2.0 | Parsing confini 50m embedded | https://github.com/georust/geojson |
 | `serde` (derive) | 1.0.230 | MIT OR Apache-2.0 | Serializzazione salvataggi/stato | https://github.com/serde-rs/serde |
-| `serde_json` | 1.0.157 | MIT OR Apache-2.0 | JSON mondo, salvataggi, impostazioni | https://github.com/serde-rs/json |
+| `serde_json` (feature `float_roundtrip`) | 1.0.157 | MIT OR Apache-2.0 | JSON mondo, salvataggi, impostazioni | https://github.com/serde-rs/json |
 
 Note:
 
 - `bevy` e `bevy_egui` sono accoppiati: la tabella di compatibilità di `bevy_egui`
   indica Bevy 0.20 ↔ `bevy_egui` 0.43. Non aggiornare uno senza l'altro.
 - `native/Cargo.lock` è committato e le build CI usano `--locked` dove serve.
+- `serde_json/float_roundtrip` (#103): rilegge ogni decimale identico a quello scritto, così
+  un salvataggio ricaricato è uguale all'originale. Nessuna crate in più.
 - `bevy/dynamic_linking` è solo dietro feature `dev` per i rebuild locali.
 - `cargo-deny` richiede `[licenses.private] ignore = true` per il crate privato
   `geonexus-native` (`publish = false`).

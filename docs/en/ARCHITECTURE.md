@@ -134,7 +134,7 @@ nation (`nation_focus_target`).
    steps move by whole days.
 2. `advance_one_day`/`economy::advance_world` advances the day: sanctions, wars, oil shock,
    climate, plants, strikes, daily economy, intelligence, events, solar storms.
-3. At month end (day multiple of 30) `settle_month` closes the national accounts, applies
+3. On the last day of the displayed month (`GameClock::is_month_end`) `settle_month` closes the national accounts, applies
    modifiers (treaties, cabinet), advances research and updates the global market, blocs,
    major-power AI, diplomacy and intelligence.
 4. Player actions go from `ui/actions.rs` to the modules' public functions; results become
@@ -226,7 +226,7 @@ for regeneration and tests; a `.blend` file is authoring source only.
 
 ## Saves and settings
 
-- Format: `NativeSave` with `day`, market, climate, wars, intelligence, diplomacy,
+- Format: `NativeSave` with `day`, `hour`, market, climate, wars, intelligence, diplomacy,
   campaign, events, mandate, `player_iso`, news and nations. Fields added later use
   `#[serde(default)]`, so old saves are filled with defaults. Tests in `save.rs` cover
   saves without news, war orders, politician identities or cooldowns, full roster, EU

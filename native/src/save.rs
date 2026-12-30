@@ -12,7 +12,7 @@ use crate::{
     game::{ClockSpeed, GameClock},
     intel::IntelState,
     mandate::MandateState,
-    news::NewsLog,
+    news::{NewsItem, NewsLog},
     nexus::NexusState,
     rng::SimRng,
     war::ActiveWars,
@@ -41,6 +41,10 @@ pub struct SaveNotice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NativeSave {
     pub day: u32,
+    /// Hour shown in the HUD. The part of an hour in `ClockSpeed::carry_secs` is
+    /// not saved: a loaded game is paused, and every change of speed drops it.
+    #[serde(default)]
+    pub hour: u8,
     pub market: GlobalMarket,
     pub climate: SavedClimate,
     pub wars: ActiveWars,
@@ -60,6 +64,8 @@ pub struct NativeSave {
     pub player_iso: String,
     #[serde(default)]
     pub news: Vec<(u32, String)>,
+    #[serde(default)]
+    pub news_items: Vec<NewsItem>,
     pub nations: Vec<NationEconomy>,
 }
 
@@ -78,6 +84,7 @@ impl NativeSave {
     #[allow(clippy::too_many_arguments)]
     pub fn capture(
         clock: &GameClock,
+        hour: u8,
         market: &GlobalMarket,
         climate: &ClimateState,
         wars: &ActiveWars,
@@ -96,6 +103,7 @@ impl NativeSave {
         saved.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
         Self {
             day: clock.day,
+            hour,
             market: market.clone(),
             climate: SavedClimate {
                 co2_ppm: climate.co2_ppm,
@@ -112,6 +120,7 @@ impl NativeSave {
             rng_state: rng.state(),
             player_iso: crate::economy::player_iso().to_string(),
             news: news_log.to_save_items(),
+            news_items: news_log.structured_items().to_vec(),
             nations: saved,
         }
     }
@@ -163,7 +172,7 @@ impl NativeSave {
         *nexus = self.nexus.clone();
         nexus.ensure_chokepoints();
         *rng = SimRng::from_state(self.rng_state);
-        *news_log = NewsLog::from_save_items(self.news.clone());
+        *news_log = NewsLog::restore(self.news.clone(), self.news_items.clone());
         for (nation, mut economy) in nations.iter_mut() {
             let Some(saved) = self
                 .nations
@@ -1060,6 +1069,7 @@ mod slot_tests {
     fn sample_save() -> NativeSave {
         NativeSave {
             day: 30,
+            hour: 0,
             market: GlobalMarket::default(),
             climate: SavedClimate {
                 co2_ppm: 427.2,
@@ -1076,6 +1086,7 @@ mod slot_tests {
             rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
+            news_items: Vec::new(),
             nations: world_isos()
                 .map(|iso| economy_for(iso).expect(iso))
                 .collect(),
@@ -1720,6 +1731,7 @@ mod tests {
     fn sample_save() -> NativeSave {
         NativeSave {
             day: 31,
+            hour: 0,
             market: GlobalMarket::default(),
             climate: SavedClimate {
                 co2_ppm: 427.2,
@@ -1736,6 +1748,7 @@ mod tests {
             rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
+            news_items: Vec::new(),
             nations: world_isos()
                 .map(|iso| economy_for(iso).expect(iso))
                 .collect(),
@@ -2073,6 +2086,7 @@ mod b3_save_tests {
     fn sample_save() -> NativeSave {
         NativeSave {
             day: 31,
+            hour: 0,
             market: GlobalMarket::default(),
             climate: SavedClimate {
                 co2_ppm: 427.2,
@@ -2089,6 +2103,7 @@ mod b3_save_tests {
             rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
+            news_items: Vec::new(),
             nations: world_isos()
                 .map(|iso| economy_for(iso).expect(iso))
                 .collect(),
@@ -2334,6 +2349,7 @@ mod b3_save_tests {
 
         let save = NativeSave {
             day: 12,
+            hour: 0,
             market: GlobalMarket::default(),
             climate: SavedClimate {
                 co2_ppm: 427.2,
@@ -2350,6 +2366,7 @@ mod b3_save_tests {
             rng_state: 7,
             player_iso: "380".into(),
             news: Vec::new(),
+            news_items: Vec::new(),
             nations: crate::economy::world_isos()
                 .map(|iso| crate::economy::economy_for(iso).expect(iso))
                 .collect(),
@@ -2405,5 +2422,239 @@ mod b3_save_tests {
         assert!(!dir.join("rotto.json").exists());
         assert!(delete_corrupted_file(&dir, "../evil.json").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Issue #103: a loaded game is the same game.
+#[cfg(test)]
+mod exact_reload_tests {
+    use super::*;
+    use crate::economy::with_test_player;
+    use crate::nexus::ScenarioId;
+    use crate::sim::{advance_day, harness::Run, WorldDay};
+    use bevy::ecs::system::{RunSystemOnce, SystemParam};
+    use serde_json::Value;
+
+    /// Everything a save must hold, as the game keeps it.
+    #[derive(SystemParam)]
+    struct Live<'w, 's> {
+        clock: ResMut<'w, GameClock>,
+        market: ResMut<'w, GlobalMarket>,
+        climate: ResMut<'w, ClimateState>,
+        wars: ResMut<'w, ActiveWars>,
+        intel: ResMut<'w, IntelState>,
+        diplomacy: ResMut<'w, DiplomacyState>,
+        campaign: ResMut<'w, CampaignState>,
+        events: ResMut<'w, EventState>,
+        mandate: ResMut<'w, MandateState>,
+        nexus: ResMut<'w, NexusState>,
+        rng: ResMut<'w, SimRng>,
+        news: ResMut<'w, NewsLog>,
+        nations: Query<'w, 's, (&'static Nation, &'static mut NationEconomy)>,
+    }
+
+    fn new_world(nations: Vec<NationEconomy>) -> World {
+        let mut world = World::new();
+        world.init_resource::<GameClock>();
+        world.init_resource::<GlobalMarket>();
+        world.init_resource::<ClimateState>();
+        world.init_resource::<ActiveWars>();
+        world.init_resource::<IntelState>();
+        world.init_resource::<DiplomacyState>();
+        world.init_resource::<CampaignState>();
+        world.init_resource::<EventState>();
+        world.init_resource::<MandateState>();
+        world.init_resource::<NexusState>();
+        world.init_resource::<SimRng>();
+        world.init_resource::<NewsLog>();
+        for economy in nations {
+            let nation = Nation {
+                iso_num: economy.iso_num.clone(),
+                name: economy.name.clone(),
+            };
+            world.spawn((nation, economy));
+        }
+        world
+    }
+
+    fn capture(world: &mut World) -> NativeSave {
+        world
+            .run_system_once(|live: Live| {
+                NativeSave::capture(
+                    &live.clock,
+                    14,
+                    &live.market,
+                    &live.climate,
+                    &live.wars,
+                    &live.intel,
+                    &live.diplomacy,
+                    &live.campaign,
+                    &live.events,
+                    &live.mandate,
+                    &live.nexus,
+                    &live.rng,
+                    &live.news,
+                    &live.nations,
+                )
+            })
+            .expect("capture")
+    }
+
+    fn load(save: NativeSave) -> World {
+        let mut world = new_world(crate::economy::opening_snapshot("380", true).nations);
+        world
+            .run_system_once(move |mut live: Live| {
+                save.apply(
+                    &mut live.clock,
+                    &mut live.market,
+                    &mut live.climate,
+                    &mut live.wars,
+                    &mut live.intel,
+                    &mut live.diplomacy,
+                    &mut live.campaign,
+                    &mut live.events,
+                    &mut live.mandate,
+                    &mut live.nexus,
+                    &mut live.rng,
+                    &mut live.news,
+                    &mut live.nations,
+                )
+            })
+            .expect("system")
+            .expect("load");
+        world
+    }
+
+    /// Days of a passive player who closes every window without choosing.
+    fn advance(world: &mut World, days: u32) {
+        world
+            .run_system_once(move |mut live: Live| {
+                let mut nations: Vec<NationEconomy> =
+                    live.nations.iter().map(|(_, n)| n.clone()).collect();
+                nations.sort_by(|left, right| left.iso_num.cmp(&right.iso_num));
+                let rng = &mut *live.rng;
+                for _ in 0..days {
+                    advance_day(
+                        &mut WorldDay {
+                            clock: &mut live.clock,
+                            market: &mut live.market,
+                            climate: &mut live.climate,
+                            wars: &mut live.wars,
+                            intel: &mut live.intel,
+                            diplomacy: &mut live.diplomacy,
+                            campaign: &mut live.campaign,
+                            events: &mut live.events,
+                            mandate: &mut live.mandate,
+                            nexus: &mut live.nexus,
+                            nations: &mut nations,
+                            news: &mut live.news,
+                        },
+                        true,
+                        &mut || rng.roll(),
+                    );
+                    live.events.pending = None;
+                    live.nexus.pending_call = None;
+                    live.mandate.outcome = None;
+                }
+                for (nation, mut economy) in live.nations.iter_mut() {
+                    *economy = nations
+                        .iter()
+                        .find(|next| next.iso_num == nation.iso_num)
+                        .expect("nation")
+                        .clone();
+                }
+            })
+            .expect("advance");
+    }
+
+    fn differences(path: &str, left: &Value, right: &Value, found: &mut Vec<String>) {
+        match (left, right) {
+            (Value::Object(a), Value::Object(b)) if a.len() == b.len() => {
+                for (key, value) in a {
+                    let other = b.get(key).unwrap_or(&Value::Null);
+                    differences(&format!("{path}.{key}"), value, other, found);
+                }
+            }
+            (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+                for (index, (value, other)) in a.iter().zip(b).enumerate() {
+                    differences(&format!("{path}[{index}]"), value, other, found);
+                }
+            }
+            _ if left != right => found.push(format!("{path}: {left} -> {right}")),
+            _ => {}
+        }
+    }
+
+    fn assert_same(left: &NativeSave, right: &NativeSave, label: &str) {
+        let mut found = Vec::new();
+        differences(
+            label,
+            &serde_json::to_value(left).unwrap(),
+            &serde_json::to_value(right).unwrap(),
+            &mut found,
+        );
+        assert!(
+            found.is_empty(),
+            "{} differences: {:#?}",
+            found.len(),
+            &found[..found.len().min(12)]
+        );
+        assert!(left == right, "{label}: a field that is not saved differs");
+    }
+
+    #[test]
+    fn a_loaded_game_is_equal_and_stays_equal() {
+        let dir = std::env::temp_dir().join(format!("geonexus-exact-{}", std::process::id()));
+        for iso in ["380", "840", "643"] {
+            // Outside: `Run::new` resets the test player when it ends.
+            let run = Run::new(iso, ScenarioId::Sandbox2026, 2026);
+            with_test_player(iso, || {
+                let mut live = new_world(run.nations);
+                live.insert_resource(run.market);
+                live.insert_resource(run.campaign);
+                live.insert_resource(run.mandate);
+                live.insert_resource(run.nexus);
+                live.insert_resource(run.rng);
+                advance(&mut live, 75);
+
+                let saved = capture(&mut live);
+                write_save_slot(&dir, iso, &saved).expect("write");
+                let (_, read) = read_save_entry(&save_path_for(&dir, iso)).expect("read");
+                assert_same(&saved, &read, iso);
+                assert_eq!(read.hour, 14);
+
+                let mut loaded = load(read);
+                assert_same(&saved, &capture(&mut loaded), &format!("{iso} loaded"));
+                for days in [1, 14, 60] {
+                    advance(&mut live, days);
+                    advance(&mut loaded, days);
+                    let label = format!("{iso} after {days} more days");
+                    assert_same(&capture(&mut live), &capture(&mut loaded), &label);
+                }
+            });
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_without_hour_and_structured_news_still_load() {
+        with_test_player("380", || {
+            let run = Run::new("380", ScenarioId::Sandbox2026, 1);
+            let mut live = new_world(run.nations);
+            live.insert_resource(run.campaign);
+            live.insert_resource(run.mandate);
+            advance(&mut live, 31);
+            let mut value = serde_json::to_value(capture(&mut live)).unwrap();
+            let fields = value.as_object_mut().unwrap();
+            assert!(fields.remove("hour").is_some());
+            assert!(fields.remove("news_items").is_some());
+            let old: NativeSave = serde_json::from_value(value).expect("old save");
+            assert_eq!(old.hour, 0);
+            let news = old.news.len();
+            assert!(news > 0);
+            let mut loaded = load(old);
+            assert_eq!(loaded.resource::<NewsLog>().structured_items().len(), news);
+            assert_eq!(capture(&mut loaded).day, 31);
+        });
     }
 }
