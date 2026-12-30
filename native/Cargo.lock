@@ -3131,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "geonexus-native"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "bevy",
  "bevy_egui",
