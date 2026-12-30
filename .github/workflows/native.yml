@@ -83,13 +83,32 @@ jobs:
         run: cargo fmt --check
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test
+        run: cargo test --locked
 
       - name: Release build
         run: cargo build --release --locked
+
+  # The oldest Rust the crate declares: keep in sync with rust-version in native/Cargo.toml.
+  msrv:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - name: Check
+        # The explicit toolchain wins over rust-toolchain.toml.
+        run: cargo +1.97.1 check --locked
 
   deny:
     runs-on: ubuntu-latest

@@ -6,7 +6,7 @@ publish = false
 rust-version = "1.97.1"
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["bevy_anti_alias"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "audio", "bevy_anti_alias"] }
 bevy_egui = "0.43.2"
 geo = "0.34.0"
 geojson = "1.0.0"
@@ -25,3 +25,8 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Smaller executable (docs/BUILD.md). No strip: on Windows the symbols are in the .pdb.
+[profile.release]
+lto = "thin"
+codegen-units = 1
