@@ -25,6 +25,7 @@ use crate::world3d::models::{
     spawn_tank_children, spawn_warship_children, BlenderModelOverrides, PulseGlow, RisingPuff,
     World3dPalette,
 };
+use crate::world3d::particles::{emit_puff, emit_trail, show_particle, ParticlePools};
 use crate::world3d::{
     globe_surface_transform, map_ground_transform, map_sea_transform, map_size, map_tank_transform,
     map_unit_scale,
@@ -578,10 +579,18 @@ pub(crate) fn resolve_frontline_tank_pairs(
     pairs
 }
 
-/// Short-lived expanding & dissolving particle for ship sea-foam wakes and
-/// fighter/airliner high-altitude contrails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TrailKind {
+    Wake,
+    Contrail,
+}
+
+/// Expanding & dissolving particle for ship sea-foam wakes and
+/// fighter/airliner high-altitude contrails, reused through `ParticlePools`.
 #[derive(Component)]
 pub(crate) struct TrailParticle {
+    pub kind: TrailKind,
+    pub view: MapView,
     pub elapsed: f32,
     pub duration: f32,
     pub start_scale: f32,
@@ -1727,22 +1736,19 @@ pub(crate) fn animate_military_and_vfx(
                     let stern_pos =
                         (dir * (GLOBE_RADIUS + 0.014)) - fwd * (fleet.base_scale * 0.60);
                     let up = stern_pos.normalize_or(Vec3::Y);
-                    commands.spawn((
-                        Name::new("GlobeWarshipWake"),
-                        GlobeSurface,
-                        g_vis,
-                        Mesh3d(palette.contact_shadow_quad.clone()),
-                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                    commands.queue(emit_trail(
+                        &palette,
                         Transform::from_translation(stern_pos)
                             .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
                             .with_scale(Vec3::splat(fleet.base_scale * 0.35)),
                         TrailParticle {
+                            kind: TrailKind::Wake,
+                            view: MapView::Globe,
                             elapsed: 0.0,
                             duration: 1.4,
                             start_scale: fleet.base_scale * 0.32,
                             peak_scale: fleet.base_scale * 0.85,
                         },
-                        Pickable::IGNORE,
                     ));
                 }
             }
@@ -1765,22 +1771,19 @@ pub(crate) fn animate_military_and_vfx(
                 if fleet.wake_timer >= 0.16 {
                     fleet.wake_timer = 0.0;
                     let stern = pos - dir * (s * 0.56);
-                    commands.spawn((
-                        Name::new("MapWarshipWake"),
-                        MapSurface,
-                        m_vis,
-                        Mesh3d(palette.contact_shadow_quad.clone()),
-                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                    commands.queue(emit_trail(
+                        &palette,
                         Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
                             .with_rotation(y_up_to_z_up)
                             .with_scale(Vec3::splat(s * 0.30)),
                         TrailParticle {
+                            kind: TrailKind::Wake,
+                            view: MapView::Map,
                             elapsed: 0.0,
                             duration: 1.55,
                             start_scale: s * 0.28,
                             peak_scale: s * 0.82,
                         },
-                        Pickable::IGNORE,
                     ));
                 }
             }
@@ -1841,22 +1844,19 @@ pub(crate) fn animate_military_and_vfx(
                     sortie.wake_timer = 0.0;
                     let tail = pos - fwd * 0.018;
                     let up = tail.normalize_or(Vec3::Y);
-                    commands.spawn((
-                        Name::new("GlobeFighterContrail"),
-                        GlobeSurface,
-                        g_vis,
-                        Mesh3d(palette.contact_shadow_quad.clone()),
-                        MeshMaterial3d(palette.contrail_mat.clone()),
+                    commands.queue(emit_trail(
+                        &palette,
                         Transform::from_translation(tail)
                             .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
                             .with_scale(Vec3::splat(0.008)),
                         TrailParticle {
+                            kind: TrailKind::Contrail,
+                            view: MapView::Globe,
                             elapsed: 0.0,
                             duration: 1.05,
                             start_scale: 0.007,
                             peak_scale: 0.020,
                         },
-                        Pickable::IGNORE,
                     ));
                 }
             }
@@ -1917,12 +1917,9 @@ pub(crate) fn animate_military_and_vfx(
                     sortie.wake_timer = 0.0;
                     let tail = pos - dir * (s * 0.56);
                     if let Some(vfx) = volumetric.as_deref() {
-                        commands.spawn((
-                            Name::new("MapFighterVolumetricContrail"),
-                            MapSurface,
-                            m_vis,
-                            Mesh3d(vfx.billboard_quad.clone()),
-                            MeshMaterial3d(vfx.steam_for_age(0.18)),
+                        commands.queue(emit_puff(
+                            vfx,
+                            vfx.steam_for_age(0.18),
                             Transform::from_xyz(tail.x, tail.y, z - 0.02)
                                 .with_scale(Vec3::splat(s * 0.32)),
                             BillboardVfx {
@@ -1941,7 +1938,6 @@ pub(crate) fn animate_military_and_vfx(
                                 on_globe: false,
                                 last_stage: 1,
                             },
-                            Pickable::IGNORE,
                         ));
                     }
                 }
@@ -2000,7 +1996,6 @@ pub(crate) fn animate_military_and_vfx(
                         &palette,
                         volumetric.as_deref(),
                         proj.on_globe,
-                        if proj.on_globe { g_vis } else { m_vis },
                         proj.to_lat,
                         proj.to_lon,
                         map_h,
@@ -2145,7 +2140,6 @@ fn spawn_volumetric_explosion(
     palette: &World3dPalette,
     volumetric: Option<&VolumetricVfxAssets>,
     on_globe: bool,
-    vis: Visibility,
     lat: f32,
     lon: f32,
     map_h: f32,
@@ -2160,12 +2154,9 @@ fn spawn_volumetric_explosion(
     if on_globe {
         let pos = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
         let base_s = if is_missile { 0.075 } else { 0.048 };
-        commands.spawn((
-            Name::new("GlobeVolumetricFireball"),
-            GlobeSurface,
-            vis,
-            Mesh3d(vfx.billboard_quad.clone()),
-            MeshMaterial3d(vfx.fireball_for_age(0.05)),
+        commands.queue(emit_puff(
+            vfx,
+            vfx.fireball_for_age(0.05),
             Transform::from_translation(pos).with_scale(Vec3::splat(base_s * 0.45)),
             BillboardVfx {
                 roll: seed * 3.1,
@@ -2183,7 +2174,6 @@ fn spawn_volumetric_explosion(
                 on_globe: true,
                 last_stage: 0,
             },
-            Pickable::IGNORE,
         ));
         return;
     }
@@ -2193,12 +2183,9 @@ fn spawn_volumetric_explosion(
     let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
 
     // 1. Turbulent blackbody HDR fireball billboard (bloom-lit ragged flame cloud!)
-    commands.spawn((
-        Name::new("MapVolumetricFireball"),
-        MapSurface,
-        vis,
-        Mesh3d(vfx.billboard_quad.clone()),
-        MeshMaterial3d(vfx.fireball_for_age(0.04)),
+    commands.queue(emit_puff(
+        vfx,
+        vfx.fireball_for_age(0.04),
         Transform::from_xyz(p.x, p.y, gz + scale_ref * 0.24)
             .with_scale(Vec3::splat(scale_ref * 0.55)),
         BillboardVfx {
@@ -2217,7 +2204,6 @@ fn spawn_volumetric_explosion(
             on_globe: false,
             last_stage: 0,
         },
-        Pickable::IGNORE,
     ));
 
     // 2. Layered rising & curling dark volumetric war smoke billows!
@@ -2226,12 +2212,9 @@ fn spawn_volumetric_explosion(
         let fi = i as f32;
         let off_x = (fi - 0.8) * scale_ref * 0.18;
         let off_y = (fi * 0.6 - 0.35) * scale_ref * 0.14;
-        commands.spawn((
-            Name::new("MapVolumetricBattleSmoke"),
-            MapSurface,
-            vis,
-            Mesh3d(vfx.billboard_quad.clone()),
-            MeshMaterial3d(vfx.battle_smoke_for_age(0.04)),
+        commands.queue(emit_puff(
+            vfx,
+            vfx.battle_smoke_for_age(0.04),
             Transform::from_xyz(p.x + off_x, p.y + off_y, gz + scale_ref * 0.22 + fi * 0.09)
                 .with_scale(Vec3::splat(scale_ref * 0.62)),
             BillboardVfx {
@@ -2250,7 +2233,6 @@ fn spawn_volumetric_explosion(
                 on_globe: false,
                 last_stage: 0,
             },
-            Pickable::IGNORE,
         ));
     }
 }
@@ -2286,9 +2268,11 @@ pub(crate) fn animate_battle_combat(
             &mut VolumetricBattleParticle,
             &mut Transform,
             &mut MeshMaterial3d<VolumetricSmokeMaterial>,
+            &mut Visibility,
         ),
         (Without<BattleShellTracer>, Without<BattleMissile>),
     >,
+    mut pools: ResMut<ParticlePools>,
 ) {
     let reduced = settings
         .as_deref()
@@ -2373,12 +2357,9 @@ pub(crate) fn animate_battle_combat(
                     // Brief volumetric muzzle blast + curling gunsmoke puff at barrel tip!
                     if let Some(vfx) = volumetric.as_deref() {
                         let flash_s = map_unit_scale(map_h, 0.52);
-                        commands.spawn((
-                            Name::new("TankMuzzleVolumetricFlash"),
-                            MapSurface,
-                            m_vis,
-                            Mesh3d(vfx.billboard_quad.clone()),
-                            MeshMaterial3d(vfx.fireball_for_age(0.06)),
+                        commands.queue(emit_puff(
+                            vfx,
+                            vfx.fireball_for_age(0.06),
                             Transform::from_translation(muzzle_3d).with_scale(Vec3::splat(flash_s)),
                             BillboardVfx {
                                 roll: seed * 2.9,
@@ -2396,14 +2377,10 @@ pub(crate) fn animate_battle_combat(
                                 on_globe: false,
                                 last_stage: 0,
                             },
-                            Pickable::IGNORE,
                         ));
-                        commands.spawn((
-                            Name::new("TankMuzzleGunsmoke"),
-                            MapSurface,
-                            m_vis,
-                            Mesh3d(vfx.billboard_quad.clone()),
-                            MeshMaterial3d(vfx.steam_for_age(0.12)),
+                        commands.queue(emit_puff(
+                            vfx,
+                            vfx.steam_for_age(0.12),
                             Transform::from_translation(muzzle_3d + Vec3::new(0.0, 0.0, 0.04))
                                 .with_scale(Vec3::splat(flash_s * 0.72)),
                             BillboardVfx {
@@ -2422,7 +2399,6 @@ pub(crate) fn animate_battle_combat(
                                 on_globe: false,
                                 last_stage: 1,
                             },
-                            Pickable::IGNORE,
                         ));
                     }
 
@@ -2489,12 +2465,9 @@ pub(crate) fn animate_battle_combat(
 
                         if let Some(vfx) = volumetric.as_deref() {
                             let flash_s = map_unit_scale(map_h, 0.28);
-                            commands.spawn((
-                                Name::new("SoldierMuzzleFlash"),
-                                MapSurface,
-                                m_vis,
-                                Mesh3d(vfx.billboard_quad.clone()),
-                                MeshMaterial3d(vfx.fireball_for_age(0.05)),
+                            commands.queue(emit_puff(
+                                vfx,
+                                vfx.fireball_for_age(0.05),
                                 Transform::from_translation(muzzle_3d)
                                     .with_scale(Vec3::splat(flash_s)),
                                 BillboardVfx {
@@ -2513,15 +2486,11 @@ pub(crate) fn animate_battle_combat(
                                     on_globe: false,
                                     last_stage: 0,
                                 },
-                                Pickable::IGNORE,
                             ));
                             if soldier.burst_left == 0 {
-                                commands.spawn((
-                                    Name::new("SoldierGunsmoke"),
-                                    MapSurface,
-                                    m_vis,
-                                    Mesh3d(vfx.billboard_quad.clone()),
-                                    MeshMaterial3d(vfx.steam_for_age(0.18)),
+                                commands.queue(emit_puff(
+                                    vfx,
+                                    vfx.steam_for_age(0.18),
                                     Transform::from_translation(
                                         muzzle_3d + Vec3::new(0.0, 0.0, 0.03),
                                     )
@@ -2542,7 +2511,6 @@ pub(crate) fn animate_battle_combat(
                                         on_globe: false,
                                         last_stage: 1,
                                     },
-                                    Pickable::IGNORE,
                                 ));
                             }
                         }
@@ -2607,17 +2575,13 @@ pub(crate) fn animate_battle_combat(
         }
 
         if u >= 1.0 {
-            let vis = if tr.on_globe { g_vis } else { m_vis };
             if tr.is_bullet {
                 // Crisp small-arms spark + dust/smoke puff at bullet impact!
                 if let Some(vfx) = volumetric.as_deref() {
                     let s = map_unit_scale(map_h, 0.34);
-                    commands.spawn((
-                        Name::new("BulletImpactSpark"),
-                        MapSurface,
-                        vis,
-                        Mesh3d(vfx.billboard_quad.clone()),
-                        MeshMaterial3d(vfx.fireball_for_age(0.08)),
+                    commands.queue(emit_puff(
+                        vfx,
+                        vfx.fireball_for_age(0.08),
                         Transform::from_translation(tr.to_3d).with_scale(Vec3::splat(s * 0.65)),
                         BillboardVfx {
                             roll: tr.to_lat * 5.1,
@@ -2635,14 +2599,10 @@ pub(crate) fn animate_battle_combat(
                             on_globe: false,
                             last_stage: 0,
                         },
-                        Pickable::IGNORE,
                     ));
-                    commands.spawn((
-                        Name::new("BulletImpactDust"),
-                        MapSurface,
-                        vis,
-                        Mesh3d(vfx.billboard_quad.clone()),
-                        MeshMaterial3d(vfx.battle_smoke_for_age(0.20)),
+                    commands.queue(emit_puff(
+                        vfx,
+                        vfx.battle_smoke_for_age(0.20),
                         Transform::from_translation(tr.to_3d + Vec3::new(0.0, 0.0, 0.04))
                             .with_scale(Vec3::splat(s * 0.70)),
                         BillboardVfx {
@@ -2661,7 +2621,6 @@ pub(crate) fn animate_battle_combat(
                             on_globe: false,
                             last_stage: 1,
                         },
-                        Pickable::IGNORE,
                     ));
                 }
             } else {
@@ -2670,7 +2629,6 @@ pub(crate) fn animate_battle_combat(
                     &palette,
                     volumetric.as_deref(),
                     tr.on_globe,
-                    vis,
                     tr.to_lat,
                     tr.to_lon,
                     map_h,
@@ -2727,12 +2685,9 @@ pub(crate) fn animate_battle_combat(
                     msl.exhaust_timer = 0.0;
                     if let Some(vfx) = volumetric.as_deref() {
                         let nozzle_pos = pos - vel * (m_scale * 0.62);
-                        commands.spawn((
-                            Name::new("MissileRocketExhaust"),
-                            MapSurface,
-                            m_vis,
-                            Mesh3d(vfx.billboard_quad.clone()),
-                            MeshMaterial3d(vfx.steam_for_age(0.08)),
+                        commands.queue(emit_puff(
+                            vfx,
+                            vfx.steam_for_age(0.08),
                             Transform::from_translation(nozzle_pos)
                                 .with_scale(Vec3::splat(m_scale * 0.58)),
                             BillboardVfx {
@@ -2751,7 +2706,6 @@ pub(crate) fn animate_battle_combat(
                                 on_globe: false,
                                 last_stage: 0,
                             },
-                            Pickable::IGNORE,
                         ));
                     }
                 }
@@ -2759,13 +2713,11 @@ pub(crate) fn animate_battle_combat(
         }
 
         if u >= 1.0 {
-            let vis = if msl.on_globe { g_vis } else { m_vis };
             spawn_volumetric_explosion(
                 &mut commands,
                 &palette,
                 volumetric.as_deref(),
                 msl.on_globe,
-                vis,
                 msl.to_lat,
                 msl.to_lon,
                 map_h,
@@ -2778,14 +2730,24 @@ pub(crate) fn animate_battle_combat(
 
     // 4. Advance GPU-shader volumetric smoke, fireballs & missile exhaust plumes!
     let vfx_ref = volumetric.as_deref();
-    for (entity, mut p, mut tf, mut mat_h) in &mut vol_particles {
+    for (entity, mut p, mut tf, mut mat_h, mut visibility) in &mut vol_particles {
+        if p.elapsed >= p.duration {
+            continue; // idle in the pool
+        }
         let step_dt = time.delta_secs();
         p.elapsed += step_dt;
         let u = (p.elapsed / p.duration).clamp(0.0, 1.0);
         if u >= 1.0 {
-            commands.entity(entity).despawn();
+            visibility.set_if_neq(Visibility::Hidden);
+            pools.release_puff(entity);
             continue;
         }
+        let particle_view = if p.on_globe {
+            MapView::Globe
+        } else {
+            MapView::Map
+        };
+        show_particle(&mut visibility, particle_view, **view);
         if !p.on_globe {
             tf.translation.x += p.drift.x * step_dt;
             tf.translation.y += p.drift.y * step_dt;
@@ -2825,18 +2787,24 @@ pub(crate) fn animate_battle_combat(
 
 /// Smoothly expands and dissolves trailing sea-foam wakes and jet contrails.
 pub(crate) fn animate_trail_particles(
-    mut commands: Commands,
     time: Res<Time>,
-    mut trails: Query<(Entity, &mut TrailParticle, &mut Transform)>,
+    view: Res<State<MapView>>,
+    mut pools: ResMut<ParticlePools>,
+    mut trails: Query<(Entity, &mut TrailParticle, &mut Transform, &mut Visibility)>,
 ) {
     let dt = time.delta_secs();
-    for (entity, mut p, mut tf) in &mut trails {
+    for (entity, mut p, mut tf, mut visibility) in &mut trails {
+        if p.elapsed >= p.duration {
+            continue; // idle in the pool
+        }
         p.elapsed += dt;
         let u = (p.elapsed / p.duration).clamp(0.0, 1.0);
         if u >= 1.0 {
-            commands.entity(entity).despawn();
+            visibility.set_if_neq(Visibility::Hidden);
+            pools.release_trail(p.kind, entity);
             continue;
         }
+        show_particle(&mut visibility, p.view, **view);
         let s = if u < 0.35 {
             let k = u / 0.35;
             p.start_scale + (p.peak_scale - p.start_scale) * k

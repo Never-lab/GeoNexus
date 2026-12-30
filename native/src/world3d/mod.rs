@@ -5,6 +5,7 @@
 pub mod infra;
 pub mod military;
 pub mod models;
+pub mod particles;
 pub mod sculpt;
 pub mod textures;
 pub mod weather;
@@ -54,6 +55,7 @@ impl Plugin for World3dPlugin {
             .init_resource::<infra::CitySkylineSync>()
             .init_resource::<military::Military3dSync>()
             .init_resource::<military::WarFrontlineCache>()
+            .init_resource::<particles::ParticlePools>()
             .init_resource::<weather::WeatherCloudSync>()
             .add_systems(
                 Startup,
@@ -101,6 +103,7 @@ impl Plugin for World3dPlugin {
                     reset_resource::<infra::CitySkylineSync>,
                     reset_resource::<military::Military3dSync>,
                     reset_resource::<military::WarFrontlineCache>,
+                    reset_resource::<particles::ParticlePools>,
                     reset_resource::<weather::WeatherCloudSync>,
                 ),
             );

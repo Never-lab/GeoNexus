@@ -21,7 +21,7 @@ use crate::sea::{sea_path, SeaPath};
 use crate::settings::GameSettings;
 use crate::ui::vec3_to_lat_lon;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
-use crate::world3d::military::{TrailParticle, WarFrontEntity};
+use crate::world3d::military::{TrailKind, TrailParticle, WarFrontEntity};
 use crate::world3d::models::{
     spawn_ai_datacenter_children, spawn_airliner_children, spawn_city_skyline_children,
     spawn_cruise_ship_children, spawn_flat_cargo_children, spawn_plant_children,
@@ -29,6 +29,7 @@ use crate::world3d::models::{
     BlenderModelOverrides, ModelSlot, PulseGlow, RadarSweep, RisingPuff, SpinningRotor,
     World3dPalette,
 };
+use crate::world3d::particles::emit_trail;
 use crate::world3d::{
     building_ground_z, globe_surface_transform, map_building_transform, map_size, map_unit_scale,
 };
@@ -918,22 +919,19 @@ pub(crate) fn animate_map_traffic(
             if ship.wake_timer >= 0.22 {
                 ship.wake_timer = 0.0;
                 let stern = pos - dir * (ship_scale * 0.48);
-                commands.spawn((
-                    Name::new("TradeShipWake"),
-                    MapSurface,
-                    Visibility::Visible,
-                    Mesh3d(palette.contact_shadow_quad.clone()),
-                    MeshMaterial3d(palette.wake_foam_mat.clone()),
+                commands.queue(emit_trail(
+                    &palette,
                     Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
                         .with_rotation(y_up_to_z_up)
                         .with_scale(Vec3::splat(ship_scale * 0.28)),
                     TrailParticle {
+                        kind: TrailKind::Wake,
+                        view: MapView::Map,
                         elapsed: 0.0,
                         duration: 1.5,
                         start_scale: ship_scale * 0.26,
                         peak_scale: ship_scale * 0.72,
                     },
-                    Pickable::IGNORE,
                 ));
             }
         }
@@ -962,22 +960,19 @@ pub(crate) fn animate_map_traffic(
             if plane.wake_timer >= 0.16 {
                 plane.wake_timer = 0.0;
                 let tail = pos - dir * (plane_scale * 0.44);
-                commands.spawn((
-                    Name::new("AirlinerContrail"),
-                    MapSurface,
-                    Visibility::Visible,
-                    Mesh3d(palette.contact_shadow_quad.clone()),
-                    MeshMaterial3d(palette.contrail_mat.clone()),
+                commands.queue(emit_trail(
+                    &palette,
                     Transform::from_xyz(tail.x, tail.y, z - 0.02)
                         .with_rotation(y_up_to_z_up)
                         .with_scale(Vec3::splat(plane_scale * 0.16)),
                     TrailParticle {
+                        kind: TrailKind::Contrail,
+                        view: MapView::Map,
                         elapsed: 0.0,
                         duration: 1.15,
                         start_scale: plane_scale * 0.14,
                         peak_scale: plane_scale * 0.44,
                     },
-                    Pickable::IGNORE,
                 ));
             }
         }
@@ -1599,22 +1594,19 @@ pub(crate) fn animate_global_ocean_ships(
                 if ship.wake_timer >= 0.28 {
                     ship.wake_timer = 0.0;
                     let stern = pos - dir * (s * 0.56);
-                    commands.spawn((
-                        Name::new("OceanShipWake"),
-                        MapSurface,
-                        Visibility::Visible,
-                        Mesh3d(palette.contact_shadow_quad.clone()),
-                        MeshMaterial3d(palette.wake_foam_mat.clone()),
+                    commands.queue(emit_trail(
+                        &palette,
                         Transform::from_xyz(stern.x, stern.y, sea_z + 0.013)
                             .with_rotation(y_up_to_z_up)
                             .with_scale(Vec3::splat(s * 0.28)),
                         TrailParticle {
+                            kind: TrailKind::Wake,
+                            view: MapView::Map,
                             elapsed: 0.0,
                             duration: 1.5,
                             start_scale: s * 0.26,
                             peak_scale: s * 0.72,
                         },
-                        Pickable::IGNORE,
                     ));
                 }
             }
