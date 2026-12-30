@@ -72,6 +72,18 @@ writes `native/target/cargo-timing.html`.
 ## Executable and writable files
 
 - `cargo build --release --locked` produces `native/target/release/geonexus-native.exe`.
+- Release profile (#112): `lto = "thin"` and `codegen-units = 1`.
+  Measured on 2026-12-30: Ryzen 5 9600X, clean builds with 4 jobs, FPS in `--bench map-war`
+  (three alternated runs, median of the medians):
+
+  | Build | EXE | Time | Median | p95 |
+  |---|---|---|---|---|
+  | before | 214.8 MB | 524 s | 6.8 ms | 9.4 ms |
+  | Bevy without default features | 203.6 MB | 498 s | 6.5 ms | 9.2 ms |
+  | plus LTO and one codegen unit | 188.9 MB | 551 s | 6.3 ms | 8.7 ms |
+
+- No `strip`: on Windows the symbols are in `geonexus_native.pdb`, not in the EXE. The
+  release publishes only the EXE.
 - The release EXE is self-contained: embedded assets, no `assets` folder needed.
 - Runtime paths:
   - debug: `native/saves/`, `native/_userdata/`;
@@ -99,7 +111,8 @@ used.
 
 | Job | Runner | What it does |
 |---|---|---|
-| `native` | windows-latest | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo build --release --locked` |
+| `native` | windows-latest | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, `cargo build --release --locked` |
+| `msrv` | windows-latest | `cargo +1.97.1 check --locked`: the oldest Rust declared in `native/Cargo.toml` |
 | `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`, no `--all-features`, as in `deny.toml`): advisories, bans, licenses, sources |
 | `agent-assets` | ubuntu-latest | `python3 scripts/validate-agent-assets.py`: `.agents/*.json` manifests, `SKILL.md` and rule frontmatter |
 

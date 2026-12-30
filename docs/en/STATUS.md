@@ -199,6 +199,12 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - **Fronts**: the `FRONTE` label is not drawn when it touches the HUD or a panel.
 - Before (left) and after: `docs/rust-ui-small-defects-2026-12-30.png`.
 
+## Release profile: `#112` (2026-12-30, branch `chore/v1.8.0-release-profile`)
+
+- Bevy without default features (`3d`, `audio`, `bevy_anti_alias`), thin LTO and a single
+  codegen unit: EXE from 214.8 to 188.9 MB, `map-war` from 6.8 to 6.3 ms ([BUILD.md](BUILD.md)).
+- CI: `--locked` for clippy and tests too, and an `msrv` job that builds with Rust 1.97.1.
+
 ## Idle map and globe: `#151`, `#152`, `#153` (2026-12-30, branch `feat/v1.8.0-render-allocations`)
 
 - **Trails and puffs** are reused (`world3d/particles.rs`): in `map-war` the entity count

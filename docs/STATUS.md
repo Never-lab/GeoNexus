@@ -223,6 +223,12 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Fronti**: l'etichetta `FRONTE` non si disegna se tocca HUD o pannelli.
 - Prima (a sinistra) e dopo: `docs/rust-ui-small-defects-2026-12-30.png`.
 
+## Profilo di release: `#112` (2026-12-30, branch `chore/v1.8.0-release-profile`)
+
+- Bevy senza feature di default (`3d`, `audio`, `bevy_anti_alias`), LTO "thin" e un solo
+  codegen unit: EXE da 214,8 a 188,9 MB, `map-war` da 6,8 a 6,3 ms ([BUILD.md](BUILD.md)).
+- CI: `--locked` anche per clippy e test, e un job `msrv` che compila con Rust 1.97.1.
+
 ## Mappa e globo a riposo: `#151`, `#152`, `#153` (2026-12-30, branch `feat/v1.8.0-render-allocations`)
 
 - **Scie e sbuffi** si riusano (`world3d/particles.rs`): in `map-war` le entità oscillano

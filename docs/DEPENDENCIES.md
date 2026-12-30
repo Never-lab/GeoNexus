@@ -9,7 +9,7 @@ non ci sono bump da fare in questo giro.
 
 | Crate | Versione | Licenza | Uso nel progetto | Repo |
 |---|---|---|---|---|
-| `bevy` (feature `bevy_anti_alias`) | 0.20.1 | MIT OR Apache-2.0 | ECS, rendering wgpu, finestra, asset, audio | https://github.com/bevyengine/bevy |
+| `bevy` (solo `3d`, `audio`, `bevy_anti_alias`) | 0.20.1 | MIT OR Apache-2.0 | ECS, rendering wgpu, finestra, asset, audio | https://github.com/bevyengine/bevy |
 | `bevy_egui` | 0.43.2 | MIT | Integrazione egui 0.36 in Bevy 0.20 | https://github.com/vladbat00/bevy_egui |
 | `geo` | 0.34.0 | MIT OR Apache-2.0 | Geometria poligoni (earcut, triangolazione) | https://github.com/georust/geo |
 | `geojson` | 1.0.0 | MIT/Apache-2.0 | Parsing confini 50m embedded | https://github.com/georust/geojson |
@@ -23,6 +23,9 @@ Note:
 - `native/Cargo.lock` è committato e le build CI usano `--locked` dove serve.
 - `serde_json/float_roundtrip` (#103): rilegge ogni decimale identico a quello scritto, così
   un salvataggio ricaricato è uguale all'originale. Nessuna crate in più.
+- `bevy` è senza feature di default (#112): i plugin 2D e UI non si registrano più, perché
+  l'interfaccia è egui. `bevy_ui`, `bevy_ui_render` e `bevy_sprite_render` restano compilati:
+  li chiede `bevy_egui`. Esce solo `bevy_ui_widgets`.
 - `bevy/dynamic_linking` è solo dietro feature `dev` per i rebuild locali.
 - `bevy/trace_tracy` è solo dietro la feature `tracy`, spenta di default (#111). Aggiunge
   a `Cargo.lock` `tracing-tracy`, `tracy-client`, `tracy-client-sys`, `tracing-error` e
@@ -35,7 +38,7 @@ Note:
 
 | Strumento | Versione/azione | Ruolo |
 |---|---|---|
-| `rust-toolchain.toml` | 1.99.1 (rustfmt, clippy) | Toolchain di lavoro; MSRV crate 1.97.1 |
+| `rust-toolchain.toml` | 1.99.1 (rustfmt, clippy) | Toolchain di lavoro; MSRV crate 1.97.1, controllata dal job `msrv` |
 | `cargo-deny` / `EmbarkStudios/cargo-deny-action@v2` | policy in `deny.toml`; action v2 (ultima 2.1.5) | Advisory RustSec, licenze SPDX, ban, sorgenti |
 | Dependabot | `.github/dependabot.yml` | PR settimanali Cargo (gruppi minor/patch e major), mensili GitHub Actions |
 | `cargo test` / fmt / clippy | CI `native.yml` | Gate bloccanti |
