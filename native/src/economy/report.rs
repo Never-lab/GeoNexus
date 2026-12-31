@@ -259,7 +259,7 @@ impl NationEconomy {
             (tax_field_label("business_aid"), self.welfare_tilt(2) * 0.10),
             (
                 "Investimenti nei settori",
-                self.sector_growth(0) * 0.5 + self.sector_growth(1) + self.sector_growth(2) * 0.5,
+                (0..3).map(|sector| self.sector_growth_points(sector)).sum(),
             ),
             (
                 "Peso del debito",
@@ -306,7 +306,7 @@ impl NationEconomy {
                 (income, -(self.income_tax - 28.0) * 0.45),
                 ("Tasse oltre il picco di Laffer", -income_excess * 1.15),
                 ("Stagnazione", -c.stagnation),
-                ("Investimenti nei settori", self.sector_growth(1) * 15.0),
+                ("Investimenti nei settori", self.sector_approval_points(1)),
             ],
             SocialGroupId::MiddleClass => vec![
                 ("Base", 51.0),
@@ -393,7 +393,7 @@ impl NationEconomy {
                     "Cibo mancante",
                     -self.resources[AGRICULTURE].shortage_pct * 0.35,
                 ),
-                ("Investimenti nei settori", self.sector_growth(0) * 20.0),
+                ("Investimenti nei settori", self.sector_approval_points(0)),
             ],
             SocialGroupId::Greens => vec![
                 ("Base", 49.0),

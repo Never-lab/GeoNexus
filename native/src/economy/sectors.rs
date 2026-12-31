@@ -11,6 +11,10 @@ pub const PLAN_MONTHS: u32 = 12;
 const PLAN_COST_SHARE: f64 = 0.006;
 /// Production gained with each paid month.
 const MONTHLY_BOOST: [f64; 3] = [0.015, 0.015, 0.0075];
+/// Growth points and approval points (farmers, workers) a whole unit of
+/// development is worth; energy acts through bills and sales instead.
+const GROWTH_PER_UNIT: [f64; 3] = [0.5, 1.0, 0.5];
+const APPROVAL_PER_UNIT: [f64; 3] = [20.0, 15.0, 0.0];
 /// A sector cannot grow without limit on public money.
 pub const MAX_BOOST: f64 = 0.6;
 
@@ -28,6 +32,16 @@ impl NationEconomy {
     /// Index as in `SECTOR_NAMES`; the map reads it to grow cities (#242, #244).
     pub fn sector_growth(&self, sector: usize) -> f64 {
         self.sector_boost.get(sector).copied().unwrap_or(0.0)
+    }
+
+    /// Points of yearly growth the investments in a sector add.
+    pub fn sector_growth_points(&self, sector: usize) -> f64 {
+        self.sector_growth(sector) * GROWTH_PER_UNIT.get(sector).copied().unwrap_or(0.0)
+    }
+
+    /// Approval points added for the group closest to a sector.
+    pub fn sector_approval_points(&self, sector: usize) -> f64 {
+        self.sector_growth(sector) * APPROVAL_PER_UNIT.get(sector).copied().unwrap_or(0.0)
     }
 
     pub(crate) fn sector_factor(&self, resource: usize) -> f64 {

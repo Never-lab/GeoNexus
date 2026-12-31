@@ -210,6 +210,21 @@ pub(crate) fn draw_sectors(
                 crate::theme::TEXT_SECONDARY,
             );
             line(ui, effect, crate::theme::TEXT_MUTED);
+            let group = ["agricoltori", "lavoratori"].get(sector);
+            let approval = group.map_or_else(String::new, |group| {
+                format!(
+                    " · consenso {group} {:+.1}",
+                    economy.sector_approval_points(sector)
+                )
+            });
+            line(
+                ui,
+                format!(
+                    "Dagli investimenti: crescita {:+.2}{approval}",
+                    economy.sector_growth_points(sector)
+                ),
+                crate::theme::TEXT_MUTED,
+            );
             let plan = economy.sector_plan(sector);
             if let Some(plan) = plan {
                 let steps = plan
