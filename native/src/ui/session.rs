@@ -140,7 +140,9 @@ pub(crate) fn process_save_outcome(
                     overlay.save_notice = message.clone();
                     overlay.save_notice_is_error = false;
                     notice.message = message;
+                    let slot = meta.slot.clone();
                     overlay.slot_written(meta);
+                    overlay.claim_slot(&slot);
                 }
                 Err(err) => {
                     let message = format!("Errore salvataggio: {err}");
@@ -173,6 +175,7 @@ pub(crate) fn process_save_outcome(
                     Ok(()) => {
                         economy_ui.draft.clear();
                         enter_loaded_world(overlay, time_speed, save.hour);
+                        overlay.slot_loaded(&raw_slot);
                         phase.set_if_different(PlayPhase::Running);
                         focus.hovered = None;
                         focus.hovered_province = None;

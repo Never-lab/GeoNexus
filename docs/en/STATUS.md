@@ -180,6 +180,19 @@ Not checked on screen.
 - Old saves load: the effects are derived from the doctrines already adopted.
 - Automated tests only, except what the PR says: on-screen acceptance is Nicholas's.
 
+## War orders and saves: `#202`, `#198` (2026-12-31, branch `fix/v1.11.0-war-orders-and-saves`)
+
+Verified with automated tests only: **no on-screen check was done**.
+
+- **`#202`**: "Tenere" (hold) strengthens the defender (`order_effects`) but wins ground
+  back at a quarter of the pace. "Offensiva" costs six times the losses, plus exhaustion,
+  cash and approval; High priority adds a third to exhaustion. The War tab shows the effect
+  and monthly cost of every order before the click (`order_forecast`). AI nations fight
+  with the neutral order, so their wars do not change.
+- **`#198`**: a new game proposes a free name (`ucraina_2026-07-02`). Replacing the save of
+  another game asks for confirmation with nation and date; saving your own again stays one
+  click.
+
 ## Defaults and government falls: `#209`, `#210`, `#217` (2026-12-31, branch `fix/v1.11.0-defaults-and-falls`)
 
 Verified with automated tests only: **no on-screen check was done**.
