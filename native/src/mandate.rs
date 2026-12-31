@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::campaign::{CampaignState, CareerRank};
 use crate::choices::{self, Area, Choice};
-use crate::economy::{NationEconomy, SocialGroupId};
+use crate::economy::{
+    format_billions, weighted_approval, NationEconomy, SocialGroup, SocialGroupId,
+    DEFAULT_SPREAD_FADE_BPS_PER_MONTH,
+};
 use crate::game::GameClock;
 use crate::news::{NewsDraft, NewsLog};
 
@@ -92,42 +95,84 @@ impl DebtCrisisChoice {
     pub fn preview(self, nation: &NationEconomy) -> String {
         let plan = debt_crisis_plan(nation, self);
         let extra = match self {
-            Self::TroikaAusterity => format!(
-                "prestito ${:.1}B, welfare -2.5, sanità -1, infrastrutture -1 pt di PIL",
-                plan.loan_b
-            ),
-            Self::DebtRestructuring => {
+            Self::TroikaAusterity => {
+                let [welfare, healthcare, infrastructure] = plan.social_budgets;
                 format!(
-                    "creditori: taglio ${:.1}B, crescita -1.8 pt",
-                    plan.haircut_b
+                    "Prestito {} • % PIL: welfare {:.1} → {welfare:.1}, sanità {:.1} → {healthcare:.1}, infrastrutture {:.1} → {infrastructure:.1}",
+                    format_billions(plan.loan_b),
+                    nation.budget_welfare(),
+                    nation.budget_healthcare(),
+                    nation.budget_infrastructure(),
                 )
             }
-            Self::EmergencyWealthLevy => {
-                format!("prelievo ${:.1}B, patrimoniale fino a +4 pt", plan.levy_b)
-            }
+            Self::DebtRestructuring => format!(
+                "Taglio dei creditori {} • Crescita {:.1} → {:.1}%",
+                format_billions(plan.haircut_b),
+                nation.gdp_growth_pct,
+                plan.gdp_growth_pct
+            ),
+            Self::EmergencyWealthLevy => format!(
+                "Prelievo {} • Aliquota patrimoniale {:.1} → {:.1}%",
+                format_billions(plan.levy_b),
+                nation.wealth_tax(),
+                plan.wealth_tax
+            ),
         };
         let fall = if plan.government_falls {
-            " | Il governo cade"
+            "\nIl governo cade"
         } else {
             ""
         };
         format!(
-            "Cassa {:.1} → ${:.1}B • Debito/PIL {:.1} → {:.1}% • {extra} | Mercati: +{:.0} pb, riassorbiti in {} mesi{fall}",
-            nation.treasury_b,
-            plan.treasury_b,
+            "Cassa {} → {} • Debito/PIL {:.1} → {:.1}%\n\
+             Spread {:.0} → {:.0} pb solo nell'immediato • Penalità mercati +{:.0} pb, -{:.0} al mese per {} mesi\n\
+             Consenso {:.1} → {:.1}% • Stabilità {:.1} → {:.1}% • Proteste {:.1} → {:.1}% • CP {:.0} → {:.0}\n\
+             {extra}{fall}",
+            format_billions(nation.treasury_b),
+            format_billions(plan.treasury_b),
             nation.debt_to_gdp_pct,
             plan.debt_to_gdp_pct,
+            nation.spread_bps,
+            plan.spread_bps,
             plan.market_penalty_bps,
+            DEFAULT_SPREAD_FADE_BPS_PER_MONTH,
             plan.penalty_months(),
+            nation.approval_pct,
+            plan.approval_pct,
+            nation.stability_pct,
+            plan.stability_pct,
+            nation.unrest_pct,
+            plan.unrest_pct,
+            nation.political_capital,
+            plan.political_capital,
         )
+    }
+
+    /// Approval change of every social group for a first default.
+    fn group_delta(self, group: SocialGroupId) -> f64 {
+        use SocialGroupId::*;
+        match (self, group) {
+            (Self::TroikaAusterity, _) => -8.0,
+            (Self::DebtRestructuring, Business) => -14.0,
+            (Self::DebtRestructuring, MiddleClass) => -8.0,
+            (Self::DebtRestructuring, Retirees) => -7.0,
+            (Self::DebtRestructuring, Workers) => -5.0,
+            (Self::EmergencyWealthLevy, Business) => -18.0,
+            (Self::EmergencyWealthLevy, MiddleClass) => -12.0,
+            (Self::EmergencyWealthLevy, Farmers) => -8.0,
+            (Self::EmergencyWealthLevy, Retirees) => -7.0,
+            (Self::EmergencyWealthLevy, Workers) => -4.0,
+            _ => 0.0,
+        }
     }
 }
 
 /// Defaults within the memory of the markets that bring the government down.
 pub const DEFAULTS_BEFORE_FALL: u32 = 3;
 
-/// Books of one way out of a sovereign default. Nothing vanishes: what the treasury
-/// gains is new debt, except the declared `haircut_b` and `levy_b`.
+/// Everything one way out of a sovereign default leaves behind: the preview prints
+/// it and `resolve_debt_crisis` copies it on the nation. Nothing vanishes: what the
+/// treasury gains is new debt, except the declared `haircut_b` and `levy_b`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DebtCrisisPlan {
     pub loan_b: f64,
@@ -135,7 +180,17 @@ pub struct DebtCrisisPlan {
     pub haircut_b: f64,
     pub treasury_b: f64,
     pub debt_to_gdp_pct: f64,
+    pub spread_bps: f64,
     pub market_penalty_bps: f64,
+    pub gdp_growth_pct: f64,
+    pub approval_pct: f64,
+    pub stability_pct: f64,
+    pub unrest_pct: f64,
+    pub political_capital: f64,
+    pub wealth_tax: f64,
+    /// Welfare, healthcare and infrastructure, % of GDP.
+    pub social_budgets: [f64; 3],
+    social_groups: Vec<SocialGroup>,
     /// Defaults still remembered by the markets, this one included.
     pub defaults: u32,
     pub government_falls: bool,
@@ -143,12 +198,12 @@ pub struct DebtCrisisPlan {
 
 impl DebtCrisisPlan {
     fn penalty_months(&self) -> u32 {
-        (self.market_penalty_bps / crate::economy::DEFAULT_SPREAD_FADE_BPS_PER_MONTH).ceil() as u32
+        (self.market_penalty_bps / DEFAULT_SPREAD_FADE_BPS_PER_MONTH).ceil() as u32
     }
 }
 
 pub fn debt_crisis_plan(nation: &NationEconomy, choice: DebtCrisisChoice) -> DebtCrisisPlan {
-    let gdp_b = nation.gdp_b.max(0.5);
+    let gdp_b = nation.gdp_b.max(0.01);
     let hole_b = (-nation.treasury_b).max(0.0);
     let (loan_b, levy_b, haircut_b, base_penalty) = match choice {
         DebtCrisisChoice::TroikaAusterity => (round2(gdp_b * 0.018), 0.0, 0.0, 200.0),
@@ -159,13 +214,59 @@ pub fn debt_crisis_plan(nation: &NationEconomy, choice: DebtCrisisChoice) -> Deb
     let converted_b = (hole_b - levy_b - haircut_b).max(0.0);
     let debt_b = gdp_b * nation.debt_to_gdp_pct / 100.0 + converted_b + loan_b;
     let defaults = nation.recent_defaults + 1;
+    let severity = f64::from(defaults);
+    let market_penalty_bps = base_penalty + 120.0 * f64::from(defaults - 1);
+    let (stability, unrest, political_capital) = match choice {
+        DebtCrisisChoice::TroikaAusterity => (6.0, 10.0, 12.0),
+        DebtCrisisChoice::DebtRestructuring => (6.0, 9.0, 10.0),
+        DebtCrisisChoice::EmergencyWealthLevy => (7.0, 10.0, 14.0),
+    };
+    let mut social_groups = nation.social_groups.clone();
+    for group in &mut social_groups {
+        let delta = choice.group_delta(group.id) * severity;
+        group.approval = round2(clamp(group.approval + delta, 0.0, 100.0));
+    }
     DebtCrisisPlan {
         loan_b,
         levy_b,
         haircut_b,
         treasury_b: round2(nation.treasury_b.max(0.0) + loan_b + (levy_b - hole_b).max(0.0)),
         debt_to_gdp_pct: round2((debt_b / gdp_b * 100.0).min(320.0)),
-        market_penalty_bps: base_penalty + 120.0 * f64::from(defaults - 1),
+        spread_bps: round2(clamp(
+            nation.spread_bps - nation.overdraft_spread_bps() - nation.default_spread_bps
+                + market_penalty_bps,
+            15.0,
+            1200.0,
+        )),
+        market_penalty_bps,
+        gdp_growth_pct: if choice == DebtCrisisChoice::DebtRestructuring {
+            round2(clamp(nation.gdp_growth_pct - 1.8, -9.5, 11.0))
+        } else {
+            nation.gdp_growth_pct
+        },
+        approval_pct: weighted_approval(&social_groups),
+        stability_pct: round2(clamp(
+            nation.stability_pct - stability * severity,
+            nation.stability_pct.min(20.0),
+            95.0,
+        )),
+        unrest_pct: round2(clamp(nation.unrest_pct + unrest * severity, 0.0, 95.0)),
+        political_capital,
+        wealth_tax: if choice == DebtCrisisChoice::EmergencyWealthLevy {
+            round2((nation.wealth_tax() + 4.0).min(15.0))
+        } else {
+            nation.wealth_tax()
+        },
+        social_budgets: if choice == DebtCrisisChoice::TroikaAusterity {
+            nation.troika_budgets()
+        } else {
+            [
+                nation.budget_welfare(),
+                nation.budget_healthcare(),
+                nation.budget_infrastructure(),
+            ]
+        },
+        social_groups,
         defaults,
         government_falls: defaults >= DEFAULTS_BEFORE_FALL,
     }
@@ -1679,55 +1780,20 @@ pub fn resolve_debt_crisis(
     // The next default needs its own warning.
     mandate.last_default_warning_day = 0;
 
-    let spread_without_hole = nation.spread_bps - nation.overdraft_spread_bps();
-    nation.spread_bps = round2(clamp(
-        spread_without_hole - nation.default_spread_bps + plan.market_penalty_bps,
-        15.0,
-        1200.0,
-    ));
-    nation.default_spread_bps = plan.market_penalty_bps;
-    nation.recent_defaults = plan.defaults;
     nation.treasury_b = plan.treasury_b;
     nation.debt_to_gdp_pct = plan.debt_to_gdp_pct;
-    let severity = f64::from(plan.defaults);
-
-    let (stability, unrest) = match choice {
-        DebtCrisisChoice::TroikaAusterity => {
-            nation.apply_troika_austerity_cuts();
-            nation.political_capital = 12.0;
-            nation.shift_all_groups(-8.0 * severity, &[]);
-            (6.0, 10.0)
-        }
-        DebtCrisisChoice::DebtRestructuring => {
-            nation.gdp_growth_pct = round2(clamp(nation.gdp_growth_pct - 1.8, -9.5, 11.0));
-            nation.political_capital = 10.0;
-            nation.shift_groups(&[
-                (SocialGroupId::Business, -14.0 * severity),
-                (SocialGroupId::MiddleClass, -8.0 * severity),
-                (SocialGroupId::Retirees, -7.0 * severity),
-                (SocialGroupId::Workers, -5.0 * severity),
-            ]);
-            (6.0, 9.0)
-        }
-        DebtCrisisChoice::EmergencyWealthLevy => {
-            nation.apply_emergency_wealth_levy(4.0);
-            nation.political_capital = 14.0;
-            nation.shift_groups(&[
-                (SocialGroupId::Business, -18.0 * severity),
-                (SocialGroupId::MiddleClass, -12.0 * severity),
-                (SocialGroupId::Farmers, -8.0 * severity),
-                (SocialGroupId::Retirees, -7.0 * severity),
-                (SocialGroupId::Workers, -4.0 * severity),
-            ]);
-            (7.0, 10.0)
-        }
-    };
-    nation.stability_pct = round2(clamp(
-        nation.stability_pct - stability * severity,
-        nation.stability_pct.min(20.0),
-        95.0,
-    ));
-    nation.unrest_pct = round2(clamp(nation.unrest_pct + unrest * severity, 0.0, 95.0));
+    nation.spread_bps = plan.spread_bps;
+    nation.default_spread_bps = plan.market_penalty_bps;
+    nation.recent_defaults = plan.defaults;
+    nation.gdp_growth_pct = plan.gdp_growth_pct;
+    nation.approval_pct = plan.approval_pct;
+    nation.stability_pct = plan.stability_pct;
+    nation.unrest_pct = plan.unrest_pct;
+    nation.political_capital = plan.political_capital;
+    if choice == DebtCrisisChoice::TroikaAusterity {
+        nation.set_social_budgets(plan.social_budgets);
+    }
+    nation.set_wealth_tax(plan.wealth_tax);
 
     let title = match choice {
         DebtCrisisChoice::TroikaAusterity => "commissariamento Troika e piano di austerità",
@@ -1738,16 +1804,16 @@ pub fn resolve_debt_crisis(
     };
     let financing = match choice {
         DebtCrisisChoice::TroikaAusterity => format!(
-            "La linea di credito da ${:.1}B e il buco di cassa entrano nel debito",
-            plan.loan_b
+            "La linea di credito da {} e il buco di cassa entrano nel debito",
+            format_billions(plan.loan_b)
         ),
         DebtCrisisChoice::DebtRestructuring => format!(
-            "I creditori rinunciano a ${:.1}B, il resto del buco di cassa diventa debito",
-            plan.haircut_b
+            "I creditori rinunciano a {}, il resto del buco di cassa diventa debito",
+            format_billions(plan.haircut_b)
         ),
         DebtCrisisChoice::EmergencyWealthLevy => format!(
-            "Il prelievo da ${:.1}B copre parte del buco di cassa, il resto diventa debito",
-            plan.levy_b
+            "Il prelievo da {} copre parte del buco di cassa, il resto diventa debito",
+            format_billions(plan.levy_b)
         ),
     };
     let mut body = format!(
@@ -1761,6 +1827,7 @@ pub fn resolve_debt_crisis(
     } else if plan.defaults > 1 {
         body.push_str(" È il secondo default ravvicinato: al prossimo il governo cade.");
     }
+    nation.social_groups = plan.social_groups;
     vec![NewsDraft {
         day,
         category: "economy",
@@ -2844,5 +2911,132 @@ mod tests {
             "pre-existing treaty must not fulfill energy promise after transition: {:?}",
             m.promises
         );
+    }
+
+    /// Issue #118: what the button says is what the nation gets, whatever its size.
+    #[test]
+    fn issue118_debt_crisis_preview_and_effect_match() {
+        for iso in ["840", "380", "084", "548"] {
+            for choice in DebtCrisisChoice::ALL {
+                let mut nation = economy_for(iso).expect(iso);
+                nation.treasury_b = round2(-nation.gdp_b * 0.06);
+                nation.spread_bps = 420.0;
+                let before = nation.clone();
+                let preview = choice.preview(&before);
+                resolve_debt_crisis(&mut MandateState::default(), &mut nation, choice, 90);
+                let mut expected = vec![
+                    format!(
+                        "Cassa {} → {}",
+                        format_billions(before.treasury_b),
+                        format_billions(nation.treasury_b)
+                    ),
+                    format!(
+                        "Debito/PIL {:.1} → {:.1}%",
+                        before.debt_to_gdp_pct, nation.debt_to_gdp_pct
+                    ),
+                    format!(
+                        "Spread 420 → {:.0} pb solo nell'immediato",
+                        nation.spread_bps
+                    ),
+                    format!("+{:.0} pb", nation.default_spread_bps),
+                    format!(
+                        "Consenso {:.1} → {:.1}%",
+                        before.approval_pct, nation.approval_pct
+                    ),
+                    format!(
+                        "Stabilità {:.1} → {:.1}%",
+                        before.stability_pct, nation.stability_pct
+                    ),
+                    format!(
+                        "Proteste {:.1} → {:.1}%",
+                        before.unrest_pct, nation.unrest_pct
+                    ),
+                    format!(
+                        "CP {:.0} → {:.0}",
+                        before.political_capital, nation.political_capital
+                    ),
+                ];
+                match choice {
+                    DebtCrisisChoice::TroikaAusterity => expected.push(format!(
+                        "welfare {:.1} → {:.1}, sanità {:.1} → {:.1}, infrastrutture {:.1} → {:.1}",
+                        before.budget_welfare(),
+                        nation.budget_welfare(),
+                        before.budget_healthcare(),
+                        nation.budget_healthcare(),
+                        before.budget_infrastructure(),
+                        nation.budget_infrastructure()
+                    )),
+                    DebtCrisisChoice::DebtRestructuring => expected.push(format!(
+                        "Crescita {:.1} → {:.1}%",
+                        before.gdp_growth_pct, nation.gdp_growth_pct
+                    )),
+                    DebtCrisisChoice::EmergencyWealthLevy => expected.push(format!(
+                        "patrimoniale {:.1} → {:.1}%",
+                        before.wealth_tax(),
+                        nation.wealth_tax()
+                    )),
+                }
+                for text in expected {
+                    assert!(
+                        preview.contains(&text),
+                        "{iso} {choice:?}: «{text}» not in «{preview}»"
+                    );
+                }
+                // The money is the same share of GDP everywhere, cents aside.
+                let plan = debt_crisis_plan(&before, choice);
+                let share = match choice {
+                    DebtCrisisChoice::TroikaAusterity => 0.018,
+                    DebtCrisisChoice::DebtRestructuring => 0.06 * 0.4,
+                    DebtCrisisChoice::EmergencyWealthLevy => 0.012,
+                };
+                let amount = plan.loan_b + plan.haircut_b + plan.levy_b;
+                assert!(
+                    (amount - before.gdp_b * share).abs() <= 0.0101,
+                    "{iso} {choice:?}: {amount}"
+                );
+            }
+        }
+    }
+
+    /// Issue #118: the declared penalty is in the spread the day after, and fades at
+    /// the declared pace.
+    #[test]
+    fn issue118_market_penalty_lasts_as_announced() {
+        use crate::nexus::ScenarioId;
+        use crate::sim::harness::Run;
+        for iso in ["840", "380", "084"] {
+            let mut run = Run::new(iso, ScenarioId::Sandbox2026, 3);
+            run.advance(1);
+            let index = run.nations.iter().position(|n| n.iso_num == iso).unwrap();
+            run.nations[index].treasury_b = round2(-run.nations[index].gdp_b * 0.06);
+            let plan = debt_crisis_plan(&run.nations[index], DebtCrisisChoice::TroikaAusterity);
+            resolve_debt_crisis(
+                &mut run.mandate,
+                &mut run.nations[index],
+                DebtCrisisChoice::TroikaAusterity,
+                1,
+            );
+            let gap = |run: &Run| {
+                let mut with = Run::new(iso, ScenarioId::Sandbox2026, 3);
+                with.clone_world(run);
+                let mut without = Run::new(iso, ScenarioId::Sandbox2026, 3);
+                without.clone_world(run);
+                without.nations[index].default_spread_bps = 0.0;
+                with.advance(1);
+                without.advance(1);
+                with.nations[index].spread_bps - without.nations[index].spread_bps
+            };
+            let next_day = gap(&run);
+            assert!(
+                (next_day - plan.market_penalty_bps).abs() < 0.02,
+                "{iso}: {next_day}"
+            );
+            run.advance(31);
+            assert_eq!(
+                run.nations[index].default_spread_bps,
+                plan.market_penalty_bps - DEFAULT_SPREAD_FADE_BPS_PER_MONTH,
+                "{iso}"
+            );
+        }
     }
 }

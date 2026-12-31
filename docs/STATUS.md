@@ -175,6 +175,20 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Scelte di crisi: `#118`, `#126` (2026-12-31, branch `fix/v1.9.0-crisis-choices`)
+
+- **Crisi del debito (`#118`)**: `debt_crisis_plan` calcola tutto ciò che la scelta lascia
+  (cassa, debito, spread, consenso, stabilità, proteste, Capitale Politico, tagli o
+  aliquota); il pulsante lo scrive, `resolve_debt_crisis` lo copia. Lo spread totale è
+  dichiarato immediato, la penalità dei mercati con durata e calo mensile. Importi in
+  percentuale del PIL, senza minimi in miliardi.
+- **GW d'emergenza (`#126`)**: import, turbine mobili e GNL danno potenza per 120, 180 e
+  120 giorni, scritti nel testo e salvati (`emergency_power`); poi spariscono, con una notizia.
+  Non sono centrali: obiettivi, promesse e dismissioni non li contano. Le due scelte
+  permanenti dell'impianto contestato aprono un cantiere a gas di 140 giorni.
+- I salvataggi vecchi si caricano; le centrali d'emergenza già ricevute restano dove sono.
+- Solo test automatici, salvo quanto scritto nella PR: accettazione a schermo di Nicholas.
+
 ## Codice morto: `#107` (2026-12-30, branch `chore/v1.8.0-dead-code`)
 
 - Nessun `#[allow(dead_code)]` nel crate: il codice senza chiamanti è rimosso, quello usato

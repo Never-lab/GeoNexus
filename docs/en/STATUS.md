@@ -151,6 +151,20 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Crisis choices: `#118`, `#126` (2026-12-31, branch `fix/v1.9.0-crisis-choices`)
+
+- **Debt crisis (`#118`)**: `debt_crisis_plan` works out everything a choice leaves behind
+  (cash, debt, spread, approval, stability, unrest, Political Capital, cuts or tax rate); the
+  button prints it and `resolve_debt_crisis` copies it. The total spread is declared as
+  immediate, the market penalty with its duration and monthly fade. Amounts are a share of
+  GDP, with no minimum in billions.
+- **Emergency GW (`#126`)**: imports, mobile turbines and LNG give power for 120, 180 and 120
+  days, written in the text and saved (`emergency_power`); then they go, with a news item.
+  They are not plants: goals, promises and decommissioning ignore them. The two permanent
+  choices of the contested site open a 140-day gas building site.
+- Old saves load; emergency plants already granted stay where they are.
+- Automated tests only, except what the PR says: on-screen acceptance is Nicholas's.
+
 ## Dead code: `#107` (2026-12-30, branch `chore/v1.8.0-dead-code`)
 
 - No `#[allow(dead_code)]` left in the crate: code without callers is gone, test-only code

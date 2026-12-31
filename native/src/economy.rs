@@ -167,6 +167,9 @@ pub struct NationEconomy {
     /// Temporary changes to reserve and bills, each with its own expiry (#115).
     #[serde(default)]
     pub(crate) energy_effects: Vec<EnergyEffect>,
+    /// Emergency supplies bought in a crisis: they expire and are not plants (#126).
+    #[serde(default)]
+    pub(crate) emergency_power: Vec<EmergencyPower>,
     sanctioned_by: f64,
     sanction_trade: f64,
     sanction_finance: f64,
@@ -682,6 +685,19 @@ pub fn advance_world(
         let detailed = nation.is_major || nation.iso_num == player_iso;
         nation.advance_plants(day, detailed);
         nation.tick_energy_effects();
+        let ended_gw = nation.tick_emergency_power();
+        if ended_gw > 0.0 && nation.iso_num == player_iso {
+            war_news.push(crate::news::NewsDraft {
+                day,
+                category: "energy",
+                severity: "warning",
+                title: format!("{}: finisce la fornitura d’emergenza", nation.name),
+                body: format!(
+                    "Escono dalla rete {ended_gw:.2} GW temporanei: da oggi contano solo le centrali e i trattati."
+                ),
+                nation_iso: nation.iso_num.clone(),
+            });
+        }
         if nation.intel_grid_sabotage_days > 0 {
             nation.intel_grid_sabotage_days -= 1;
         }
@@ -1101,7 +1117,9 @@ impl NationEconomy {
         }
         let strike_energy = 1.0 - (strike * 0.1).min(0.15);
         let supply =
-            round2((supply_raw * strike_energy * war_energy + treaty.energy_bonus_gw).max(0.0));
+            round2((supply_raw * strike_energy * war_energy + treaty.energy_bonus_gw).max(0.0))
+                + self.emergency_gw();
+        let supply = round2(supply);
         let base_ratio = if demand > 0.0 { supply / demand } else { 1.2 };
         let ratio = round2(clamp(
             base_ratio
@@ -3040,7 +3058,17 @@ pub fn compute_nation_breakdowns(
         format!("+{raw_op_gw:.1} GW"),
         false,
     )];
-    let derate_gw = round2(nation.energy_supply_gw - treaty_mods.energy_bonus_gw - raw_op_gw);
+    for power in &nation.emergency_power {
+        energy_factors.push(make_factor(
+            &format!("{} (ancora {}g)", power.source, power.days_left),
+            power.gw,
+            format!("+{:.2} GW", power.gw),
+            false,
+        ));
+    }
+    let derate_gw = round2(
+        nation.energy_supply_gw - treaty_mods.energy_bonus_gw - nation.emergency_gw() - raw_op_gw,
+    );
     if derate_gw.abs() >= 0.2 {
         energy_factors.push(make_factor(
             if derate_gw < 0.0 {
@@ -3562,6 +3590,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         scenario_spread_shock_bps: 0.0,
         scenario_reserve_shock: 0.0,
         energy_effects: Vec::new(),
+        emergency_power: Vec::new(),
         scenario_elec_price_shock: 0.0,
         sanctioned_by: seed.sanctioned_by,
         sanction_trade: seed.sanctioned_by,
@@ -3865,7 +3894,41 @@ pub(crate) struct EnergyEffect {
     pub days_left: u32,
 }
 
+/// Capacity rented or imported during a crisis. It adds its GW to the grid until it
+/// expires; it is not a plant, so goals and promises never count it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct EmergencyPower {
+    pub source: String,
+    pub gw: f64,
+    pub days_left: u32,
+}
+
 impl NationEconomy {
+    /// Total GW of the emergency supplies still running.
+    pub(crate) fn emergency_gw(&self) -> f64 {
+        self.emergency_power.iter().map(|power| power.gw).sum()
+    }
+
+    /// Start an emergency supply. The same source is renewed, not stacked.
+    pub(crate) fn add_emergency_power(&mut self, source: &str, gw: f64, days: u32) {
+        self.emergency_power.retain(|power| power.source != source);
+        self.emergency_power.push(EmergencyPower {
+            source: source.to_string(),
+            gw,
+            days_left: days,
+        });
+    }
+
+    /// One day less for every emergency supply. Returns the GW that ended today.
+    fn tick_emergency_power(&mut self) -> f64 {
+        let before = self.emergency_gw();
+        for power in &mut self.emergency_power {
+            power.days_left = power.days_left.saturating_sub(1);
+        }
+        self.emergency_power.retain(|power| power.days_left > 0);
+        before - self.emergency_gw()
+    }
+
     /// Start a temporary energy effect. The same source is renewed, not stacked.
     pub(crate) fn add_energy_effect(&mut self, source: &str, reserve: f64, price: f64, days: u32) {
         if let Some(index) = self.energy_effects.iter().position(|e| e.source == source) {
@@ -4285,13 +4348,16 @@ impl NationEconomy {
         crate::laws::effects(&self.law_ids)
     }
 
-    pub(crate) fn add_emergency_gas(&mut self, capacity_gw: f64) {
+    /// Building site of a gas plant decided in a crisis: same time and running cost
+    /// per GW as one ordered from the Energy panel.
+    pub(crate) fn open_gas_site(&mut self, capacity_gw: f64) {
+        let (blueprint_gw, _, build_days_left) = plant_blueprint(PlantKind::Gas);
         self.plants.push(PlantSeed {
             kind: PlantKind::Gas,
             capacity_gw,
-            build_days_left: 0,
-            maintenance_b: 0.14,
-            co2_per_gw: 2.2,
+            build_days_left,
+            maintenance_b: plant_blueprint_maintenance(PlantKind::Gas) * capacity_gw / blueprint_gw,
+            co2_per_gw: 0.0,
             lat: None,
             lon: None,
         });
@@ -4337,10 +4403,21 @@ impl NationEconomy {
         self.political_capital = self.political_capital.min(20.0);
     }
 
-    pub(crate) fn apply_troika_austerity_cuts(&mut self) {
-        self.budget_welfare = round2((self.budget_welfare - 2.5).max(5.0));
-        self.budget_healthcare = round2((self.budget_healthcare - 1.0).max(2.0));
-        self.budget_infrastructure = round2((self.budget_infrastructure - 1.0).max(1.0));
+    /// Welfare, healthcare and infrastructure spending (% of GDP) after the troika cuts.
+    /// A budget already under its floor is left alone.
+    pub(crate) fn troika_budgets(&self) -> [f64; 3] {
+        let cut = |value: f64, by: f64, floor: f64| round2((value - by).max(floor.min(value)));
+        [
+            cut(self.budget_welfare, 2.5, 5.0),
+            cut(self.budget_healthcare, 1.0, 2.0),
+            cut(self.budget_infrastructure, 1.0, 1.0),
+        ]
+    }
+
+    pub(crate) fn set_social_budgets(&mut self, [welfare, healthcare, infrastructure]: [f64; 3]) {
+        self.budget_welfare = welfare;
+        self.budget_healthcare = healthcare;
+        self.budget_infrastructure = infrastructure;
         self.budget_pct = round2(
             self.budget_healthcare
                 + self.budget_education
@@ -4352,8 +4429,8 @@ impl NationEconomy {
         );
     }
 
-    pub(crate) fn apply_emergency_wealth_levy(&mut self, delta_pp: f64) {
-        self.wealth_tax = round2((self.wealth_tax + delta_pp).min(15.0));
+    pub(crate) fn set_wealth_tax(&mut self, rate: f64) {
+        self.wealth_tax = rate;
     }
 
     pub(crate) fn nudge_tariffs_by(&mut self, delta: f64) {
@@ -4744,7 +4821,7 @@ fn tax_share_values(nation: &NationEconomy) -> f64 {
         + 0.068
 }
 
-fn weighted_approval(groups: &[SocialGroup]) -> f64 {
+pub(crate) fn weighted_approval(groups: &[SocialGroup]) -> f64 {
     if groups.is_empty() {
         return 50.0;
     }
@@ -5073,6 +5150,11 @@ fn plant_blueprint(kind: PlantKind) -> (f64, f64, u32) {
         PlantKind::Hydro => (2.0, 5.5, 240),
         PlantKind::Coal => (2.2, 2.0, 120),
     }
+}
+
+/// Building time of a gas plant, in days.
+pub(crate) fn gas_site_days() -> u32 {
+    plant_blueprint(PlantKind::Gas).2
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6059,7 +6141,9 @@ pub fn decommission_player_plant(
         let current_ratio = nations[nation_index].energy_reserve_ratio;
         let current_supply = nations[nation_index].energy_supply_gw;
         let current_demand = nations[nation_index].energy_demand_gw.max(0.1);
-        let remaining_supply = (current_supply - plant.capacity_gw).max(0.0);
+        // Emergency supplies are about to end: they cannot replace a plant.
+        let remaining_supply =
+            (current_supply - nations[nation_index].emergency_gw() - plant.capacity_gw).max(0.0);
         if current_ratio >= 0.85 && remaining_supply / current_demand < 0.85 {
             return Err(
                 "Dismissione bloccata: la riserva elettrica scenderebbe sotto l'85% causando blackout. Costruisci prima capacità sostitutiva."
@@ -6068,7 +6152,8 @@ pub fn decommission_player_plant(
         }
     }
     let refund = if plant.build_days_left > 0 {
-        round2(plant_blueprint(plant.kind).1 * 0.4)
+        let (blueprint_gw, cost_b, _) = plant_blueprint(plant.kind);
+        round2(cost_b * 0.4 * plant.capacity_gw / blueprint_gw)
     } else {
         0.0
     };
