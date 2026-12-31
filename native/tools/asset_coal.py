@@ -8,9 +8,10 @@ python tools/asset_coal.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, lerp, rect, run_pipeline, site, smoothstep
+from surface_kit import dressed
 
 BUDGET = 4000
-MATERIALS = {
+MATERIALS = dressed({
     "Pad": {"color": "#7B7A70", "roughness": 0.94, "metallic": 0.0, "variation": ("#5F5E56", 0.55, 5)},
     "Asphalt": {"color": "#3A3C3F", "roughness": 0.94, "metallic": 0.0},
     "Brick": {"color": "#9A5138", "roughness": 0.80, "metallic": 0.0, "variation": ("#7A3D2A", 0.5, 7)},
@@ -23,7 +24,7 @@ MATERIALS = {
     "Yellow": {"color": "#E9B32A", "roughness": 0.45, "metallic": 0.15},
     "Dark": {"color": "#2C3238", "roughness": 0.80, "metallic": 0.20},
     "Light": {"color": "#FFDF9A", "roughness": 0.30, "metallic": 0.0, "emissive": "#FFC860"},
-}
+})
 
 RECT = "rectang"
 PLAN = {
@@ -143,7 +144,7 @@ def build(plan):
     for item in plan["SILO"]:
         (sx0, sz0), r = site(item["center"]), item["radius"] / 100
         m.hard_lathe("Concrete", (sx0, 0, sz0), [(pad, r), (0.24, r)], 20)
-        m.hard_lathe("Roof", (sx0, 0, sz0), [(0.24, r + 0.004), (0.29, 0.012), (0.305, 0.012)], 20, cap_end=True)
+        m.hard_lathe("Steel", (sx0, 0, sz0), [(0.24, r + 0.004), (0.29, 0.012), (0.305, 0.012)], 20, cap_end=True)
         m.hard_lathe("Red", (sx0, 0, sz0), [(0.20, r + 0.002), (0.222, r + 0.002)], 20)
     a, b = (site(i["center"]) for i in plan["SILO"])
     m.beam("Dark", (a[0], 0.262, a[1]), (b[0], 0.262, b[1]), 0.022, 0.012)
@@ -176,12 +177,12 @@ def build(plan):
     # --- conveyor gallery from the transfer house to the bunker
     x, z, sx, sz = rect(plan["TRANSFER"][0])
     m.box("Wall", (x, pad, z), (sx, 0.17 - pad, sz), bevel=0.006)
-    m.box("Roof", (x, 0.17, z), (sx * 0.8, 0.012, sz * 0.8))
+    m.box("Steel", (x, 0.17, z), (sx * 0.8, 0.012, sz * 0.8))
     (ax, az), (bx, bz) = (site(p) for p in plan["CONVEYOR"][0]["points"])
     start, end = (ax, belt_low, az), (bx, belt_high, bz)
     m.beam("Yellow", start, end, 0.046, 0.036)
     lift = lambda p: (p[0], p[1] + 0.036, p[2])
-    m.beam("Roof", lift(start), lift(end), 0.054, 0.008)
+    m.beam("Steel", lift(start), lift(end), 0.054, 0.008)
     for t in (0.20, 0.56):
         px, py, pz = (lerp(p, q, t) for p, q in zip(start, end))
         dx, dz = (bz - az), -(bx - ax)

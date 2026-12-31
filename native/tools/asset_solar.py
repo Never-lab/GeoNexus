@@ -8,9 +8,10 @@ python tools/asset_solar.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, rect, run_pipeline, site
+from surface_kit import dressed, overgrow
 
 BUDGET = 4000
-MATERIALS = {
+MATERIALS = dressed({
     "Grass": {"color": "#6E7F4E", "roughness": 0.95, "metallic": 0.0, "variation": ("#53643A", 0.6, 6)},
     "Gravel": {"color": "#A79C86", "roughness": 0.95, "metallic": 0.0, "variation": ("#857B68", 0.5, 8)},
     "Cell": {"color": "#12305F", "roughness": 0.16, "metallic": 0.55, "variation": ("#1C4A86", 0.45, 4)},
@@ -20,7 +21,7 @@ MATERIALS = {
     "Dark": {"color": "#2E363C", "roughness": 0.80, "metallic": 0.20},
     "Orange": {"color": "#E0702A", "roughness": 0.50, "metallic": 0.10},
     "Light": {"color": "#9BF0B4", "roughness": 0.30, "metallic": 0.0, "emissive": "#5CE08A"},
-}
+}, Gravel=("earth", 2.5, True))
 
 RECT = "rectang"
 ROWS = (12, 30.5, 49, 67.5, 86)
@@ -118,6 +119,7 @@ def build(plan):
         cx = (ax + bx) / 2 + k * 0.055
         m.hard_lathe("Orange", (cx, 0, az), [(gantry_top - 0.055, 0.008), (gantry_top - 0.012, 0.008)], 8)
         m.tube("Dark", (cx, gantry_top - 0.055, az), (x + k * sx * 0.3, pad + 0.113, z), 0.003, 4)
+    overgrow(m, pad, 70, 0.020, [rect(i) for i in plan["ROAD"]])
     return m
 
 

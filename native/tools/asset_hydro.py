@@ -8,9 +8,10 @@ python tools/asset_hydro.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, lerp, polyline_at, rect, run_pipeline, site, smoothstep
+from surface_kit import dressed
 
 BUDGET = 4000
-MATERIALS = {
+MATERIALS = dressed({
     "Rock": {"color": "#77736A", "roughness": 0.92, "metallic": 0.0, "variation": ("#4E4C48", 0.6, 5)},
     "Grass": {"color": "#7E9164", "roughness": 0.95, "metallic": 0.0, "variation": ("#A39C6A", 0.55, 4)},
     "Concrete": {"color": "#C9C7BD", "roughness": 0.80, "metallic": 0.02, "variation": ("#99988F", 0.45, 6)},
@@ -22,7 +23,7 @@ MATERIALS = {
     "Roof": {"color": "#334A57", "roughness": 0.46, "metallic": 0.50},
     "Safety": {"color": "#D17A1F", "roughness": 0.48, "metallic": 0.18},
     "Light": {"color": "#FFDF9A", "roughness": 0.30, "metallic": 0.0, "emissive": "#FFC860"},
-}
+})
 
 RECT = "rectang"
 PLAN = {

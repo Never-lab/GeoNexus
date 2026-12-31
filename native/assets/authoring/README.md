@@ -28,6 +28,14 @@ python tools/asset_<slot>.py import                    # 5. copia in src/assets/
   aggiungere lo slot a `ORIGINAL_MODELS` (`world3d/models.rs`), l'`embedded_asset!`
   in `main.rs` e la riga nel test `original_models_are_self_contained_…`.
 - `tools/asset_kit.py` contiene la parte comune (solo libreria standard Python).
+- `tools/surface_kit.py` genera le superfici ripetibili (tegole, mattoni, lastre, zincato,
+  roccia, erba…) in `_surfaces/`, locale: dopo aver cambiato una ricetta si cancella la
+  cartella. `dressed()` sceglie la ricetta dal nome del materiale. Con
+  `tools/terrain_kit.py` (rocce, alberi, canne) e `tools/mountain_kit.py` (erosione dei
+  rilievi) richiede numpy e Pillow, solo per la lavorazione.
+- Le superfici dicono cos'è l'oggetto: strade, piste e muri in servizio sono integri,
+  l'usura è polvere, pioggia e scolorimento. Dopo ogni texture tre giri di controllo da
+  vicino: verso e scala del motivo, stiramenti sulle falde, materiale giusto sulla faccia.
 
 ## Specifiche
 
@@ -74,15 +82,58 @@ passare il nucleare per le stesse fasi `texture` e `import`.
 | `wind` | 2.842 | 3 rotori animati | approvazione visiva |
 | `gas` | 3.604 | — | ventole del condensatore ferme |
 | `coal` | 3.018 | fumo dal camino | approvazione visiva |
-| `solar` | 1.718 | — | approvazione visiva |
-| `city_skyline` | 2.262 | blackout (materiale `Light`), altezza per PIL | approvazione visiva |
+| `solar` | 2.418 | — | approvazione visiva |
+| `city_skyline` | 2.352 | blackout (materiale `Light`), altezza per PIL | approvazione visiva |
 | `ai_datacenter` | 3.828 | attivo/standby (`LightCyan`, `LightViolet`), anello pulsante | approvazione visiva; provare standby e Globo |
 | `carrier` | 702 | anello d'allerta e radar aggiunti dal motore | approvazione visiva |
 | `airliner` | 700 | slot nuovo | guardarlo da vicino in gioco |
 | `drone` | 966 | slot nuovo, elica `rotor_0`; usato nei raid di droni | prova in gioco |
-| `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
+| `construction` | 2.290 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
 | `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
 | `globe` | 1.280 | UV equirettangolari; oceano WGSL e Blue Marble restano nel motore | approvazione visiva in gioco |
+
+### In revisione: fasi 1–4 fatte, non ancora nel gioco (v1.12.0, #242 e #244)
+
+I GLB texturizzati sono locali: si rigenerano con `texture`. Nicholas ha approvato le
+anteprime il 2026-12-31. Manca la fase 5: questi slot non esistono ancora nel motore.
+
+| Slot | Triangoli | Stati di gioco | Note |
+|---|---:|---|---|
+| `pylon` | 1.118 | — | la linea corre lungo Z locale, bracci lungo X; niente piano `Ground`, perché ruotando con la linea girerebbe anche l'ombra |
+| `village` | 2.020 | blackout (`Light`, `Window`, `Stone*`, `Terracotta`) | primo livello di crescita |
+| `town` | 2.322 | blackout, come sopra più `GlassTeal` | livello intermedio |
+| `airport` | 1.860 | blackout (`Light`, `Window`, `GlassBlue`) | aerei fermi, parte della mesh; pista verso +Z |
+| `fishing_boat` | 740 | — | prua verso −Z, base dello scafo a Y=0 |
+| `mountain_peak` | 2.878 | — | massiccio, texture 1024; ruotabile |
+| `mountain_ridge` | 2.878 | — | tratto di cresta, da ripetere lungo la catena; texture 1024; ruotabile |
+| `mountain_hills` | 2.660 | — | colline boscose; texture 1024; ruotabile |
+| `bridge` | 1.124 | blackout (`Light`) | ponte di pietra per una città oltre il fiume; ruotabile |
+| `river_bank` | 820 | — | tratto di riva, da ripetere lungo il fiume; ruotabile |
+| `river_rocks` | 522 | — | isolotto e scogli in mezzo al fiume; ruotabile |
+
+`city_skyline` e i nove siti (`nuclear`, `coal`, `gas`, `hydro`, `solar`, `wind`, `port`,
+`construction`, `ai_datacenter`) hanno le stesse superfici e sono **già in gioco**, approvati da
+Nicholas sulle anteprime. La geometria dei siti è quella di prima: solo `solar` e `construction`
+aggiungono ciuffi d'erba. `dressed(…, Nome=(ricetta, ripetizioni, tinta))` cambia una superficie
+su un solo modello. Le versioni in gioco fino alla v1.11.0 si recuperano dalla storia:
+`git show 5264241:native/src/assets/models/<slot>.glb`.
+
+Per i modelli con queste superfici `import` usa `slim_glb.slim(…, small=0)`: colore a grandezza
+piena (mattoni e giunti si perderebbero), rilievo e rugosità dimezzati.
+
+`village`, `town` e `city_skyline` usano lo stesso incrocio di strade e le stesse
+vernici: i pezzi comuni sono in `tools/settlement_kit.py`. L'ombra di `village`, `town`
+e `airport` è stampata nel piano `Ground`: in gioco non vanno ruotati.
+
+Punti di aggancio dei cavi di `pylon`, in coordinate del modello (x, y, z). Si
+ristampano con `python tools/asset_pylon.py hooks`, che li legge dal DXF:
+
+| Cavo | Sinistra | Destra |
+|---|---|---|
+| Braccio basso | (−0,250, 0,470, 0) | (+0,250, 0,470, 0) |
+| Braccio medio | (−0,330, 0,620, 0) | (+0,330, 0,620, 0) |
+| Braccio alto | (−0,220, 0,770, 0) | (+0,220, 0,770, 0) |
+| Fune di guardia (una, in cima) | (0, 0,995, 0) | |
 
 `globe` è l'eccezione dimensionale alla miniatura 1×1: la mesh ha raggio `2.0`,
 coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animata
