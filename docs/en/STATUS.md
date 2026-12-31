@@ -167,6 +167,18 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - Old saves load: the effects are derived from the doctrines already adopted.
 - Automated tests only, except what the PR says: on-screen acceptance is Nicholas's.
 
+## Defaults and government falls: `#209`, `#210`, `#217` (2026-12-31, branch `fix/v1.11.0-defaults-and-falls`)
+
+Verified with automated tests only: **no on-screen check was done**.
+
+- **`#217`**: an emergency is paid with the cash available and then with debt, never twice.
+  The preview shows both parts.
+- **`#210`**: a default counts for ten years (`default_memory_until`) and the third brings
+  the government down. The spread penalty still fades by 10 points a month.
+- **`#209`**: after a fall the no-confidence motion is locked for 180 days. If the other
+  parties have no majority the vote comes after 60 days instead of 180. For a year the
+  party loses 2 to 6 points at the vote, by cause, and gets no new-government bonus.
+
 ## Crisis choices: `#118`, `#126` (2026-12-31, branch `fix/v1.9.0-crisis-choices`)
 
 - **Debt crisis (`#118`)**: `debt_crisis_plan` works out everything a choice leaves behind

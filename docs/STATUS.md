@@ -192,6 +192,18 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - I salvataggi vecchi si caricano: gli effetti si ricavano dalle dottrine già adottate.
 - Solo test automatici, salvo quanto scritto nella PR: accettazione a schermo di Nicholas.
 
+## Default e cadute di governo: `#209`, `#210`, `#217` (2026-12-31, branch `fix/v1.11.0-defaults-and-falls`)
+
+Verificati solo con i test automatici: **la prova a schermo non è stata eseguita**.
+
+- **`#217`**: un'emergenza si paga con la cassa disponibile e poi a debito, mai due volte.
+  L'anteprima mostra le due quote.
+- **`#210`**: un default conta per dieci anni (`default_memory_until`), il terzo fa cadere
+  il governo. La penalità di spread continua a calare di 10 punti al mese.
+- **`#209`**: dopo una caduta la sfiducia è bloccata per 180 giorni. Se gli altri partiti
+  non hanno la maggioranza si vota dopo 60 giorni invece di 180. Per un anno il partito
+  perde da 2 a 6 punti al voto secondo il motivo e non riceve il bonus di inizio mandato.
+
 ## Scelte di crisi: `#118`, `#126` (2026-12-31, branch `fix/v1.9.0-crisis-choices`)
 
 - **Crisi del debito (`#118`)**: `debt_crisis_plan` calcola tutto ciò che la scelta lascia

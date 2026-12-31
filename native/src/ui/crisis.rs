@@ -4,20 +4,20 @@ pub(crate) fn crisis_choice_button(
     ui: &mut egui::Ui,
     choice: &crate::events::PendingChoice,
 ) -> bool {
-    crisis_choice_button_state(ui, choice, None, None)
+    crisis_choice_button_state(ui, choice, None)
 }
 
 pub(crate) fn crisis_choice_button_state(
     ui: &mut egui::Ui,
     choice: &crate::events::PendingChoice,
-    available_cp: Option<f64>,
-    available_treasury: Option<f64>,
+    player: Option<&NationEconomy>,
 ) -> bool {
+    let available_cp = player.map(|nation| nation.political_capital);
     let lack_cp =
         choice.required_cp > 0.0 && available_cp.is_some_and(|cp| cp + 1e-9 < choice.required_cp);
-    let creates_debt = choice.creates_debt
-        || (choice.treasury_delta_b < 0.0
-            && available_treasury.is_some_and(|t| t + choice.treasury_delta_b < 0.0));
+    let borrowed_b = player.map_or(0.0, |nation| {
+        crate::events::funding_for(nation, (-choice.treasury_delta_b).max(0.0)).borrowed_b
+    });
     let mut warnings: Vec<(String, egui::Color32)> = Vec::new();
     if lack_cp {
         let have = available_cp.unwrap_or(0.0).floor().max(0.0);
@@ -29,19 +29,11 @@ pub(crate) fn crisis_choice_button_state(
             crate::theme::TEXT_DANGER,
         ));
     }
-    if creates_debt {
-        let shortfall = match available_treasury {
-            Some(t) => (-choice.treasury_delta_b).min(-(t + choice.treasury_delta_b)),
-            None => (-choice.treasury_delta_b).max(0.0),
-        };
-        let debt_note = if shortfall > 0.0 {
-            format!(
-                "Cassa insufficiente: {} saranno aggiunti al debito pubblico.",
-                crate::economy::format_billions(shortfall)
-            )
-        } else {
-            "Cassa insufficiente: la spesa sarà finanziata a debito.".to_string()
-        };
+    if borrowed_b > 0.0 {
+        let debt_note = format!(
+            "Cassa insufficiente: {} saranno aggiunti al debito pubblico, senza passare dalla cassa.",
+            crate::economy::format_billions(borrowed_b)
+        );
         warnings.push((debt_note, crate::theme::TEXT_WARN));
     }
 
@@ -257,10 +249,8 @@ pub(crate) fn draw_crisis_modal(
                         });
                         ui.add_space(14.0);
                         ui.spacing_mut().item_spacing.y = 9.0;
-                        let avail_cp = player_econ.as_ref().map(|e| e.political_capital);
-                        let avail_treasury = player_econ.as_ref().map(|e| e.treasury_b);
                         for choice in &pending.choices {
-                            if crisis_choice_button_state(ui, choice, avail_cp, avail_treasury) {
+                            if crisis_choice_button_state(ui, choice, player_econ.as_ref()) {
                                 chosen = Some(choice.id.clone());
                             }
                         }
@@ -586,12 +576,20 @@ pub(crate) fn draw_outcome_modal(
                             mandate::LIBERATION_POINTS
                         )
                     };
+                    let crisis_text = match player {
+                        Some(nation) if is_debt_crisis => format!(
+                            "I mercati hanno chiuso l'accesso al rifinanziamento: scegli una manovra d'emergenza per evitare il collasso finanziario dello Stato.\n\n{}",
+                            mandate::default_memory_notice(nation, clock.day)
+                        ),
+                        Some(nation) if is_gov_fall => {
+                            mandate::government_fall_notice(nation, world.mandate.fall_cause, clock.day)
+                        }
+                        _ => String::new(),
+                    };
                     let detail = if is_occupied || is_annexed {
                         occupation_text.as_str()
-                    } else if is_debt_crisis {
-                        "I mercati hanno chiuso l'accesso al rifinanziamento: scegli una manovra d'emergenza per evitare il collasso finanziario dello Stato."
-                    } else if is_gov_fall {
-                        "La tua maggioranza è crollata tra sfiducia e tensioni. Si insedia un governo rivale: passi all'Opposizione con 180 giorni per preparare la rivincita alle urne."
+                    } else if is_debt_crisis || is_gov_fall {
+                        crisis_text.as_str()
                     } else {
                         outcome.as_str()
                     };

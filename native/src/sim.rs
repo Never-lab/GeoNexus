@@ -427,6 +427,50 @@ mod tests {
         }
     }
 
+    /// Issue #210: Estonia left alone in deficit, always with the first way out.
+    #[test]
+    fn issue210_ten_passive_years_in_deficit_end_in_a_fall() {
+        let mut run = Run::new("233", ScenarioId::Sandbox2026, 7);
+        // The playtest ran a deficit of 0.2 to 0.5 billions a month: open at 0.3.
+        let estonia = run
+            .nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == "233");
+        let estonia = estonia.expect("player");
+        estonia.set_social_budgets([
+            estonia.budget_welfare() + 4.0,
+            estonia.budget_healthcare(),
+            estonia.budget_infrastructure(),
+        ]);
+        let mut defaults = Vec::new();
+        let mut fell = false;
+        while run.clock.day < crate::economy::DEFAULT_MEMORY_DAYS && !fell {
+            run.advance(1);
+            // Only the books are on trial here: other falls are ignored.
+            run.mandate.streak = 0;
+            if run.mandate.outcome.take().as_deref() != Some("Default sovrano") {
+                continue;
+            }
+            let day = run.clock.day;
+            defaults.push(day);
+            let player = run
+                .nations
+                .iter_mut()
+                .find(|nation| nation.iso_num == "233")
+                .expect("player");
+            let first = crate::mandate::DebtCrisisChoice::ALL[0];
+            crate::mandate::resolve_debt_crisis(&mut run.mandate, player, first, day);
+            fell = run.mandate.outcome.is_some();
+        }
+        println!("defaults on days {defaults:?}");
+        assert!(fell, "defaults on days {defaults:?}");
+        assert_eq!(defaults.len(), 3);
+        assert_eq!(
+            run.mandate.fall_cause,
+            crate::campaign::FallCause::SovereignDefault
+        );
+    }
+
     fn won_war(iso: &str) -> Run {
         let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
         crate::foreign::open_front(

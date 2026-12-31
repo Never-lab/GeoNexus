@@ -158,9 +158,12 @@ pub struct NationEconomy {
     /// Market penalty (bps) left by sovereign defaults: it fades every month (Issue #117).
     #[serde(default)]
     pub(crate) default_spread_bps: f64,
-    /// Defaults the markets still remember: cleared when the penalty has faded (Issue #117).
+    /// Defaults still remembered: the length of `default_memory_until` (Issue #117).
     #[serde(default)]
     pub(crate) recent_defaults: u32,
+    /// Day each remembered default is forgotten, oldest first (Issue #210).
+    #[serde(default)]
+    pub(crate) default_memory_until: Vec<u32>,
     /// Persistent scenario energy reserve shock for EnergyCrisis2026 (Issue #85).
     #[serde(default)]
     pub(crate) scenario_reserve_shock: f64,
@@ -606,6 +609,10 @@ pub(crate) fn treasury_bounds_for_gdp(gdp_b: f64) -> (f64, f64) {
 
 /// Monthly fade of `NationEconomy::default_spread_bps` (Issue #117).
 pub(crate) const DEFAULT_SPREAD_FADE_BPS_PER_MONTH: f64 = 10.0;
+
+/// Ten years: how long a sovereign default counts against the next one. The spread
+/// penalty fades sooner (Issue #210).
+pub(crate) const DEFAULT_MEMORY_DAYS: u32 = 3653;
 
 /// Net general-government flows the slider model cannot see (payroll contributions,
 /// state and local budgets, property income), as a share of GDP. They bring the
@@ -1877,9 +1884,7 @@ impl NationEconomy {
         self.stability_pct = next_stability;
         self.default_spread_bps =
             (self.default_spread_bps - DEFAULT_SPREAD_FADE_BPS_PER_MONTH).max(0.0);
-        if self.default_spread_bps == 0.0 {
-            self.recent_defaults = 0;
-        }
+        self.refresh_default_memory(day);
         self.recalculate(market, day, month, treaty);
         if detailed {
             let year = crate::game::GameClock { day }.date_parts().0;
@@ -3638,6 +3643,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         doctrine: DoctrineEffects::default(),
         default_spread_bps: 0.0,
         recent_defaults: 0,
+        default_memory_until: Vec::new(),
         nexus_elec_price_surcharge: 0.0,
         scenario_spread_shock_bps: 0.0,
         scenario_reserve_shock: 0.0,
@@ -4145,6 +4151,24 @@ impl NationEconomy {
 
     /// Adds an income or takes a cost. An income stops at the cap for this GDP
     /// and never lowers a treasury that is already above it.
+    /// Expiry day of every default still remembered on `day`. Saves older than #210
+    /// only have the counter: those defaults are dated from now.
+    pub(crate) fn remembered_defaults(&self, day: u32) -> Vec<u32> {
+        let undated =
+            (self.recent_defaults as usize).saturating_sub(self.default_memory_until.len());
+        self.default_memory_until
+            .iter()
+            .copied()
+            .chain(std::iter::repeat_n(day + DEFAULT_MEMORY_DAYS, undated))
+            .filter(|until| *until > day)
+            .collect()
+    }
+
+    pub(crate) fn refresh_default_memory(&mut self, day: u32) {
+        self.default_memory_until = self.remembered_defaults(day);
+        self.recent_defaults = self.default_memory_until.len() as u32;
+    }
+
     pub(crate) fn move_treasury(&mut self, delta_b: f64) {
         let next = round2(self.treasury_b + delta_b);
         self.treasury_b = if delta_b > 0.0 {
