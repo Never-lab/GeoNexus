@@ -84,6 +84,33 @@ passare il nucleare per le stesse fasi `texture` e `import`.
 | `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
 | `globe` | 1.280 | UV equirettangolari; oceano WGSL e Blue Marble restano nel motore | approvazione visiva in gioco |
 
+### In revisione: fasi 1–4 fatte, non ancora nel gioco (v1.12.0, #242 e #244)
+
+I GLB texturizzati sono locali: si rigenerano con `texture`. Mancano il giudizio di
+Nicholas sulle anteprime e la fase 5.
+
+| Slot | Triangoli | Stati di gioco | Note |
+|---|---:|---|---|
+| `pylon` | 778 | — | la linea corre lungo Z locale, bracci lungo X; niente piano `Ground`, perché ruotando con la linea girerebbe anche l'ombra |
+| `village` | 1.320 | blackout (`Light`, `Window`, `Stone*`, `Terracotta`) | primo livello di crescita |
+| `town` | 1.982 | blackout, come sopra più `GlassTeal` | livello intermedio |
+| `airport` | 1.860 | blackout (`Light`, `Window`, `GlassBlue`) | aerei fermi, parte della mesh; pista verso +Z |
+| `fishing_boat` | 740 | — | prua verso −Z, base dello scafo a Y=0 |
+
+`village`, `town` e `city_skyline` usano lo stesso incrocio di strade e le stesse
+vernici: i pezzi comuni sono in `tools/settlement_kit.py`. L'ombra di `village`, `town`
+e `airport` è stampata nel piano `Ground`: in gioco non vanno ruotati.
+
+Punti di aggancio dei cavi di `pylon`, in coordinate del modello (x, y, z). Si
+ristampano con `python tools/asset_pylon.py hooks`, che li legge dal DXF:
+
+| Cavo | Sinistra | Destra |
+|---|---|---|
+| Braccio basso | (−0,250, 0,470, 0) | (+0,250, 0,470, 0) |
+| Braccio medio | (−0,330, 0,620, 0) | (+0,330, 0,620, 0) |
+| Braccio alto | (−0,220, 0,770, 0) | (+0,220, 0,770, 0) |
+| Fune di guardia (una, in cima) | (0, 0,995, 0) | |
+
 `globe` è l'eccezione dimensionale alla miniatura 1×1: la mesh ha raggio `2.0`,
 coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animata
 e nuvole restano sistemi del motore. Il generatore `tools/asset_globe.py` legge il
