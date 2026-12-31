@@ -151,6 +151,20 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Shown numbers: `#222`, `#208`, `#220`, `#223` (2026-12-31, branch `fix/v1.13.0-shown-numbers`)
+
+- **Energy (`#222`):** coverage, GW and message include the same bonuses. The tab separates own
+  production, imports and bonuses; the deficit message appears only below 100%, when the simulation
+  slows growth down.
+- **Decommission (`#208`):** the button shows the GW lost and the expected coverage (or the refund of
+  a building site) and asks for confirmation. Each tab keeps its own scroll position.
+- **Rating (`#220`):** balance and treasury weigh in proportion to GDP. While markets remember a
+  default (10 years) the best rating is BBB; with the treasury alarm on it is BB.
+- **Maneuver and dialogue (`#223`):** the draft shows the shock and the approval cap on their own
+  lines, and the sum adds up. The dialogue button states its cost and real effect, ministers
+  included, in the World tab and in the country panel.
+- Not checked on screen: that is left to Nicholas.
+
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Every goal starts from the figures of the first day (`GoalStart`) and has a duration: 90 days

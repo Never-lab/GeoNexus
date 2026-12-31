@@ -175,6 +175,19 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Numeri mostrati: `#222`, `#208`, `#220`, `#223` (2026-12-31, branch `fix/v1.13.0-shown-numbers`)
+
+- **Energia (`#222`):** copertura, GW e messaggio comprendono gli stessi bonus. La scheda separa
+  produzione propria, importazioni e bonus; il messaggio di deficit compare solo sotto il 100%,
+  quando la simulazione frena la crescita.
+- **Dismissione (`#208`):** «Dismetti» mostra GW persi e copertura prevista (o il recupero di un
+  cantiere) e chiede conferma. Ogni scheda ha la propria posizione di scorrimento.
+- **Rating (`#220`):** saldo e cassa pesano in rapporto al PIL. Con un default ricordato dai mercati
+  (10 anni) il massimo è BBB, con l'allarme tesoreria attivo è BB.
+- **Manovra e Dialogo (`#223`):** la bozza mostra a parte effetto d'urto e tetto del consenso, e la
+  somma torna. «Dialogo» annuncia costo ed effetto reale, ministri compresi, in Mondo e nella scheda.
+- Verifica a schermo non eseguita: resta a Nicholas.
+
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Ogni obiettivo parte dalle cifre del primo giorno (`GoalStart`) e ha una durata: 90 giorni per

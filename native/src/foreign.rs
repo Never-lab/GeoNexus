@@ -131,9 +131,8 @@ pub fn act_detailed(
             if at_war {
                 return Err("Sei in guerra: serve prima la pace".into());
             }
-            spend(nations, player_index, 5.0)?;
-            let gain = js_round(14.0 * diplomacy_mult(&nations[player_index]));
-            let next = clamp(relation + gain, -100.0, 100.0);
+            spend(nations, player_index, IMPROVE_COST)?;
+            let next = relation + improve_delta(relation, improve_gain(&nations[player_index]));
             intel.set_relation_pair(player, target_iso, next);
             completed(format!("Relazioni {next:.0}"))
         }
@@ -1122,6 +1121,26 @@ pub fn peace_news(day: u32, player: &str, target_iso: &str) -> crate::news::News
     }
 }
 
+pub const IMPROVE_COST: f64 = 5.0;
+
+/// Relations a dialogue is worth to this player, ministers included.
+pub fn improve_gain(nation: &NationEconomy) -> f64 {
+    js_round(14.0 * diplomacy_mult(nation))
+}
+
+/// What a dialogue really adds from `relation`: relations stop at 100.
+pub fn improve_delta(relation: f64, gain: f64) -> f64 {
+    clamp(relation + gain, -100.0, 100.0) - relation
+}
+
+/// Button text shared by the World tab and the country panel (#223).
+pub fn improve_label(relation: f64, gain: f64) -> String {
+    format!(
+        "Dialogo · {IMPROVE_COST:.0} CP (+{:.0} rel.)",
+        improve_delta(relation, gain)
+    )
+}
+
 fn diplomacy_mult(nation: &NationEconomy) -> f64 {
     clamp(1.0 + cabinet::diplomacy_bonus(nation), 0.75, 1.45)
 }
@@ -1176,6 +1195,38 @@ mod tests {
             .iter()
             .find(|nation| nation.iso_num == iso)
             .expect(iso)
+    }
+
+    /// Issue #223: the button announces what the dialogue gives, ministers included.
+    #[test]
+    fn dialogue_gives_what_the_button_says() {
+        let mut gains = std::collections::BTreeSet::new();
+        for player in ["380", "840", "804", "643", "156", "276", "250"] {
+            for start in [-100.0, -40.0, 0.0, 80.0, 90.0, 100.0] {
+                let (mut intel, mut wars, mut diplomacy, mut nations) = world();
+                intel.set_relation_pair(player, "756", start);
+                let gain = improve_gain(nation(&nations, player));
+                let label = improve_label(start, gain);
+                let cp = nation(&nations, player).political_capital;
+                act(
+                    player,
+                    ForeignAction::Improve,
+                    &mut intel,
+                    &mut wars,
+                    &mut diplomacy,
+                    &mut nations,
+                    "756",
+                    true,
+                    0,
+                )
+                .unwrap();
+                let got = intel.relation(player, "756") - start;
+                let paid = cp - nation(&nations, player).political_capital;
+                assert_eq!(label, format!("Dialogo · {paid:.0} CP (+{got:.0} rel.)"));
+                gains.insert(gain as i64);
+            }
+        }
+        assert!(gains.iter().any(|gain| *gain != 14), "{gains:?}");
     }
 
     #[test]

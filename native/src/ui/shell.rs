@@ -362,6 +362,7 @@ pub(crate) fn draw_nation_panel(
     let ctx = contexts.ctx_mut()?;
     if phase == PlayPhase::Menu {
         shell.placement.pending_kind = None;
+        shell.placement.pending_decommission = None;
         let menu_rect = draw_menu(
             ctx,
             focus,
@@ -1378,7 +1379,7 @@ pub(crate) fn draw_nation_panel(
                                 .max_rect(body_rect)
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                             |ui| {
-                                egui::ScrollArea::vertical()
+                                tab_body_scroll(active)
                                     .max_height(body_rect.height().max(40.0))
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
@@ -1858,4 +1859,9 @@ pub(crate) fn draw_nation_panel(
         );
     }
     Ok(())
+}
+
+/// Scroll area of a drawer tab: each tab keeps its own position (#208).
+pub(crate) fn tab_body_scroll(tab: UiTab) -> egui::ScrollArea {
+    egui::ScrollArea::vertical().id_salt(("drawer-body", tab as u8))
 }

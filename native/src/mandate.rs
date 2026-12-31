@@ -829,6 +829,20 @@ pub fn default_thresholds(gdp_b: f64) -> (f64, f64, f64) {
     (hard_floor, spread_floor, debt_floor)
 }
 
+/// Accounts bad enough to raise the treasury alarm (Issue #84).
+fn default_risk(nation: &NationEconomy) -> bool {
+    let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
+    nation.treasury_b <= hard_floor * 0.65
+        || (nation.spread_bps >= 320.0 && nation.treasury_b <= spread_floor * 0.65)
+        || (nation.debt_to_gdp_pct >= 170.0 && nation.treasury_b <= debt_floor * 0.65)
+}
+
+/// The alarm is on from the warning, or from the numbers that cause it, until the
+/// treasury is positive again (#220).
+pub fn default_alarm(mandate: &MandateState, nation: &NationEconomy) -> bool {
+    default_risk(nation) || (mandate.last_default_warning_day > 0 && nation.treasury_b < 0.0)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Objective {
     pub metric: String,
@@ -1075,14 +1089,11 @@ pub fn evaluate_live(
     evaluate(mandate, nation, campaign, strategic, day, month_end);
     // Issue #84: warn the player before sovereign default triggers so they can react!
     if campaign.player_government && month_end && mandate.outcome.is_none() {
-        let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
-        let warn_hard = nation.treasury_b <= hard_floor * 0.65;
-        let warn_spread = nation.spread_bps >= 320.0 && nation.treasury_b <= spread_floor * 0.65;
-        let warn_debt = nation.debt_to_gdp_pct >= 170.0 && nation.treasury_b <= debt_floor * 0.65;
+        let (hard_floor, _, _) = default_thresholds(nation.gdp_b);
         // Every other month end: the shortest pair of months has 59 days.
         let cooldown_ok =
             mandate.last_default_warning_day == 0 || day >= mandate.last_default_warning_day + 59;
-        if (warn_hard || warn_spread || warn_debt) && cooldown_ok {
+        if default_risk(nation) && cooldown_ok {
             mandate.last_default_warning_day = day;
             drafts.push(NewsDraft {
                 day,
