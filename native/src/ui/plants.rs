@@ -14,6 +14,8 @@ use crate::world3d::infra::separate_sites;
 pub struct PlantPlacementState {
     pub pending_kind: Option<&'static str>,
     pub selected_region: Option<String>,
+    /// Plant whose decommission waits for the player's confirmation (#208).
+    pub(crate) pending_decommission: Option<PendingDecommission>,
 }
 
 /// Exact inverse of `countries::lat_lon_to_vec3` for points on the sphere.

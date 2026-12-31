@@ -212,6 +212,20 @@ Verified with automated tests only: **no on-screen check was run**.
 
 Not checked on screen.
 
+## Shown numbers: `#222`, `#208`, `#220`, `#223` (2026-12-31, branch `fix/v1.13.0-shown-numbers`)
+
+- **Energy (`#222`):** coverage, GW and message include the same bonuses. The tab separates own
+  production, imports and bonuses; the deficit message appears only below 100%, when the simulation
+  slows growth down.
+- **Decommission (`#208`):** the button shows the GW lost and the expected coverage (or the refund of
+  a building site) and asks for confirmation. Each tab keeps its own scroll position.
+- **Rating (`#220`):** balance and treasury weigh in proportion to GDP. While markets remember a
+  default (10 years) the best rating is BBB; with the treasury alarm on it is BB.
+- **Maneuver and dialogue (`#223`):** the draft shows the shock and the approval cap on their own
+  lines, and the sum adds up. The dialogue button states its cost and real effect, ministers
+  included, in the World tab and in the country panel.
+- Not checked on screen: that is left to Nicholas.
+
 ## Doctrines and AI data centres: `#142`, `#150` (2026-12-31, branch `fix/v1.9.0-doctrines-and-ai`)
 
 - **Doctrines (`#142`)**: military strength, stability, growth, inflation, research and group

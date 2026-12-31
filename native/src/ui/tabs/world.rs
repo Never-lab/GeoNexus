@@ -545,6 +545,7 @@ pub(crate) fn draw_tab_world(
         }
     });
     let can_gov_act = world.campaign.player_government;
+    let dialogue_gain = crate::foreign::improve_gain(&player);
     let mut pending_action: Option<(String, crate::foreign::ForeignAction)> = None;
     let mut pending_select: Option<(String, bool)> = None;
     for row in world_ui.cached_world_rows.iter().take(visible_rows) {
@@ -636,7 +637,11 @@ pub(crate) fn draw_tab_world(
                         {
                             pending_select = Some((iso.clone(), true));
                         }
-                        if theme::button(ui, "Dialogo", ButtonVariant::Secondary, ButtonSize::Small)
+                        let label = crate::foreign::improve_label(
+                            world.intel.relation(player_iso, iso),
+                            dialogue_gain,
+                        );
+                        if theme::button(ui, &label, ButtonVariant::Secondary, ButtonSize::Small)
                             .clicked()
                         {
                             pending_action =
@@ -689,5 +694,7 @@ pub(crate) fn draw_tab_world(
             sfx,
         );
         notice.message = message;
+        // The rows keep the relations of the day: show the new one at once.
+        world_ui.cached_world_key = None;
     }
 }

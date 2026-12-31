@@ -471,9 +471,15 @@ pub(crate) fn draw_inspector_diplomacy(
                     )
                 }
                 crate::foreign::ForeignAction::Improve => (
-                    "Dialogo · 5 CP (+14 rel.)".to_string(),
+                    crate::foreign::improve_label(
+                        world.intel.relation(player_iso, &target),
+                        player_econ
+                            .as_ref()
+                            .map_or(0.0, crate::foreign::improve_gain),
+                    ),
                     government && !at_war,
-                    "Migliora le relazioni bilaterali (+14 rel. base, 5 CP)".to_string(),
+                    "Migliora le relazioni bilaterali. L’effetto comprende i bonus dei tuoi ministri; le relazioni si fermano a 100."
+                        .to_string(),
                 ),
                 crate::foreign::ForeignAction::Denounce => (
                     "Condanna · 4 CP (-22 rel., +1 stab.)".to_string(),
