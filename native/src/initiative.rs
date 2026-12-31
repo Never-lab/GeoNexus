@@ -568,7 +568,7 @@ pub(crate) fn advance_dispute(
     )
 }
 
-fn impose_sanctions(
+pub(crate) fn impose_sanctions(
     player_iso: &str,
     from: &str,
     to: &str,
@@ -622,7 +622,7 @@ pub(crate) fn lift_old_sanctions(
             category: "diplomacy",
             severity: "info",
             title: format!("{from_name} revoca le sanzioni a {to_name}"),
-            body: "Dopo due anni cade il blocco commerciale nato dall’ultimatum.".into(),
+            body: "Dopo due anni cade il blocco commerciale.".into(),
             nation_iso: to,
         });
     }

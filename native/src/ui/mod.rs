@@ -513,6 +513,10 @@ pub struct WorldUiState {
     pub treaty_revoke_confirm: Option<String>,
     /// Target nation ISO armed for two-step war declaration confirmation (#138).
     pub war_declare_confirm: Option<String>,
+    /// Same for a ceasefire (#193), a treaty (#201) and the return of a territory.
+    pub peace_confirm: Option<String>,
+    pub treaty_confirm: Option<TreatyTerm>,
+    pub withdraw_confirm: Option<String>,
 }
 
 impl Default for WorldUiState {
@@ -536,6 +540,9 @@ impl Default for WorldUiState {
             world_rebuild_count: 0,
             treaty_revoke_confirm: None,
             war_declare_confirm: None,
+            peace_confirm: None,
+            treaty_confirm: None,
+            withdraw_confirm: None,
         }
     }
 }
@@ -808,6 +815,7 @@ fn handle_shortcuts(
     mut tab: ResMut<UiTab>,
     mut sfx: ResMut<SfxRequests>,
     player: Res<crate::economy::PlayerNation>,
+    wars: Res<ActiveWars>,
 ) {
     let player_iso = player.iso();
     // Web input-focus guard: never steal keys from an active TextEdit.
@@ -879,7 +887,7 @@ fn handle_shortcuts(
                 overlay.drawer_open = false;
                 return;
             }
-            if !decision_pending(&events, &mandate, &nexus) {
+            if !decision_pending(&events, &mandate, &nexus, &wars) {
                 overlay.open_pause(&mut clock_speed, &mut focus, &mut sfx);
             }
         }
@@ -887,7 +895,7 @@ fn handle_shortcuts(
     }
 
     let blocked = *phase != PlayPhase::Running
-        || game_blocked_by_window(&overlay, &gov_ui, &events, &mandate, &nexus);
+        || game_blocked_by_window(&overlay, &gov_ui, &events, &mandate, &nexus, &wars);
     if blocked {
         return;
     }
@@ -976,6 +984,7 @@ mod start;
 mod tabs;
 mod ticker;
 mod tooltip;
+mod war_windows;
 mod widgets;
 
 #[cfg(test)]
@@ -998,4 +1007,5 @@ pub(crate) use start::*;
 pub(crate) use tabs::*;
 pub(crate) use ticker::*;
 pub(crate) use tooltip::*;
+pub(crate) use war_windows::*;
 pub(crate) use widgets::*;

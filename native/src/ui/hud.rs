@@ -75,6 +75,34 @@ pub(crate) struct HudDeadline {
     pub(crate) urgent: bool,
 }
 
+/// Room for the treaty deadline and a second one beside it.
+pub(crate) const HUD_DEADLINE_ROOM: f32 = 210.0;
+
+/// Time left to dictate a treaty. It has its own chip: a nearer deadline must not
+/// hide it (#201).
+pub(crate) fn treaty_hud_deadline(
+    day: u32,
+    player: &str,
+    wars: &ActiveWars,
+    government: bool,
+) -> Option<HudDeadline> {
+    let left = wars
+        .fronts
+        .iter()
+        .filter(|war| war.is_capitulated() && war.winner == player)
+        .map(|war| crate::war::treaty_days_left(war, government, day))
+        .min()?;
+    Some(HudDeadline {
+        // Short: at 1600 pixels little room is left before the date.
+        label: "Trattato",
+        detail: format!("{left} giorni"),
+        days_left: left,
+        tab: UiTab::War,
+        politics_sub_tab: None,
+        urgent: left <= 10,
+    })
+}
+
 /// Computes the nearest upcoming deadline across active bill vote, crisis alert,
 /// next election, and active legislature promises (#135).
 pub(crate) fn next_hud_deadline(
@@ -83,7 +111,6 @@ pub(crate) fn next_hud_deadline(
     events: &EventState,
     mandate: &MandateState,
     wars: &ActiveWars,
-    government: bool,
 ) -> Option<HudDeadline> {
     let mut best: Option<HudDeadline> = None;
     let mut consider = |candidate: HudDeadline| {
@@ -102,22 +129,6 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::Politics,
             politics_sub_tab: Some(PoliticsSubTab::Laws),
             urgent: bill.days_left <= 7,
-        });
-    }
-    if let Some(left) = wars
-        .fronts
-        .iter()
-        .filter(|war| war.is_capitulated() && war.winner == economy.iso_num)
-        .map(|war| crate::war::treaty_days_left(war, government, day))
-        .min()
-    {
-        consider(HudDeadline {
-            label: "Prossima scadenza",
-            detail: format!("Trattato · {left}g"),
-            days_left: left,
-            tab: UiTab::War,
-            politics_sub_tab: None,
-            urgent: left <= 10,
         });
     }
     if crate::initiative::open_ultimatum(wars, &economy.iso_num).is_some() {

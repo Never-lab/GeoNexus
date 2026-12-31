@@ -541,7 +541,15 @@ mod tests {
 
     fn lost_war(term: crate::war::TreatyTerm) -> Run {
         let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
-        crate::war::apply_treaty_to_nations(&mut run.nations, &mut run.intel, "643", "380", term);
+        crate::war::apply_treaty_to_nations(
+            &mut run.nations,
+            &mut run.intel,
+            &mut run.wars.aftermath,
+            "643",
+            "380",
+            term,
+            true,
+        );
         run.advance(1);
         run
     }
@@ -1514,11 +1522,21 @@ mod tests {
         );
         assert!((run.player().treasury_b - CASH - bonus).abs() < 0.011);
 
-        for term in [TreatyTerm::Annexation, TreatyTerm::Reparations] {
+        // Reparations come month by month: only an annexation takes the cash at once.
+        {
+            let term = TreatyTerm::Annexation;
             let mut run = rich();
             let loser = run.nations.iter_mut().find(|n| n.iso_num == "124").unwrap();
             loser.treasury_b = 50.0;
-            apply_treaty_to_nations(&mut run.nations, &mut run.intel, "840", "124", term);
+            apply_treaty_to_nations(
+                &mut run.nations,
+                &mut run.intel,
+                &mut run.wars.aftermath,
+                "840",
+                "124",
+                term,
+                true,
+            );
             assert_eq!(run.player().treasury_b, CASH + 50.0, "{term:?}");
         }
 

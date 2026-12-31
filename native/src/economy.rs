@@ -285,7 +285,14 @@ pub struct NationEconomy {
     /// Share of non-tax revenue of the last recalculation, for the report.
     #[serde(default)]
     non_tax_share: f64,
+    /// Monthly money from the treaties of finished wars: reparations, levies and
+    /// garrisons (#213). Rewritten every day by `peace::refresh_flows`.
+    #[serde(default)]
+    pub(crate) treaty_flow_b: f64,
 }
+
+/// Ordinary monthly cost of a front, as a share of the monthly GDP.
+pub(crate) const WAR_MONTHLY_GDP_SHARE: f64 = 0.035;
 
 pub(crate) fn default_coalition_cohesion() -> f64 {
     78.0
@@ -1454,7 +1461,7 @@ impl NationEconomy {
         );
         self.monthly_energy_sales_b = self.energy_sales(market, demand, ratio);
         let revenue = round2(tax_revenue + self.monthly_energy_sales_b);
-        let war_expense = self.war_count * monthly_gdp * 0.035;
+        let war_expense = self.war_count * monthly_gdp * WAR_MONTHLY_GDP_SHARE;
         let expense = round2(
             monthly_gdp * ((self.budget_pct + 8.95) / 100.0)
                 + self.plant_maint_b
@@ -1521,7 +1528,7 @@ impl NationEconomy {
         self.monthly_revenue_b = revenue;
         self.monthly_expense_b = expense;
         self.monthly_interest_b = interest;
-        self.monthly_balance_b = round2(revenue - expense - interest);
+        self.monthly_balance_b = round2(revenue - expense - interest + self.treaty_flow_b);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2905,6 +2912,14 @@ pub fn compute_nation_breakdowns(
             false,
         ),
     ];
+    if nation.treaty_flow_b != 0.0 {
+        treasury_factors.push(make_factor(
+            "Trattati di guerra e presìdi",
+            nation.treaty_flow_b,
+            format_signed_billions(nation.treaty_flow_b),
+            false,
+        ));
+    }
     let over_laffer_count = LAFFER_PEAKS.over_count(
         nation.income_tax,
         nation.corporate_tax,
@@ -3638,6 +3653,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         emergency_power: Vec::new(),
         treaty_import_gw: 0.0,
         scenario_elec_price_shock: 0.0,
+        treaty_flow_b: 0.0,
         sanctioned_by: seed.sanctioned_by,
         sanction_trade: seed.sanctioned_by,
         sanction_finance: seed.sanctioned_by,
@@ -4212,73 +4228,13 @@ impl NationEconomy {
         };
     }
 
-    /// Total annexation absorption: transfers ALL real economic output (GDP,
-    /// population, positive treasury), strategic resource endowments & balances,
-    /// every power plant + energy grid capacity, and a realistic share of
-    /// captured military/infrastructure assets from `loser` into `self`, then
-    /// erases `loser`'s independent government, leaders, parties, and diplomacy!
-    pub(crate) fn absorb_annexed(&mut self, loser: &mut NationEconomy) -> (f64, f64, usize) {
-        let gained_gdp = round2(loser.gdp_b.max(0.0));
-        let gained_pop = round2(loser.population_m.max(0.0));
-        let gained_treasury = round2(loser.treasury_b.max(0.0));
-
-        // Endowments are multipliers around 1.0 over a GDP-driven sector scale, so
-        // they merge weighted by that scale (before the GDPs are summed) to keep
-        // the combined real output instead of inflating the winner's multiplier.
-        let own_scale = sector_base_scale(self.gdp_b);
-        let loser_scale = sector_base_scale(loser.gdp_b);
-        let merged_scale = sector_base_scale(self.gdp_b + gained_gdp);
-
-        // 1. Absorb economy, population, and state treasury
-        self.gdp_b = round2(self.gdp_b + gained_gdp);
-        self.base_gdp_b = round2(self.base_gdp_b + loser.base_gdp_b.max(0.0));
-        self.population_m = round2(self.population_m + gained_pop);
-        self.move_treasury(gained_treasury);
-
-        // 2. Absorb strategic resources & endowments (Oil, Gas, Coal, Minerals, Food, Tech, Industry, Renewables)
-        for i in 0..self.endowment.len() {
-            self.endowment[i] = round2(clamp(
-                (self.endowment[i] * own_scale + loser.endowment[i] * loser_scale) / merged_scale,
-                0.0,
-                100.0,
-            ));
-            loser.endowment[i] = 0.0;
-
-            self.resources[i].production =
-                round2(self.resources[i].production + loser.resources[i].production.max(0.0));
-            self.resources[i].demand =
-                round2(self.resources[i].demand + loser.resources[i].demand.max(0.0));
-            self.resources[i].net_export =
-                round2(self.resources[i].production - self.resources[i].demand);
-            loser.resources[i].production = 0.0;
-            loser.resources[i].demand = 0.0;
-            loser.resources[i].net_export = 0.0;
-        }
-
-        // 3. Absorb EVERY power plant & electrical grid capacity/demand
-        let fallback_lat = loser.lat as f32;
-        let fallback_lon = loser.lon as f32;
-        let transferred_plants = loser.plants.len();
-        for mut plant in loser.plants.drain(..) {
-            if plant.lat.is_none() || plant.lon.is_none() {
-                plant.lat = Some(fallback_lat);
-                plant.lon = Some(fallback_lon);
-            }
-            self.plants.push(plant);
-        }
-        self.energy_supply_gw = round2(self.energy_supply_gw + loser.energy_supply_gw.max(0.0));
-        self.energy_demand_gw = round2(self.energy_demand_gw + loser.energy_demand_gw.max(0.0));
-        self.base_energy_demand_gw =
-            round2(self.base_energy_demand_gw + loser.base_energy_demand_gw.max(0.0));
-        if self.energy_demand_gw > 0.0 {
-            self.energy_reserve_ratio = round2(clamp(
-                self.energy_supply_gw / self.energy_demand_gw,
-                0.0,
-                2.5,
-            ));
-        }
-
-        // 4. Absorb captured military depots & infrastructure boost
+    /// First day of an annexation: the treasury, a share of the arsenals and the end of
+    /// the state. Economy, people, resources and plants stay in `loser` and arrive
+    /// month by month through [`Self::absorb_share`]. Returns the cash seized.
+    pub(crate) fn seize_state(&mut self, loser: &mut NationEconomy) -> f64 {
+        let cash = round2(loser.treasury_b.max(0.0));
+        self.move_treasury(cash);
+        loser.treasury_b = 0.0;
         self.forces.land = round2(clamp(
             self.forces.land + loser.forces.land * 0.22,
             0.0,
@@ -4299,15 +4255,6 @@ impl NationEconomy {
                 100.0,
             ));
         }
-
-        // 5. Erase the annexed state's independent economy, government & diplomacy
-        loser.gdp_b = 0.0;
-        loser.base_gdp_b = 0.0;
-        loser.population_m = 0.0;
-        loser.treasury_b = 0.0;
-        loser.energy_supply_gw = 0.0;
-        loser.energy_demand_gw = 0.0;
-        loser.base_energy_demand_gw = 0.0;
         loser.forces = Forces {
             land: 0.0,
             air: 0.0,
@@ -4331,8 +4278,90 @@ impl NationEconomy {
         loser.in_g7 = false;
         loser.bloc = None;
         loser.plant_regions.clear();
+        cash
+    }
 
-        (gained_gdp, gained_pop, transferred_plants)
+    /// Moves `share` (`0..=1`) of what is left of an annexed economy into this one.
+    pub(crate) fn absorb_share(&mut self, loser: &mut NationEconomy, share: f64) {
+        let all = share >= 1.0;
+        let part = |value: f64| {
+            if all {
+                value.max(0.0)
+            } else {
+                round2(value.max(0.0) * share)
+            }
+        };
+        let gdp = part(loser.gdp_b);
+        let base_gdp = part(loser.base_gdp_b);
+        let people = part(loser.population_m);
+
+        // Endowments are multipliers around 1.0 over a GDP-driven sector scale, so they
+        // merge weighted by that scale. Each instalment weighs what the loser's scale
+        // loses with it: the sum over the months is the scale of the whole economy.
+        let scale = |gdp_b: f64| {
+            if gdp_b > 0.0 {
+                sector_base_scale(gdp_b)
+            } else {
+                0.0
+            }
+        };
+        let own_scale = scale(self.gdp_b);
+        let moved_scale = scale(loser.gdp_b) - scale(round2(loser.gdp_b - gdp));
+        let merged_scale = scale(self.gdp_b + gdp).max(1.0);
+        for i in 0..self.endowment.len() {
+            self.endowment[i] = round4(clamp(
+                (self.endowment[i] * own_scale + loser.endowment[i] * moved_scale) / merged_scale,
+                0.0,
+                100.0,
+            ));
+            let (own, left) = (&mut self.resources[i], &mut loser.resources[i]);
+            let (production, demand) = (part(left.production), part(left.demand));
+            own.production = round2(own.production + production);
+            own.demand = round2(own.demand + demand);
+            own.net_export = round2(own.production - own.demand);
+            left.production = round2(left.production - production);
+            left.demand = round2(left.demand - demand);
+            left.net_export = round2(left.production - left.demand);
+            if all {
+                loser.endowment[i] = 0.0;
+            }
+        }
+        self.gdp_b = round2(self.gdp_b + gdp);
+        self.base_gdp_b = round2(self.base_gdp_b + base_gdp);
+        self.population_m = round2(self.population_m + people);
+        loser.gdp_b = round2(loser.gdp_b - gdp);
+        loser.base_gdp_b = round2(loser.base_gdp_b - base_gdp);
+        loser.population_m = round2(loser.population_m - people);
+
+        let (lat, lon) = (loser.lat as f32, loser.lon as f32);
+        let plants = if all {
+            loser.plants.len()
+        } else {
+            (loser.plants.len() as f64 * share).round() as usize
+        };
+        for mut plant in loser.plants.drain(..plants) {
+            if plant.lat.is_none() || plant.lon.is_none() {
+                plant.lat = Some(lat);
+                plant.lon = Some(lon);
+            }
+            self.plants.push(plant);
+        }
+        let supply = part(loser.energy_supply_gw);
+        let demand = part(loser.energy_demand_gw);
+        let base_demand = part(loser.base_energy_demand_gw);
+        self.energy_supply_gw = round2(self.energy_supply_gw + supply);
+        self.energy_demand_gw = round2(self.energy_demand_gw + demand);
+        self.base_energy_demand_gw = round2(self.base_energy_demand_gw + base_demand);
+        loser.energy_supply_gw = round2(loser.energy_supply_gw - supply);
+        loser.energy_demand_gw = round2(loser.energy_demand_gw - demand);
+        loser.base_energy_demand_gw = round2(loser.base_energy_demand_gw - base_demand);
+        if self.energy_demand_gw > 0.0 {
+            self.energy_reserve_ratio = round2(clamp(
+                self.energy_supply_gw / self.energy_demand_gw,
+                0.0,
+                2.5,
+            ));
+        }
     }
 
     pub(crate) fn plant_count(&self) -> u32 {
@@ -7562,6 +7591,7 @@ pub fn opening_fronts() -> Vec<crate::war::WarFront> {
             loser: String::new(),
             allies: Vec::new(),
             capitulated_day: None,
+            log: Default::default(),
         })
         .collect()
 }
@@ -7576,6 +7606,10 @@ fn round1(value: f64) -> f64 {
 
 fn round2(value: f64) -> f64 {
     (value * 100.0 + 0.5).floor() / 100.0
+}
+
+fn round4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
 }
 
 fn js_round(value: f64) -> f64 {

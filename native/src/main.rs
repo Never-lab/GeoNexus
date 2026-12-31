@@ -30,6 +30,7 @@ mod modals;
 mod news;
 mod nexus;
 mod overlay;
+mod peace;
 mod picking;
 mod planes;
 mod politician_pools;
