@@ -520,6 +520,24 @@ pub(crate) fn resolve_free_region_site(
     None
 }
 
+/// River point inside the region called `region`, the closest to its label.
+fn hydro_region_site(
+    economy: &NationEconomy,
+    iso: &str,
+    region: &str,
+    (lat, lon): (f32, f32),
+    land_index: Option<&CountryLandIndex>,
+    provinces: &crate::map::ProvinceIndex,
+) -> Option<(f32, f32)> {
+    crate::rivers::nearest_river(lat, lon, crate::rivers::HYDRO_SEARCH_KM, |la, lo| {
+        let (x, y) = (f64::from(lo), f64::from(la));
+        land_index.is_none_or(|land| land.contains_point(iso, x, y))
+            && crate::map::find_province_with_index(provinces, x, y)
+                .is_some_and(|(_, province)| province.name.trim() == region)
+            && economy.plant_at(la, lo).is_none()
+    })
+}
+
 /// Interactive power-plant placement banner, live cursor land/water validator,
 /// and click-to-build handler on both 2D map and 3D globe (#69).
 #[allow(clippy::too_many_arguments)]
@@ -548,6 +566,12 @@ pub(crate) fn draw_plant_placement_overlay(
     };
     let opt = PLANT_BUILD_OPTIONS.iter().find(|o| o.kind == kind_key);
     let title = opt.map_or(kind.label_it(), |o| o.name);
+    let needs_river = kind == PlantKind::Hydro;
+    let where_to_click = if needs_river {
+        "clicca vicino a un fiume"
+    } else {
+        "clicca sul territorio nazionale"
+    };
     let stats_line = opt
         .map(|o| {
             format!(
@@ -576,11 +600,9 @@ pub(crate) fn draw_plant_placement_overlay(
                                 .color(theme::TEXT_PRIMARY),
                         );
                         ui.label(
-                            egui::RichText::new(format!(
-                                "{stats_line} · clicca sul territorio nazionale"
-                            ))
-                            .size(12.0)
-                            .color(theme::TEXT_SECONDARY),
+                            egui::RichText::new(format!("{stats_line} · {where_to_click}"))
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
                         );
                     });
                     if theme::button(
@@ -620,6 +642,7 @@ pub(crate) fn draw_plant_placement_overlay(
             clock,
             economies,
             kind_key,
+            land_index,
         );
         overlay.drawer_open = true;
         return;
@@ -769,8 +792,26 @@ pub(crate) fn draw_plant_placement_overlay(
     if let Some((reg_name, reg_max, lat, lon)) = clicked_region_badge {
         sfx.play(SfxKind::UiClick);
         placement.selected_region = Some(reg_name.clone());
-        let resolved_coords = player_nation(player_iso, economies)
-            .and_then(|econ| resolve_free_region_site(&econ, player_iso, lat, lon, land_index));
+        let resolved_coords = player_nation(player_iso, economies).and_then(|econ| {
+            if needs_river {
+                let anchor = (lat, lon);
+                hydro_region_site(
+                    &econ,
+                    player_iso,
+                    &reg_name,
+                    anchor,
+                    land_index,
+                    province_index?,
+                )
+            } else {
+                resolve_free_region_site(&econ, player_iso, lat, lon, land_index)
+            }
+        });
+        if needs_river && resolved_coords.is_none() {
+            notice.message =
+                format!("{reg_name}: nessun fiume adatto a una diga, scegli un'altra regione.");
+            return;
+        }
         let (site_lat, site_lon) = match resolved_coords {
             Some((la, lo)) => (Some(la), Some(lo)),
             None => (None, None),
@@ -802,8 +843,7 @@ pub(crate) fn draw_plant_placement_overlay(
         return;
     }
 
-    let hit = pointer_to_lat_lon(view, camera, cam_transform, pointer);
-    let valid_land = hit.is_some_and(|(lat, lon)| {
+    let on_own_land = |lat: f32, lon: f32| {
         land_index.is_none_or(|idx| {
             idx.contains_point(player_iso, f64::from(lon), f64::from(lat))
                 || economies.iter().any(|(_, e)| {
@@ -812,7 +852,24 @@ pub(crate) fn draw_plant_placement_overlay(
                         && idx.contains_point(&e.iso_num, f64::from(lon), f64::from(lat))
                 })
         })
-    });
+    };
+    let pointed = pointer_to_lat_lon(view, camera, cam_transform, pointer);
+    let valid_land = pointed.is_some_and(|(lat, lon)| on_own_land(lat, lon));
+    // A dam goes on the river next to the cursor, not under the cursor.
+    let hit = if needs_river && valid_land {
+        let player = economies
+            .iter()
+            .find(|(nation, _)| nation.iso_num == player_iso)
+            .map(|(_, economy)| economy);
+        pointed.and_then(|(lat, lon)| {
+            crate::rivers::nearest_river(lat, lon, crate::rivers::HYDRO_RANGE_KM, |lat, lon| {
+                on_own_land(lat, lon) && player.is_none_or(|p| p.plant_at(lat, lon).is_none())
+            })
+        })
+    } else {
+        pointed
+    };
+    let has_site = hit.is_some();
 
     // Resolve the real region under the cursor and its regional energy slot usage.
     let hovered_region: Option<(String, usize, u8)> =
@@ -830,7 +887,7 @@ pub(crate) fn draw_plant_placement_overlay(
     let region_has_slot = hovered_region
         .as_ref()
         .is_none_or(|(_, used, max_s)| *used < *max_s as usize);
-    let can_place_here = valid_land && region_has_slot;
+    let can_place_here = valid_land && has_site && region_has_slot;
 
     // Live placement cursor preview + green/red status ring.
     let painter = ctx.layer_painter(egui::LayerId::new(
@@ -843,9 +900,29 @@ pub(crate) fn draw_plant_placement_overlay(
         theme::ACCENT_CRIMSON
     };
     painter.circle_stroke(pointer, 16.0, egui::Stroke::new(2.2, ring_color));
+    if let (true, Some((lat, lon))) = (needs_river && valid_land, hit) {
+        let world = match view {
+            MapView::Map => {
+                let p = crate::map::flat_project(f64::from(lon), f64::from(lat));
+                p.extend(crate::terrain::flat_surface_z_xy(p.x, p.y) + 0.04)
+            }
+            MapView::Globe => lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.02),
+        };
+        if let Ok(site) = camera.world_to_viewport(cam_transform, world) {
+            let site = egui::pos2(site.x, site.y);
+            let stroke = egui::Stroke::new(1.6, ring_color);
+            if site.distance(pointer) > 16.0 {
+                let edge = pointer + (site - pointer).normalized() * 16.0;
+                painter.line_segment([edge, site], stroke);
+            }
+            painter.circle_filled(site, 4.5, ring_color);
+        }
+    }
     paint_plant_badge(&painter, pointer, 9.5, kind, false, true);
     let hint_text = if !valid_land {
         "Fuori dalla terraferma nazionale".to_string()
+    } else if !has_site {
+        format!("Nessun fiume entro {:.0} km", crate::rivers::HYDRO_RANGE_KM)
     } else if let Some((ref rname, used, max_s)) = hovered_region {
         if used >= max_s as usize {
             format!("{rname} PIENA ({used}/{max_s} slot)")
@@ -869,44 +946,45 @@ pub(crate) fn draw_plant_placement_overlay(
 
     // Primary click (short click without drag) confirms placement.
     let primary_clicked = ctx.input(|i| i.pointer.primary_clicked());
-    if primary_clicked {
-        if let Some((lat, lon)) = hit {
-            if can_place_here {
-                sfx.play(SfxKind::UiClick);
-                let (reg_name, reg_max) = match hovered_region {
-                    Some((r, _, max_s)) => (Some(r), Some(max_s)),
-                    None => (None, None),
-                };
-                if let Some(ref r) = reg_name {
-                    placement.selected_region = Some(r.clone());
-                }
-                notice.message = run_plant_in_region(
-                    player_iso,
-                    &world.market,
-                    &world.wars,
-                    &world.diplomacy,
-                    &world.campaign,
-                    clock,
-                    economies,
-                    kind_key,
-                    reg_name,
-                    reg_max,
-                    Some(lat),
-                    Some(lon),
-                    land_index,
-                );
-                placement.pending_kind = None;
-                overlay.drawer_open = true;
-            } else {
-                sfx.play(SfxKind::Alert);
-                notice.message = if !valid_land {
-                    "Sito non valido: scegli un punto sulla terraferma del tuo territorio nazionale."
-                        .into()
-                } else {
-                    "Regione piena: scegli un'altra regione o espandi gli slot nel pannello Energia."
-                        .into()
-                };
+    if primary_clicked && pointed.is_some() {
+        if let (true, Some((lat, lon))) = (can_place_here, hit) {
+            sfx.play(SfxKind::UiClick);
+            let (reg_name, reg_max) = match hovered_region {
+                Some((r, _, max_s)) => (Some(r), Some(max_s)),
+                None => (None, None),
+            };
+            if let Some(ref r) = reg_name {
+                placement.selected_region = Some(r.clone());
             }
+            notice.message = run_plant_in_region(
+                player_iso,
+                &world.market,
+                &world.wars,
+                &world.diplomacy,
+                &world.campaign,
+                clock,
+                economies,
+                kind_key,
+                reg_name,
+                reg_max,
+                Some(lat),
+                Some(lon),
+                land_index,
+            );
+            placement.pending_kind = None;
+            overlay.drawer_open = true;
+        } else {
+            sfx.play(SfxKind::Alert);
+            notice.message = if !valid_land {
+                "Sito non valido: scegli un punto sulla terraferma del tuo territorio nazionale."
+                    .into()
+            } else if !has_site {
+                "Una centrale idroelettrica va costruita lungo un fiume: avvicinati a un corso d'acqua."
+                        .into()
+            } else {
+                "Regione piena: scegli un'altra regione o espandi gli slot nel pannello Energia."
+                    .into()
+            };
         }
     }
 }
@@ -1006,11 +1084,17 @@ pub(crate) fn draw_nexus_map_overlay(
 
     // Player's plants, then data centers: same order as the 3D models.
     let plants = &player_plants.shown;
-    let mut sites: Vec<_> = plants.iter().map(|p| (p.lat, p.lon)).collect();
-    sites.extend(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon)));
-    if view == MapView::Map {
-        sites = separate_sites(player_iso, sites, cities, land_index);
-    }
+    let raw = plants.iter().map(PlayerPlant::site).chain(
+        nexus
+            .ai_datacenters
+            .iter()
+            .map(|dc| (dc.lat, dc.lon, false)),
+    );
+    let sites = if view == MapView::Map {
+        separate_sites(player_iso, raw, cities, land_index)
+    } else {
+        raw.map(|(lat, lon, _)| (lat, lon)).collect()
+    };
     let (plant_sites, ai_sites) = sites.split_at(plants.len());
 
     // 0A. Physical Power Grid Backbone & Energy Supply Corridors (visible on

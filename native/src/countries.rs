@@ -15,7 +15,7 @@ use crate::game::{GlobePresentation, MapMode};
 use crate::globe::{setup_globe_textures, GlobeTextures, GLOBE_RADIUS};
 use crate::picking::{nation_look, NationFocus};
 
-const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
+pub(crate) const COUNTRY_RADIUS: f32 = GLOBE_RADIUS + 0.009;
 pub(crate) const BORDER_RADIUS: f32 = GLOBE_RADIUS + 0.013;
 const COAST_RADIUS: f32 = GLOBE_RADIUS + 0.0124;
 /// Half-width of international land borders on the 3D globe: razor-crisp and
@@ -1410,7 +1410,7 @@ fn subdivide_and_project_triangle(
     }
 }
 
-fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
+pub(crate) fn country_mesh(polygons: &[Polygon<f64>]) -> Option<Mesh> {
     // Non-indexed soup: subdivision emits fresh vertices per subtriangle.
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();

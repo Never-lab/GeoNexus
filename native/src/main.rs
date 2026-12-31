@@ -37,6 +37,7 @@ mod politicians;
 mod politics;
 mod portraits;
 mod render_headless;
+mod rivers;
 mod rng;
 mod routes;
 mod save;
@@ -159,7 +160,7 @@ fn main() {
             hdri::HdriPlugin,
             vfx_smoke::VolumetricVfxPlugin,
         ))
-        .add_plugins(game::GameStatePlugin)
+        .add_plugins((game::GameStatePlugin, rivers::RiversPlugin))
         .add_plugins((
             GlobePlugin,
             CountriesPlugin,

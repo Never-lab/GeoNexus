@@ -6621,22 +6621,33 @@ pub fn build_player_plant_in_region(
     }
     // Blocca il posizionamento fuori dalla terraferma nazionale (inclusi
     // eventuali territori annessi sotto il controllo del giocatore, #69).
-    if let (Some(la), Some(lo)) = coords {
-        if let Some(land) = land_index {
-            let on_owned_land = land.contains_point(player, lo as f64, la as f64)
+    let on_owned_land = |la: f32, lo: f32| {
+        land_index.is_none_or(|land| {
+            land.contains_point(player, lo as f64, la as f64)
                 || nations.iter().any(|n| {
                     n.annexed
                         && n.controller_iso == player
                         && land.contains_point(&n.iso_num, lo as f64, la as f64)
-                });
-            if !on_owned_land {
-                return Err(
-                    "Sito fuori dalla terraferma nazionale: scegli un punto sul tuo territorio."
-                        .into(),
-                );
-            }
+                })
+        })
+    };
+    if let (Some(la), Some(lo)) = coords {
+        if !on_owned_land(la, lo) {
+            return Err(
+                "Sito fuori dalla terraferma nazionale: scegli un punto sul tuo territorio.".into(),
+            );
         }
     }
+    // A dam needs a river (#244): the site moves onto the closest one. Plants
+    // of older saves are never checked again.
+    let coords = if kind == PlantKind::Hydro {
+        let nation = &nations[index];
+        let usable = |la: f32, lo: f32| nation.plant_at(la, lo).is_none() && on_owned_land(la, lo);
+        let (la, lo) = hydro_site(coords, (nation.lat as f32, nation.lon as f32), usable)?;
+        (Some(la), Some(lo))
+    } else {
+        coords
+    };
     let month = crate::game::GameClock { day }.month_index();
     let grid = grid_snapshot(nations);
     let mods = treaty_mods(player, &grid, wars, diplomacy);
@@ -6654,6 +6665,27 @@ pub fn build_player_plant_in_region(
     } else {
         "Cantiere avviato".into()
     })
+}
+
+/// River point for a new dam: near `wanted`, or the closest to the capital when
+/// the choice is automatic.
+fn hydro_site(
+    wanted: (Option<f32>, Option<f32>),
+    capital: (f32, f32),
+    usable: impl FnMut(f32, f32) -> bool,
+) -> Result<(f32, f32), String> {
+    use crate::rivers::{nearest_river, HYDRO_RANGE_KM, HYDRO_SEARCH_KM};
+    match wanted {
+        (Some(la), Some(lo)) => nearest_river(la, lo, HYDRO_RANGE_KM, usable).ok_or_else(|| {
+            format!(
+                "Nessun fiume entro {HYDRO_RANGE_KM:.0} km: una centrale idroelettrica va costruita lungo un corso d'acqua."
+            )
+        }),
+        _ => nearest_river(capital.0, capital.1, HYDRO_SEARCH_KM, usable).ok_or_else(|| {
+            "Nessun fiume adatto a una diga sul territorio nazionale: scegli un altro tipo di centrale."
+                .into()
+        }),
+    }
 }
 
 /// Periodic 2026 geopolitical & economic Artificial Intelligence news bulletins
@@ -7987,6 +8019,54 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("Sito già occupato"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn hydro_plants_need_a_river() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let land = CountryLandIndex::from_shapes(&shapes);
+        let mut nations: Vec<NationEconomy> = world_isos()
+            .map(|iso| economy_for(iso).expect(iso))
+            .collect();
+        let mut build = |iso: &str, kind: &str, site: Option<(f32, f32)>| {
+            let result = build_player_plant_at(
+                iso,
+                &mut nations,
+                &GlobalMarket::default(),
+                &ActiveWars::default(),
+                &DiplomacyState::default(),
+                10,
+                kind,
+                site.map(|s| s.0),
+                site.map(|s| s.1),
+                true,
+                Some(&land),
+            );
+            let nation = nations.iter().find(|n| n.iso_num == iso).expect(iso);
+            let last = nation.plant_infos().pop().expect("plant");
+            result.map(|_| (last.lat.expect("lat"), last.lon.expect("lon")))
+        };
+
+        // About 9 km from the Po: accepted and moved onto the river.
+        let po = build("380", "hydro", Some((45.20, 10.05))).expect("Po");
+        assert!((po.0 - 45.20).hypot(po.1 - 10.05) < 0.25, "{po:?}");
+        // The next one never lands on the same spot.
+        let next = build("380", "hydro", Some((45.20, 10.05))).expect("Po again");
+        assert!((po.0 - next.0).abs() > 0.01 || (po.1 - next.1).abs() > 0.01);
+
+        // At sea, and on land with no river: refused with the reason.
+        let sea = build("380", "hydro", Some((40.0, 11.8))).unwrap_err();
+        assert!(sea.contains("terraferma"), "{sea}");
+        let dry = build("380", "hydro", Some((40.63, 17.93))).unwrap_err();
+        assert!(dry.contains("Nessun fiume entro 25 km"), "{dry}");
+
+        // The automatic choice finds a river, or says that there is none.
+        let auto = build("380", "hydro", None).expect("automatic");
+        assert!(land.contains_point("380", f64::from(auto.1), f64::from(auto.0)));
+        let none = build("682", "hydro", None).unwrap_err();
+        assert!(none.contains("Nessun fiume adatto"), "{none}");
+        // The rule is only for dams.
+        build("380", "wind", Some((40.63, 17.93))).expect("wind farm in Salento");
     }
 
     #[test]

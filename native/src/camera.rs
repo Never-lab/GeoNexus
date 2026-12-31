@@ -86,7 +86,7 @@ pub struct CameraFocus {
 pub(crate) struct OrbitCamera {
     yaw: f32,
     pitch: f32,
-    distance: f32,
+    pub(crate) distance: f32,
     tween: Option<FocusTween>,
     focus_nonce: u64,
     selected_iso: Option<String>,

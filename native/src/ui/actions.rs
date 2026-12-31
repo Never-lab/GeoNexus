@@ -323,9 +323,11 @@ pub(crate) fn run_plant(
     clock: &GameClock,
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     kind: &str,
+    land_index: Option<&CountryLandIndex>,
 ) -> String {
     run_plant_at(
-        player_iso, market, wars, diplomacy, campaign, clock, economies, kind, None, None, None,
+        player_iso, market, wars, diplomacy, campaign, clock, economies, kind, None, None,
+        land_index,
     )
 }
 

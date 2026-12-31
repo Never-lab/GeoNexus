@@ -311,7 +311,7 @@ fn sync_map_presentation(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_map(
+pub(crate) fn spawn_map(
     mut commands: Commands,
     water_shared: Res<crate::water::WaterSharedTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -953,7 +953,7 @@ fn flat_mesh(polygons: &[geo::Polygon<f64>]) -> Option<Mesh> {
     flat_mesh_with_relief(polygons, None)
 }
 
-fn flat_mesh_with_relief(
+pub(crate) fn flat_mesh_with_relief(
     polygons: &[geo::Polygon<f64>],
     inland: Option<&crate::terrain::InlandMask>,
 ) -> Option<Mesh> {

@@ -1059,6 +1059,34 @@ mod slot_tests {
     use super::*;
     use crate::economy::{economy_for, world_isos};
 
+    /// Before #244 a dam could stand anywhere on land: those saves still load.
+    #[test]
+    fn dams_far_from_any_river_survive_in_old_saves() {
+        let mut save = sample_save();
+        let italy = save.nations.iter_mut().find(|n| n.iso_num == "380");
+        let mut data = serde_json::to_value(&*italy.expect("Italy")).expect("json");
+        data["plants"].as_array_mut().expect("plants").push(
+            serde_json::json!({"kind": "hydro", "capacity_gw": 2.0, "lat": 40.63, "lon": 17.93}),
+        );
+        let old: NationEconomy = serde_json::from_value(data).expect("old plant");
+        *save
+            .nations
+            .iter_mut()
+            .find(|n| n.iso_num == "380")
+            .unwrap() = old.clone();
+        let text = serde_json::to_string(&save).expect("write");
+        let loaded: NativeSave = serde_json::from_str(&text).expect("read");
+        loaded.validate().expect("still valid");
+        let dam = loaded.nations.iter().find(|n| n.iso_num == "380").unwrap();
+        assert_eq!(dam, &old);
+        let dam = dam.plant_infos().pop().expect("dam");
+        assert_eq!((dam.lat, dam.lon), (Some(40.63), Some(17.93)));
+        assert_eq!(
+            crate::rivers::nearest_river(40.63, 17.93, crate::rivers::HYDRO_RANGE_KM, |_, _| true),
+            None
+        );
+    }
+
     fn sample_save() -> NativeSave {
         NativeSave {
             day: 30,
