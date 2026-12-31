@@ -11,9 +11,10 @@ python tools/asset_city_skyline.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, lerp, rect, run_pipeline, site
+from surface_kit import dressed
 
 BUDGET = 2400  # dozens of instances on the map
-MATERIALS = {
+MATERIALS = dressed({
     "Pad": {"color": "#5F666B", "roughness": 0.93, "metallic": 0.0, "variation": ("#4B5156", 0.5, 6)},
     "Asphalt": {"color": "#2E3338", "roughness": 0.94, "metallic": 0.0},
     "Park": {"color": "#4F7A3C", "roughness": 0.95, "metallic": 0.0, "variation": ("#3B6130", 0.6, 7)},
@@ -21,11 +22,13 @@ MATERIALS = {
     "GlassTeal": {"color": "#4A929A", "roughness": 0.16, "metallic": 0.60, "variation": ("#2D6068", 0.4, 4)},
     "Stone": {"color": "#DCD3C0", "roughness": 0.75, "metallic": 0.0, "variation": ("#BBB19C", 0.45, 6)},
     "Terracotta": {"color": "#B0623F", "roughness": 0.80, "metallic": 0.0, "variation": ("#8D4B30", 0.5, 7)},
+    "TerracottaBrick": {"color": "#8F5640", "roughness": 0.85, "metallic": 0.0},
+    "Grass": {"color": "#6E7F4E", "roughness": 0.95, "metallic": 0.0},
     "Copper": {"color": "#5FA08C", "roughness": 0.50, "metallic": 0.35},
     "Steel": {"color": "#C3CBD1", "roughness": 0.35, "metallic": 0.70},
     "Window": {"color": "#2F4354", "roughness": 0.12, "metallic": 0.50},
     "Light": {"color": "#FFE2A0", "roughness": 0.30, "metallic": 0.0, "emissive": "#FFC65C"},
-}
+})
 
 RECT = "rectang"
 PLAN = {
@@ -71,6 +74,8 @@ def tower(m, material, box, base, top, floors, taper=0.0, crown="flat"):
                     lo, hi = lo * 0.42 * length, hi * 0.42 * length
                     ax, az, bx, bz = cx + lo * abs(dz), cz + lo * abs(dx), cx + hi * abs(dz), cz + hi * abs(dx)
                     m.face(mat, [(ax, y, az), (bx, y, bz), (bx, y + h, bz), (ax, y + h, az)], (dx, 0, dz))
+    for _, y1, k in steps:  # bitumen roof inside the parapet, whatever the facade
+        m.box("Asphalt", (x, y1, z), (sx * k - 0.016, 0.0025, sz * k - 0.016))
     w, d = sx * steps[-1][2], sz * steps[-1][2]
     if crown == "spire":
         m.box("Steel", (x, top, z), (w * 0.55, 0.030, d * 0.55), bevel=0.006)
@@ -104,7 +109,7 @@ def build(plan):
 
     # --- park with a few trees
     x, z, sx, sz = rect(plan["PARK"][0])
-    m.box("Park", (x, pad, z), (sx, 0.006, sz))
+    m.box("Grass", (x, pad, z), (sx, 0.006, sz))
     for i, (u, v) in enumerate(((-0.3, -0.34), (0.3, -0.25), (-0.1, 0.02), (0.32, 0.2), (-0.32, 0.3))):
         r = 0.026 + 0.005 * (i % 2)
         m.lathe("Park", (x + u * sx, pad + 0.006, z + v * sz), (0, 1, 0), [(0, r * 0.7), (r, r), (r * 2.4, 0.002)], 7)
@@ -128,14 +133,14 @@ def build(plan):
 
     # --- towers
     styles = (("GlassBlue", 15, 0.24, "spire"), ("GlassTeal", 9, 0.0, "helipad"), ("Stone", 9, 0.0, "flat"),
-              ("GlassTeal", 11, 0.20, "flat"), ("GlassBlue", 8, 0.0, "flat"), ("Terracotta", 7, 0.0, "flat"))
+              ("GlassTeal", 11, 0.20, "flat"), ("GlassBlue", 8, 0.0, "flat"), ("TerracottaBrick", 7, 0.0, "flat"))
     heights = [max(p[1] for p in i["points"]) / 100 for i in plan["TOWER_HEIGHT"]]
     for item, top, (material, floors, taper, crown) in zip(plan["TOWER"], heights, styles):
         if crown == "helipad":
             round_tower(m, material, rect(item), pad, top, floors)
         else:
             tower(m, material, rect(item), pad, top, floors, taper, crown)
-    for item, top, material in zip(plan["BLOCK"], (block_low, block_high), ("Terracotta", "Stone")):
+    for item, top, material in zip(plan["BLOCK"], (block_low, block_high), ("TerracottaBrick", "Stone")):
         tower(m, material, rect(item), pad, top, 2 if top < 0.15 else 4)
     return m
 

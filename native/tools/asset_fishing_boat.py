@@ -6,9 +6,10 @@ python tools/asset_fishing_boat.py plan | geometry | texture | import
 """
 
 from asset_kit import Model, lerp, polyline_at, rect, run_pipeline, site
+from surface_kit import dressed
 
 BUDGET = 1000  # many boats around every harbour
-MATERIALS = {
+MATERIALS = dressed({
     "Hull": {"color": "#2D6FB0", "roughness": 0.45, "metallic": 0.15},
     "Red": {"color": "#B93A2B", "roughness": 0.60, "metallic": 0.10},
     "White": {"color": "#EDEEE9", "roughness": 0.50, "metallic": 0.05, "variation": ("#CFD1CB", 0.35, 5)},
@@ -17,7 +18,7 @@ MATERIALS = {
     "Ochre": {"color": "#D9992E", "roughness": 0.60, "metallic": 0.10},
     "Net": {"color": "#3C8158", "roughness": 0.90, "metallic": 0.0},
     "Window": {"color": "#2F4354", "roughness": 0.12, "metallic": 0.50},
-}
+})
 
 STATIONS = (3, 14, 30, 48, 64, 77, 87, 94, 98.5)
 PLAN = {

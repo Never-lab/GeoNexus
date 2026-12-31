@@ -7,14 +7,15 @@ python tools/asset_village.py plan | geometry | texture | import
 
 from asset_kit import Model, rect, run_pipeline, site
 from settlement_kit import CROSSROADS, PAINTS, Frame, house, pane, spire, strip, tree, turned
+from surface_kit import dressed, overgrow
 
-BUDGET = 2000  # many instances on the map
-MATERIALS = {
+BUDGET = 2200  # many instances on the map
+MATERIALS = dressed({
     "Grass": {"color": "#6E7F4E", "roughness": 0.95, "metallic": 0.0, "variation": ("#53643A", 0.6, 6)},
     "Track": {"color": "#A79C86", "roughness": 0.95, "metallic": 0.0, "variation": ("#857B68", 0.5, 8)},
     "Crop": {"color": "#C2A552", "roughness": 0.95, "metallic": 0.0, "variation": ("#9C8440", 0.5, 8)},
     **PAINTS,
-}
+})
 
 FIELDS = ((8, 74, 26, 93), (60, 66, 90, 92))
 FURROWS = 5
@@ -68,6 +69,7 @@ def build(plan):
         house(m, item, pad, eaves + lift, ridge + lift, ("Stone", "StoneWarm")[k % 2], seed=k, chimney=k % 3 != 2)
     for k, item in enumerate(plan["TREE"]):
         tree(m, site(item["center"]), item["radius"] / 100, pad, tall=k % 3 == 1)
+    overgrow(m, pad, 70, 0.020, keep_out=[rect(i) for i in plan["ROAD"]])
     return m
 
 

@@ -10,15 +10,18 @@ python tools/asset_pylon.py plan | geometry | texture | import
 
 import sys
 
-from asset_kit import AUTHORING, Model, polyline_at, read_dxf, rect, run_pipeline, site
+import numpy as np
 
-BUDGET = 800  # repeated along every power line
-MATERIALS = {
+from asset_kit import AUTHORING, Model, polyline_at, read_dxf, rect, run_pipeline, site
+from surface_kit import dressed, overgrow, tuft
+
+BUDGET = 1200  # repeated along every power line
+MATERIALS = dressed({
     "Gravel": {"color": "#A79C86", "roughness": 0.95, "metallic": 0.0, "variation": ("#857B68", 0.5, 8)},
     "Concrete": {"color": "#A9A79D", "roughness": 0.88, "metallic": 0.0},
     "Steel": {"color": "#A3AFB7", "roughness": 0.50, "metallic": 0.45},
     "Orange": {"color": "#E0702A", "roughness": 0.50, "metallic": 0.10},
-}
+})
 
 AXIS = 150  # x of the tower axis in the elevation
 PLAN = {
@@ -94,6 +97,10 @@ def build(plan):
                 m.tube("Steel", at((s, t), y + 0.075), tip, 0.0072, 3)
             m.lathe("Orange", tip, (0, -1, 0),
                     [(-0.012, 0.001), (0.004, 0.0135), (y - low - 0.015, 0.0135), (y - low, 0.001)], 6)
+    overgrow(m, frames[0] - 0.012, 30, 0.048)
+    for k, item in enumerate(plan["FOOT"]):  # and out of the cracks of the plinths
+        x, z, sx, _ = rect(item)
+        tuft(m, x + sx * 0.30 * (-1) ** k, frames[0] + 0.004, z + sx * 0.28, 0.034, np.random.default_rng(k))
     return m
 
 

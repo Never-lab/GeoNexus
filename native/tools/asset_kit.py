@@ -146,6 +146,7 @@ class Model:
     def __init__(self, materials):
         self.materials = materials
         self.parts = {n: {"positions": [], "normals": [], "indices": []} for n in materials}
+        self.uv = {}  # optional {material: position -> (u, v)}; TextureCraft unwraps the others
 
     def vertex(self, material, position, normal):
         part = self.parts[material]
@@ -345,6 +346,10 @@ def export_glb(model, path, name):
                 "NORMAL": _append(doc, binary, part["normals"], "<3f", 34962, "VEC3", 5126)},
             "indices": _append(doc, binary, [(i,) for i in part["indices"]], "<I", 34963, "SCALAR", 5125),
             "material": len(doc["materials"])})
+        if model.uv:
+            uv = model.uv.get(material, lambda p: (p[0] + 0.5, p[2] + 0.5))
+            doc["meshes"][0]["primitives"][-1]["attributes"]["TEXCOORD_0"] = _append(
+                doc, binary, [uv(p) for p in part["positions"]], "<2f", 34962, "VEC2", 5126)
         doc["materials"].append({"name": material, "pbrMetallicRoughness": {
             "baseColorFactor": [*hex_linear(spec["color"]), 1.0],
             "metallicFactor": spec["metallic"], "roughnessFactor": spec["roughness"]}})
@@ -768,7 +773,7 @@ def texture(slot, materials, resolution=512):
     return out / f"{slot}_texturecraft.glb"
 
 
-def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=(), hubs=None, soil=None):
+def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=(), hubs=None, soil=None, resolution=512):
     """CLI: plan | geometry [--label pass1] | texture | import."""
     parser = argparse.ArgumentParser(description=f"{title} asset pipeline")
     parser.add_argument("phase", choices=["plan", "geometry", "texture", "import"])
@@ -786,7 +791,7 @@ def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=()
         print(json.dumps(validate_glb(raw, budget)))
         render(slot, raw, materials, args.label)
     elif args.phase == "texture":
-        texture(slot, materials)
+        texture(slot, materials, resolution)
         centers = hubs(read_dxf(dxf)) if hubs else []
         if centers:
             split_rotors(final, set(rotor_materials), centers)

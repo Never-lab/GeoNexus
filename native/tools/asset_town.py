@@ -8,9 +8,10 @@ python tools/asset_town.py plan | geometry | texture | import
 from asset_city_skyline import MATERIALS as CITY, tower
 from asset_kit import Model, rect, run_pipeline, site
 from settlement_kit import CROSSROADS, PAINTS, SOIL, Frame, house, pane, spire, strip, tree, turned
+from surface_kit import dressed, overgrow
 
 BUDGET = 2600  # many instances on the map
-MATERIALS = {**{k: CITY[k] for k in ("Pad", "Asphalt", "Copper", "GlassTeal", "Steel")}, **PAINTS}
+MATERIALS = dressed({**{k: CITY[k] for k in ("Pad", "Asphalt", "Copper", "GlassTeal", "Steel", "Grass", "TerracottaBrick")}, **PAINTS})
 
 # Terraces: corner of the row, size of one house, direction of the row, houses.
 TERRACES = (((8, 25), (6.6, 10), (1, 0), 3), ((8, 7.5), (6.6, 10), (1, 0), 3), ((37.5, 78), (6.6, 13), (1, 0), 4),
@@ -34,7 +35,7 @@ PLAN = {
     # Heights: ground, terrace eaves, terrace ridge, town hall, belfry, spire.
     "LEVELS": ("white", [("line", {"points": [[104, h], [108, h]]}) for h in (2, 13, 19.5, 16, 41, 54)]),
 }
-STYLES = (("Stone", 5), ("Terracotta", 6), ("GlassTeal", 8), ("StoneWarm", 4))
+STYLES = (("Stone", 5), ("TerracottaBrick", 6), ("GlassTeal", 8), ("StoneWarm", 4))
 
 
 def build(plan):
@@ -45,7 +46,7 @@ def build(plan):
         strip(m, "Asphalt", item, pad + 0.0015 + 0.0005 * k)
     for item in plan["GREEN"]:
         x, z, sx, sz = rect(item)
-        m.box("Park", (x, pad, z), (sx, 0.006, sz))
+        m.box("Grass", (x, pad, z), (sx, 0.006, sz))
     for k, item in enumerate(plan["TREE"]):
         tree(m, site(item["center"]), item["radius"] / 100, pad + 0.006, tall=k % 3 == 1)
 
@@ -53,7 +54,7 @@ def build(plan):
     x, z, sx, sz = rect(plan["TOWN_HALL"][0])
     m.box("Stone", (x, pad, z), (sx + 0.03, 0.012, sz + 0.03))
     m.box("Stone", (x, pad + 0.012, z), (sx, hall - pad - 0.012, sz), bevel=0.006)
-    m.box("Terracotta", (x, hall, z), (sx * 0.94, 0.022, sz * 0.80), bevel=0.020)
+    m.box("Terracotta", (x, hall, z), (sx * 0.96, 0.036, sz * 0.86), bevel=0.034)
     front = Frame(plan["TOWN_HALL"][0])
     for s in (-1, 1):
         for k in (-4, -3, -2, 2, 3, 4):
@@ -63,7 +64,7 @@ def build(plan):
     z += 0.008  # proud of the facade
     m.box("Stone", (x, pad, z), (sx, belfry - pad, sx))
     m.box("StoneWarm", (x, belfry, z), (sx + 0.016, 0.014, sx + 0.016), bottom=True)
-    m.box("StoneWarm", (x, hall + 0.020, z), (sx + 0.010, 0.010, sx + 0.010), bottom=True)
+    m.box("StoneWarm", (x, hall + 0.034, z), (sx + 0.010, 0.010, sx + 0.010), bottom=True)
     spire(m, "Copper", (x, z), sx / 2 + 0.003, belfry + 0.014, top)
     m.box("Light", (x, pad + 0.012, z + sx / 2), (0.026, 0.060, 0.004))
     for axis, normal in (((0, 0, 1), (0, 1)), ((0, 0, -1), (0, -1)), ((1, 0, 0), (1, 0)), ((-1, 0, 0), (-1, 0))):
@@ -75,13 +76,14 @@ def build(plan):
     # --- terraces: narrow gabled houses sharing their walls
     for k, item in enumerate(plan["TERRACE"]):
         lift = 0.014 * ((k * 2) % 3 - 1)
-        house(m, item, pad, eaves + lift, ridge + lift, ("StoneWarm", "Stone", "Terracotta")[k % 3] if k % 2 else "Stone",
+        house(m, item, pad, eaves + lift, ridge + lift, ("StoneWarm", "Stone", "TerracottaBrick")[k % 3] if k % 2 else "Stone",
               floors=2, seed=k, chimney=k % 2 == 0)
 
     # --- apartment blocks and the first glass office
     heights = [max(p[1] for p in i["points"]) / 100 for i in plan["BLOCK_HEIGHT"]]
     for item, height, (material, floors) in zip(plan["BLOCK"], heights, STYLES):
         tower(m, material, rect(item), pad, height, floors)
+    overgrow(m, pad, 30, 0.016, keep_out=[rect(i) for i in plan["ROAD"]])
     return m
 
 

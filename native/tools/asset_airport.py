@@ -9,21 +9,24 @@ import math
 
 from asset_kit import Model, lerp, rect, run_pipeline, site
 from settlement_kit import SOIL, strip
+from surface_kit import dressed
 
 BUDGET = 3200
-MATERIALS = {
+MATERIALS = dressed({
     "Grass": {"color": "#6E7F4E", "roughness": 0.95, "metallic": 0.0, "variation": ("#53643A", 0.6, 6)},
-    "Pad": {"color": "#7D8387", "roughness": 0.93, "metallic": 0.0, "variation": ("#666C70", 0.5, 6)},
+    "Apron": {"color": "#7D8387", "roughness": 0.93, "metallic": 0.0, "variation": ("#666C70", 0.5, 6)},
     "Asphalt": {"color": "#2E3338", "roughness": 0.94, "metallic": 0.0},
     "White": {"color": "#EDEEE9", "roughness": 0.50, "metallic": 0.05, "variation": ("#CFD1CB", 0.35, 5)},
     "Blue": {"color": "#2D6FB0", "roughness": 0.45, "metallic": 0.25},
+    "Cladding": {"color": "#EDEEE9", "roughness": 0.50, "metallic": 0.05},
+    "Roof": {"color": "#2D6FB0", "roughness": 0.50, "metallic": 0.20},
     "Ochre": {"color": "#D9992E", "roughness": 0.60, "metallic": 0.10},
     "Red": {"color": "#B93A2B", "roughness": 0.60, "metallic": 0.10},
     "Steel": {"color": "#8C98A1", "roughness": 0.45, "metallic": 0.55},
     "GlassBlue": {"color": "#3A73A0", "roughness": 0.14, "metallic": 0.65, "variation": ("#24496A", 0.4, 4)},
     "Window": {"color": "#2F4354", "roughness": 0.12, "metallic": 0.50},
     "Light": {"color": "#FFE2A0", "roughness": 0.30, "metallic": 0.0, "emissive": "#FFC65C"},
-}
+})
 
 RECT = "rectang"
 GATES = (31, 57.5)
@@ -88,7 +91,7 @@ def build(plan):
     pad, back, front, crown, cab, top = sorted(i["points"][0][1] / 100 for i in plan["LEVELS"])
     m.slab("Grass", [site(p) for p in plan["SITE"][0]["points"]], 0, pad)
     apron = pad + 0.003
-    for layer, material, y in (("APRON", "Pad", apron), ("TAXIWAY", "Asphalt", pad + 0.004), ("RUNWAY", "Asphalt", pad + 0.005),
+    for layer, material, y in (("APRON", "Apron", apron), ("TAXIWAY", "Asphalt", pad + 0.004), ("RUNWAY", "Asphalt", pad + 0.005),
                                ("ACCESS", "Asphalt", pad + 0.003)):
         for item in plan[layer]:
             strip(m, material, item, y)
@@ -119,7 +122,7 @@ def build(plan):
     m.face("White", [(x0 - 0.008, pad, zb), (x1 + 0.008, pad, zb), (x1 + 0.008, back + 0.004, zb), (x0 - 0.008, back + 0.004, zb)], (0, 0, -1))
     m.face("GlassBlue", [(x0, pad, zf), (x1, pad, zf), (x1, front, zf), (x0, front, zf)], (0, 0, 1))
     roof = [(lerp(zf + 0.022, zb, t), lerp(front, back, t) + 0.030 * math.sin(math.pi * t)) for t in (k / 7 for k in range(8))]
-    vault(m, "White", "White", x0 - 0.008, x1 + 0.008, [(zz, yy + 0.004) for zz, yy in roof], pad)
+    vault(m, "Cladding", "White", x0 - 0.008, x1 + 0.008, [(zz, yy + 0.004) for zz, yy in roof], pad)
     for px in (x0 - 0.002, x1 + 0.002):  # end walls carry the canopy: give them thickness
         m.box("White", (px, pad, zf + 0.011), (0.010, front - pad + 0.002, 0.0215))
     m.box("Blue", (x, front - 0.004, zf + 0.022), (sx + 0.018, 0.010, 0.006), bottom=True)
@@ -162,7 +165,7 @@ def build(plan):
     x, z, sx, sz = rect(plan["HANGAR"][0])
     spring = pad + 0.075
     arc = [(-sx / 2 * math.cos(a), spring + (crown - spring) * math.sin(a)) for a in (math.pi * k / 8 for k in range(9))]
-    m.grid("Blue", [[(x + u, y, z + s * (sz / 2 + 0.001)) for u, y in arc] for s in (-1, 1)])
+    m.grid("Roof", [[(x + u, y, z + s * (sz / 2 + 0.001)) for u, y in arc] for s in (-1, 1)])
     for s in (-1, 1):
         m.face("White", [(x + s * sx / 2, pad, z - sz / 2), (x + s * sx / 2, pad, z + sz / 2), (x + s * sx / 2, spring, z + sz / 2),
                          (x + s * sx / 2, spring, z - sz / 2)], (s, 0, 0))

@@ -28,6 +28,14 @@ python tools/asset_<slot>.py import                    # 5. copia in src/assets/
   aggiungere lo slot a `ORIGINAL_MODELS` (`world3d/models.rs`), l'`embedded_asset!`
   in `main.rs` e la riga nel test `original_models_are_self_contained_…`.
 - `tools/asset_kit.py` contiene la parte comune (solo libreria standard Python).
+- `tools/surface_kit.py` genera le superfici ripetibili (tegole, mattoni, lastre, zincato,
+  roccia, erba…) in `_surfaces/`, locale: dopo aver cambiato una ricetta si cancella la
+  cartella. `dressed()` sceglie la ricetta dal nome del materiale. Con
+  `tools/terrain_kit.py` (rocce, alberi, canne) e `tools/mountain_kit.py` (erosione dei
+  rilievi) richiede numpy e Pillow, solo per la lavorazione.
+- Le superfici dicono cos'è l'oggetto: strade, piste e muri in servizio sono integri,
+  l'usura è polvere, pioggia e scolorimento. Dopo ogni texture tre giri di controllo da
+  vicino: verso e scala del motivo, stiramenti sulle falde, materiale giusto sulla faccia.
 
 ## Specifiche
 
@@ -91,11 +99,20 @@ Nicholas sulle anteprime e la fase 5.
 
 | Slot | Triangoli | Stati di gioco | Note |
 |---|---:|---|---|
-| `pylon` | 778 | — | la linea corre lungo Z locale, bracci lungo X; niente piano `Ground`, perché ruotando con la linea girerebbe anche l'ombra |
-| `village` | 1.320 | blackout (`Light`, `Window`, `Stone*`, `Terracotta`) | primo livello di crescita |
-| `town` | 1.982 | blackout, come sopra più `GlassTeal` | livello intermedio |
+| `pylon` | 1.118 | — | la linea corre lungo Z locale, bracci lungo X; niente piano `Ground`, perché ruotando con la linea girerebbe anche l'ombra |
+| `village` | 2.020 | blackout (`Light`, `Window`, `Stone*`, `Terracotta`) | primo livello di crescita |
+| `town` | 2.322 | blackout, come sopra più `GlassTeal` | livello intermedio |
 | `airport` | 1.860 | blackout (`Light`, `Window`, `GlassBlue`) | aerei fermi, parte della mesh; pista verso +Z |
 | `fishing_boat` | 740 | — | prua verso −Z, base dello scafo a Y=0 |
+| `city_skyline` | 2.352 | blackout come oggi | nuova versione con superfici e tetti piani in bitume; in gioco c'è ancora quella da 2.262 |
+| `mountain_peak` | 2.878 | — | massiccio, texture 1024; ruotabile |
+| `mountain_ridge` | 2.878 | — | tratto di cresta, da ripetere lungo la catena; texture 1024; ruotabile |
+| `mountain_hills` | 2.660 | — | colline boscose; texture 1024; ruotabile |
+| `bridge` | 1.124 | blackout (`Light`) | ponte di pietra per una città oltre il fiume; ruotabile |
+| `river_bank` | 820 | — | tratto di riva, da ripetere lungo il fiume; ruotabile |
+| `river_rocks` | 522 | — | isolotto e scogli in mezzo al fiume; ruotabile |
+
+I GLB texturizzati pesano da 1,1 a 4,3 MB l'uno: il peso va valutato prima della fase 5.
 
 `village`, `town` e `city_skyline` usano lo stesso incrocio di strade e le stesse
 vernici: i pezzi comuni sono in `tools/settlement_kit.py`. L'ombra di `village`, `town`
