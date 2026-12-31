@@ -28,9 +28,9 @@ pub(crate) fn draw_inspector_intel(
         ui.label("Agenzia assente");
         return;
     };
-    let (capital, treasury) = player_nation(player_iso, economies)
-        .map(|player| (player.political_capital, player.treasury_b))
-        .unwrap_or((0.0, -30.0));
+    let (capital, treasury, gdp_b) = player_nation(player_iso, economies)
+        .map(|player| (player.political_capital, player.treasury_b, player.gdp_b))
+        .unwrap_or((0.0, -30.0, 0.0));
     let summary = agency.target_summary(&target);
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -81,12 +81,13 @@ pub(crate) fn draw_inspector_intel(
         .show(ui, |ui| {
             for (index, kind) in crate::intel::OpKind::ALL.into_iter().enumerate() {
                 let (cost_ip, cost_b, cost_cp, min_infiltration, min_dossier, duration) =
-                    kind.ui_cost();
+                    kind.ui_cost(gdp_b);
                 let enabled = agency.intel_points() >= cost_ip
                     && capital >= cost_cp
                     && treasury > -30.0;
                 let cost = format!(
-                    "Costo: {cost_ip:.0} IP · ${cost_b:.1}B · {cost_cp:.0} CP · {duration}g\nPrerequisiti: Infiltrazione {min_infiltration:.0}% · Dossier {min_dossier:.0}%"
+                    "Costo: {cost_ip:.0} IP · {} · {cost_cp:.0} CP · {duration}g\nPrerequisiti: Infiltrazione {min_infiltration:.0}% · Dossier {min_dossier:.0}%",
+                    crate::economy::format_billions(cost_b)
                 );
                 let tooltip = if enabled {
                     cost

@@ -481,8 +481,13 @@ pub(crate) fn draw_inspector_diplomacy(
                     "Condanna pubblica: relazioni -22, stabilità +1 (4 CP)".to_string(),
                 ),
                 crate::foreign::ForeignAction::Aid => {
-                    let effects =
-                        "Invia aiuti economici: -$4B cassa, relazioni +24, stabilità +1 (4 CP)";
+                    let cost = crate::economy::format_billions(
+                        war::AidKind::Financial
+                            .cost_b(player_econ.as_ref().map_or(0.0, |player| player.gdp_b)),
+                    );
+                    let effects = format!(
+                        "Invia aiuti economici: -{cost} cassa, relazioni +24, stabilità +1 (4 CP)"
+                    );
                     if war::in_active_war(&world.wars, &target) {
                         // Taking a side: same wait and reactions as the war room.
                         let reaction = war::aid_reaction(
@@ -498,7 +503,7 @@ pub(crate) fn draw_inspector_diplomacy(
                             format!("Aiuti · tra {wait} giorni")
                         } else {
                             format!(
-                                "Aiuti · {:.0} CP, $4B (+24 rel., il nemico {:.0})",
+                                "Aiuti · {:.0} CP, {cost} (+24 rel., il nemico {:.0})",
                                 4.0 + reaction.cost_cp,
                                 war::AidKind::Financial.enemy_relation()
                             )
@@ -514,9 +519,9 @@ pub(crate) fn draw_inspector_diplomacy(
                         )
                     } else {
                         (
-                            "Aiuti · 4 CP, $4B (+24 rel., +1 stab.)".to_string(),
+                            format!("Aiuti · 4 CP, {cost} (+24 rel., +1 stab.)"),
                             government,
-                            effects.to_string(),
+                            effects,
                         )
                     }
                 }

@@ -228,17 +228,16 @@ pub(crate) fn draw_tab_war(
             ui.add_space(8.0);
             crate::theme::section_title(ui, "Aiuti a nazioni in conflitto");
             let aid_forces = economy.defense_priority.aid_forces();
+            let financial = format_billions(AidKind::Financial.cost_b(economy.gdp_b));
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(format!(
-                        "Militari (${:.1}B): +{:.1} Esercito, +{:.1} Aria, +{:.1} Mare al partner, +{:.0} rel. · Finanziari (${:.1}B): +${:.1}B cassa partner, +{:.0} rel.",
-                        AidKind::Military.cost_b(),
+                        "Militari ({}): +{:.1} Esercito, +{:.1} Aria, +{:.1} Mare al partner, +{:.0} rel. · Finanziari ({financial}): +{financial} cassa partner, +{:.0} rel.",
+                        format_billions(AidKind::Military.cost_b(economy.gdp_b)),
                         aid_forces.land,
                         aid_forces.air,
                         aid_forces.sea,
                         AidKind::Military.relation_gain(),
-                        AidKind::Financial.cost_b(),
-                        AidKind::Financial.cost_b(),
                         AidKind::Financial.relation_gain(),
                     ))
                     .size(12.0)
@@ -279,23 +278,22 @@ pub(crate) fn draw_tab_war(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             for kind in AidKind::ALL {
-                                let affordable = economy.treasury_b >= kind.cost_b()
+                                let cost_b = kind.cost_b(economy.gdp_b);
+                                let cost = format_billions(cost_b);
+                                let affordable = economy.treasury_b >= cost_b
                                     && economy.political_capital >= reaction.cost_cp
                                     && wait == 0;
-                                let label = format!("{} (${:.1}B)", kind.label(), kind.cost_b());
+                                let label = format!("{} ({cost})", kind.label());
                                 let hint = match kind {
                                     AidKind::Military => format!(
-                                        "Invia forniture militari (-${:.1}B): +{:.1} T / +{:.1} A / +{:.1} M al partner, +{:.0} relazioni",
-                                        kind.cost_b(),
+                                        "Invia forniture militari (-{cost}): +{:.1} T / +{:.1} A / +{:.1} M al partner, +{:.0} relazioni",
                                         aid_forces.land,
                                         aid_forces.air,
                                         aid_forces.sea,
                                         kind.relation_gain()
                                     ),
                                     AidKind::Financial => format!(
-                                        "Invia sostegno finanziario (-${:.1}B): +${:.1}B in cassa al partner, +{:.0} relazioni",
-                                        kind.cost_b(),
-                                        kind.cost_b(),
+                                        "Invia sostegno finanziario (-{cost}): +{cost} in cassa al partner, +{:.0} relazioni",
                                         kind.relation_gain()
                                     ),
                                 };

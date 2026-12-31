@@ -40,6 +40,8 @@ mod render_headless;
 mod rng;
 mod routes;
 mod save;
+#[cfg(test)]
+mod scaled_amounts_tests;
 mod sea;
 mod settings;
 mod ships;

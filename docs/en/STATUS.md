@@ -151,6 +151,19 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Scaled amounts: `#214`, `#206`, `#219` (2026-12-31, branch `fix/v1.11.0-scaled-amounts`)
+
+- **Doctrines and AI data centres** show the price that is charged (`doctrine_cost_b`,
+  `ai_datacenter_cost_b`).
+- **Laws**: costs, revenue, concessions and party deals follow GDP (`scale_treasury_b`,
+  Italy as reference) and the card shows the real amount. Recovered tax evasion comes in
+  12 monthly instalments and stops if the law is repealed.
+- **Secret services, operations, aid, decrees, inquiries and the "Decreto Rigore"** use the
+  same scale. The audit yields according to the integrity the ministers lack, so less each
+  time. The co-investment fund leaves the cash of the country that offers it.
+
+Not checked on screen.
+
 ## Doctrines and AI data centres: `#142`, `#150` (2026-12-31, branch `fix/v1.9.0-doctrines-and-ai`)
 
 - **Doctrines (`#142`)**: military strength, stability, growth, inflation, research and group

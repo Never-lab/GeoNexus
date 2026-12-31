@@ -1315,7 +1315,8 @@ mod tests {
             "fiscal_shield",
         )
         .expect("choice");
-        assert_eq!(run.player().treasury_b, CASH + 1.2);
+        let raised = crate::events::scale_treasury_b(1.2, run.player().gdp_b);
+        assert!((run.player().treasury_b - CASH - raised).abs() < 1e-6);
 
         let mut run = rich();
         run.nexus.unlocked_doctrines.push("fis_t1".into());

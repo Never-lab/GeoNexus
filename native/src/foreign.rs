@@ -433,8 +433,9 @@ pub fn act_detailed(
                 }
             }
             spend(nations, player_index, 4.0)?;
-            nations[player_index].treasury_b = round2(nations[player_index].treasury_b - 4.0);
-            nations[target_index].move_treasury(4.0);
+            let aid_b = crate::war::AidKind::Financial.cost_b(nations[player_index].gdp_b);
+            nations[player_index].move_treasury(-aid_b);
+            nations[target_index].move_treasury(aid_b);
             nations[player_index].stability_pct =
                 round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
             intel.set_relation_pair(player, target_iso, clamp(relation + 24.0, -100.0, 100.0));

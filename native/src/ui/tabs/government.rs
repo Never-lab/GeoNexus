@@ -1300,8 +1300,8 @@ pub(crate) fn draw_tab_government(
                 };
                 let on_cooldown = cooldown_remaining > 0;
                 let enough_cp = player.political_capital >= meta.political_cost;
-                let enough_treasury = meta.treasury_cost_b <= 0.0
-                    || player.treasury_b - meta.treasury_cost_b >= -30.0;
+                let cost_b = meta.cost_b(player.gdp_b);
+                let enough_treasury = cost_b <= 0.0 || player.treasury_b - cost_b >= -30.0;
                 let can_execute = is_gov && !on_cooldown && enough_cp && enough_treasury;
                 crate::theme::section().show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -1318,9 +1318,9 @@ pub(crate) fn draw_tab_government(
                             );
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if meta.treasury_cost_b > 0.0 {
+                            if cost_b > 0.0 {
                                 ui.label(
-                                    egui::RichText::new(format!("${:.1}B", meta.treasury_cost_b))
+                                    egui::RichText::new(format_billions(cost_b))
                                         .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
                                         .color(if enough_treasury {
                                             crate::theme::ACCENT_AMBER

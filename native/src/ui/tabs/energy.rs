@@ -812,7 +812,7 @@ pub(crate) fn draw_tab_energy(
     // GeoNexus Pillar: Sovereign AI Super-Data Centers (Energia <-> AI <-> Economia)
     ui.add_space(7.0);
     if let Some(economy) = player_nation(player_iso, economies) {
-        let ai_cost = crate::nexus::ai_datacenter_cost_b(&world.nexus);
+        let ai_cost = crate::nexus::ai_datacenter_cost_b(&world.nexus, economy.gdp_b);
         let ai_gw = world.nexus.active_ai_power_gw();
         let ai_idx = world.nexus.ai_compute_index;
         let regions = player_energy_regions(&economy, province_index);

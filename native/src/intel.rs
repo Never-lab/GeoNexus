@@ -4,7 +4,8 @@ use std::sync::OnceLock;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::economy::NationEconomy;
+use crate::economy::{format_billions, NationEconomy};
+use crate::events::scale_treasury_b;
 use crate::war::ActiveWars;
 
 /// Sanction instrument packages (web `SanctionInstrument`, `systems.ts:10`).
@@ -159,13 +160,15 @@ impl BudgetLevel {
         }
     }
 
-    pub(crate) fn monthly_cost(self) -> f64 {
-        match self {
+    /// Same weight on every economy (#219).
+    pub(crate) fn monthly_cost(self, gdp_b: f64) -> f64 {
+        let base_b = match self {
             Self::Minimal => 0.2,
             Self::Standard => 0.6,
             Self::Expanded => 1.4,
             Self::Wartime => 2.5,
-        }
+        };
+        scale_treasury_b(base_b, gdp_b)
     }
 
     pub(crate) fn monthly_points(self) -> f64 {
@@ -272,13 +275,13 @@ impl OpKind {
         }
     }
 
-    /// UI-facing operation costs/requirements (same values as the engine
-    /// blueprint, without exposing the private blueprint struct).
-    pub(crate) fn ui_cost(self) -> (f64, f64, f64, f64, f64, u32) {
+    /// UI-facing operation costs/requirements for this economy (same values as
+    /// the engine charges, without exposing the private blueprint struct).
+    pub(crate) fn ui_cost(self, gdp_b: f64) -> (f64, f64, f64, f64, f64, u32) {
         let blueprint = blueprint(self);
         (
             blueprint.cost_ip,
-            blueprint.cost_b,
+            scale_treasury_b(blueprint.cost_b, gdp_b),
             blueprint.cost_cp,
             blueprint.min_infiltration,
             blueprint.min_dossier,
@@ -464,6 +467,11 @@ impl IntelState {
             agency.intel_points = round2(clamp(agency.intel_points + delta, 0.0, 100.0));
         }
     }
+}
+
+/// Cash paid to recruit one agent, for this economy.
+pub(crate) fn recruit_cost_b(gdp_b: f64) -> f64 {
+    scale_treasury_b(0.4, gdp_b)
 }
 
 /// GDP-scaled treasury floor for covert operations and agent recruitment (Bug #7):
@@ -696,15 +704,19 @@ pub fn set_budget_level(
     government: bool,
     level: BudgetLevel,
 ) -> Result<String, String> {
+    let gdp_b = nations
+        .iter()
+        .find(|nation| nation.iso_num == player_iso)
+        .map_or(0.0, |nation| nation.gdp_b);
     let agency = player_agency(player_iso, intel, nations, government)?;
     if agency.budget_level == level {
         return Err(format!("Bilancio già impostato su {}", level.label()));
     }
     agency.budget_level = level;
     Ok(format!(
-        "Bilancio {} ({:.1} mld/mese, +{:.0} IP)",
+        "Bilancio {} ({} al mese, +{:.0} IP)",
         level.label(),
-        level.monthly_cost(),
+        format_billions(level.monthly_cost(gdp_b)),
         level.monthly_points()
     ))
 }
@@ -861,7 +873,7 @@ pub fn recruit_agent(
     if nation.treasury_b <= floor {
         return Err(format!("Cassa al limite di {:.0} mld", floor));
     }
-    nation.treasury_b = round2(nation.treasury_b - 0.4);
+    nation.move_treasury(-recruit_cost_b(nation.gdp_b));
     let seed = format!("agent:{player}:{}:{day}", slot + 1);
     let skill = seeded_int(&format!("{seed}:skill"), 62, 86) as f64;
     let stealth = seeded_int(&format!("{seed}:stealth"), 64, 86) as f64;
@@ -996,11 +1008,9 @@ pub fn settle_month(player: &str, intel: &mut IntelState, nations: &mut [NationE
             crate::economy::treasury_bounds_for_gdp(nations[nation_index].gdp_b);
         let safe_floor = (treasury_floor * 100.0).ceil() / 100.0;
         let safe_cap = (treasury_cap * 100.0).floor() / 100.0;
-        nations[nation_index].treasury_b = clamp(
-            round2(nations[nation_index].treasury_b - budget.monthly_cost()),
-            safe_floor,
-            safe_cap,
-        );
+        let nation = &mut nations[nation_index];
+        nation.move_treasury(-budget.monthly_cost(nation.gdp_b));
+        nation.treasury_b = clamp(nation.treasury_b, safe_floor, safe_cap);
         let security = js_round(nations[nation_index].budget_security * 0.8);
         let director = intel.agencies[index]
             .director_competence
@@ -1274,7 +1284,7 @@ fn launch(
     let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == actor) else {
         return false;
     };
-    nation.treasury_b = round2(nation.treasury_b - blueprint.cost_b);
+    nation.move_treasury(-scale_treasury_b(blueprint.cost_b, nation.gdp_b));
     nation.political_capital = round2(clamp(
         nation.political_capital - blueprint.cost_cp,
         0.0,

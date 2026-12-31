@@ -240,6 +240,9 @@ pub struct NationEconomy {
     /// Active parliamentary bill currently in debate (15–30 day iter, Issue #37).
     #[serde(default)]
     pub active_bill: Option<crate::laws::ActiveBill>,
+    /// Monthly instalments of recovered tax evasion still to come (#206).
+    #[serde(default)]
+    pub evasion_months_left: u32,
 }
 
 pub(crate) fn default_coalition_cohesion() -> f64 {
@@ -880,6 +883,9 @@ pub fn advance_world_with_leaders(
             campaign.player_government,
         );
         intel::settle_month(player_iso, intel, nations, day);
+        for nation in nations.iter_mut() {
+            crate::laws::settle_evasion_recovery(nation);
+        }
         intel::run_ai(player_iso, intel, nations, wars, day);
         if let Some(player) = nations
             .iter_mut()
@@ -2545,7 +2551,10 @@ fn format_number(value: f64) -> String {
 pub(crate) fn format_billions(value: f64) -> String {
     let abs = value.abs();
     let sign = if value < 0.0 { "-" } else { "" };
-    if abs >= 1000.0 {
+    if (0.0005..0.1).contains(&abs) {
+        // Scaled amounts of a small economy (#219): "$0.00B" would hide the price.
+        format!("{sign}${:.0}M", abs * 1000.0)
+    } else if abs >= 1000.0 {
         format!("{sign}${:.2}T", abs / 1000.0)
     } else if abs >= 10.0 {
         format!("{sign}${:.1}B", abs)
@@ -3682,6 +3691,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         plant_regions: std::collections::BTreeMap::new(),
         coalition_cohesion: default_coalition_cohesion(),
         active_bill: None,
+        evasion_months_left: 0,
         bloc: None,
     };
     // Ensure seeded party support always sums cleanly to 100.0% (Bug #4: Italy seed summed to 96.0%).
@@ -4146,7 +4156,8 @@ impl NationEconomy {
     /// Adds an income or takes a cost. An income stops at the cap for this GDP
     /// and never lowers a treasury that is already above it.
     pub(crate) fn move_treasury(&mut self, delta_b: f64) {
-        let next = round2(self.treasury_b + delta_b);
+        // Three decimals: a scaled amount can be a few millions (#219).
+        let next = ((self.treasury_b + delta_b) * 1000.0).round() / 1000.0;
         self.treasury_b = if delta_b > 0.0 {
             let (_, cap) = treasury_bounds_for_gdp(self.gdp_b);
             next.min((cap * 100.0).floor() / 100.0).max(self.treasury_b)
@@ -4268,6 +4279,7 @@ impl NationEconomy {
         loser.war_count = 0.0;
         loser.strikes.clear();
         loser.active_bill = None;
+        loser.evasion_months_left = 0;
         loser.is_major = false;
         loser.in_eu = false;
         loser.in_g7 = false;
@@ -7627,13 +7639,13 @@ mod tests {
     fn major_ai_matches_the_first_month_builds() {
         let (_, _, _, _, nations, _, _) = run_days(30);
         let taiwan = nation(&nations, "158");
-        assert_eq!(taiwan.treasury_b, 4.42);
+        assert_eq!(taiwan.treasury_b, 4.807);
         assert_eq!(taiwan.building_plants(), 1);
         assert_eq!(taiwan.plants[taiwan.plants.len() - 1].build_days_left, 150);
         let ukraine = nation(&nations, "804");
         assert_eq!(ukraine.gdp_b, 195.99);
         assert_eq!(ukraine.gdp_growth_pct, -0.06);
-        assert_eq!(ukraine.treasury_b, -4.51);
+        assert_eq!(ukraine.treasury_b, -3.96);
         assert_eq!(ukraine.debt_to_gdp_pct, 97.24);
         assert_eq!(
             ukraine.plants[ukraine.plants.len() - 1].kind,
@@ -7665,14 +7677,14 @@ mod tests {
         assert_eq!(left, vec![114, 150]);
         let italy = nation(&nations, "380");
         assert_eq!(italy.gdp_b, 2374.15);
-        assert_eq!(italy.treasury_b, 2.26);
+        assert_eq!(italy.treasury_b, 2.259);
         // Updated for #10: only active_research (0) advances across months.
         assert_eq!(italy.research, [16.0, 0.0, 0.0]);
         let ukraine = nation(&nations, "804");
         assert_eq!(ukraine.gdp_b, 195.76);
         assert_eq!(ukraine.building_plants(), 2);
         assert_eq!(ukraine.energy_reserve_ratio, 0.78);
-        assert_eq!(ukraine.treasury_b, -12.12);
+        assert_eq!(ukraine.treasury_b, -10.837);
         let agency = intel.agency("804").expect("Ukraine agency");
         assert_eq!(agency.intel_points(), 26.0);
         assert_eq!(agency.posture, crate::intel::Posture::Lockdown);
@@ -7908,7 +7920,7 @@ mod tests {
     fn intelligence_matches_the_first_two_month_closes() {
         let (_, _, _, _, nations, intel, _) = run_days(30);
         let ukraine = nation(&nations, "804");
-        assert_eq!(ukraine.treasury_b, -4.51);
+        assert_eq!(ukraine.treasury_b, -3.96);
         let agency = intel.agency("804").expect("Ukraine agency");
         assert_eq!(agency.intel_points(), 38.0);
         assert_eq!(agency.posture, crate::intel::Posture::Lockdown);
@@ -7924,17 +7936,17 @@ mod tests {
         let ukraine = intel.agency("804").expect("Ukraine agency");
         assert_eq!(ukraine.network_count(), 1);
         assert!(ukraine.operations.is_empty());
-        assert_eq!(nation(&nations, "804").treasury_b, -12.12);
+        assert_eq!(nation(&nations, "804").treasury_b, -10.837);
 
         let (_, _, _, _, nations, intel, _) = run_days(90);
         let italy = nation(&nations, "380");
         assert_eq!(italy.gdp_b, 2376.52);
-        assert_eq!(italy.treasury_b, -7.07);
+        assert_eq!(italy.treasury_b, -7.072);
         // Updated for #10: only active_research (0) advances across months.
         assert_eq!(italy.research, [24.0, 0.0, 0.0]);
         let ukraine = nation(&nations, "804");
         assert_eq!(ukraine.gdp_b, 195.41);
-        assert_eq!(ukraine.treasury_b, -16.9);
+        assert_eq!(ukraine.treasury_b, -15.069);
         assert_eq!(ukraine.energy_reserve_ratio, 0.79);
         let started: Vec<String> = intel
             .agencies
@@ -7955,10 +7967,10 @@ mod tests {
         let (_, _, _, _, nations, _, _) = run_days(120);
         let italy = nation(&nations, "380");
         assert_eq!(italy.gdp_b, 2378.96);
-        assert_eq!(italy.treasury_b, -17.04);
+        assert_eq!(italy.treasury_b, -17.042);
         let ukraine = nation(&nations, "804");
         assert_eq!(ukraine.gdp_b, 194.98);
-        assert_eq!(ukraine.treasury_b, -21.82);
+        assert_eq!(ukraine.treasury_b, -19.439);
         assert_eq!(ukraine.energy_reserve_ratio, 0.79);
     }
 
@@ -8020,7 +8032,7 @@ mod tests {
         assert!((iran.strikes[0].intensity - 0.65).abs() <= 0.05);
         let ukraine = nation(&nations, "804");
         assert!((ukraine.gdp_b - 194.98).abs() <= 0.2);
-        assert!((ukraine.treasury_b - (-21.82)).abs() <= 0.2);
+        assert!((ukraine.treasury_b - (-19.439)).abs() <= 0.2);
         assert_eq!(ukraine.energy_reserve_ratio, 0.74);
         assert_eq!(ukraine.strikes[0].intensity, 0.64);
         assert_eq!(nation(&nations, "250").trade_partners, 9.0);
@@ -8071,7 +8083,7 @@ mod tests {
         let ukraine = nation(&nations, "804");
         assert!(ukraine.gdp_b > 194.0 && ukraine.gdp_b < 196.0);
         assert!(ukraine.gdp_growth_pct > -1.0 && ukraine.gdp_growth_pct < 0.0);
-        assert!(ukraine.treasury_b < -25.0 && ukraine.treasury_b > -28.0);
+        assert!(ukraine.treasury_b < -22.0 && ukraine.treasury_b > -25.0);
         assert!(ukraine.spread_bps > 420.0 && ukraine.spread_bps < 430.0);
     }
 
@@ -8154,7 +8166,7 @@ mod tests {
         assert!(italy.gdp_growth_pct > 0.60 && italy.gdp_growth_pct < 0.95);
         let ukraine = nation(&nations, "804");
         assert!(ukraine.gdp_b > 196.0 && ukraine.gdp_b < 200.0);
-        assert!(ukraine.treasury_b < -55.0 && ukraine.treasury_b > -64.0);
+        assert!(ukraine.treasury_b < -48.0 && ukraine.treasury_b > -57.0);
         let russia = nation(&nations, "643");
         assert!(russia.gdp_b > 2000.0 && russia.gdp_b < 2030.0);
         assert!(russia.treasury_b < -35.0 && russia.treasury_b > -51.0);

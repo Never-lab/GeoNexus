@@ -1160,6 +1160,11 @@ fn scaled_nexus_cost_b(base_b: f64, gdp_b: f64) -> f64 {
     ((base_b * nexus_gdp_scale(gdp_b)) * 10.0).round().max(1.0) / 10.0
 }
 
+/// Price of a doctrine for this economy: shown on the button and charged (#214).
+pub fn doctrine_cost_b(node: &DoctrineNode, gdp_b: f64) -> f64 {
+    scaled_nexus_cost_b(node.treasury_cost_b, gdp_b)
+}
+
 fn charge_nexus_investment(player: &mut NationEconomy, cost_b: f64) {
     let (floor, cap) = crate::economy::treasury_bounds_for_gdp(player.gdp_b);
     let safe_floor = (floor * 100.0).ceil() / 100.0;
@@ -1210,7 +1215,7 @@ pub fn can_unlock_doctrine(
             player.political_capital.floor()
         ));
     }
-    let cost_b = scaled_nexus_cost_b(node.treasury_cost_b, player.gdp_b);
+    let cost_b = doctrine_cost_b(node, player.gdp_b);
     let credit_floor = nexus_credit_floor(player.gdp_b);
     if player.treasury_b - cost_b < credit_floor {
         return Err(format!(
@@ -1229,7 +1234,7 @@ pub fn unlock_doctrine(
     node_id: &str,
 ) -> Result<(String, NewsDraft), String> {
     let node = can_unlock_doctrine(nexus, player, government, node_id)?;
-    let cost_b = scaled_nexus_cost_b(node.treasury_cost_b, player.gdp_b);
+    let cost_b = doctrine_cost_b(node, player.gdp_b);
     player.political_capital = (player.political_capital - node.cp_cost).max(0.0);
     charge_nexus_investment(player, cost_b);
     nexus.active_doctrine = Some(node.path);
@@ -1325,9 +1330,11 @@ fn nudge_social_group(player: &mut NationEconomy, group_id: &str, delta: f64) {
     }
 }
 
-pub fn ai_datacenter_cost_b(nexus: &NexusState) -> f64 {
+/// Price of an AI data center for this economy: shown on the button and charged (#214).
+pub fn ai_datacenter_cost_b(nexus: &NexusState, gdp_b: f64) -> f64 {
     let mods = nexus.doctrine_modifiers();
-    ((AI_DATACENTER_BASE_COST_B * mods.ai_dc_cost_mult) * 10.0).round() / 10.0
+    let base = ((AI_DATACENTER_BASE_COST_B * mods.ai_dc_cost_mult) * 10.0).round() / 10.0;
+    scaled_nexus_cost_b(base, gdp_b)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1344,7 +1351,7 @@ pub fn build_ai_datacenter(
     if !government {
         return Err("Solo il Governo può autorizzare un Super-Data Center AI.".into());
     }
-    let cost = scaled_nexus_cost_b(ai_datacenter_cost_b(nexus), player.gdp_b);
+    let cost = ai_datacenter_cost_b(nexus, player.gdp_b);
     let credit_floor = nexus_credit_floor(player.gdp_b);
     if player.treasury_b - cost < credit_floor {
         return Err(format!(
@@ -2076,6 +2083,11 @@ pub fn build_grid_blackout_call(player: &NationEconomy, ai_gw: f64) -> RedPhoneC
     }
 }
 
+/// Cash raised by the "Decreto Rigore" of the Red Phone (#219).
+fn fiscal_shield_cash_b(gdp_b: f64) -> f64 {
+    crate::events::scale_treasury_b(1.2, gdp_b)
+}
+
 pub fn build_spread_emergency_call(player: &NationEconomy) -> RedPhoneCall {
     RedPhoneCall {
         id: "call_spread_emergency".into(),
@@ -2091,7 +2103,10 @@ pub fn build_spread_emergency_call(player: &NationEconomy) -> RedPhoneCall {
                 id: "fiscal_shield".into(),
                 label: "Decreto Rigore & Garanzia Tesoro".into(),
                 description: "Taglio immediato delle spese non essenziali e impegno pubblico alla riduzione del deficit.".into(),
-                preview: "-45 bps Spread · +$1.2B cassa · -3.5% Consenso".into(),
+                preview: format!(
+                    "-45 bps Spread · +{} cassa · -3.5% Consenso",
+                    crate::economy::format_billions(fiscal_shield_cash_b(player.gdp_b))
+                ),
             },
             RedPhoneChoice {
                 id: "ecb_talks".into(),
@@ -2320,10 +2335,14 @@ pub fn resolve_red_phone_choice(
         "fiscal_shield" => {
             player.spread_bps = (player.spread_bps - 45.0).max(25.0);
             nexus.shift_red_phone_spread(-45.0);
-            player.move_treasury(1.2);
+            let cash_b = fiscal_shield_cash_b(player.gdp_b);
+            player.move_treasury(cash_b);
             player.shift_approval(-3.5);
             (
-                "Decreto Rigore varato: Spread -45 bps, cassa +$1.2B, consenso -3.5%.".into(),
+                format!(
+                    "Decreto Rigore varato: Spread -45 bps, cassa +{}, consenso -3.5%.",
+                    crate::economy::format_billions(cash_b)
+                ),
                 format!(
                     "{}: decreto rigore calma i mercati, spread in netto calo",
                     player.name
@@ -3159,8 +3178,8 @@ mod tests {
             "Inflazione" => b.inflation_pct - a.inflation_pct,
             "bps Spread" => b.spread_bps - a.spread_bps,
             "costo Data Center AI" => change(
-                ai_datacenter_cost_b(&without.nexus),
-                ai_datacenter_cost_b(&with.nexus),
+                ai_datacenter_cost_b(&without.nexus, a.gdp_b),
+                ai_datacenter_cost_b(&with.nexus, a.gdp_b),
             ),
             "Indice AI" => with.nexus.ai_compute_index - without.nexus.ai_compute_index,
             "punti Ricerca/mese" => change(

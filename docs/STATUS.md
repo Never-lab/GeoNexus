@@ -175,6 +175,19 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Importi in scala: `#214`, `#206`, `#219` (2026-12-31, branch `fix/v1.11.0-scaled-amounts`)
+
+- **Dottrine e data center AI** mostrano il prezzo che verrà addebitato (`doctrine_cost_b`,
+  `ai_datacenter_cost_b`).
+- **Leggi**: costi, ricavi, concessioni e accordi con i partiti seguono il PIL
+  (`scale_treasury_b`, Italia come riferimento) e la scheda mostra l'importo reale. Il
+  recupero dell'evasione arriva in 12 rate mensili e si ferma se la legge è abrogata.
+- **Servizi segreti, operazioni, aiuti, decreti, inchieste e «Decreto Rigore»** usano la
+  stessa scala. L'audit rende in base all'integrità che manca ai ministri, quindi sempre
+  meno. Il fondo di co-investimento esce dalla cassa di chi lo offre.
+
+Verifica a schermo non eseguita.
+
 ## Dottrine e Data Center AI: `#142`, `#150` (2026-12-31, branch `fix/v1.9.0-doctrines-and-ai`)
 
 - **Dottrine (`#142`)**: forza militare, stabilità, crescita, inflazione, ricerca e consenso

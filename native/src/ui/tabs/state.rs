@@ -1283,7 +1283,8 @@ fn draw_doctrine_tree(
                             } else {
                                 let label = format!(
                                     "Adotta ({:.0} CP · ${:.1}B)",
-                                    node.cp_cost, node.treasury_cost_b
+                                    node.cp_cost,
+                                    crate::nexus::doctrine_cost_b(node, player.gdp_b)
                                 );
                                 let btn = theme::button_enabled(
                                     ui,
