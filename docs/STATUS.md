@@ -175,6 +175,23 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Dottrine e Data Center AI: `#142`, `#150` (2026-12-31, branch `fix/v1.9.0-doctrines-and-ai`)
+
+- **Dottrine (`#142`)**: forza militare, stabilità, crescita, inflazione, ricerca e consenso
+  dei gruppi entrano negli obiettivi mensili della nazione (`DoctrineEffects`), quindi
+  restano finché resta la dottrina. Il +25% di ricerca esiste. I testi dicono il valore
+  applicato (-35% e -50% degli effetti dei blocchi, Indice AI, `Crescita PIL`); il dettaglio
+  del PIL ha la riga `Dottrina Nazionale`.
+- Un test legge ogni voce di `effects_summary` delle 15 dottrine e la misura dopo 180 giorni,
+  fra partite gemelle: una voce nuova che nessuno misura fa fallire il test.
+- **Data Center AI (`#150`)**: lo scenario conta solo quelli costruiti e accesi. Con centri in
+  standby l'Indice AI scende di 2,2 punti al mese fino a quanto regge la capacità accesa.
+  Accensione e standby sono solo del Governo: il motore li rifiuta all'opposizione, a cui
+  la scheda Energia non mostra i comandi.
+- Se il completamento di uno scenario resti acquisito è lasciato a `#90`.
+- I salvataggi vecchi si caricano: gli effetti si ricavano dalle dottrine già adottate.
+- Solo test automatici, salvo quanto scritto nella PR: accettazione a schermo di Nicholas.
+
 ## Scelte di crisi: `#118`, `#126` (2026-12-31, branch `fix/v1.9.0-crisis-choices`)
 
 - **Crisi del debito (`#118`)**: `debt_crisis_plan` calcola tutto ciò che la scelta lascia

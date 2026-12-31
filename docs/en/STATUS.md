@@ -151,6 +151,22 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Doctrines and AI data centres: `#142`, `#150` (2026-12-31, branch `fix/v1.9.0-doctrines-and-ai`)
+
+- **Doctrines (`#142`)**: military strength, stability, growth, inflation, research and group
+  approval are part of the nation's monthly targets (`DoctrineEffects`), so they stay as long
+  as the doctrine does. The +25% research now exists. Texts state the applied value (-35% and
+  -50% of blockade effects, AI index, GDP growth); the GDP breakdown has a doctrine row.
+- One test reads every `effects_summary` entry of the 15 doctrines and measures it after 180
+  days between twin games: a new entry that nobody measures fails the test.
+- **AI data centres (`#150`)**: the scenario counts only those built and switched on. With
+  centres in standby the AI index falls 2.2 points a month, down to what the active capacity
+  sustains. Switching is reserved to the government: the engine refuses the opposition,
+  and the Energy panel hides the controls from it.
+- Whether a completed scenario stays acquired is left to `#90`.
+- Old saves load: the effects are derived from the doctrines already adopted.
+- Automated tests only, except what the PR says: on-screen acceptance is Nicholas's.
+
 ## Crisis choices: `#118`, `#126` (2026-12-31, branch `fix/v1.9.0-crisis-choices`)
 
 - **Debt crisis (`#118`)**: `debt_crisis_plan` works out everything a choice leaves behind
