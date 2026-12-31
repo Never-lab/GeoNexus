@@ -9,9 +9,10 @@ import math
 
 from asset_kit import Model, rect, run_pipeline, site
 from vehicle_kit import block, contour, hull, levels, prism, stripe, z_of
+from war_paint import war_painted
 
 BUDGET = 2000
-MATERIALS = {
+MATERIALS = war_painted({
     "Hull": {"color": "#95A1AA", "roughness": 0.50, "metallic": 0.40, "variation": ("#7F8B94", 0.45, 6)},
     "Boot": {"color": "#8E2F2A", "roughness": 0.65, "metallic": 0.10},
     "Deck": {"color": "#4A5258", "roughness": 0.88, "metallic": 0.10, "variation": ("#3C4348", 0.5, 8)},
@@ -19,7 +20,7 @@ MATERIALS = {
     "Island": {"color": "#A5B0B8", "roughness": 0.45, "metallic": 0.40, "variation": ("#8A969F", 0.4, 6)},
     "Glass": {"color": "#1C3348", "roughness": 0.10, "metallic": 0.60},
     "Dark": {"color": "#23292E", "roughness": 0.80, "metallic": 0.20},
-}
+})
 
 RECT = "rectang"
 PLAN = {

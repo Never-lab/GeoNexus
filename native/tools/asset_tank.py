@@ -10,16 +10,17 @@ python tools/asset_tank.py plan | geometry | texture | import
 
 from asset_kit import Model, chaikin, rect, run_pipeline, site
 from vehicle_kit import block, extrude_side, levels, prism, running_gear, z_of
+from war_paint import war_painted
 
 BUDGET = 2000
-MATERIALS = {
+MATERIALS = war_painted({
     "Armor": {"color": "#949A6E", "roughness": 0.72, "metallic": 0.15, "variation": ("#6A714C", 0.60, 4)},
     "Track": {"color": "#33373A", "roughness": 0.90, "metallic": 0.20},
     "Wheel": {"color": "#7C8259", "roughness": 0.70, "metallic": 0.20},
     "Dark": {"color": "#23292E", "roughness": 0.70, "metallic": 0.20},
     "Glass": {"color": "#1C3348", "roughness": 0.10, "metallic": 0.60},
     "IdPanel": {"color": "#C8AE74", "roughness": 0.45, "metallic": 0.20},
-}
+})
 
 PLAN = {
     # Plan view: hull and track widths, turret outline, gun axis.

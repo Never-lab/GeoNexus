@@ -117,10 +117,18 @@ l'attaccante.
 
 ### Soldato rifatto (issue #246): fase 4, non ancora importato
 
-`soldier` (654 triangoli, 5 materiali) e `soldier_enemy` (693, 4 materiali) sostituiranno il modello
+`soldier` (985 triangoli, 5 materiali) e `soldier_enemy` (1.110, 4 materiali) sostituiranno il modello
 Blender da 9.104 triangoli; `asset_soldier_enemy.py` riusa il corpo di `asset_soldier.py`. `IdPanel`
-colora elmo e spalle. In fase 5 servono lo slot `soldier_enemy` e `map_size::SOLDIER` da 0,30 a 0,18:
+colora elmo e spalle. In fase 5 servono lo slot `soldier_enemy` e `map_size::SOLDIER` da 0,30 a 0,12:
 oggi il soldato è alto il 60% della lunghezza del carro. Fino ad allora in gioco resta il precedente.
+
+### Vernici di guerra (issue #246): fase 4, non ancora importate
+
+`tools/war_paint.py` dà a carri, caccia, drone, fregata, portaerei e soldati superfici dipinte
+(mimetica a chiazze per il giocatore, a schegge per il nemico; lamiere rivettate, ruggine, scrostature,
+fango dal suolo). La geometria non cambia. Le immagini `_surfaces/war_*` si rigenerano da sole:
+cancellarle dopo aver cambiato una ricetta. Oggi il motore sostituisce tutto il materiale `IdPanel`:
+in fase 5 deve cambiarne solo la tinta, altrimenti il pannello amico/nemico resta piatto.
 
 ### Restano procedurali
 

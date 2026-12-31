@@ -11,15 +11,16 @@ python tools/asset_tank_enemy.py plan | geometry | texture | import
 
 from asset_kit import Model, chaikin, lerp, polyline_at, rect, run_pipeline, site
 from vehicle_kit import block, extrude_side, flat, levels, prism, running_gear, z_of
+from war_paint import war_painted
 
 BUDGET = 2000
-MATERIALS = {
+MATERIALS = war_painted({
     "Armor": {"color": "#70756C", "roughness": 0.66, "metallic": 0.25, "variation": ("#51564F", 0.60, 4)},
     "Track": {"color": "#33373A", "roughness": 0.90, "metallic": 0.20},
     "Wheel": {"color": "#555A53", "roughness": 0.70, "metallic": 0.20},
     "Dark": {"color": "#23292E", "roughness": 0.70, "metallic": 0.20},
     "IdPanel": {"color": "#C25D5D", "roughness": 0.45, "metallic": 0.20},
-}
+}, enemy=True)
 
 PLAN = {
     # Plan view: hull and track widths, arrow turret, gun axis, roof chevron.

@@ -679,6 +679,10 @@ def weathering(name, spec):
     """Layers above the base: (name, colour, roughness, smart mask, opacity)."""
     if "emissive" in spec or name in CLEAN:
         return []
+    if "wear" in spec:
+        return spec["wear"]
+    if "maps" in spec:  # already painted: only contact dirt
+        return [("Cavities", "#1C1916", 0.95, "dirt_cavities", 0.35)]
     dark = muted(spec["color"], 0.8, 0.45)
     layers = [("Grunge", dark, 0.92, "grunge", 0.40), ("Cavities", "#1C1916", 0.95, "dirt_cavities", 0.80)]
     if name not in GROUND:
@@ -702,6 +706,12 @@ def apply_materials(tc, materials, textured):
             run("layer.fill.set", channel="emissive", color=muted(spec["emissive"], 0.80, 0.50))
         if not textured:
             continue
+        if "maps" in spec:
+            albedo, relief = (tc.call("resource_import", path=Path(p).relative_to(NATIVE).as_posix()) for p in spec["maps"])
+            run("textureSet.channel.add", ts=ts["index"], channel="height")
+            run("layer.fill.set", channel="baseColor", image=albedo["name"])
+            run("layer.fill.set", channel="height", image=relief["name"])
+            run("layer.fill.projection", projection=spec.get("projection", "uv"), scale=spec.get("scale", 1))
         if "variation" in spec:
             color, amount, scale = spec["variation"]
             run("layer.add.fill", name="Variation", color=muted(color),
@@ -712,7 +722,17 @@ def apply_materials(tc, materials, textured):
         for layer, color, roughness, mask, opacity in weathering(name, spec):
             run("layer.add.fill", name=layer, color=color, roughness=roughness, metallic=0.0)
             run("layer.blend", channel="all", opacity=opacity)
-            run("mask.smart.apply", name=mask)
+            if isinstance(mask, str):
+                run("mask.smart.apply", name=mask)
+                continue
+            # splash from the ground (`low`) fading out at `high`, on the cube around the
+            # model: a vehicle longer than tall touches the ground well above 0
+            low, high = mask
+            run("mask.add.black")
+            run("effect.add.generator", generator="3dLinearGradient", gradientStart=[0.5, high, 0.5], gradientEnd=[0.5, low, 0.5])
+            splash = run("effect.add.fill", target="mask", procedural="perlin", scale=9)
+            run("effect.set", effect=splash["effect"], blend="overlay")
+            run("effect.add.levels", target="mask", inLow=0.10, inHigh=0.38)
 
 
 def render(slot, glb, materials, label, views=((35, 28), (215, 28)), size=900):

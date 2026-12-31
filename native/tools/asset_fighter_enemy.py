@@ -13,16 +13,17 @@ import math
 
 from asset_kit import Model, lerp, polyline_at, run_pipeline
 from vehicle_kit import blended_body, contour, flat, levels, z_of
+from war_paint import war_painted
 
 BUDGET = 1500
-MATERIALS = {
+MATERIALS = war_painted({
     "Body": {"color": "#727B83", "roughness": 0.48, "metallic": 0.35, "variation": ("#5D666E", 0.50, 5)},
     "Wing": {"color": "#5B646C", "roughness": 0.50, "metallic": 0.35, "variation": ("#495158", 0.45, 5)},
     "Dark": {"color": "#252C32", "roughness": 0.45, "metallic": 0.35},
     "Glass": {"color": "#1C3348", "roughness": 0.10, "metallic": 0.60},
     "Burner": {"color": "#E0702C", "roughness": 0.40, "metallic": 0.0, "emissive": "#FF7A2C"},
     "IdPanel": {"color": "#C25D5D", "roughness": 0.45, "metallic": 0.20},
-}
+}, enemy=True)
 
 PLAN = {
     # Starboard half: body, cranked wing (lead root, knee, tip, trailing tip, knee, root), canard.
