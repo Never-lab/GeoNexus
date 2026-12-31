@@ -19,7 +19,8 @@ jobs:
   # sccache reuses compiled artifacts across runs/jobs via the GitHub cache.
   gate:
     runs-on: windows-latest
-    timeout-minutes: 30
+    # A tag starts with an almost empty cache: compiling the tests can pass 30 minutes.
+    timeout-minutes: 60
     env:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
