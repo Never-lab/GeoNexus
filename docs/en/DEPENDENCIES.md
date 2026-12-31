@@ -77,6 +77,15 @@ development tools and do not ship with the game. They use Pillow; the scenes als
 Edge/Chrome, the portraits the local crate `tools/portrait_studio` (zero dependencies,
 outside `native/Cargo.toml`).
 
+Rivers and lakes come from Natural Earth 1:10m 5.0.0 (`ne_10m_rivers_lake_centerlines`,
+`ne_10m_lakes`), [public domain](https://www.naturalearthdata.com/about/terms-of-use/).
+`tools/build_rivers.py` uses only the Python standard library, accepts only the archives with
+the expected SHA-256 and rewrites `assets/rivers_lakes.bin`. From `native/`:
+
+```powershell
+python -I tools/build_rivers.py <ne_10m_rivers_lake_centerlines.zip> <ne_10m_lakes.zip>
+```
+
 ## Policy for new dependencies
 
 Before adding a crate or a tool that enters the repository:

@@ -15,6 +15,10 @@ In conformità con le linee guida di trasparenza per la pubblicazione (incluso S
 - **Audio e musica** (`native/src/audio.rs`): interamente **sintetizzati proceduralmente** a runtime in Rust, senza campioni di terze parti.
 - **Modelli 3D e shader** (`native/assets/models/`, `native/src/shaders/`): creati nel repository tramite pipeline CAD/Python/Blender/WGSL.
 
+## Dati geografici
+
+- **Confini, regioni, fiumi e laghi**: [Natural Earth](https://www.naturalearthdata.com/), pubblico dominio ([condizioni d'uso](https://www.naturalearthdata.com/about/terms-of-use/)). Fiumi e laghi (`native/assets/rivers_lakes.bin`) vengono da `ne_10m_rivers_lake_centerlines` e `ne_10m_lakes`, versione 5.0.0; `native/tools/build_rivers.py` ne controlla l'impronta SHA-256 e li semplifica.
+
 ## Font e librerie
 
 - **Inter** e **Noto Serif** (embedded in `native/assets/fonts/`): licenza SIL Open Font License (OFL).

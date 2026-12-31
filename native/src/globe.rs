@@ -1179,7 +1179,8 @@ pub(crate) fn resolve_nation_plant_coords(
 /// Filters a nation's resolved plants down to a clean, uncluttered set of
 /// representative map sites (max 1 visible miniature per ~1.65° spatial region
 /// cell, max 10 total across the country) prioritizing the sites chosen by the
-/// player, then highest-capacity plants and active construction sites — so building hundreds of solar/wind sites
+/// player, then highest-capacity plants and active construction sites — so
+/// building hundreds of solar/wind sites
 /// never floods the map while the simulation tracks every real GW.
 pub(crate) fn select_representative_plants(
     mut plants: Vec<(PlantInfo, f32, f32)>,

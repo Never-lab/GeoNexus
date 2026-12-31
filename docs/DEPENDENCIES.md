@@ -79,6 +79,15 @@ sono strumenti di sviluppo e non entrano nel gioco. Usano Pillow; le scene anche
 Edge/Chrome, i ritratti la crate locale `tools/portrait_studio` (zero dipendenze,
 fuori da `native/Cargo.toml`).
 
+Fiumi e laghi vengono da Natural Earth 1:10m 5.0.0 (`ne_10m_rivers_lake_centerlines`,
+`ne_10m_lakes`), [pubblico dominio](https://www.naturalearthdata.com/about/terms-of-use/).
+`tools/build_rivers.py` usa solo la libreria standard di Python, accetta soltanto gli archivi
+con l'impronta SHA-256 attesa e riscrive `assets/rivers_lakes.bin`. Da `native/`:
+
+```powershell
+python -I tools/build_rivers.py <ne_10m_rivers_lake_centerlines.zip> <ne_10m_lakes.zip>
+```
+
 ## Politica per nuove dipendenze
 
 Prima di aggiungere una crate o uno strumento che entra nel repo:

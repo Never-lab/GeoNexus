@@ -75,6 +75,7 @@ helpers stay reachable from `crate::ui`.
 | `sea.rs` | Sea routes: 0.5° land/sea grid, A*, smoothing, cache, straits |
 | `ships.rs`, `planes.rs` | 3D merchant ships and aircraft along the routes |
 | `routes.rs` | Trade, energy and war arcs, and markers |
+| `rivers.rs` | Rivers and lakes on map and globe by zoom level, and the search for the nearest river used by hydro plants (`nearest_river`) |
 | `bench.rs` | `--bench` measurement scenes: fixed seed, camera and duration, JSON result |
 | `icon_mesh.rs` | Prism silhouettes for ships and aircraft |
 | `terrain.rs` | Mountain relief sculpted into the country meshes, ambient occlusion, coastal cliffs, ground height used to seat models |
@@ -203,6 +204,8 @@ Embedded in the binary, so no external folder is needed at runtime:
   politicians, economic, climate and energy data;
 - `native/assets/admin1.json` (~3.1 MB): admin-1 regions for provinces and hover;
 - `native/assets/world_countries.geojson` (~3.9 MB): 50m country borders;
+- `native/assets/rivers_lakes.bin` (~317 KB): 1:10m rivers and lakes, written by
+  `native/tools/build_rivers.py`;
 - `native/assets/portraits_hd/*.png`: 103 invented 512×512 portraits;
 - `native/assets/art_hd/*.png`, `native/assets/art_rgba/*.rgba`: invented illustrations;
 - `native/assets/licenses/`: licence texts shown in the Credits tab;

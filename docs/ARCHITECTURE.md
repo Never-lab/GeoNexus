@@ -75,6 +75,7 @@ testati restano raggiungibili da `crate::ui`.
 | `sea.rs` | Rotte marittime: griglia terra/mare 0.5°, A*, smoothing, cache, stretti |
 | `ships.rs`, `planes.rs` | Entità 3D di navi mercantili e aerei lungo le rotte |
 | `routes.rs` | Archi linea trade/energia/guerra e marker |
+| `rivers.rs` | Fiumi e laghi su mappa e globo per livelli di zoom, e ricerca del fiume più vicino per le centrali idroelettriche (`nearest_river`) |
 | `bench.rs` | Scene di misura `--bench`: seme, camera e durata fissi, risultato in JSON |
 | `icon_mesh.rs` | Sagome prismatiche per navi/aerei |
 | `terrain.rs` | Rilievi montuosi scolpiti nelle mesh dei paesi, occlusione ambientale, scogliere costiere, altezza del terreno per appoggiare i modelli |
@@ -210,6 +211,8 @@ Embedded nel binario (nessuna cartella esterna necessaria a runtime):
   agenzie, politici, dati economia/clima/energia;
 - `native/assets/admin1.json` (~3.1 MB): regioni admin-1 per provincia/hover;
 - `native/assets/world_countries.geojson` (~3.9 MB): confini paese 50m;
+- `native/assets/rivers_lakes.bin` (~317 KB): fiumi e laghi 1:10m, generato da
+  `native/tools/build_rivers.py`;
 - `native/assets/portraits_hd/*.png`: 103 ritratti fittizi 512×512 (`include_bytes!`);
 - `native/assets/art_hd/*.png`, `native/assets/art_rgba/*.rgba`: illustrazioni fittizie;
 - `native/assets/licenses/`: testi delle licenze mostrati nella scheda Crediti;
