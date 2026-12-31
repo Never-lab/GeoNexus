@@ -431,14 +431,14 @@ mod tests {
     #[test]
     fn issue210_ten_passive_years_in_deficit_end_in_a_fall() {
         let mut run = Run::new("233", ScenarioId::Sandbox2026, 7);
-        // The playtest ran a deficit of 0.2 to 0.5 billions a month: open at 0.3.
+        // The playtest ran a deficit of 0.2 to 0.5 billions a month: open at 0.4.
         let estonia = run
             .nations
             .iter_mut()
             .find(|nation| nation.iso_num == "233");
         let estonia = estonia.expect("player");
         estonia.set_social_budgets([
-            estonia.budget_welfare() + 4.0,
+            estonia.budget_welfare() + 7.0,
             estonia.budget_healthcare(),
             estonia.budget_infrastructure(),
         ]);
@@ -448,6 +448,10 @@ mod tests {
             run.advance(1);
             // Only the books are on trial here: other falls are ignored.
             run.mandate.streak = 0;
+            if run.clock.day == 1 {
+                let deficit = -run.player().monthly_balance_b;
+                assert!((0.2..=0.5).contains(&deficit), "opening deficit {deficit}");
+            }
             if run.mandate.outcome.take().as_deref() != Some("Default sovrano") {
                 continue;
             }
