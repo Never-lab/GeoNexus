@@ -816,7 +816,7 @@ mod tests {
     fn issue189_three_maneuvers_on_the_first_day_do_not_save_egypt_by_day_70() {
         use crate::economy::{confirm_tax_maneuver, TaxManeuverDraft};
         let mut run = Run::new("818", ScenarioId::DebtRescue, 5);
-        for (field, rate) in [("income", 40.1), ("vat", 17.0), ("welfare", 5.0)] {
+        for (field, rate) in [("income", 40.1), ("vat", 17.0), ("pensions", 3.0)] {
             let mut draft = TaxManeuverDraft::default();
             draft.set(field, rate);
             confirm_tax_maneuver(

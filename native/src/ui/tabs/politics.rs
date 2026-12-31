@@ -1187,12 +1187,26 @@ pub(crate) fn draw_tab_politics(
                 .required_alliance()
                 .is_some_and(|alliance| !nation.has_alliance(alliance));
             let bill_in_progress = nation.active_bill.is_some();
-            let cost = selected_law.political_cost()
+            let base_cost = selected_law.political_cost()
                 + if politics_ui.use_concessions {
                     10.0
                 } else {
                     0.0
                 };
+            let cost = nation.reform_cost(base_cost, clock.day);
+            let tired = nation.recent_reforms(clock.day);
+            if tired > 0 {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Stanchezza del presidente: {tired} riforme in {} giorni, i CP costano ×{:.1}. Il primo sconto torna tra {} giorni.",
+                        crate::laws::REFORM_FATIGUE_DAYS,
+                        nation.fatigue_multiplier(clock.day),
+                        nation.fatigue_days_left(clock.day)
+                    ))
+                    .size(12.0)
+                    .color(crate::theme::TEXT_WARN),
+                );
+            }
             crate::theme::section()
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -1290,7 +1304,8 @@ pub(crate) fn draw_tab_politics(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if active {
-                                let repeal_cp = crate::laws::repeal_cost(selected_law);
+                                let repeal_cp = nation
+                                    .reform_cost(crate::laws::repeal_cost(selected_law), clock.day);
                                 let can_repeal = government && nation.political_capital >= repeal_cp;
                                 let repeal_btn = theme::button_enabled(
                                     ui,
@@ -1456,9 +1471,12 @@ pub(crate) fn draw_tab_politics(
                                 );
                             } else {
                                 ui.label(
-                                    egui::RichText::new(format!("{:.0} CP", law.political_cost()))
-                                        .size(13.0)
-                                        .color(crate::theme::TEXT_MUTED),
+                                    egui::RichText::new(format!(
+                                        "{:.0} CP",
+                                        nation.reform_cost(law.political_cost(), clock.day)
+                                    ))
+                                    .size(13.0)
+                                    .color(crate::theme::TEXT_MUTED),
                                 );
                             }
                         });

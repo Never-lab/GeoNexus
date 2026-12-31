@@ -1773,7 +1773,6 @@ fn issue132_ocean_click_and_drawer_fallback_keep_player_active() {
 
 #[test]
 fn issue133_quick_package_precision_and_advanced_sliders_default() {
-    assert!(EconomyUiState::default().show_advanced_sliders);
     assert!((apply_quick_package_delta(2.6, 0.5, 1.0, 9.0) - 3.1).abs() < 1e-9);
     assert!((apply_quick_package_delta(10.0, -0.8, 3.0, 19.0) - 9.2).abs() < 1e-9);
     assert!((apply_quick_package_delta(1.2, -0.5, 1.0, 9.0) - 1.0).abs() < 1e-9);
@@ -1806,6 +1805,7 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
     let deposit_cp = (law.political_cost() * 0.5).floor();
     let expected_remaining = (law.political_cost() - deposit_cp).max(0.0);
     italy.active_bill = Some(crate::laws::ActiveBill {
+        full_cp: 0.0,
         law_id: law.id.to_string(),
         started_day: 5,
         days_left: 5,

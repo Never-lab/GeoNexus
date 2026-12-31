@@ -1,6 +1,7 @@
 use super::*;
 
 mod economy;
+mod economy_panels;
 mod energy;
 mod government;
 mod intelligence;
@@ -11,6 +12,7 @@ mod war;
 mod world;
 
 pub(crate) use economy::*;
+pub(crate) use economy_panels::*;
 pub(crate) use energy::*;
 pub(crate) use government::*;
 pub(crate) use intelligence::*;

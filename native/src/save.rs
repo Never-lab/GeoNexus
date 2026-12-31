@@ -2310,6 +2310,7 @@ mod b3_save_tests {
         if let Some(italy) = save.nations.iter_mut().find(|n| n.iso_num == "380") {
             italy.coalition_cohesion = 62.5;
             italy.active_bill = Some(crate::laws::ActiveBill {
+                full_cp: 0.0,
                 law_id: "tax_wedge_cut".into(),
                 started_day: 10,
                 days_left: 12,
