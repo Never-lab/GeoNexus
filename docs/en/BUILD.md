@@ -96,38 +96,48 @@ writes `native/target/cargo-timing.html`.
 ### `.github/workflows/native.yml` — Native Rust
 
 Triggers: pushes to `main` and pull requests touching `native/**`, the toolchain,
-`deny.toml`, the workflows (including `native-release.yml`), agent manifests, skills and
-rules; plus `workflow_dispatch`. A new push on the same ref cancels the previous run
-(`concurrency`, `cancel-in-progress: true`).
+`deny.toml`, the workflows and actions (including `native-release.yml`), agent manifests,
+skills and rules; plus `workflow_dispatch`. On a PR a new push cancels the previous run;
+on `main` every commit keeps its own, because the release reuses its result.
 
-The CI toolchain is pinned to `1.99.1` in both workflows
-(`dtolnay/rust-toolchain@master` + `toolchain: 1.99.1`, with `rustfmt`/`clippy` where
-needed), matching `rust-toolchain.toml`. Never use `@stable`: it would install the latest
-stable instead of the pinned version. If you update `rust-toolchain.toml`, update both
-workflows too. In the Rust jobs, `sccache` (`mozilla-actions/sccache-action`, GitHub
-cache) reuses compiled artefacts across runs and jobs; `lld-link` is used only if the
-runner has it (LLVM ships with the `windows-latest` image), otherwise MSVC `link.exe` is
-used.
+The CI toolchain is pinned to `1.99.1`, matching `rust-toolchain.toml`. Never use
+`@stable`: it would install the latest stable instead of the pinned version. If you update
+`rust-toolchain.toml`, also update `.github/actions/rust-setup/action.yml` and the
+`format` job in `native.yml`. The `rust-setup` action is the single setup for the Windows
+jobs: toolchain, `sccache`, `lld-link` (MSVC `link.exe` if the runner lacks it) and the
+dependency cache. Only `main` saves the cache; PRs and tags read it.
+
+The gates run in parallel, one job each: the total time is that of the slowest.
 
 | Job | Runner | What it does |
 |---|---|---|
-| `native` | windows-latest | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, `cargo build --release --locked` |
+| `Format` | ubuntu-latest | `cargo fmt --check` |
+| `Clippy` | windows-latest | `cargo clippy --locked --all-targets -- -D warnings` |
+| `Tests` | windows-latest | Compiles the tests once, then one step per area: HUD, UI, map/globe/3D, game loop and economy, domestic politics, war and diplomacy, saves, audio and everything else |
+| `Release build` | windows-latest | `cargo build --release --locked` |
 | `msrv` | windows-latest | `cargo +1.97.1 check --locked`: the oldest Rust declared in `native/Cargo.toml` |
 | `deny` | ubuntu-latest | `cargo deny` (`EmbarkStudios/cargo-deny-action@v2`, manifest `native/Cargo.toml`, no `--all-features`, as in `deny.toml`): advisories, bans, licenses, sources |
 | `agent-assets` | ubuntu-latest | `python3 scripts/validate-agent-assets.py`: `.agents/*.json` manifests, `SKILL.md` and rule frontmatter |
 
+Test areas are steps, not jobs, because there is a single crate: compiling it takes
+minutes, running every test about half a minute. The filters are the `TESTS_*` variables
+in `native.yml`; a module that is not listed falls into the last step, so no test is left
+out.
+
 ### `.github/workflows/native-release.yml` — Native Release
 
-Triggers: `v*` tags and `workflow_dispatch`. Runs are never cancelled halfway
-(`concurrency`, `cancel-in-progress: false`).
+Triggers: `v*` tags and `workflow_dispatch` (build only, nothing published). Runs are
+never cancelled halfway (`concurrency`, `cancel-in-progress: false`). The gates are not
+repeated.
 
-1. Blocking gates (`gate` on windows-latest: fmt, clippy, tests; `deny` on
-   ubuntu-latest): if one is red, build and publish do not start.
-2. Builds `native/target/release/geonexus-native.exe` with `--locked` and uploads it as
-   the `geonexus-native-windows-x64` artefact (kept for 14 days).
-3. On a tag: checks that the tag is `v<version in native/Cargo.toml>` and publishes
-   `GeoNexus-2026-<version>-native-windows-x64.exe` to the GitHub Release, creating the
-   release if missing or updating the asset otherwise.
+1. `Main CI is green`: the tag must be `v<version in native/Cargo.toml>` and the
+   `Native Rust` run on `main` for that same commit must be green. If it is in progress,
+   the job waits; if it is red, cancelled or missing, the release stops. In that case
+   rerun the `main` run first, then the failed release jobs.
+2. `Build`, next to the check: compiles `native/target/release/geonexus-native.exe` with
+   `--locked` and uploads it as the `GeoNexus` artefact (kept for 14 days).
+3. `Publish`, only if both are green: publishes `GeoNexus-v<version>.exe` to the GitHub
+   Release `GeoNexus v<version>`, creating it if missing or updating the asset otherwise.
 
 ### Retired workflow
 

@@ -1,0 +1,46 @@
+name: Rust setup
+description: Pinned toolchain, sccache, lld-link and the dependency cache shared by the Windows jobs.
+
+inputs:
+  cache:
+    description: Cache name. Jobs with the same build profile share it across workflows.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Keep the pinned version in sync with rust-toolchain.toml at the repo root.
+    # (@stable would install the latest stable instead of the pinned one.)
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.99.1
+        components: rustfmt, clippy
+
+    # Reuses compiled artifacts across runs and jobs via the GitHub cache.
+    - uses: mozilla-actions/sccache-action@v0.0.11
+
+    # Faster linking when the runner ships LLVM; silently keeps MSVC link.exe otherwise.
+    - name: Use sccache, and lld-link when available
+      shell: pwsh
+      run: |
+        "SCCACHE_GHA_ENABLED=true" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+        "RUSTC_WRAPPER=sccache" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+        $bin = "C:\Program Files\LLVM\bin"
+        if (Test-Path "$bin\lld-link.exe") {
+          $bin | Out-File -Append -Encoding ascii $env:GITHUB_PATH
+          $env:PATH = "$bin;$env:PATH"
+        }
+        if (Get-Command lld-link -ErrorAction SilentlyContinue) {
+          "RUSTFLAGS=-C linker=lld-link" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+          lld-link --version
+        } else {
+          Write-Host "::warning::lld-link not found; falling back to MSVC link.exe"
+        }
+
+    # Only main saves: a cache saved by a tag or a PR is invisible to the others
+    # and pushes the useful ones out of the 10 GB limit.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: native
+        shared-key: ${{ inputs.cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

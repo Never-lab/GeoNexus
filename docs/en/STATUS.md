@@ -426,7 +426,8 @@ Known bugs that affect play are listed first in [ROADMAP.md](ROADMAP.md).
 
 - `v1.4.0` was published on 2026-12-29 on `andreimariocojocaru/GeoNexus`, with the
   Windows x64 EXE built by `native-release.yml`.
-- CI runs fmt, clippy, tests, the release build, cargo-deny and agent asset validation.
+- CI runs fmt, clippy, tests, the release build, cargo-deny and agent asset validation as
+  parallel jobs; a tag only builds and publishes, if `main` is green on that commit.
   See [BUILD.md](BUILD.md).
 - Development and CI happen on `andreimariocojocaru/GeoNexus`; `Never-lab/GeoNexus` is a
   fork that hosts working branches.

@@ -10,6 +10,7 @@ on:
       - "deny.toml"
       - ".github/workflows/native.yml"
       - ".github/workflows/native-release.yml"
+      - ".github/actions/**"
       - ".github/dependabot.yml"
       - "scripts/validate-agent-assets.py"
       - "AGENTS.md"
@@ -23,6 +24,7 @@ on:
       - "deny.toml"
       - ".github/workflows/native.yml"
       - ".github/workflows/native-release.yml"
+      - ".github/actions/**"
       - ".github/dependabot.yml"
       - "scripts/validate-agent-assets.py"
       - "AGENTS.md"
@@ -34,62 +36,115 @@ on:
 permissions:
   contents: read
 
-# One run per ref: a new push cancels the previous (still running) one.
+# A new push to a PR cancels its previous run. On main every commit keeps its own run:
+# native-release.yml publishes a tag only if this workflow is green on that commit.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
+# The gates run in parallel, one job each: the run page shows which one is slow or red.
 jobs:
-  native:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      # sccache reuses compiled artifacts across runs/jobs via the GitHub cache.
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     defaults:
       run:
         working-directory: native
     steps:
       - uses: actions/checkout@v7
-
       # Keep the pinned version in sync with rust-toolchain.toml at the repo root.
-      # (@stable would install the latest stable instead of the pinned one.)
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
           components: rustfmt, clippy
+      - run: cargo fmt --check
 
-      - uses: mozilla-actions/sccache-action@v0.0.11
-
-      # Faster linking when the runner ships LLVM; silently keeps MSVC link.exe otherwise.
-      - name: Use lld-link when available
-        shell: pwsh
-        run: |
-          $bin = "C:\Program Files\LLVM\bin"
-          if (Test-Path "$bin\lld-link.exe") { $bin | Out-File -Append -Encoding ascii $env:GITHUB_PATH }
-          if (Get-Command lld-link -ErrorAction SilentlyContinue) {
-            "RUSTFLAGS=-C linker=lld-link" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
-            lld-link --version
-          } else {
-            Write-Host "::warning::lld-link not found; falling back to MSVC link.exe"
-          }
-
-      - uses: Swatinem/rust-cache@v2
+  clippy:
+    name: Clippy
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-setup
         with:
-          workspaces: native
+          cache: clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
-      - name: Format
-        run: cargo fmt --check
+  # One job on purpose: compiling the crate takes minutes, running every test seconds.
+  tests:
+    name: Tests
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: native
+        shell: bash
+    env:
+      # Test name filters (substrings). "Audio and everything else" runs whatever no area matches,
+      # so a new module is always tested even if it is not listed here.
+      TESTS_HUD: "hud"
+      TESTS_UI: "ui:: theme:: overlay:: modals:: settings:: tutorial:: portraits:: flags:: icons:: news::"
+      TESTS_MAP: "map:: globe:: camera:: picking:: world3d:: render_headless:: routes:: planes:: ships:: sea:: terrain:: water:: hdri:: cities:: icon_mesh:: vfx_smoke::"
+      TESTS_LOOP: "economy:: sim:: game:: events:: nexus:: rng:: steady_state_tests:: scaled_amounts_tests::"
+      TESTS_POLITICS: "mandate:: politicians:: politics:: cabinet:: council:: laws:: campaign::"
+      TESTS_WORLD: "war:: diplomacy:: foreign:: intel:: blocs:: countries::"
+      TESTS_SAVES: "save::"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: tests
+      - name: Compile tests
+        id: compile
+        run: cargo test --locked --no-run
+      # A red area does not hide the others.
+      - name: HUD
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_HUD
+      - name: UI
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_UI --skip hud
+      - name: Map, globe and 3D
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_MAP
+      - name: Game loop and economy
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_LOOP
+      - name: Domestic politics
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_POLITICS
+      - name: War and diplomacy
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_WORLD
+      - name: Saves
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: cargo test --locked -- $TESTS_SAVES
+      - name: Audio and everything else
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: |
+          skip=()
+          for area in $TESTS_HUD $TESTS_UI $TESTS_MAP $TESTS_LOOP $TESTS_POLITICS $TESTS_WORLD $TESTS_SAVES; do
+            skip+=(--skip "$area")
+          done
+          cargo test --locked -- "${skip[@]}"
 
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Test
-        run: cargo test --locked
-
-      - name: Release build
-        run: cargo build --release --locked
+  release-build:
+    name: Release build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: release
+      - run: cargo build --release --locked
 
   # The oldest Rust the crate declares: keep in sync with rust-version in native/Cargo.toml.
   msrv:
