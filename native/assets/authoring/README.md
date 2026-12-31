@@ -115,6 +115,13 @@ Planimetria, script e texture del processo comune; gli scafi e i blocchi inclina
 quelli del giocatore e degli alleati. Nelle guerre fra altri Paesi il motore considera nemico
 l'attaccante.
 
+### Soldato rifatto (issue #246): fase 4, non ancora importato
+
+`soldier` (654 triangoli, 5 materiali) e `soldier_enemy` (693, 4 materiali) sostituiranno il modello
+Blender da 9.104 triangoli; `asset_soldier_enemy.py` riusa il corpo di `asset_soldier.py`. `IdPanel`
+colora elmo e spalle. In fase 5 servono lo slot `soldier_enemy` e `map_size::SOLDIER` da 0,30 a 0,18:
+oggi il soldato è alto il 60% della lunghezza del carro. Fino ad allora in gioco resta il precedente.
+
 ### Restano procedurali
 
 | Asset | Perché |
