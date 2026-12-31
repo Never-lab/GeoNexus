@@ -17,6 +17,7 @@ graphify-out/graph.html
 graphify-out/.graphify_*
 graphify-out/memory/
 graphify-out/reflections/
+graphify-out/????-??-??/
 
 # Local learning notes
 docs/apprendimenti/
@@ -42,4 +43,5 @@ desktop.ini
 native/assets/authoring/**/*.tcraft
 native/assets/authoring/**/*_texturecraft.glb
 native/assets/authoring/**/*_pass*.png
+native/assets/authoring/**/*_textured_*.png
 native/tools/__pycache__/
