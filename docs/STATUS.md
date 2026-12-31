@@ -571,7 +571,7 @@ criteri sul codice aveva trovato effetti solo dichiarati.
 - CI: `.github/workflows/native.yml` (fmt, clippy, test, build release, cargo-deny,
   validazione risorse agenti); repo canonico di sviluppo e CI è
   `andreimariocojocaru/GeoNexus` (Never-lab resta origine dei branch). Release nativa: `.github/workflows/native-release.yml`, con
-  gli stessi gate (fmt/clippy/test + deny) a blocco di build e publish su tag.
+  build su tag e publish solo se `native.yml` è verde su quel commit di `main` (gate non ripetuti).
   Cache CI: `rust-cache` + `sccache` (cache GitHub); linker `lld-link` se presente
   nel runner, altrimenti `link.exe` MSVC. In locale, alias veloci in
   `.cargo/config.toml` (`check-fast`, `run-dev`/`build-dev` con dynamic linking).
