@@ -115,7 +115,8 @@ Nicholas sulle anteprime e la fase 5.
 I nove siti già in gioco (`nuclear`, `coal`, `gas`, `hydro`, `solar`, `wind`, `port`,
 `construction`, `ai_datacenter`) hanno le stesse superfici, con la geometria di prima:
 solo `solar` (2.418 triangoli) e `construction` (2.290) aggiungono ciuffi d'erba. Anche
-qui il GLB in gioco resta il precedente fino alla fase 5. `dressed(…, Nome=(ricetta,
+qui il GLB in gioco resta il precedente fino alla fase 5. Nicholas ha approvato
+le anteprime dei nove siti il 2026-12-31; manca la prova in partita. `dressed(…, Nome=(ricetta,
 ripetizioni, tinta))` cambia una superficie su un solo modello.
 
 I GLB texturizzati pesano da 1,1 a 4,3 MB l'uno: il peso va valutato prima della fase 5.
