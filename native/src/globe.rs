@@ -103,10 +103,10 @@ pub(crate) struct GlobePresentationAssets {
 /// the halo does not overwhelm the surface being inspected.
 pub(crate) const ATMOSPHERE_FAR_DISTANCE: f32 = 6.0;
 pub(crate) const ATMOSPHERE_CLOSE_DISTANCE: f32 = 3.2;
-pub(crate) const ATMOSPHERE_COLD_ALPHA_FAR: f32 = 0.42;
-pub(crate) const ATMOSPHERE_COLD_ALPHA_CLOSE: f32 = 0.24;
-pub(crate) const ATMOSPHERE_BRASS_ALPHA_FAR: f32 = 0.12;
-pub(crate) const ATMOSPHERE_BRASS_ALPHA_CLOSE: f32 = 0.05;
+pub(crate) const ATMOSPHERE_COLD_ALPHA_FAR: f32 = 0.14;
+pub(crate) const ATMOSPHERE_COLD_ALPHA_CLOSE: f32 = 0.09;
+pub(crate) const ATMOSPHERE_BRASS_ALPHA_FAR: f32 = 0.03;
+pub(crate) const ATMOSPHERE_BRASS_ALPHA_CLOSE: f32 = 0.015;
 
 /// `(cold, brass)` peak limb alphas at a camera->origin distance, linearly
 /// interpolated between the close and far anchors and clamped outside them.
@@ -400,7 +400,7 @@ fn spawn_globe(
         Name::new("Sun"),
         crate::hdri::SceneSun,
         DirectionalLight {
-            illuminance: 12_500.0,
+            illuminance: crate::hdri::GLOBE_SUN_LUX,
             shadow_maps_enabled: false,
             ..default()
         },

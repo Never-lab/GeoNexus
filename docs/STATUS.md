@@ -11,6 +11,14 @@ superficie sferica con culling rigoroso dell'emisfero frontale e camera
 sincronizzata senza lag. Il codice TypeScript è stato rimosso il 2026-12-27
 (`20ecc39`, vedi [LEGACY-TYPESCRIPT.md](LEGACY-TYPESCRIPT.md)).
 
+**Luci e vista Satellite (`#180`, `#185`, 2026-12-31):** bloom solo sopra la soglia 2,5 di
+luminanza esposta (composito additivo), sole, mappa d'ambiente e luce ambientale
+ricalibrati, neve meno bianca, alone atmosferico e riflesso solare sul globo ridotti,
+Urali a catena continua e Himalaya più basso. In Satellite la nazione del giocatore ha un
+bordo ottone invece della tinta beige. In Impostazioni → Grafica ci sono «Luminosità
+mappa» (±0,35 EV) e «Bagliore (bloom)»; i file di impostazioni precedenti si caricano
+ancora. Confrontato con screenshot prima/dopo; l'approvazione estetica è di Nicholas.
+
 ## In una frase
 
 GeoNexus 2026 è un simulatore geopolitico, economico, energetico e parlamentare

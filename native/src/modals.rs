@@ -901,6 +901,32 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
     );
     setting_row(
         ui,
+        "Luminosità mappa",
+        "Schiarisce o scurisce mappa e globo, senza toccare l’interfaccia",
+        |ui| {
+            // Right-to-left: the brightest option appears on the right.
+            for (label, stops) in [("Chiara", 0.35_f32), ("Normale", 0.0), ("Scura", -0.35)] {
+                let active = (graphics.brightness - stops).abs() < 0.1;
+                if theme::segmented_button(ui, label, active, true).clicked() {
+                    sfx.play(SfxKind::UiClick);
+                    graphics.brightness = stops;
+                }
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Bagliore (bloom)",
+        "Alone attorno a esplosioni, missili e segnali luminosi",
+        |ui| {
+            if theme::switch(ui, graphics.bloom).clicked() {
+                sfx.play(SfxKind::UiClick);
+                graphics.bloom = !graphics.bloom;
+            }
+        },
+    );
+    setting_row(
+        ui,
         "Animazioni ridotte",
         "Ferma le rotte diplomatiche e gli indicatori pulsanti",
         |ui| {

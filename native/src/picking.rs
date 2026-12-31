@@ -461,7 +461,10 @@ pub fn nation_look(base: Color, selected: bool, hovered: bool) -> (Color, Linear
     } else {
         base
     };
-    let emissive = if selected {
+    // Over Blue Marble the fill is invisible: a glow would repaint the nation.
+    let emissive = if base.alpha() <= 0.001 {
+        LinearRgba::BLACK
+    } else if selected {
         LinearRgba::rgb(0.18, 0.16, 0.08)
     } else if hovered {
         LinearRgba::rgb(0.08, 0.08, 0.06)
@@ -547,12 +550,15 @@ pub fn is_click(drag_pixels: f32) -> bool {
     drag_pixels <= CLICK_DRAG_LIMIT
 }
 
+/// Brass wash marking the selected nation on the satellite view (#185).
+const SATELLITE_SELECTED_ALPHA: f32 = 0.10;
+
 pub fn hover_tint(base: Color, factor: f32) -> Color {
     let [r, g, b, a] = base.to_srgba().to_f32_array();
     // In Pure Satellite mode (`a == 0`), reveal a crisp subtle translucent
     // highlight only while hovered so the player knows which nation is under cursor.
     if a <= 0.001 && (factor - 1.0).abs() > 1e-4 {
-        return Color::srgba(0.92, 0.86, 0.68, 0.22);
+        return Color::srgba(0.92, 0.86, 0.68, 0.14);
     }
     Color::srgba(
         (r * factor).min(1.0),
@@ -569,7 +575,7 @@ pub fn selected_tint(base: Color) -> Color {
             SELECTED_BRASS[0],
             SELECTED_BRASS[1],
             SELECTED_BRASS[2],
-            0.30,
+            SATELLITE_SELECTED_ALPHA,
         );
     }
     let mix = SELECTED_BRASS_MIX;
@@ -670,6 +676,14 @@ mod tests {
                 "selection/hover changed the fill alpha: {look:?}"
             );
         }
+    }
+
+    #[test]
+    fn selection_over_blue_marble_is_a_light_wash_without_glow() {
+        let hidden_fill = Color::srgba(0.2, 0.3, 0.8, 0.0);
+        let (look, emissive) = nation_look(hidden_fill, true, false);
+        assert!(look.alpha() <= 0.1, "the satellite image must stay visible");
+        assert_eq!(emissive, LinearRgba::BLACK);
     }
 
     #[test]

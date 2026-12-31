@@ -5,6 +5,14 @@
 Summary of the native Rust engine, based on `main` at `0935ae8`. The Italian page also
 keeps the session-by-session log, with test counts and evidence for each change.
 
+**Lighting and Satellite view (`#180`, `#185`, 2026-12-31):** bloom only above an exposed
+luminance threshold of 2.5 (additive composite), sun, environment map and ambient light
+rebalanced, less white snow, thinner atmosphere halo and weaker sun glint on the globe,
+continuous Ural chain and lower Himalaya. On the Satellite view the player's nation has a
+brass frontier instead of a beige fill. Settings → Graphics gains map brightness (±0.35 EV)
+and a bloom switch; older settings files still load. Compared with before/after
+screenshots; aesthetic approval rests with Nicholas.
+
 ## In one sentence
 
 GeoNexus 2026 is a client-side geopolitical, economic, energy and parliamentary

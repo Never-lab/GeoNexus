@@ -5,7 +5,7 @@ use bevy::camera::{Hdr, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::GeneratedEnvironmentMapLight;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
-use bevy::post_process::bloom::Bloom;
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
@@ -220,10 +220,7 @@ fn spawn_camera(
         Hdr,
         Msaa::Off,
         Tonemapping::TonyMcMapface,
-        Bloom {
-            intensity: 0.13,
-            ..Bloom::NATURAL
-        },
+        scene_bloom(),
         ScreenSpaceAmbientOcclusion {
             quality_level: ScreenSpaceAmbientOcclusionQualityLevel::High,
             radius: 0.35,
@@ -242,10 +239,28 @@ fn spawn_camera(
     if let Some(hdri) = hdri {
         cam.insert(GeneratedEnvironmentMapLight {
             environment_map: hdri.sky_cubemap.clone(),
-            intensity: 440.0,
+            intensity: crate::hdri::GLOBE_ENV_INTENSITY,
             rotation: Quat::from_rotation_x(-FRAC_PI_2),
             affects_lightmapped_mesh_diffuse: true,
         });
+    }
+}
+
+/// Exposed linear luminance below which nothing blooms: lit terrain, snow, sea
+/// and unlit labels stay under it, explosions, muzzle flashes and beacons do not.
+pub(crate) const BLOOM_THRESHOLD: f32 = 2.5;
+
+/// Bloom for emissive HDR sources only (#180). `NATURAL` has threshold 0, which
+/// veils every bright pixel; a threshold needs the additive composite.
+pub(crate) fn scene_bloom() -> Bloom {
+    Bloom {
+        intensity: 0.12,
+        prefilter: BloomPrefilter {
+            threshold: BLOOM_THRESHOLD,
+            threshold_softness: 0.3,
+        },
+        composite_mode: BloomCompositeMode::Additive,
+        ..Bloom::NATURAL
     }
 }
 

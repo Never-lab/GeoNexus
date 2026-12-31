@@ -45,7 +45,7 @@ pub const HDRI_FACE_SIZE: u32 = 128;
 /// chain's west/south-west slopes facing the player with crisp warm golden sun
 /// while casting east/north-east flanks into rich cool HDRI sky-blue shadow!
 pub fn map_sun_dir() -> Vec3 {
-    Vec3::new(-0.72, -0.34, 0.60).normalize()
+    Vec3::new(-0.66, -0.34, 0.68).normalize()
 }
 
 /// Orbital sunlight direction for the 3D Globe (`+Y` north).
@@ -63,6 +63,15 @@ pub(crate) struct SceneSun;
 pub(crate) struct ProceduralHdri {
     pub sky_cubemap: Handle<Image>,
 }
+
+// Light balance (#180). A lit white surface must stay near 1.0-1.5 after the
+// default exposure, so that political colours keep their hue and snow keeps detail.
+pub(crate) const MAP_SUN_LUX: f32 = 7_400.0;
+pub(crate) const MAP_ENV_INTENSITY: f32 = 460.0;
+pub(crate) const MAP_AMBIENT: f32 = 700.0;
+pub(crate) const GLOBE_SUN_LUX: f32 = 9_000.0;
+pub(crate) const GLOBE_ENV_INTENSITY: f32 = 400.0;
+pub(crate) const GLOBE_AMBIENT: f32 = 400.0;
 
 pub struct HdriPlugin;
 
@@ -273,9 +282,9 @@ fn sync_hdri_lighting_and_ssao(
         // and 3D Globe (+Y orbital daylight/space balance).
         if *last_show_map != Some(show_map) {
             let (hdri_intensity, hdri_rot) = if show_map {
-                (1060.0, Quat::IDENTITY)
+                (MAP_ENV_INTENSITY, Quat::IDENTITY)
             } else {
-                (440.0, Quat::from_rotation_x(-FRAC_PI_2))
+                (GLOBE_ENV_INTENSITY, Quat::from_rotation_x(-FRAC_PI_2))
             };
             if let Some(mut gen) = gen_env {
                 gen.intensity = hdri_intensity;
@@ -296,11 +305,11 @@ fn sync_hdri_lighting_and_ssao(
     // Keep GlobalAmbientLight low so real HDRI sky IBL + SSAO + 2K baked horizon AO
     // carve rich, atmospheric sky-blue valley depth without washing out shadows!
     if show_map {
-        ambient.color = Color::srgb(0.76, 0.86, 1.0);
-        ambient.brightness = 95.0;
+        ambient.color = Color::srgb(0.98, 0.95, 0.91);
+        ambient.brightness = MAP_AMBIENT;
     } else {
         ambient.color = Color::srgb(0.86, 0.91, 0.98);
-        ambient.brightness = 460.0;
+        ambient.brightness = GLOBE_AMBIENT;
     }
 
     let sun_dir = if show_map {
@@ -313,10 +322,10 @@ fn sync_hdri_lighting_and_ssao(
         if show_map {
             // Crisp warm sunlit alpine key light (golden-daylight 5400K tint)
             light.color = Color::srgb(1.0, 0.96, 0.89);
-            light.illuminance = 13_800.0;
+            light.illuminance = MAP_SUN_LUX;
         } else {
             light.color = Color::WHITE;
-            light.illuminance = 12_500.0;
+            light.illuminance = GLOBE_SUN_LUX;
         }
     }
 
