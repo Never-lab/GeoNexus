@@ -32,11 +32,12 @@ def areas(doc, binary):
     return [a / sum(out) for a in out]
 
 
-def slim(source, target):
+def slim(source, target, small=SMALL):
+    """`small` = 0 keeps every colour picture whole: bricks and seams need it."""
     doc, binary = read_glb(source)
     binary, limit = bytearray(binary), {}
     for material, share in zip(doc["materials"], areas(doc, binary)):
-        pbr, full = material["pbrMetallicRoughness"], 512 if share >= SMALL else 256
+        pbr, full = material["pbrMetallicRoughness"], 512 if share >= small else 256
         for texture, size in ((pbr.get("baseColorTexture"), full), (material.get("emissiveTexture"), full),
                               (pbr.get("metallicRoughnessTexture"), full // 2), (material.get("occlusionTexture"), full // 2),
                               (material.get("normalTexture"), full // 2)):

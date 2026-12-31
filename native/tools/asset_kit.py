@@ -806,5 +806,10 @@ def run_pipeline(slot, title, plan, build, materials, budget, rotor_materials=()
         if target.is_file() and not backup.exists():
             shutil.copyfile(target, backup)
         os.makedirs(EMBEDDED, exist_ok=True)
-        shutil.copyfile(final, target)
+        if any("maps" in spec for spec in materials.values()):
+            from slim_glb import slim  # needs Pillow, like the surfaces themselves
+            slim(final, target, small=0)
+        else:
+            shutil.copyfile(final, target)
+        validate_glb(target, budget, len(centers))
         print(f"imported {target}")
