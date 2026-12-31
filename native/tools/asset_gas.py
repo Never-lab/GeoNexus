@@ -8,9 +8,10 @@ python tools/asset_gas.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, lerp, rect, run_pipeline, site
+from surface_kit import dressed
 
 BUDGET = 4000
-MATERIALS = {
+MATERIALS = dressed({
     "Pad": {"color": "#6F7773", "roughness": 0.92, "metallic": 0.0, "variation": ("#5A625F", 0.5, 5)},
     "Asphalt": {"color": "#363C41", "roughness": 0.94, "metallic": 0.0},
     "Wall": {"color": "#DADDD8", "roughness": 0.62, "metallic": 0.10, "variation": ("#B4BAB8", 0.4, 6)},
@@ -21,7 +22,7 @@ MATERIALS = {
     "Orange": {"color": "#DE6426", "roughness": 0.48, "metallic": 0.10},
     "GasPipe": {"color": "#E8B52C", "roughness": 0.40, "metallic": 0.20},
     "Light": {"color": "#FFDF9A", "roughness": 0.30, "metallic": 0.0, "emissive": "#FFC860"},
-}
+}, Roof=("paintwork", 2.0, True))
 
 RECT = "rectang"
 TRAINS = (19, 45)  # x axis of the two gas turbine trains

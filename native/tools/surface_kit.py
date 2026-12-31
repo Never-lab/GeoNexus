@@ -183,6 +183,29 @@ def concrete(seed):
                  ("#3A3935", 0.75 * gap)), 0.5 + 0.002 * grain - 0.03 * gap
 
 
+def poured(seed):
+    """Cast concrete: smooth, level pour lines, rain marks running down."""
+    y = np.mgrid[0:SIZE, 0:SIZE][0] / SIZE * 12
+    broad, grain = tile_noise(seed + 1, 4, 5), tile_noise(seed + 2, 40, 3)
+    drips = tile_noise(seed + 3, 3, 4, stretch=(1, 14))
+    line = ramp(np.minimum(y % 1, 1 - y % 1) * SIZE / 12, 1.6, 0.6)
+    tone = np.random.default_rng(seed).random(12)[y.astype(int)]
+    return paint("#85837B", ("#7B7972", 0.5 * tone), ("#929086", 0.4 * ramp(grain, 0.1, 0.7)), ("#6A675F", 0.45 * ramp(broad, 0.15, 0.8)),
+                 ("#5F5C55", 0.45 * ramp(drips, 0.15, 0.75)), ("#55534D", 0.45 * line)), np.full((SIZE, SIZE), 0.5)
+
+
+def earth(seed):
+    """Rolled earth and fine grit: soft patches, no stones big enough to count."""
+    broad, soft, grit = tile_noise(seed, 3, 4), tile_noise(seed + 1, 12, 4), tile_noise(seed + 2, 70, 2)
+    return paint("#75695A", ("#5E5345", 0.6 * ramp(soft, 0.0, 0.7)), ("#8A7E6C", 0.5 * ramp(grit, 0.1, 0.7)), ("#52483C", 0.5 * ramp(broad, 0.1, 0.7))), 0.5 + 0.02 * soft + 0.02 * grit
+
+
+def heap(seed):
+    """Coal heap: loose broken lumps of every size, a few shiny faces."""
+    lumps, fine, broad = tile_noise(seed, 18, 5, ridged=True), tile_noise(seed + 1, 60, 3), tile_noise(seed + 2, 5, 4)
+    return paint("#4A4A4C", ("#2C2C2E", 0.8 * ramp(lumps, 0.1, -0.5)), ("#77777A", 0.6 * ramp(fine, 0.2, 0.8)), ("#38383A", 0.5 * ramp(broad, 0.0, 0.7))), 0.5 + 0.10 * lumps + 0.03 * fine
+
+
 def asphalt(seed):
     """Sound blacktop: fine aggregate, slightly polished and faded by traffic."""
     broad, grain = tile_noise(seed + 1, 3, 4), tile_noise(seed + 2, 64, 3)
@@ -273,7 +296,8 @@ def apron(seed):
 
 RECIPES = {"rock": (rock, 3), "masonry": (masonry, 8), "gravel": (gravel, 14), "turf": (turf, 21), "road": (road, 30), "bark": (bark, 40),
            "leaves": (leaves, 50), "plaster": (plaster, 60), "tiles": (tiles, 70), "concrete": (concrete, 80), "asphalt": (asphalt, 92),
-           "metal": (metal, 100), "paintwork": (paintwork, 130), "galvanized": (galvanized, 150), "hull": (hull, 160), "brick": (brick, 170), "lawn": (lawn, 180), "curtain": (curtain, 140), "planks": (planks, 110), "crop": (crop, 120), "apron": (apron, 190)}
+           "metal": (metal, 100), "paintwork": (paintwork, 130), "galvanized": (galvanized, 150), "hull": (hull, 160), "brick": (brick, 170), "lawn": (lawn, 180), "curtain": (curtain, 140), "planks": (planks, 110), "crop": (crop, 120), "apron": (apron, 190),
+           "poured": (poured, 200), "earth": (earth, 210), "heap": (heap, 220)}
 
 
 def save(path, field):
@@ -317,10 +341,10 @@ def surface(name, scale, roughness=0.94, metallic=0.0, tint=None):
 DRESS = {
     "Grass": ("lawn", 2.5, False), "Park": ("leaves", 4.0, False), "Dirt": ("gravel", 2.5, True), "Gravel": ("gravel", 3.0, False),
     "Rock": ("rock", 3.0, False), "Track": ("road", 3.0, False), "Crop": ("crop", 2.5, False), "Pad": ("concrete", 4.5, False), "Quay": ("apron", 2.0, False), "Apron": ("apron", 1.8, False),
-    "Concrete": ("concrete", 1.0, True), "ConcreteDark": ("concrete", 1.0, True), "Asphalt": ("asphalt", 2.5, False),
+    "Concrete": ("poured", 1.6, True), "ConcreteDark": ("poured", 1.6, True), "Asphalt": ("asphalt", 2.5, False),
     "Stone": ("plaster", 2.0, True), "StoneWarm": ("plaster", 2.0, True), "Wall": ("plaster", 2.0, True),
     "Terracotta": ("tiles", 3.0, False), "TerracottaBrick": ("brick", 4.5, False), "Brick": ("brick", 4.5, True),
-    "Deck": ("planks", 2.5, False), "Coal": ("gravel", 3.0, True), "Hull": ("hull", 1.6, True), "Copper": ("metal", 2.0, True),
+    "Deck": ("planks", 2.5, False), "Coal": ("heap", 2.0, True), "Hull": ("hull", 1.6, True), "Copper": ("metal", 2.0, True),
     **{k: ("curtain", 1.6, True) for k in ("GlassBlue", "GlassTeal", "Glass", "Obsidian")},
     **{k: ("galvanized", 6.0, True) for k in ("Steel", "Frame", "Cooler")},
     **{k: ("metal", 2.0, True) for k in ("Roof", "Panel", "Boiler", "Cladding")},
@@ -329,14 +353,17 @@ DRESS = {
 WEED = {"color": "#7F9148", "roughness": 0.95, "metallic": 0.0, "variation": ("#5E6A34", 0.7, 6)}
 
 
-def dressed(materials):
-    """Same materials with a detailed surface each; lights, windows and water stay as they are."""
+def dressed(materials, **swap):
+    """Same materials with a detailed surface each; lights, windows and water stay as they are.
+
+    `swap` = the `DRESS` entries that differ on this model."""
+    rules = {**DRESS, **swap}
     out = {}
     for name, spec in materials.items():
-        if name not in DRESS or "maps" in spec or "emissive" in spec:
+        if name not in rules or "maps" in spec or "emissive" in spec:
             out[name] = spec
             continue
-        recipe, scale, keep = DRESS[name]
+        recipe, scale, keep = rules[name]
         out[name] = surface(recipe, scale, max(spec["roughness"], 0.30 if recipe == "curtain" else 0.45), spec["metallic"], muted(spec["color"], *{"curtain": (0.55, 0.58), "plaster": (0.80, 0.62)}.get(recipe, (0.80, 0.66))) if keep else None)
     return {**out, "Weed": WEED}
 

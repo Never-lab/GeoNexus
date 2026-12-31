@@ -112,6 +112,12 @@ Nicholas sulle anteprime e la fase 5.
 | `river_bank` | 820 | — | tratto di riva, da ripetere lungo il fiume; ruotabile |
 | `river_rocks` | 522 | — | isolotto e scogli in mezzo al fiume; ruotabile |
 
+I nove siti già in gioco (`nuclear`, `coal`, `gas`, `hydro`, `solar`, `wind`, `port`,
+`construction`, `ai_datacenter`) hanno le stesse superfici, con la geometria di prima:
+solo `solar` (2.418 triangoli) e `construction` (2.290) aggiungono ciuffi d'erba. Anche
+qui il GLB in gioco resta il precedente fino alla fase 5. `dressed(…, Nome=(ricetta,
+ripetizioni, tinta))` cambia una superficie su un solo modello.
+
 I GLB texturizzati pesano da 1,1 a 4,3 MB l'uno: il peso va valutato prima della fase 5.
 
 `village`, `town` e `city_skyline` usano lo stesso incrocio di strade e le stesse
