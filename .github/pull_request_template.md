@@ -2,6 +2,11 @@
 
 <!-- Una frase sul risultato per il giocatore/agente. -->
 
+## Issue
+
+<!-- `Closes #n` per ogni issue con tutti i criteri verificati (ripeti la parola: `Closes #n, closes #m`).
+     `Refs #n` per quelle parziali, scrivendo cosa manca. -->
+
 ## Tipo
 
 - [ ] `feat` — nuova funzione di gioco/strumento
