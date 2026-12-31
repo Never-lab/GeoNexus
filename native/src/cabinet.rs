@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub(crate) use crate::economy::format_billions;
 use crate::economy::{NationEconomy, SocialGroupId};
+use crate::events::scale_treasury_b;
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 pub use crate::politicians::CabinetDirectiveId;
@@ -169,18 +171,6 @@ pub enum ScandalChoice {
     Dismiss,
     Defend,
     Inquiry,
-}
-
-pub fn format_billions(val: f64) -> String {
-    let abs = val.abs();
-    let sign = if val < 0.0 { "-" } else { "" };
-    if abs >= 1000.0 {
-        format!("{sign}${:.2}T", abs / 1000.0)
-    } else if abs >= 10.0 {
-        format!("{sign}${abs:.1}B")
-    } else {
-        format!("{sign}${abs:.2}B")
-    }
 }
 
 fn currency_text(value: f64) -> String {
@@ -1094,6 +1084,9 @@ pub fn intelligence_report(
 
 /// Ministers under this integrity resent the anti-corruption audit.
 const AUDIT_SUSPECT_INTEGRITY: f64 = 72.0;
+/// Tax recovery of the audit for the reference economy, per point of integrity
+/// missing on average in the cabinet: each audit leaves less to recover (#219).
+const AUDIT_RECOVERY_PER_POINT_B: f64 = 0.13;
 /// The first minister under this integrity is exposed by the audit.
 const AUDIT_SCANDAL_INTEGRITY: f64 = 55.0;
 /// Under this approval, or with an open scandal, the public address backfires.
@@ -1122,6 +1115,18 @@ pub struct DirectiveEffects {
     /// Gains and costs as short texts, ready for the player.
     pub gains: Vec<String>,
     pub costs: Vec<String>,
+}
+
+fn audit_recovery_b(nation: &NationEconomy) -> f64 {
+    let (count, missing) = nation
+        .politicians
+        .iter()
+        .filter(|p| p.ministry.is_some())
+        .fold((0.0, 0.0), |(count, missing), p| {
+            (count + 1.0, missing + 100.0 - p.integrity)
+        });
+    let missing = if count > 0.0 { missing / count } else { 0.0 };
+    scale_treasury_b(AUDIT_RECOVERY_PER_POINT_B * missing, nation.gdp_b)
 }
 
 /// Effects of `directive` in the current state of the nation.
@@ -1158,7 +1163,7 @@ pub fn directive_effects(
         CabinetDirectiveId::AntiCorruptionAudit => DirectiveEffects {
             stability: 3.0,
             unrest: -1.5,
-            recovery_b: round2(clamp(nation.gdp_b * 0.0011, 1.5, 10.0)),
+            recovery_b: audit_recovery_b(nation),
             integrity: 8.0,
             loyalty: 2.0,
             suspect_loyalty: Some(-6.0),
@@ -1383,11 +1388,12 @@ pub fn execute_cabinet_directive(
             floor_text(nation.political_capital)
         ));
     }
-    if meta.treasury_cost_b > 0.0 && nation.treasury_b - meta.treasury_cost_b < -30.0 {
+    let cost_b = meta.cost_b(nation.gdp_b);
+    if cost_b > 0.0 && nation.treasury_b - cost_b < -30.0 {
         return Err(format!(
             "Cassa pubblica insufficiente per finanziare \"{}\" (-{}).",
             meta.title,
-            format_billions(meta.treasury_cost_b)
+            format_billions(cost_b)
         ));
     }
     ensure_roster(nation);
@@ -1399,7 +1405,7 @@ pub fn execute_cabinet_directive(
         0.0,
         100.0,
     ));
-    nation.treasury_b = round2(nation.treasury_b - meta.treasury_cost_b);
+    nation.move_treasury(-cost_b);
 
     let effects = directive_effects(nation, directive);
     let backfires = address_backfires(nation).is_some();
@@ -1606,7 +1612,7 @@ pub fn resolve_minister_scandal(
         }
         ScandalChoice::Inquiry => {
             let cost = 8.0;
-            let treasury_cost_b = 1.5;
+            let treasury_cost_b = scale_treasury_b(1.5, nation.gdp_b);
             if nation.political_capital < cost {
                 return Err(
                     "Capitale Politico insufficiente per la commissione d’inchiesta (servono 8 punti)."
@@ -1630,7 +1636,7 @@ pub fn resolve_minister_scandal(
                 }
             }
             nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
-            nation.treasury_b = round2(nation.treasury_b - treasury_cost_b);
+            nation.move_treasury(-treasury_cost_b);
             nation.stability_pct = round2(clamp(nation.stability_pct + 3.0, 0.0, 100.0));
             nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.0, 0.0, 100.0));
             let draft = NewsDraft {
@@ -1646,7 +1652,10 @@ pub fn resolve_minister_scandal(
             };
             apply_modifiers(nation);
             Ok((
-                "Inchiesta istituzionale conclusa: scandalo chiuso, +3 Stabilità, +2 Integrità al Governo (-8 CP, -$1.5B).".into(),
+                format!(
+                    "Inchiesta istituzionale conclusa: scandalo chiuso, +3 Stabilità, +2 Integrità al Governo (-8 CP, -{}).",
+                    format_billions(treasury_cost_b)
+                ),
                 vec![draft],
             ))
         }
@@ -2236,8 +2245,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(audit_news[0].category, "economy");
-        let recovery = round2(clamp(italy.gdp_b * 0.0011, 1.5, 10.0));
-        assert_eq!(audited.treasury_b, round2(treasury_before + recovery - 0.5));
+        let recovery = audit_recovery_b(&italy);
+        assert!((2.4..2.9).contains(&recovery), "{recovery}");
+        assert!((audited.treasury_b - (treasury_before + recovery - 0.5)).abs() < 1e-6);
         let minister = audited
             .politicians
             .iter()
@@ -2425,7 +2435,7 @@ mod tests {
             }
         }
         let recovered =
-            round2(after.treasury_b - before.treasury_b + directive.meta().treasury_cost_b);
+            round2(after.treasury_b - before.treasury_b + directive.meta().cost_b(before.gdp_b));
         let line = lines.iter().find(|line| line.contains("recupero fiscale"));
         if recovered == 0.0 {
             assert_eq!(line, None);

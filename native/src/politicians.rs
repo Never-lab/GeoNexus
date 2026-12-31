@@ -332,11 +332,19 @@ pub struct DirectiveMeta {
     pub subtitle: &'static str,
     pub description: &'static str,
     pub political_cost: f64,
+    /// For the reference economy: what a nation pays is `cost_b` (#219).
     pub treasury_cost_b: f64,
     pub cooldown_days: u32,
     /// What happens in the months after; the immediate effects come from
     /// `cabinet::directive_effects`.
     pub long_term: &'static str,
+}
+
+impl DirectiveMeta {
+    /// Cash this directive costs to an economy of `gdp_b`.
+    pub fn cost_b(&self, gdp_b: f64) -> f64 {
+        crate::events::scale_treasury_b(self.treasury_cost_b, gdp_b)
+    }
 }
 
 pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
@@ -368,7 +376,7 @@ pub static CABINET_DIRECTIVES: [DirectiveMeta; 4] = [
         political_cost: 12.0,
         treasury_cost_b: 0.5,
         cooldown_days: 120,
-        long_term: "L'integrità guadagnata resta e riduce il rischio di nuovi scandali. La lealtà persa invece pesa: sotto 40 il ministro rende meno, sotto 18 può dimettersi se è molto ambizioso. Uno scandalo aperto toglie ogni mese lealtà al ministro, consenso e stabilità al Governo, finché non lo gestisci.",
+        long_term: "Il recupero fiscale dipende dalla corruzione: più i ministri sono integri, meno resta da recuperare, quindi ogni nuovo audit rende meno. L'integrità guadagnata resta e riduce il rischio di nuovi scandali. La lealtà persa invece pesa: sotto 40 il ministro rende meno, sotto 18 può dimettersi se è molto ambizioso. Uno scandalo aperto toglie ogni mese lealtà al ministro, consenso e stabilità al Governo, finché non lo gestisci.",
     },
     DirectiveMeta {
         id: CabinetDirectiveId::PublicAddress,

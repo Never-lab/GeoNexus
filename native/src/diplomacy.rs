@@ -455,6 +455,12 @@ pub fn respond_with_news(
                 nation.move_treasury(aid);
                 nation.stability_pct = round2(clamp(nation.stability_pct + 1.5, 0.0, 100.0));
             }
+            if let Some(sender) = nations
+                .iter_mut()
+                .find(|nation| nation.iso_num == proposal.from_iso)
+            {
+                sender.move_treasury(-aid);
+            }
             intel.shift_relation(player, &proposal.from_iso, 10.0);
             Ok(Vec::new())
         }
@@ -1153,7 +1159,12 @@ fn monthly_proposal(
             title: format!("Invito: vertice con {}", sender.name),
         });
     }
-    let aid = round2(clamp(1.5 + (sender.gdp_b / 5000.0) * 2.0, 1.5, 4.5));
+    // Sized on the smaller economy, paid by the sender: who has no cash offers none (#219).
+    let player_gdp_b = nations.iter().find(|n| n.iso_num == player)?.gdp_b;
+    let aid = crate::events::scale_treasury_b(2.5, sender.gdp_b.min(player_gdp_b));
+    if sender.treasury_b < aid {
+        return None;
+    }
     Some(Proposal {
         id: format!("prop_aid_{}_{player}_{day}", sender.iso_num),
         from_iso: sender.iso_num.clone(),
@@ -2609,7 +2620,7 @@ mod tests {
                         "prop_init_578_380_0".to_string()
                     ]
                 );
-                assert_eq!(diplomacy.proposals[0].aid_b, Some(2.79));
+                assert_eq!(diplomacy.proposals[0].aid_b, Some(2.5));
             }
             if day == 90 {
                 assert_eq!(

@@ -1,5 +1,6 @@
 use crate::diplomacy::DiplomacyState;
-use crate::economy::{NationEconomy, SocialGroupId};
+use crate::economy::{format_billions, format_signed_billions, NationEconomy, SocialGroupId};
+use crate::events::scale_treasury_b;
 use crate::news::NewsDraft;
 
 /// Parliament laws. Passive books stay unchanged until a law is enacted.
@@ -32,6 +33,15 @@ impl Category {
     }
 }
 
+/// The only law whose money comes in over time: evasion is recovered, not cashed.
+const EVASION_LAW: &str = "anti_corruption_digital";
+const EVASION_RECOVERY_MONTHS: u32 = 12;
+
+/// Cost of the concessions that win undecided parties over, for this economy.
+pub fn concessions_cost_b(gdp_b: f64) -> f64 {
+    scale_treasury_b(3.0, gdp_b)
+}
+
 pub struct Law {
     pub id: &'static str,
     pub title: &'static str,
@@ -43,6 +53,7 @@ pub struct Law {
     social: f64,
     green: f64,
     groups: &'static [(SocialGroupId, f64)],
+    /// Cash effect for the reference economy: scaled to the nation (#206).
     treasury: f64,
     pub gdp_growth: f64,
     inflation: f64,
@@ -64,6 +75,37 @@ impl Law {
 
     pub fn political_cost(&self) -> f64 {
         self.political_cost
+    }
+
+    /// Cash moved on approval, scaled to the economy (#206).
+    pub fn approval_cash_b(&self, gdp_b: f64) -> f64 {
+        if self.id == EVASION_LAW {
+            0.0
+        } else {
+            scale_treasury_b(self.treasury, gdp_b)
+        }
+    }
+
+    /// Cash recovered each month for `EVASION_RECOVERY_MONTHS`.
+    fn monthly_recovery_b(&self, gdp_b: f64) -> f64 {
+        if self.id == EVASION_LAW {
+            scale_treasury_b(self.treasury / f64::from(EVASION_RECOVERY_MONTHS), gdp_b)
+        } else {
+            0.0
+        }
+    }
+
+    /// Cash effect in the amounts this nation really pays or collects.
+    pub fn cash_summary(&self, gdp_b: f64) -> Option<String> {
+        let recovery = self.monthly_recovery_b(gdp_b);
+        if recovery > 0.0 {
+            return Some(format!(
+                "Recupero dell’evasione: +{} al mese per {EVASION_RECOVERY_MONTHS} mesi",
+                format_billions(recovery)
+            ));
+        }
+        let cash = self.approval_cash_b(gdp_b);
+        (cash != 0.0).then(|| format!("Cassa all’approvazione: {}", format_signed_billions(cash)))
     }
 
     pub fn required_alliance(&self) -> Option<&'static str> {
@@ -129,7 +171,7 @@ const LAWS: &[Law] = &[
         description: "Incentiva fotovoltaico, eolico, batterie di rete ed efficienza energetica industriale con tagli mirati alle emissioni.",
         effects_summary: &[
             "Domanda elettrica -7% grazie all’efficienza",
-            "Emissioni CO2 -15%, costo iniziale -$8B",
+            "Emissioni CO2 -15%",
             "Molto apprezzato da Ambientalisti (+16) e Giovani (+10)",
         ],
         political_cost: 14.0,
@@ -163,7 +205,6 @@ const LAWS: &[Law] = &[
         description: "Introduce un tetto temporaneo ai prezzi energetici per famiglie e PMI finanziato con un prelievo sugli extraprofitti.",
         effects_summary: &[
             "Inflazione -0.8%, Stabilità +4",
-            "Costo immediato -$10B",
             "Forte consenso tra Famiglie (+11) e Operai (+10), malumore Imprenditori (-9)",
         ],
         political_cost: 12.0,
@@ -195,7 +236,6 @@ const LAWS: &[Law] = &[
         category: Category::Energy,
         description: "Riporta sotto controllo pubblico diretto la trasmissione ad alta tensione e gli stoccaggi strategici di gas.",
         effects_summary: &[
-            "Costo acquisizione -$16B",
             "Stabilità energetica e consenso Operai (+9)",
             "Forte opposizione di Imprenditori (-14) e partiti liberali",
         ],
@@ -261,7 +301,6 @@ const LAWS: &[Law] = &[
         description: "Riduce i contributi sul lavoro dipendente aumentando le buste paga nette e stimolando le assunzioni.",
         effects_summary: &[
             "Disoccupazione -0.8%, Crescita PIL +0.35%/anno",
-            "Costo immediato -$12B",
             "Consenso trasversale tra Operai (+9), Ceto Medio (+8) e Imprenditori (+7)",
         ],
         political_cost: 12.0,
@@ -294,7 +333,6 @@ const LAWS: &[Law] = &[
         description: "Co-finanzia fonderie di chip, supercomputer nazionali e centri di ricerca industriale ad alta tecnologia.",
         effects_summary: &[
             "Crescita PIL +0.55%/anno, spinta settore Alta Tecnologia",
-            "Investimento iniziale -$15B",
             "Apprezzato da Imprenditori (+10) e Giovani (+9)",
         ],
         political_cost: 16.0,
@@ -357,7 +395,7 @@ const LAWS: &[Law] = &[
         category: Category::Economy,
         description: "Sostiene le aziende agricole locali con credito agevolato, irrigazione moderna e tutela dei prodotti tipici.",
         effects_summary: &[
-            "Inflazione alimentare -0.35%, Costo -$6B",
+            "Inflazione alimentare -0.35%",
             "Forte sostegno dagli Agricoltori (+18) e Ceto Medio (+4)",
         ],
         political_cost: 10.0,
@@ -388,7 +426,7 @@ const LAWS: &[Law] = &[
         category: Category::Economy,
         description: "Taglia sprechi ministeriali e impone un vincolo rigoroso sul deficit per abbattere lo spread sui titoli di Stato.",
         effects_summary: &[
-            "Entrate/Risparmi immediati +$14B, forte calo dello Spread",
+            "Forte calo dello Spread",
             "Rallenta il PIL (-0.3%) e irrita Pensionati (-8) e Operai (-7)",
         ],
         political_cost: 18.0,
@@ -421,7 +459,6 @@ const LAWS: &[Law] = &[
         description: "Assume personale sanitario, azzera le liste d’attesa e modernizza i pronto soccorso regionali.",
         effects_summary: &[
             "Qualità Sanità +14, Stabilità +5",
-            "Investimento immediato -$11B",
             "Forte consenso di Pensionati (+13), Famiglie (+9) e Operai (+7)",
         ],
         political_cost: 11.0,
@@ -454,7 +491,7 @@ const LAWS: &[Law] = &[
         description: "Introduce uscite anticipabili per lavori usuranti e rivalutazione delle pensioni minime.",
         effects_summary: &[
             "Consenso Pensionati (+16) e Operai (+8)",
-            "Spesa pensionistica maggiore (-$9B) e lieve pressione su debito",
+            "Spesa pensionistica maggiore e lieve pressione sul debito",
         ],
         political_cost: 14.0,
         econ: -0.6,
@@ -485,7 +522,7 @@ const LAWS: &[Law] = &[
         category: Category::Social,
         description: "Adegua l’età pensionabile alla speranza di vita per stabilizzare i conti pubblici nei prossimi 20 anni.",
         effects_summary: &[
-            "Risparmio immediato +$12B, apprezzato dai mercati (+8 Imprenditori)",
+            "Apprezzato dai mercati (+8 Imprenditori)",
             "Forte malcontento tra Operai (-14) e Pensionati (-11), rischio proteste",
         ],
         political_cost: 22.0,
@@ -518,7 +555,7 @@ const LAWS: &[Law] = &[
         description: "Costruisce edilizia pubblica accessibile e garantisce mutui prima casa sotto i 36 anni.",
         effects_summary: &[
             "Giovani (+15), Ceto Medio (+7), Stabilità +3",
-            "Costo immediato -$8B, stimola l’edilizia (+0.2% PIL)",
+            "Stimola l’edilizia (+0.2% PIL)",
         ],
         political_cost: 11.0,
         econ: -0.35,
@@ -580,7 +617,7 @@ const LAWS: &[Law] = &[
         category: Category::Institutions,
         description: "Digitalizza completamente appalti pubblici, fatturazione e fisco per recuperare gettito senza aumentare le aliquote.",
         effects_summary: &[
-            "Recupero immediato +$11B, Crescita PIL +0.25%/anno",
+            "Crescita PIL +0.25%/anno",
             "Apprezzato da Ceto Medio (+7) e Giovani (+8)",
         ],
         political_cost: 16.0,
@@ -613,7 +650,6 @@ const LAWS: &[Law] = &[
         description: "Potenzia difesa aerea integrata, cyber-sicurezza nazionale e capacità industriale militare.",
         effects_summary: &[
             "Forza Militare +10, spinta industria Difesa",
-            "Costo immediato -$13B",
             "Consenso area conservatrice, critiche da Ambientalisti (-7)",
         ],
         political_cost: 15.0,
@@ -1104,7 +1140,10 @@ fn propose_core(
             forecast,
         });
     }
-    let treasury_delta = law.treasury + if concessions { -3.0 } else { 0.0 };
+    let mut treasury_delta = law.approval_cash_b(nation.gdp_b);
+    if concessions {
+        treasury_delta -= concessions_cost_b(nation.gdp_b);
+    }
     let next_treasury = round2(nation.treasury_b + treasury_delta);
     if treasury_delta < 0.0 && next_treasury < 0.0 {
         let borrowed = (-treasury_delta).min(-next_treasury);
@@ -1122,6 +1161,9 @@ fn propose_core(
         ));
     }
     nation.move_treasury(treasury_delta);
+    if law.id == EVASION_LAW {
+        nation.evasion_months_left = EVASION_RECOVERY_MONTHS;
+    }
     nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     nation.stability_pct = round2(clamp(nation.stability_pct + law.stability, 0.0, 100.0));
     nation.healthcare_quality = round2(clamp(
@@ -1276,7 +1318,7 @@ pub fn party_negotiation_offers(
                 seats: party.seats,
                 demand_label,
                 cp_cost,
-                treasury_cost_b,
+                treasury_cost_b: scale_treasury_b(treasury_cost_b, nation.gdp_b),
                 score_boost: 0.38,
                 already_negotiated: negotiated.iter().any(|id| id == &party.id),
             }
@@ -1418,17 +1460,17 @@ pub fn negotiate_party_on_bill(
         return Err("Tesoreria insufficiente per la controproposta del partito.".into());
     }
     nation.political_capital = round2(clamp(nation.political_capital - offer.cp_cost, 0.0, 100.0));
-    nation.treasury_b = round2(nation.treasury_b - offer.treasury_cost_b);
+    nation.move_treasury(-offer.treasury_cost_b);
     if let Some(active) = &mut nation.active_bill {
         active.negotiated_parties.push(offer.party_id.clone());
     }
     let msg = format!(
-        "Intesa con {} ({}) per +{:.2} sul voto (-{:.0} CP, -${:.1}B).",
+        "Intesa con {} ({}) per +{:.2} sul voto (-{:.0} CP, -{}).",
         offer.party_name,
         offer.demand_label,
         offer.score_boost,
         offer.cp_cost,
-        offer.treasury_cost_b
+        format_billions(offer.treasury_cost_b)
     );
     let news = NewsDraft {
         day,
@@ -1616,7 +1658,10 @@ fn resolve_bill(
             law.title, forecast.yes_seats, forecast.no_seats
         )
     } else {
-        let treasury_delta = law.treasury + if bill.concessions { -3.0 } else { 0.0 };
+        let mut treasury_delta = law.approval_cash_b(nations[index].gdp_b);
+        if bill.concessions {
+            treasury_delta -= concessions_cost_b(nations[index].gdp_b);
+        }
         let next_treasury = round2(nations[index].treasury_b + treasury_delta);
         if treasury_delta < 0.0 && next_treasury < 0.0 {
             let borrowed = (-treasury_delta).min(-next_treasury);
@@ -1634,6 +1679,9 @@ fn resolve_bill(
             ));
         }
         nations[index].move_treasury(treasury_delta);
+        if law.id == EVASION_LAW {
+            nations[index].evasion_months_left = EVASION_RECOVERY_MONTHS;
+        }
         nations[index].political_capital = round2(clamp(
             nations[index].political_capital - remaining_cp,
             0.0,
@@ -1753,6 +1801,19 @@ fn resolve_bill(
     })
 }
 
+/// Monthly instalment of the recovered tax evasion (#206).
+pub fn settle_evasion_recovery(nation: &mut NationEconomy) {
+    if nation.evasion_months_left == 0 {
+        return;
+    }
+    nation.evasion_months_left -= 1;
+    let recovered: f64 = LAWS
+        .iter()
+        .map(|law| law.monthly_recovery_b(nation.gdp_b))
+        .sum();
+    nation.move_treasury(recovered);
+}
+
 /// Repeal an enacted law with political capital cost and social backlash (Issue #37).
 pub fn repeal_law(
     nation: &mut NationEconomy,
@@ -1786,6 +1847,9 @@ pub fn repeal_law(
     nation.law_ids.retain(|id| id != law_id);
     if law_id == "nuclear_revival" {
         nation.nuclear_law = false;
+    }
+    if law_id == EVASION_LAW {
+        nation.evasion_months_left = 0;
     }
     let reversed_groups: Vec<(SocialGroupId, f64)> = law
         .groups
@@ -2491,5 +2555,139 @@ mod b3_laws_tests {
         assert_eq!(nations_part[ip].political_capital, 0.0);
         assert!(out_part.message.contains("CP parziali"));
         assert!(nations_part[ip].coalition_cohesion < coh_before);
+    }
+
+    fn law(id: &str) -> &'static Law {
+        catalog().iter().find(|law| law.id == id).expect("law")
+    }
+
+    /// The nation puts `law` to a vote it cannot lose.
+    fn enact(nation: &mut NationEconomy, law: &Law, concessions: bool) {
+        nation.political_capital = 100.0;
+        nation.law_ids.clear();
+        if let Some(alliance) = law.alliance {
+            if !nation.has_alliance(alliance) {
+                nation.alliances.push(alliance.into());
+            }
+        }
+        align_parties(nation, law.econ, law.social, law.green);
+        assert!(
+            propose(nation, true, law.id, concessions).expect(law.id),
+            "{} {}",
+            nation.iso_num,
+            law.id
+        );
+    }
+
+    #[test]
+    fn issue206_law_cash_has_the_same_weight_on_every_economy() {
+        for iso in ["233", "804", "380", "840"] {
+            for law in catalog() {
+                let mut nation = economy_for(iso).expect(iso);
+                let gdp_b = nation.gdp_b;
+                let before = nation.treasury_b;
+                enact(&mut nation, law, false);
+                let mut paid = nation.treasury_b - before;
+                assert!((paid - law.approval_cash_b(gdp_b)).abs() < 0.002);
+                for _ in 0..24 {
+                    settle_evasion_recovery(&mut nation);
+                }
+                paid = nation.treasury_b - before;
+                let expected = law.treasury * gdp_b / 2370.0;
+                assert!(
+                    (paid - expected).abs() <= expected.abs() * 0.03 + 0.001,
+                    "{iso} {}: {paid} instead of {expected}",
+                    law.id
+                );
+                // The card shows the amount that moves.
+                match law.cash_summary(gdp_b) {
+                    None => assert_eq!(paid, 0.0, "{iso} {}", law.id),
+                    Some(text) => {
+                        let shown = if law.id == EVASION_LAW {
+                            law.monthly_recovery_b(gdp_b)
+                        } else {
+                            law.approval_cash_b(gdp_b)
+                        };
+                        assert!(text.contains(&format_signed_billions(shown)), "{text}");
+                    }
+                }
+                assert!(!law.effects_summary.iter().any(|line| line.contains('$')));
+            }
+        }
+    }
+
+    #[test]
+    fn issue206_evasion_comes_in_monthly_and_stops_with_the_law() {
+        let mut italy = economy_for("380").expect("italy");
+        let before = italy.treasury_b;
+        enact(&mut italy, law(EVASION_LAW), false);
+        assert_eq!(italy.treasury_b, before, "nothing on the day of the vote");
+        settle_evasion_recovery(&mut italy);
+        assert!((italy.treasury_b - before - 11.0 / 12.0).abs() < 0.002);
+        let saved = serde_json::to_value(&italy).expect("save");
+        let loaded: NationEconomy = serde_json::from_value(saved.clone()).expect("load");
+        assert_eq!(loaded.evasion_months_left, 11);
+        // A save from before this field already cashed the whole amount.
+        let mut old = saved;
+        old.as_object_mut().unwrap().remove("evasion_months_left");
+        let loaded: NationEconomy = serde_json::from_value(old).expect("old save");
+        assert_eq!(loaded.evasion_months_left, 0);
+        italy.political_capital = 100.0;
+        repeal_law(&mut italy, true, EVASION_LAW, 40).expect("repeal");
+        let after = italy.treasury_b;
+        settle_evasion_recovery(&mut italy);
+        assert_eq!(italy.treasury_b, after);
+    }
+
+    #[test]
+    fn issue206_concessions_and_party_deals_scale_too() {
+        let price = |iso: &str| {
+            let mut nation = economy_for(iso).expect(iso);
+            let plain = {
+                let mut nation = nation.clone();
+                enact(&mut nation, law("nuclear_revival"), false);
+                nation.treasury_b
+            };
+            enact(&mut nation, law("nuclear_revival"), true);
+            let paid = plain - nation.treasury_b;
+            assert!((paid - concessions_cost_b(nation.gdp_b)).abs() < 1e-9);
+            paid / nation.gdp_b
+        };
+        let italy = price("380");
+        for iso in ["233", "840"] {
+            assert!((price(iso) / italy - 1.0).abs() < 0.02, "{iso}");
+        }
+    }
+
+    #[test]
+    fn issue206_no_single_law_covers_the_debt_rescue_need() {
+        use crate::nexus::ScenarioId;
+        use crate::sim::harness::Run;
+        // The need is the opening deficit, and the goal of the scenario.
+        for iso in ["804", "380", "300", "233"] {
+            for law in catalog() {
+                let mut run = Run::new(iso, ScenarioId::DebtRescue, 3);
+                let deficit = -run.player().monthly_balance_b;
+                assert!(deficit > 0.0, "{iso}");
+                let index = run.nations.iter().position(|n| n.iso_num == iso).unwrap();
+                let nation = &mut run.nations[index];
+                let raised = law.approval_cash_b(nation.gdp_b)
+                    + law.monthly_recovery_b(nation.gdp_b) * f64::from(EVASION_RECOVERY_MONTHS);
+                assert!(
+                    raised < deficit * 3.0,
+                    "{iso} {}: {raised} against {deficit} a month",
+                    law.id
+                );
+                enact(nation, law, false);
+                run.advance(31);
+                let player = run.player();
+                assert!(player.monthly_balance_b < 0.0, "{iso} {}", law.id);
+                assert!(
+                    !crate::nexus::evaluate_scenario_progress(&run.nexus, player, 31).completed,
+                    "{iso} {}",
+                    law.id
+                );
+            }
+        }
     }
 }

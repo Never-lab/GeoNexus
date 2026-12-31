@@ -246,11 +246,13 @@ impl AidKind {
         }
     }
 
-    pub fn cost_b(self) -> f64 {
-        match self {
+    /// Same weight on the budget of every donor (#219).
+    pub fn cost_b(self, gdp_b: f64) -> f64 {
+        let base_b = match self {
             Self::Military => MILITARY_AID_COST_B,
             Self::Financial => FINANCIAL_AID_COST_B,
-        }
+        };
+        crate::events::scale_treasury_b(base_b, gdp_b)
     }
 
     pub fn relation_gain(self) -> f64 {
@@ -1479,10 +1481,11 @@ pub fn send_aid(
     if let Some(refusal) = aid_wait_refusal(diplomacy, &nations[target_index], day) {
         return Err(refusal);
     }
-    let cost = kind.cost_b();
+    let cost = kind.cost_b(nations[player_index].gdp_b);
     if nations[player_index].treasury_b < cost {
         return Err(format!(
-            "Cassa insufficiente: servono {cost:.1} mld $ per gli aiuti."
+            "Cassa insufficiente: servono {} per gli aiuti.",
+            crate::economy::format_billions(cost)
         ));
     }
     let reaction = aid_reaction(player, target_iso, nations.iter(), wars, intel, diplomacy);
@@ -1492,7 +1495,7 @@ pub fn send_aid(
             reaction.cost_cp, nations[player_index].political_capital
         ));
     }
-    nations[player_index].treasury_b = round2(nations[player_index].treasury_b - cost);
+    nations[player_index].move_treasury(-cost);
     let mut forces_gain = Forces {
         land: 0.0,
         air: 0.0,

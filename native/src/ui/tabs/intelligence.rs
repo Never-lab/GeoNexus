@@ -47,9 +47,9 @@ pub(crate) fn draw_tab_intelligence(
         let sanctioned = world
             .intel
             .sanctions_against(player_iso, &target_nation.iso_num);
-        let (capital, treasury) = player_nation(player_iso, economies)
-            .map(|p| (p.political_capital, p.treasury_b))
-            .unwrap_or((0.0, -30.0));
+        let (capital, treasury, gdp_b) = player_nation(player_iso, economies)
+            .map(|p| (p.political_capital, p.treasury_b, p.gdp_b))
+            .unwrap_or((0.0, -30.0, 0.0));
         crate::theme::section()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -150,7 +150,7 @@ pub(crate) fn draw_tab_intelligence(
                             crate::intel::OpKind::InfiltrateNetwork,
                             crate::intel::OpKind::ExtractDossier,
                         ] {
-                            let (cost_ip, cost_b, cost_cp, min_inf, min_dos, dur) = kind.ui_cost();
+                            let (cost_ip, cost_b, cost_cp, min_inf, min_dos, dur) = kind.ui_cost(gdp_b);
                             let can_run = agency.intel_points() >= cost_ip
                                 && capital >= cost_cp
                                 && treasury > -30.0;
@@ -162,7 +162,8 @@ pub(crate) fn draw_tab_intelligence(
                                 can_run,
                             )
                             .on_hover_text(format!(
-                                "{cost_ip:.0} IP · ${cost_b:.1}B · {cost_cp:.0} CP · {dur}g (req. inf {min_inf:.0}%, dossier {min_dos:.0}%)"
+                                "{cost_ip:.0} IP · {} · {cost_cp:.0} CP · {dur}g (req. inf {min_inf:.0}%, dossier {min_dos:.0}%)",
+                                crate::economy::format_billions(cost_b)
                             ));
                             if btn.clicked() && can_run {
                                 pending_target_op = Some((target_nation.iso_num.clone(), kind));
@@ -209,6 +210,8 @@ pub(crate) fn draw_tab_intelligence(
     }
 
     ui.add_space(14.0);
+    let gdp_b = player_nation(player_iso, economies).map_or(0.0, |player| player.gdp_b);
+    let recruit_cost = crate::economy::format_billions(crate::intel::recruit_cost_b(gdp_b));
     ui.columns(4, |columns| {
         crate::theme::stat_note(
             &mut columns[0],
@@ -229,8 +232,8 @@ pub(crate) fn draw_tab_intelligence(
             "Budget",
             agency.budget_level.label(),
             &format!(
-                "${:.1}B e +{:.0} IP al mese",
-                agency.budget_level.monthly_cost(),
+                "{} e +{:.0} IP al mese",
+                crate::economy::format_billions(agency.budget_level.monthly_cost(gdp_b)),
                 agency.budget_level.monthly_points()
             ),
             crate::theme::TEXT_PRIMARY,
@@ -267,17 +270,16 @@ pub(crate) fn draw_tab_intelligence(
                 ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                 for level in crate::intel::BudgetLevel::ALL {
                     let active = agency.budget_level == level;
+                    let cost = crate::economy::format_billions(level.monthly_cost(gdp_b));
                     let btn_label = format!(
-                        "{} (${:.1}B · +{:.0} IP)",
+                        "{} ({cost} · +{:.0} IP)",
                         level.label(),
-                        level.monthly_cost(),
                         level.monthly_points()
                     );
                     let response = theme::segmented_button(ui, &btn_label, active, is_gov)
                         .on_hover_text(format!(
-                            "{}: costa {:.1} mld $/mese e genera +{:.0} Punti Intelligence al mese",
+                            "{}: costa {cost} al mese e genera +{:.0} Punti Intelligence al mese",
                             level.label(),
-                            level.monthly_cost(),
                             level.monthly_points()
                         ));
                     if response.clicked() && is_gov {
@@ -322,9 +324,9 @@ pub(crate) fn draw_tab_intelligence(
             crate::theme::section_title(ui, "Azioni dirette");
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(
-                        "Il rastrellamento scopre ed espelle le spie straniere. Un nuovo agente costa anche $0.4B, fino a sei in organico.",
-                    )
+                    egui::RichText::new(format!(
+                        "Il rastrellamento scopre ed espelle le spie straniere. Un nuovo agente costa anche {recruit_cost}, fino a sei in organico.",
+                    ))
                     .size(13.0)
                     .color(crate::theme::TEXT_MUTED),
                 )
@@ -360,13 +362,13 @@ pub(crate) fn draw_tab_intelligence(
                     can_recruit,
                 )
                 .on_hover_text(if !is_gov {
-                    "Riservato al Governo"
+                    "Riservato al Governo".to_string()
                 } else if agency.agent_count() >= 6 {
-                    "Organico completo: massimo 6 agenti"
+                    "Organico completo: massimo 6 agenti".to_string()
                 } else if agency.intel_points() >= 15.0 {
-                    "Recluta un nuovo agente: 15 IP · $0.4B · massimo 6 agenti"
+                    format!("Recluta un nuovo agente: 15 IP · {recruit_cost} · massimo 6 agenti")
                 } else {
-                    "Servono 15 IP per reclutare un agente"
+                    "Servono 15 IP per reclutare un agente".to_string()
                 });
                 if recruit.clicked() && can_recruit {
                     pending_recruit = true;

@@ -1128,8 +1128,11 @@ pub(crate) fn draw_tab_politics(
                                             "Accordo chiuso".to_string()
                                         } else {
                                             format!(
-                                                "Tratta (-{:.0} CP, -${:.1}B)",
-                                                offer.cp_cost, offer.treasury_cost_b
+                                                "Tratta (-{:.0} CP, -{})",
+                                                offer.cp_cost,
+                                                crate::economy::format_billions(
+                                                    offer.treasury_cost_b
+                                                )
                                             )
                                         };
                                         if theme::button_enabled(
@@ -1214,6 +1217,13 @@ pub(crate) fn draw_tab_politics(
                                 .color(crate::theme::TEXT_PRIMARY),
                         );
                     }
+                    if let Some(cash) = selected_law.cash_summary(nation.gdp_b) {
+                        ui.label(
+                            egui::RichText::new(format!("• {cash}"))
+                                .size(12.0)
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                    }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if theme::switch(ui, politics_ui.use_concessions).clicked() {
@@ -1227,9 +1237,12 @@ pub(crate) fn draw_tab_politics(
                     });
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(
-                                "Negozia emendamenti e concessioni in aula: -$3B di cassa per spingere i partiti indecisi verso il sì.",
-                            )
+                            egui::RichText::new(format!(
+                                "Negozia emendamenti e concessioni in aula: -{} di cassa per spingere i partiti indecisi verso il sì.",
+                                crate::economy::format_billions(crate::laws::concessions_cost_b(
+                                    nation.gdp_b
+                                ))
+                            ))
                             .size(12.0)
                             .color(crate::theme::TEXT_MUTED),
                         )
