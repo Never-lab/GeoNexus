@@ -4159,8 +4159,6 @@ impl NationEconomy {
         &self.energy_partner_isos
     }
 
-    /// Adds an income or takes a cost. An income stops at the cap for this GDP
-    /// and never lowers a treasury that is already above it.
     /// Expiry day of every default still remembered on `day`. Saves older than #210
     /// only have the counter: those defaults are dated from now.
     pub(crate) fn remembered_defaults(&self, day: u32) -> Vec<u32> {
@@ -4179,6 +4177,8 @@ impl NationEconomy {
         self.recent_defaults = self.default_memory_until.len() as u32;
     }
 
+    /// Adds an income or takes a cost. An income stops at the cap for this GDP
+    /// and never lowers a treasury that is already above it.
     pub(crate) fn move_treasury(&mut self, delta_b: f64) {
         // Three decimals: a scaled amount can be a few millions (#219).
         let next = ((self.treasury_b + delta_b) * 1000.0).round() / 1000.0;
