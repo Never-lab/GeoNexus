@@ -89,13 +89,7 @@ coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animat
 e nuvole restano sistemi del motore. Il generatore `tools/asset_globe.py` legge il
 raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
-### Fatto in Blender dal collaboratore: non rifare
-
-`soldier`: il file del collaboratore è `soldier/soldier_before.glb`, quello in gioco lo genera
-`tools/standardize_models.py` (fronte, misura, colori, pannelli amico/nemico) senza toccare la
-geometria.
-
-### Rifatti per la v1.12.0 (issue #246): importati, manca l'approvazione visiva in partita
+### Rifatti per la v1.12.0 (issue #246): importati e approvati da Nicholas sulle preview
 
 Planimetria, script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
 `tools/vehicle_kit.py`. I modelli Blender precedenti restano in `<slot>/<slot>_before.glb`.
@@ -110,25 +104,23 @@ Planimetria, script e texture del processo comune; gli scafi e i blocchi inclina
 | `fighter` | 632 | 6 | `IdPanel` amico/nemico su estremità di ali e derive; ugello acceso (`Burner`) |
 | `tank_enemy` | 1.986 | 5 | `IdPanel` su freccia del tetto, «occhi» e fari |
 | `fighter_enemy` | 942 | 6 | `IdPanel` su ali, derive, «occhi» e testate; due ugelli accesi (`Burner`) |
+| `soldier` | 985 | 5 | `IdPanel` su elmo e spalle; prima 9.104 triangoli |
+| `soldier_enemy` | 1.110 | 4 | come `soldier`, di cui riusa il corpo |
 
-`tank_enemy` e `fighter_enemy` sono i modelli del nemico, più aggressivi; `tank` e `fighter`
-quelli del giocatore e degli alleati. Nelle guerre fra altri Paesi il motore considera nemico
-l'attaccante.
+`tank_enemy`, `fighter_enemy` e `soldier_enemy` sono i modelli del nemico, più aggressivi; `tank`,
+`fighter` e `soldier` quelli del giocatore e degli alleati. Nelle guerre fra altri Paesi il motore
+considera nemico l'attaccante.
 
-### Soldato rifatto (issue #246): fase 4, non ancora importato
-
-`soldier` (985 triangoli, 5 materiali) e `soldier_enemy` (1.110, 4 materiali) sostituiranno il modello
-Blender da 9.104 triangoli; `asset_soldier_enemy.py` riusa il corpo di `asset_soldier.py`. `IdPanel`
-colora elmo e spalle. In fase 5 servono lo slot `soldier_enemy` e `map_size::SOLDIER` da 0,30 a 0,12:
-oggi il soldato è alto il 60% della lunghezza del carro. Fino ad allora in gioco resta il precedente.
-
-### Vernici di guerra (issue #246): fase 4, non ancora importate
+### Vernici di guerra (issue #246)
 
 `tools/war_paint.py` dà a carri, caccia, drone, fregata, portaerei e soldati superfici dipinte
 (mimetica a chiazze per il giocatore, a schegge per il nemico; lamiere rivettate, ruggine, scrostature,
-fango dal suolo). La geometria non cambia. Le immagini `_surfaces/war_*` si rigenerano da sole:
-cancellarle dopo aver cambiato una ricetta. Oggi il motore sostituisce tutto il materiale `IdPanel`:
-in fase 5 deve cambiarne solo la tinta, altrimenti il pannello amico/nemico resta piatto.
+fango dal suolo). Le immagini `_surfaces/war_*` si rigenerano da sole: cancellarle dopo aver cambiato
+una ricetta. Il motore cambia solo la tinta di `IdPanel`: l'usura è nella sua texture, che per questo
+deve essere quasi bianca.
+
+Navi e mezzi militari si importano con `python tools/slim_glb.py <slot>…` al posto di
+`asset_<slot>.py import`: dimezza le mappe che in miniatura non si distinguono (circa metà del peso).
 
 ### Restano procedurali
 

@@ -46,10 +46,11 @@ pub enum ModelSlot {
     Globe,
     TankEnemy,
     FighterEnemy,
+    SoldierEnemy,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -74,6 +75,7 @@ impl ModelSlot {
         Self::Globe,
         Self::TankEnemy,
         Self::FighterEnemy,
+        Self::SoldierEnemy,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -103,6 +105,7 @@ impl ModelSlot {
             Self::Globe => "globe.glb",
             Self::TankEnemy => "tank_enemy.glb",
             Self::FighterEnemy => "fighter_enemy.glb",
+            Self::SoldierEnemy => "soldier_enemy.glb",
         }
     }
 
@@ -145,7 +148,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 23] = [
+const ORIGINAL_MODELS: [ModelSlot; 24] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -169,6 +172,7 @@ const ORIGINAL_MODELS: [ModelSlot; 23] = [
     ModelSlot::Tanker,
     ModelSlot::TankEnemy,
     ModelSlot::FighterEnemy,
+    ModelSlot::SoldierEnemy,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
@@ -207,8 +211,8 @@ fn is_facade_material(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-/// On a GLB scene root: materials that replace its lights, its facades or its
-/// faction panels (`IdPanel`) once loaded.
+/// On a GLB scene root: materials that replace its lights or its facades once
+/// loaded; `id_panel` only lends its colour to the `IdPanel` parts.
 #[derive(Component, Clone, Default)]
 struct GlbMaterialSwap {
     lights: Option<Handle<StandardMaterial>>,
@@ -736,13 +740,33 @@ pub(crate) fn init_world3d_palette(
     commands.insert_resource(palette);
 }
 
+/// Worn panel of a model (`own`) repainted in the colour of a side (`paint`).
+/// Models without a picture take the whole paint, as before.
+fn faction_panel(own: &StandardMaterial, paint: &StandardMaterial) -> StandardMaterial {
+    if own.base_color_texture.is_none() {
+        return paint.clone();
+    }
+    StandardMaterial {
+        base_color: paint.base_color,
+        ..own.clone()
+    }
+}
+
+/// Repainted panels, one for each (panel of a model, side): every unit of the
+/// same kind and side shares its material.
+type FactionPanels =
+    HashMap<(AssetId<StandardMaterial>, AssetId<StandardMaterial>), Handle<StandardMaterial>>;
+
+#[allow(clippy::too_many_arguments)]
 fn on_glb_instance_ready(
     ready: On<WorldInstanceReady>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     names: Query<&Name>,
     swaps: Query<&GlbMaterialSwap>,
-    materials: Query<&GltfMaterialName>,
+    materials: Query<(&GltfMaterialName, &MeshMaterial3d<StandardMaterial>)>,
+    mut assets: ResMut<Assets<StandardMaterial>>,
+    mut panels: Local<FactionPanels>,
     mut commands: Commands,
 ) {
     let swap = swaps.get(ready.entity).ok();
@@ -758,20 +782,31 @@ fn on_glb_instance_ready(
                 .entity(descendant)
                 .insert(SpinningRotor { speed: 2.6 });
         }
-        if let (Some(swap), Ok(material)) = (swap, materials.get(descendant)) {
+        if let (Some(swap), Ok((material, own))) = (swap, materials.get(descendant)) {
             let replacement = if is_light_material(&material.0) {
-                swap.lights.as_ref()
+                swap.lights.clone()
             } else if is_facade_material(&material.0) {
-                swap.facades.as_ref()
+                swap.facades.clone()
             } else if material.0 == "IdPanel" {
-                swap.id_panel.as_ref()
+                swap.id_panel.as_ref().map(|paint| {
+                    panels
+                        .entry((own.id(), paint.id()))
+                        .or_insert_with(|| {
+                            let worn = assets
+                                .get(own.id())
+                                .zip(assets.get(paint.id()))
+                                .map(|(own, paint)| faction_panel(own, paint));
+                            worn.map_or_else(|| paint.clone(), |worn| assets.add(worn))
+                        })
+                        .clone()
+                })
             } else {
                 None
             };
             if let Some(replacement) = replacement {
                 commands
                     .entity(descendant)
-                    .insert(MeshMaterial3d(replacement.clone()));
+                    .insert(MeshMaterial3d(replacement));
             }
         }
     }
@@ -844,6 +879,7 @@ fn attach_model(
                 | ModelSlot::Tank
                 | ModelSlot::TankEnemy
                 | ModelSlot::Soldier
+                | ModelSlot::SoldierEnemy
                 | ModelSlot::CruiseShip
                 | ModelSlot::Frigate
         );
@@ -1592,7 +1628,12 @@ pub(crate) fn spawn_soldier_children(
 ) {
     spawn_contact_shadow(parent, palette, 0.48);
 
-    if attach_faction_model(parent, palette, overrides, ModelSlot::Soldier, friendly) {
+    let slot = if friendly {
+        ModelSlot::Soldier
+    } else {
+        ModelSlot::SoldierEnemy
+    };
+    if attach_faction_model(parent, palette, overrides, slot, friendly) {
         return;
     }
 
@@ -1876,7 +1917,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 23] = [
+        let models: [(&[u8], usize); 24] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1900,6 +1941,7 @@ mod tests {
             (include_bytes!("../assets/models/tanker.glb"), 0),
             (include_bytes!("../assets/models/tank_enemy.glb"), 0),
             (include_bytes!("../assets/models/fighter_enemy.glb"), 0),
+            (include_bytes!("../assets/models/soldier_enemy.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {
@@ -1926,9 +1968,15 @@ mod tests {
                     | ModelSlot::Fighter
                     | ModelSlot::FighterEnemy
                     | ModelSlot::Soldier
+                    | ModelSlot::SoldierEnemy
             ) {
                 let materials = doc["materials"].as_array().unwrap();
-                assert!(materials.iter().any(|m| m["name"] == "IdPanel"), "{slot:?}");
+                let panel = materials.iter().find(|m| m["name"] == "IdPanel");
+                let panel = panel.unwrap_or_else(|| panic!("{slot:?} has no IdPanel"));
+                assert!(
+                    panel["pbrMetallicRoughness"]["baseColorTexture"].is_object(),
+                    "{slot:?} has a flat panel"
+                );
             }
             for key in ["buffers", "images"] {
                 for item in doc[key].as_array().into_iter().flatten() {
@@ -1937,6 +1985,33 @@ mod tests {
             }
         }
         assert!(!is_rotor_node("wind_untextured"));
+    }
+
+    /// The side is told by the colour, the wear by the picture of the model.
+    #[test]
+    fn faction_panels_keep_their_worn_picture() {
+        let paint = |color| StandardMaterial {
+            base_color: color,
+            metallic: 0.22,
+            ..default()
+        };
+        let (blue, red) = (Color::srgb(0.22, 0.54, 0.82), Color::srgb(0.76, 0.24, 0.20));
+        let picture = Handle::<Image>::Uuid(
+            bevy::asset::uuid::Uuid::from_u128(7),
+            std::marker::PhantomData,
+        );
+        let worn = StandardMaterial {
+            base_color_texture: Some(picture.clone()),
+            ..default()
+        };
+        for color in [blue, red] {
+            let panel = faction_panel(&worn, &paint(color));
+            assert_eq!(panel.base_color, color);
+            assert_eq!(panel.base_color_texture.as_ref(), Some(&picture));
+            // A user model without a picture is painted whole, as before.
+            let flat = faction_panel(&StandardMaterial::default(), &paint(color));
+            assert_eq!((flat.base_color, flat.metallic), (color, 0.22));
+        }
     }
 
     #[test]

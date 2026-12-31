@@ -258,7 +258,7 @@ pub(crate) mod map_size {
     pub const DRONE: f32 = 1.2;
     pub const AIRLINER: f32 = 0.66;
     pub const TANK: f32 = 0.50;
-    pub const SOLDIER: f32 = 0.30;
+    pub const SOLDIER: f32 = 0.16;
 }
 
 /// Refined War Room miniature scale on the 2.5D flat map:

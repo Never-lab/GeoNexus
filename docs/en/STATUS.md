@@ -25,7 +25,7 @@ audio.
 | Strategic layer | 5 playable 2026 scenarios calibrated per nation, GDP-scaled National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
 | War | Active fronts, peacetime defence with posture and modernisation effects (`#32`), co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
-| 3D world | 23 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
+| 3D world | 24 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
 | Interface | HUD with 6 KPIs (including Political Capital with committed bill CP), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
 | Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects and stingers for votes, treaties, scandals and crises (`#32`); no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
@@ -159,11 +159,18 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - Enemy tanks and fighters have their own, meaner models (`tank_enemy`, `fighter_enemy`). Only the
   colour changed before. In wars between other countries the attacker is the enemy, as it already
   was for the colours.
-- A personal `tank.glb` or `fighter.glb` in `models/` now changes friendly units only: enemies need
-  the `_enemy` files.
+- A personal `tank.glb`, `fighter.glb` or `soldier.glb` in `models/` now changes friendly units
+  only: enemies need the `_enemy` files.
+- New soldiers, friendly and enemy (`soldier_enemy`): 985 and 1,110 triangles instead of 9,104. On
+  the map they go from 0.30 to 0.16 (`map_size::SOLDIER`), with muzzle flashes in proportion.
+- Weathered textures for every war model, carrier and drone included: camouflage, plating, rust,
+  chipped paint and mud (`tools/war_paint.py`).
+- Friend/foe panels only change tint and stay worn; they used to turn flat.
+- `tools/slim_glb.py` halves the textures that cannot be told apart in miniature.
 
-Rust gates and the real game (Russia, war map) were run: the models show the right colours and
-orientation. **Nicholas's aesthetic approval is still pending.**
+Rust gates were run (613 tests). In the real game (Russia, Ukrainian front) tanks and soldiers show
+the right camouflage, orientation and colours; ships, fighters and the drone were only checked in
+renders with the new textures. Nicholas approved the models on the previews, with soldiers at 0.16.
 
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

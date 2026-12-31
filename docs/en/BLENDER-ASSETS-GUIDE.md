@@ -38,7 +38,8 @@ parts, so they never block clicks on nations.
 | `fighter_enemy.glb` | Enemy fighter jet |
 | `tank.glb` | Tank / armoured division of the player and allies |
 | `tank_enemy.glb` | Enemy tank |
-| `soldier.glb` | Infantry squad next to the tanks |
+| `soldier.glb` | Infantry of the player and allies, next to the tanks |
+| `soldier_enemy.glb` | Enemy infantry |
 | `cargo_ship.glb` | Container ship on sea routes |
 | `missile.glb` | Air-to-ground missile fired by fighters |
 | `cruise_ship.glb` | Ocean cruise ship |
@@ -63,13 +64,12 @@ and standby; `rotor_*` nodes spin around their local Z axis.
    - **Front** of ships, aircraft and tanks: Blender **`+Y`**. The exporter maps
      `(x, y, z) → (x, z, -y)`, so Blender `+Y` becomes **`-Z`** in glTF/Bevy, the game's
      forward direction. Checked with a test export on Blender 5.3.1.
-   - **Exception:** `tank`, `tank_enemy`, `fighter`, `fighter_enemy`, `frigate`, `cruise_ship`
-     and `soldier` are expected to face `+Z`: the engine turns files with these names found in
-     `models/`. For the `soldier` in the executable, `native/tools/standardize_models.py` does
-     it and also evens out size and colours: after a new export, replace
-     `native/assets/authoring/soldier/soldier_before.glb` and rerun the script.
+   - **Exception:** `tank`, `tank_enemy`, `fighter`, `fighter_enemy`, `frigate`, `cruise_ship`,
+     `soldier` and `soldier_enemy` are expected to face `+Z`: the engine turns files with these
+     names found in `models/`.
    - Map sizes all live in `map_size` (`native/src/world3d/mod.rs`).
-   - The `IdPanel` material takes the friend/foe colour (tanks, fighters, infantry).
+   - The `IdPanel` material takes the friend/foe colour (tanks, fighters, infantry). If it has a
+     texture, the colour multiplies it: keep it almost white.
 4. **Polygon budget:**
    - Recommended: tactical low-poly PBR miniatures with **300–2,000 triangles** per model.
    - Use **Principled BSDF** materials (base colour, roughness, metallic, optional
