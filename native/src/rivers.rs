@@ -194,8 +194,15 @@ struct WaterwayMaterial(Handle<StandardMaterial>);
 
 const TIERS: u8 = 3;
 const WATER: Color = Color::srgb(0.27, 0.47, 0.62);
+/// Multiplies the water at the banks: the dark rim keeps a river readable on
+/// blue countries too.
+const BANK_SHADE: f32 = 0.12;
+/// Where the rim starts and ends, in half widths of the river; `BANK_EXTRA`
+/// (degrees) keeps it visible along the thin rivers.
+const BANK: [f32; 2] = [0.75, 1.5];
+const BANK_EXTRA: f32 = 0.008;
 /// While the player looks for a place for a dam.
-const WATER_WANTED: Color = Color::srgb(0.42, 0.78, 1.0);
+const WATER_WANTED: Color = Color::srgb(0.72, 0.93, 1.0);
 
 fn tier_of(rank: u8) -> u8 {
     match rank {
@@ -232,25 +239,41 @@ const GLOBE_LIFT: f32 = 0.0116;
 struct Ribbons {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
 impl Ribbons {
-    /// Adds a band along `(point, up)`, bent at the joints without gaps.
-    fn push(&mut self, path: &[(Vec3, Vec3)], half_width: f32) {
+    /// Adds a band along `(point, up)`, bent at the joints without gaps, with
+    /// darker banks. `settle` puts every vertex on the ground.
+    fn push(
+        &mut self,
+        path: &[(Vec3, Vec3)],
+        half_width: f32,
+        extra: f32,
+        settle: impl Fn(Vec3) -> Vec3,
+    ) {
+        const SHADE: [f32; 4] = [BANK_SHADE, 1.0, 1.0, BANK_SHADE];
+        let (water, bank) = (half_width * BANK[0], half_width * BANK[1] + extra);
+        let across = [-bank, -water, water, bank];
         let first = self.positions.len() as u32;
         for (i, &(point, up)) in path.iter().enumerate() {
             let before = path[i.saturating_sub(1)].0;
             let after = path[(i + 1).min(path.len() - 1)].0;
-            let side = up.cross(after - before).normalize_or_zero() * half_width;
-            for edge in [point - side, point + side] {
-                self.positions.push(edge.to_array());
+            let side = up.cross(after - before).normalize_or_zero();
+            for (offset, shade) in across.into_iter().zip(SHADE) {
+                self.positions
+                    .push(settle(point + side * offset).to_array());
                 self.normals.push(up.to_array());
+                self.colors.push([shade, shade, shade, 1.0]);
             }
         }
         for i in 0..path.len().saturating_sub(1) as u32 {
-            let [r0, l0, r1, l1] = [0, 1, 2, 3].map(|k| first + i * 2 + k);
-            self.indices.extend([r0, r1, l1, r0, l1, l0]);
+            for strip in 0..3 {
+                let r0 = first + i * 4 + strip;
+                let [l0, r1, l1] = [r0 + 1, r0 + 4, r0 + 5];
+                self.indices.extend([r0, r1, l1, r0, l1, l0]);
+            }
         }
     }
 
@@ -261,22 +284,37 @@ impl Ribbons {
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
         .with_inserted_indices(Indices::U32(self.indices))
     }
 }
 
-/// River on the relief of the flat map, with points close enough to follow it.
+/// Height of a river on the flat map. The mountains are drawn with triangles
+/// that can pass above the exact relief, so there the highest ground around wins.
+fn settle_on_map(p: Vec3, inland: &InlandMask) -> Vec3 {
+    const AROUND: f32 = 0.08;
+    let ground = |x: f32, y: f32| flat_terrain_z_xy(x, y, inland);
+    let mut z = ground(p.x, p.y);
+    if inland.has_mountain_xy(p.x, p.y) {
+        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            z = z.max(ground(p.x + dx * AROUND, p.y + dy * AROUND));
+        }
+    }
+    p.with_z(z + MAP_LIFT)
+}
+
+/// River on the flat map, with points close enough to follow the relief.
 fn map_path(points: &[Vec2], inland: &InlandMask) -> Vec<(Vec3, Vec3)> {
-    const STEP: f32 = 0.2;
-    let place = |p: Vec2| {
-        let z = flat_terrain_z_xy(p.x, p.y, inland);
-        (p.extend(z + MAP_LIFT), Vec3::Z)
-    };
+    let place = |p: Vec2| (p.extend(0.0), Vec3::Z);
     let project = |p: Vec2| flat_project(f64::from(p.x), f64::from(p.y));
     let mut path = vec![place(project(points[0]))];
     for [a, b] in points.array_windows::<2>() {
         let (a, b) = (project(*a), project(*b));
-        let steps = (a.distance(b) / STEP).ceil().max(1.0) as usize;
+        let mountain = [a, b, a.midpoint(b)]
+            .iter()
+            .any(|p| inland.has_mountain_xy(p.x, p.y));
+        let step = if mountain { 0.1 } else { 0.2 };
+        let steps = (a.distance(b) / step).ceil().max(1.0) as usize;
         path.extend((1..=steps).map(|i| place(a.lerp(b, i as f32 / steps as f32))));
     }
     path
@@ -315,6 +353,8 @@ fn with_lakes(rivers: Ribbons, lakes: Option<Mesh>) -> Mesh {
     if let Some(mut lakes) = lakes {
         lakes.remove_attribute(Mesh::ATTRIBUTE_UV_0);
         lakes.remove_attribute(Mesh::ATTRIBUTE_TANGENT);
+        let plain = vec![[1.0f32; 4]; lakes.count_vertices()];
+        lakes.insert_attribute(Mesh::ATTRIBUTE_COLOR, plain);
         mesh.merge(&lakes).expect("same vertex layout");
     }
     // The CPU copy is not needed: nothing picks or edits the water.
@@ -343,9 +383,16 @@ fn spawn_waterways(
             Kind::River | Kind::NoDam => {
                 let area = areas.entry(key).or_default();
                 let width = half_width(line.rank);
-                area.map_rivers.push(&map_path(&line.points, inland), width);
-                area.globe_rivers
-                    .push(&globe_path(&line.points), width.to_radians() * GLOBE_RADIUS);
+                area.map_rivers
+                    .push(&map_path(&line.points, inland), width, BANK_EXTRA, |p| {
+                        settle_on_map(p, inland)
+                    });
+                area.globe_rivers.push(
+                    &globe_path(&line.points),
+                    width.to_radians() * GLOBE_RADIUS,
+                    BANK_EXTRA.to_radians() * GLOBE_RADIUS,
+                    |p| p,
+                );
             }
             Kind::Lake => {
                 let lake = Polygon::new(polygon_ring(line), Vec::new());
@@ -527,11 +574,29 @@ mod tests {
     }
 
     #[test]
+    fn rivers_stand_out_on_every_country() {
+        let luminance = |color: LinearRgba, shade: f32| {
+            (0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue) * shade
+        };
+        let ratio = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        for iso in crate::economy::world_isos() {
+            let country = luminance(crate::countries::nation_color(iso).to_linear(), 1.0);
+            for water in [WATER, WATER_WANTED] {
+                let best = [1.0, BANK_SHADE]
+                    .map(|shade| ratio(luminance(water.to_linear(), shade), country))
+                    .into_iter()
+                    .fold(0.0, f32::max);
+                assert!(best >= 2.0, "{iso}: contrast {best:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn ribbons_face_up_and_share_their_joints() {
         let mut ribbons = Ribbons::default();
         let path = [Vec2::ZERO, Vec2::X, Vec2::ONE].map(|p| (p.extend(0.0), Vec3::Z));
-        ribbons.push(&path, 0.1);
-        assert_eq!((ribbons.positions.len(), ribbons.indices.len()), (6, 12));
+        ribbons.push(&path, 0.1, 0.0, |p| p);
+        assert_eq!((ribbons.positions.len(), ribbons.indices.len()), (12, 36));
         for tri in ribbons.indices.as_chunks::<3>().0 {
             let [a, b, c] = tri.map(|i| Vec3::from_array(ribbons.positions[i as usize]));
             assert!((b - a).cross(c - a).z > 0.0, "facing down: {tri:?}");
