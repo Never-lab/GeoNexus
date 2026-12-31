@@ -1754,8 +1754,13 @@ fn apply_success(
                 if !matched || war.capitulated {
                     continue;
                 }
-                let delta = if war.attacker == actor { 6.0 } else { -6.0 };
+                let blow = crate::war::SABOTAGE_FRONT;
+                let delta = if war.attacker == actor { blow } else { -blow };
                 war.attacker_progress = round2(clamp(war.attacker_progress + delta, -100.0, 100.0));
+                war.log.sabotage.push(crate::war::FrontSabotage {
+                    day,
+                    by: actor.to_string(),
+                });
             }
         }
         OpKind::LeakCompromat => {

@@ -75,6 +75,198 @@ pub(crate) struct HudDeadline {
     pub(crate) urgent: bool,
 }
 
+impl HudDeadline {
+    /// Name and time left without the caption, for a crowded bar.
+    fn short(&self) -> (&str, String) {
+        let name = self
+            .detail
+            .split_once(" · ")
+            .map_or(self.label, |(name, _)| name);
+        (name, format!("{}g", self.days_left))
+    }
+}
+
+/// How tightly the figures of the bar are packed. The date starts right after them,
+/// so the row takes the first of these that fits instead of running over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HudFit {
+    pub(crate) gap: f32,
+    /// Two deadlines share one place, a line each.
+    stacked: bool,
+    /// How many of [`HUD_EXTRAS_FIRST_OUT`] lose their secondary figure, which stays
+    /// in the popover.
+    pub(crate) dropped: usize,
+}
+
+/// The monthly balance is the last to go.
+const HUD_EXTRAS_FIRST_OUT: [HudKpi; 5] = [
+    HudKpi::PoliticalCapital,
+    HudKpi::Energy,
+    HudKpi::Gdp,
+    HudKpi::DebtSpread,
+    HudKpi::Treasury,
+];
+
+impl HudFit {
+    pub(crate) fn shows_extra(self, kpi: HudKpi) -> bool {
+        !HUD_EXTRAS_FIRST_OUT[..self.dropped].contains(&kpi)
+    }
+}
+
+/// From the roomiest to the tightest.
+fn hud_fits() -> impl Iterator<Item = HudFit> {
+    let fit = |gap, stacked, dropped| HudFit {
+        gap,
+        stacked,
+        dropped,
+    };
+    [fit(20.0, false, 0), fit(12.0, false, 0)]
+        .into_iter()
+        .chain((0..=HUD_EXTRAS_FIRST_OUT.len()).map(move |dropped| fit(12.0, true, dropped)))
+}
+
+fn hud_text(
+    ui: &egui::Ui,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = crate::theme::font_ui_regular(ui.ctx(), size);
+    ui.painter().layout_no_wrap(text.to_string(), font, color)
+}
+
+fn deadlines_width(ui: &egui::Ui, deadlines: &[&HudDeadline], fit: HudFit) -> f32 {
+    let width = |text: &str, size: f32| hud_text(ui, text, size, egui::Color32::WHITE).size().x;
+    if !fit.stacked {
+        return deadlines
+            .iter()
+            .map(|d| fit.gap + width(d.label, 12.0).max(width(&d.detail, 15.0)))
+            .sum();
+    }
+    let widest = deadlines
+        .iter()
+        .map(|d| {
+            let (name, left) = d.short();
+            if deadlines.len() == 1 {
+                width(name, 12.0).max(width(&left, 15.0))
+            } else {
+                width(&format!("{name} {left}"), 13.0)
+            }
+        })
+        .fold(0.0, f32::max);
+    fit.gap + widest
+}
+
+pub(crate) fn hud_fit(
+    ui: &egui::Ui,
+    economy: &NationEconomy,
+    deadlines: &[&HudDeadline],
+) -> HudFit {
+    let room = ui.available_width();
+    hud_fits()
+        .find(|fit| {
+            let figures: f32 = HudKpi::ALL
+                .iter()
+                .map(|kpi| hud_kpi_width(ui, *kpi, economy, fit.shows_extra(*kpi)) + fit.gap)
+                .sum();
+            figures - fit.gap + deadlines_width(ui, deadlines, *fit) <= room
+        })
+        .or_else(|| hud_fits().last())
+        .expect("at least one fit")
+}
+
+fn hud_kpi_width(ui: &egui::Ui, kpi: HudKpi, economy: &NationEconomy, extras: bool) -> f32 {
+    let width = |text: &str, size: f32| hud_text(ui, text, size, egui::Color32::WHITE).size().x;
+    let (main, extra) = hud_kpi_content(kpi, economy);
+    let extra = extra
+        .filter(|_| extras)
+        .map_or(0.0, |(text, _)| HUD_EXTRA_GAP + width(&text, 13.0));
+    (width(&main, 18.0) + extra).max(width(kpi.label(), 12.0) + 4.0 + HUD_HELP_SIDE)
+}
+
+const HUD_EXTRA_GAP: f32 = 6.0;
+const HUD_HELP_SIDE: f32 = 16.0;
+
+/// Draws the deadlines and returns the one that was clicked.
+pub(crate) fn draw_hud_deadlines(
+    ui: &mut egui::Ui,
+    deadlines: &[&HudDeadline],
+    fit: HudFit,
+) -> Option<HudDeadline> {
+    let mut clicked = None;
+    if !fit.stacked || deadlines.len() < 2 {
+        for deadline in deadlines {
+            let (name, left) = deadline.short();
+            let (label, value) = if fit.stacked {
+                (name, left)
+            } else {
+                (deadline.label, deadline.detail.clone())
+            };
+            if draw_hud_deadline_chip(ui, deadline, label, &value).clicked() {
+                clicked = Some((*deadline).clone());
+            }
+        }
+        return clicked;
+    }
+    let width = deadlines_width(ui, deadlines, fit) - fit.gap;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width, HUD_ITEM_HEIGHT), egui::Sense::hover());
+    let height = rect.height() / deadlines.len() as f32;
+    for (index, deadline) in deadlines.iter().enumerate() {
+        let line = egui::Rect::from_min_size(
+            rect.min + egui::vec2(0.0, height * index as f32),
+            egui::vec2(width, height),
+        );
+        let (name, left) = deadline.short();
+        let response = ui
+            .interact(
+                line,
+                ui.id().with(("hud_deadline", index)),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("{}: {}", deadline.label, deadline.detail));
+        let color = if response.hovered() || response.has_focus() {
+            crate::theme::ACCENT_BRASS
+        } else if deadline.urgent {
+            crate::theme::TEXT_WARN
+        } else {
+            crate::theme::TEXT_PRIMARY
+        };
+        let text = hud_text(ui, &format!("{name} {left}"), 13.0, color);
+        let y = line.center().y - text.size().y * 0.5;
+        ui.painter().galley(egui::pos2(line.left(), y), text, color);
+        if response.clicked() {
+            clicked = Some((*deadline).clone());
+        }
+    }
+    clicked
+}
+
+/// Time left to dictate a treaty. It has its own chip: a nearer deadline must not
+/// hide it (#201).
+pub(crate) fn treaty_hud_deadline(
+    day: u32,
+    player: &str,
+    wars: &ActiveWars,
+    government: bool,
+) -> Option<HudDeadline> {
+    let left = wars
+        .fronts
+        .iter()
+        .filter(|war| war.is_capitulated() && war.winner == player)
+        .map(|war| crate::war::treaty_days_left(war, government, day))
+        .min()?;
+    Some(HudDeadline {
+        label: "Trattato",
+        detail: format!("{left} giorni"),
+        days_left: left,
+        tab: UiTab::War,
+        politics_sub_tab: None,
+        urgent: left <= 10,
+    })
+}
+
 /// Computes the nearest upcoming deadline across active bill vote, crisis alert,
 /// next election, and active legislature promises (#135).
 pub(crate) fn next_hud_deadline(
@@ -83,7 +275,6 @@ pub(crate) fn next_hud_deadline(
     events: &EventState,
     mandate: &MandateState,
     wars: &ActiveWars,
-    government: bool,
 ) -> Option<HudDeadline> {
     let mut best: Option<HudDeadline> = None;
     let mut consider = |candidate: HudDeadline| {
@@ -102,22 +293,6 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::Politics,
             politics_sub_tab: Some(PoliticsSubTab::Laws),
             urgent: bill.days_left <= 7,
-        });
-    }
-    if let Some(left) = wars
-        .fronts
-        .iter()
-        .filter(|war| war.is_capitulated() && war.winner == economy.iso_num)
-        .map(|war| crate::war::treaty_days_left(war, government, day))
-        .min()
-    {
-        consider(HudDeadline {
-            label: "Prossima scadenza",
-            detail: format!("Trattato · {left}g"),
-            days_left: left,
-            tab: UiTab::War,
-            politics_sub_tab: None,
-            urgent: left <= 10,
         });
     }
     if crate::initiative::open_ultimatum(wars, &economy.iso_num).is_some() {
@@ -173,22 +348,19 @@ pub(crate) fn next_hud_deadline(
 }
 
 /// Clickable next-deadline indicator in the top HUD bar (#135).
-pub(crate) fn draw_hud_deadline_chip(ui: &mut egui::Ui, deadline: &HudDeadline) -> egui::Response {
+fn draw_hud_deadline_chip(
+    ui: &mut egui::Ui,
+    deadline: &HudDeadline,
+    label: &str,
+    value: &str,
+) -> egui::Response {
     let value_color = if deadline.urgent {
         crate::theme::TEXT_WARN
     } else {
         crate::theme::TEXT_PRIMARY
     };
-    let label = ui.painter().layout_no_wrap(
-        deadline.label.to_string(),
-        crate::theme::font_ui_regular(ui.ctx(), 12.0),
-        crate::theme::TEXT_MUTED,
-    );
-    let value = ui.painter().layout_no_wrap(
-        deadline.detail.clone(),
-        crate::theme::font_ui_regular(ui.ctx(), 15.0),
-        value_color,
-    );
+    let label = hud_text(ui, label, 12.0, crate::theme::TEXT_MUTED);
+    let value = hud_text(ui, value, 15.0, value_color);
     let width = label.size().x.max(value.size().x);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, HUD_ITEM_HEIGHT), egui::Sense::click());
@@ -307,8 +479,10 @@ pub(crate) fn draw_hud_kpi_chip(
     economy: &NationEconomy,
     inspected: bool,
     guide_open: bool,
+    extras: bool,
 ) -> (egui::Response, bool) {
     let (main, extra) = hud_kpi_content(kpi, economy);
+    let extra = extra.filter(|_| extras);
     let value_color = hud_value_color(hud_chip_state(kpi, economy));
     let layout = |text: String, size: f32, color: egui::Color32| {
         let font = crate::theme::font_ui_regular(ui.ctx(), size);
@@ -317,10 +491,8 @@ pub(crate) fn draw_hud_kpi_chip(
     let label = layout(kpi.label().to_string(), 12.0, crate::theme::TEXT_MUTED);
     let value = layout(main, 18.0, value_color);
     let extra = extra.map(|(text, color)| (layout(text, 13.0, color), color));
-    let extra_gap = 6.0;
-    let help_side = 16.0;
-    let value_w = value.size().x + extra.as_ref().map_or(0.0, |(g, _)| extra_gap + g.size().x);
-    let width = value_w.max(label.size().x + 4.0 + help_side);
+    let (extra_gap, help_side) = (HUD_EXTRA_GAP, HUD_HELP_SIDE);
+    let width = hud_kpi_width(ui, kpi, economy, extras);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, HUD_ITEM_HEIGHT), egui::Sense::click());
 

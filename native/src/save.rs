@@ -1157,9 +1157,11 @@ mod slot_tests {
         crate::war::apply_treaty_to_nations(
             &mut save.nations,
             &mut save.intel,
+            &mut save.wars.aftermath,
             "380",
             "040",
             crate::war::TreatyTerm::Annexation,
+            true,
         );
         for _ in 0..61 {
             crate::economy::advance_world(
@@ -1177,6 +1179,20 @@ mod slot_tests {
             );
         }
         save.day = clock.day;
+        // Halfway through the integration, then once nothing is left to move.
+        write_save_slot(&dir, "integrating", &save).expect("save while integrating");
+        read_save_entry(&save_path_for(&dir, "integrating")).expect("load");
+        let left = save.wars.aftermath.held[0].months_left;
+        assert!(left > 0);
+        for _ in 0..left {
+            crate::peace::settle_month(
+                &mut save.wars,
+                &mut save.nations,
+                &mut save.intel,
+                "380",
+                clock.day,
+            );
+        }
         let austria = save
             .nations
             .iter()

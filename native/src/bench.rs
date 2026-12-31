@@ -214,6 +214,10 @@ fn keep_clock_running(overlay: Res<crate::overlay::UiOverlayState>, mut world: u
         world.mandate.council.open = false;
         world.mandate.council.finales.clear();
         world.nexus.pending_call = None;
+        world.wars.aftermath.recap = None;
+        for war in &mut world.wars.fronts {
+            war.log.prompt = false;
+        }
     }
 }
 

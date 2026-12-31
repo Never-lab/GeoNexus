@@ -57,6 +57,7 @@ helpers stay reachable from `crate::ui`.
 | `diplomacy.rs` | Treaties and proposals (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), summits on 6 tracks (`SummitTrack`, `hold_summit`/`hold_summit_roll`), history (`ExchangeRecord`/`exchange_log`), European Federation, diplomatic actions |
 | `foreign.rs` | Actions towards foreign nations: alliance with news (#5), war with deterministic entry of co-belligerents (#8), peace, deals, sanctions |
 | `intel.rs` | Agencies (`Agency::dossier`), budget, postures, operations, sanctions by instrument (`SanctionInstrument`: trade, finance, energy), AI retaliation queue (`pending_sanction_retaliation`, #6), relations |
+| `peace.rs` | After the war: treaty previews, reparations in instalments, resistance and garrisons, integration of annexed land, reactions of other countries, final summary |
 | `war.rs` | Fronts (`WarFront.allies` co-belligerents, #8), peacetime defence, forces, directives and priorities, briefing, treaties, occupation and annexation |
 | `news.rs` | Structured `NewsDraft`/`NewsItem` and in-memory `NewsLog` (category, severity, title, body, nation; at most 100 entries) |
 | `save.rs` | `NativeSave`, multi-slot JSON saves (`SaveFile`/`SaveMeta`/`SAVE_VERSION`), damaged or incompatible file diagnostics (`scan_save_slots`/`SaveSlotDiagnostic`), backup export and import (`export_save_backup`/`import_save_backup`), single-slot migration, opening reset |

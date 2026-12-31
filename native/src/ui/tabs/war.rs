@@ -3,7 +3,11 @@ use super::*;
 pub(crate) enum WarUiAction {
     Directive(usize, CampaignDirective),
     Priority(usize, ReinforcementPriority),
-    Treaty(usize, TreatyTerm),
+    /// Reopen the treaty window put off with "Decidi dopo".
+    OpenTreaty(usize),
+    Ceasefire(String),
+    Garrison(String, bool),
+    Withdraw(String),
     Posture(DefensePosture),
     Modernization(DefensePriority),
     Aid(String, AidKind),
@@ -44,29 +48,16 @@ pub(crate) fn draw_tab_war(
     economies: &mut Query<(&Nation, &mut NationEconomy)>,
     notice: &mut SaveNotice,
     news: &mut NewsLog,
+    world_ui: &mut WorldUiState,
     sfx: &mut SfxRequests,
 ) {
     let player = world.player.iso();
     let government = world.campaign.player_government;
     let player_economy = player_nation(player, economies);
     let wars_snapshot = world.wars.clone();
-    // Avoid cloning all 173 NationEconomy structs every frame: collect only
-    // nations actually involved in active wars (typically 2-6) for war UI reads,
-    // and only snapshot/write_back full state when the player clicks an action.
-    let mut relevant_isos: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    relevant_isos.insert(player);
-    for w in &wars_snapshot.fronts {
-        relevant_isos.insert(w.attacker.as_str());
-        relevant_isos.insert(w.defender.as_str());
-        for ally in &w.allies {
-            relevant_isos.insert(ally.as_str());
-        }
-    }
-    let war_nations: Vec<NationEconomy> = economies
-        .iter()
-        .filter(|(n, e)| relevant_isos.contains(n.iso_num.as_str()) || e.controller_iso == player)
-        .map(|(_, e)| e.clone())
-        .collect();
+    // References to every nation: allies that defend without fighting count in the
+    // power of a front too (#193), and cloning 173 economies a frame is not an option.
+    let war_nations: Vec<&NationEconomy> = economies.iter().map(|(_, economy)| economy).collect();
     let mut action: Option<WarUiAction> = None;
 
     if let Some(refusal) = player_economy
@@ -445,9 +436,14 @@ pub(crate) fn draw_tab_war(
         else {
             continue;
         };
-        let Some(brief) =
-            crate::war::front_brief(war, &war_nations, &wars_snapshot, &world.intel, player)
-        else {
+        let Some(brief) = crate::war::front_brief(
+            war,
+            &war_nations,
+            &wars_snapshot,
+            &world.intel,
+            player,
+            clock.day,
+        ) else {
             continue;
         };
         let progress = crate::war::player_front_progress(war, player);
@@ -551,11 +547,35 @@ pub(crate) fn draw_tab_war(
                 .size(12.0)
                 .color(crate::theme::TEXT_MUTED),
             );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Spesa finora {} · forze perse {:.1} punti.",
+                    format_billions(war.log.cost_b),
+                    war.log.forces_lost
+                ))
+                .size(12.0)
+                .color(crate::theme::TEXT_MUTED),
+            );
+            if !capitulated {
+                for line in &brief.trend {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(line)
+                                .size(13.0)
+                                .color(crate::theme::TEXT_PRIMARY),
+                        )
+                        .wrap(),
+                    );
+                }
+            }
             for cause in &brief.causes {
-                ui.label(
-                    egui::RichText::new(format!("• {cause}"))
-                        .size(12.0)
-                        .color(crate::theme::TEXT_SECONDARY),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!("• {cause}"))
+                            .size(12.0)
+                            .color(crate::theme::TEXT_SECONDARY),
+                    )
+                    .wrap(),
                 );
             }
             if !capitulated {
@@ -580,6 +600,7 @@ pub(crate) fn draw_tab_war(
                         index,
                         directive,
                         priority,
+                        clock.day,
                     )
                     .map(|forecast| forecast.summary())
                     .unwrap_or_default()
@@ -680,6 +701,59 @@ pub(crate) fn draw_tab_war(
                     }
                 });
             }
+            if !capitulated {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Cessate il fuoco")
+                        .size(12.0)
+                        .color(crate::theme::TEXT_PRIMARY),
+                );
+                let refusal = crate::war::ceasefire_refusal(
+                    &wars_snapshot,
+                    &war_nations,
+                    player,
+                    enemy_iso,
+                    clock.day,
+                );
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(match &refusal {
+                            Some(refusal) => refusal.clone(),
+                            None => format!(
+                                "{} è pronto a fermarsi. {}",
+                                enemy.name,
+                                ceasefire_terms(war, clock.day)
+                            ),
+                        })
+                        .size(12.0)
+                        .color(if refusal.is_some() {
+                            crate::theme::ACCENT_AMBER
+                        } else {
+                            crate::theme::TEXT_SECONDARY
+                        }),
+                    )
+                    .wrap(),
+                );
+                let cp = player_economy
+                    .as_ref()
+                    .map_or(0.0, |economy| economy.political_capital);
+                let ready = government && refusal.is_none() && cp >= crate::war::PEACE_COST;
+                let label = format!("Proponi · {:.0} CP (ne hai {cp:.0})", crate::war::PEACE_COST);
+                if war_action_button(ui, &label, ready) {
+                    world_ui.peace_confirm = Some(enemy.iso_num.clone());
+                }
+                if draw_ceasefire_confirm(
+                    ui,
+                    &wars_snapshot,
+                    player,
+                    enemy_iso,
+                    clock.day,
+                    world_ui,
+                    sfx,
+                ) {
+                    action = Some(WarUiAction::Ceasefire(enemy.iso_num.clone()));
+                }
+            }
             if player_won {
                 let left = crate::war::treaty_days_left(war, government, clock.day);
                 ui.label(
@@ -691,13 +765,9 @@ pub(crate) fn draw_tab_war(
                     .size(12.0)
                     .color(crate::theme::ACCENT_AMBER),
                 );
-                ui.horizontal_wrapped(|ui| {
-                    for term in TreatyTerm::ALL {
-                        if war_action_button(ui, term.label(), government) {
-                            action = Some(WarUiAction::Treaty(index, term));
-                        }
-                    }
-                });
+                if war_action_button(ui, "Scegli il trattato", government) {
+                    action = Some(WarUiAction::OpenTreaty(index));
+                }
             }
             if capitulated && !player_won {
                 ui.label(
@@ -709,40 +779,36 @@ pub(crate) fn draw_tab_war(
         });
     }
 
-    let held: Vec<(String, String, String)> = war_nations
-        .iter()
-        .filter(|economy| economy.iso_num != player && economy.controller_iso == player)
-        .map(|economy| {
-            (
-                economy.iso_num.clone(),
-                economy.name.clone(),
-                if economy.is_annexed() {
-                    "annesso"
-                } else {
-                    "occupato"
-                }
-                .to_string(),
-            )
-        })
-        .collect();
-    if !held.is_empty() {
-        war_frame(ui, |ui| {
-            crate::theme::section_title(ui, "Territori");
-            for (iso_num, name, status) in &held {
-                let territory = theme::button(
-                    ui,
-                    &format!("{name} · {status}"),
-                    ButtonVariant::Secondary,
-                    ButtonSize::Small,
-                );
-                if territory.clicked() {
-                    focus.selected = Some(iso_num.clone());
-                }
-            }
-        });
+    if let Some(picked) = draw_war_aftermath(
+        ui,
+        &wars_snapshot.aftermath,
+        &war_nations,
+        player,
+        government,
+        focus,
+        world_ui,
+        sfx,
+    ) {
+        action = Some(picked);
     }
+    drop(war_nations);
 
-    if let Some(pending) = action {
+    if let Some(WarUiAction::Ceasefire(target)) = &action {
+        notice.message = run_foreign_action(
+            player,
+            &mut world.intel,
+            &mut world.wars,
+            &mut world.diplomacy,
+            &world.campaign,
+            economies,
+            target,
+            crate::foreign::ForeignAction::ProposePeace,
+            clock.day,
+            news,
+            None,
+            sfx,
+        );
+    } else if let Some(pending) = action {
         let mut nations = nation_slice(economies);
         let message = match pending {
             WarUiAction::Directive(index, directive) => {
@@ -751,23 +817,30 @@ pub(crate) fn draw_tab_war(
             WarUiAction::Priority(index, priority) => {
                 crate::war::set_priority(&mut world.wars, player, government, index, priority)
             }
-            WarUiAction::Treaty(index, term) => match crate::war::settle_war_treaty(
+            WarUiAction::OpenTreaty(index) => {
+                world_ui.treaty_confirm = None;
+                if let Some(war) = world.wars.fronts.get_mut(index) {
+                    war.log.prompt = true;
+                }
+                Ok(String::new())
+            }
+            WarUiAction::Garrison(iso, reinforced) => crate::peace::set_reinforced(
+                &mut world.wars,
+                &nations,
+                player,
+                government,
+                &iso,
+                reinforced,
+            ),
+            WarUiAction::Withdraw(iso) => crate::peace::withdraw(
                 &mut world.wars,
                 &mut nations,
                 &mut world.intel,
                 player,
                 government,
-                index,
-                term,
-                clock.day,
-            ) {
-                Ok(item) => {
-                    sfx.play(SfxKind::TreatySigned);
-                    news.push(item.day, item.text());
-                    Ok(item.body)
-                }
-                Err(message) => Err(message),
-            },
+                &iso,
+            ),
+            WarUiAction::Ceasefire(_) => unreachable!("handled above"),
             WarUiAction::Posture(posture) => crate::war::set_defense_posture(
                 &mut nations,
                 player,
@@ -825,4 +898,156 @@ pub(crate) fn draw_tab_war(
                 .color(crate::theme::TEXT_SECONDARY),
         );
     }
+}
+
+/// What the finished wars left: reparations and territories, with their price.
+#[allow(clippy::too_many_arguments)]
+fn draw_war_aftermath(
+    ui: &mut egui::Ui,
+    aftermath: &crate::peace::Aftermath,
+    nations: &[&NationEconomy],
+    player: &str,
+    government: bool,
+    focus: &mut NationFocus,
+    world_ui: &mut WorldUiState,
+    sfx: &mut SfxRequests,
+) -> Option<WarUiAction> {
+    let find = |iso: &str| nations.iter().copied().find(|n| n.iso_num == iso);
+    let line = |ui: &mut egui::Ui, text: String, color: egui::Color32| {
+        ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
+    };
+    let mut action = None;
+    let dues: Vec<_> = aftermath
+        .reparations
+        .iter()
+        .filter(|due| due.creditor == player || due.debtor == player)
+        .collect();
+    if !dues.is_empty() {
+        war_frame(ui, |ui| {
+            crate::theme::section_title(ui, "Riparazioni");
+            for due in dues {
+                let (other, verb, sign) = if due.creditor == player {
+                    (&due.debtor, "paga", 1.0)
+                } else {
+                    (&due.creditor, "incassa", -1.0)
+                };
+                line(
+                    ui,
+                    format!(
+                        "{} {verb} {} al mese, ancora {} mesi.",
+                        crate::economy::nation_name(other).unwrap_or(other),
+                        format_signed_billions(due.monthly_b * sign),
+                        due.months_left
+                    ),
+                    crate::theme::TEXT_SECONDARY,
+                );
+            }
+        });
+    }
+    let holder = find(player)?;
+    let controlled: Vec<_> = nations
+        .iter()
+        .copied()
+        .filter(|nation| nation.iso_num != player && nation.controller_iso == player)
+        .collect();
+    if controlled.is_empty() {
+        return action;
+    }
+    war_frame(ui, |ui| {
+        crate::theme::section_title(ui, "Territori");
+        for territory in controlled {
+            let annexed = territory.is_annexed();
+            let status = if annexed { "annesso" } else { "occupato" };
+            let name = format!("{} · {status}", territory.name);
+            if theme::button(ui, &name, ButtonVariant::Secondary, ButtonSize::Small).clicked() {
+                focus.selected = Some(territory.iso_num.clone());
+            }
+            let Some(held) = aftermath.held.iter().find(|h| h.iso == territory.iso_num) else {
+                line(
+                    ui,
+                    "Territorio integrato: nessun presidio.".into(),
+                    crate::theme::TEXT_MUTED,
+                );
+                continue;
+            };
+            let garrison = held.garrison_b(holder, annexed);
+            line(
+                ui,
+                if annexed {
+                    format!(
+                        "Presidio e ricostruzione {} al mese.",
+                        format_signed_billions(-garrison)
+                    )
+                } else {
+                    let levy = held.levy_b(holder, territory);
+                    format!(
+                        "Tributo {}, presidio {} al mese: netto {}.",
+                        format_signed_billions(levy),
+                        format_signed_billions(-garrison),
+                        format_signed_billions(levy - garrison)
+                    )
+                },
+                crate::theme::TEXT_SECONDARY,
+            );
+            let drift = held.drift(holder, territory);
+            line(
+                ui,
+                held.risk(holder, territory),
+                if held.months_to_revolt(drift).is_some() {
+                    crate::theme::ACCENT_AMBER
+                } else {
+                    crate::theme::TEXT_SECONDARY
+                },
+            );
+            if held.months_left > 0 {
+                line(
+                    ui,
+                    format!(
+                        "Integrazione: ancora {} mesi per {} di PIL, {:.1} mln di abitanti e {} centrali. Si ferma se la resistenza arriva al {:.0}%.",
+                        held.months_left,
+                        format_billions(territory.gdp_b),
+                        territory.population_m,
+                        territory.plant_count(),
+                        crate::peace::INTEGRATION_STALL
+                    ),
+                    crate::theme::TEXT_SECONDARY,
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (label, reinforced) in [("Presidio ordinario", false), ("Rinforzato", true)] {
+                    if war_choice_button(ui, label, held.reinforced == reinforced, government)
+                        && held.reinforced != reinforced
+                    {
+                        action = Some(WarUiAction::Garrison(held.iso.clone(), reinforced));
+                    }
+                }
+                if !annexed && war_action_button(ui, "Ritira le truppe", government) {
+                    world_ui.withdraw_confirm = Some(held.iso.clone());
+                }
+            });
+            if !annexed && world_ui.withdraw_confirm.as_deref() == Some(held.iso.as_str()) {
+                let mut cancel = false;
+                let message = format!(
+                    "Ritirarsi da {}? Finiscono tributo, presidio e rischio di rivolta. Relazioni +20.",
+                    territory.name
+                );
+                if crate::modals::confirm_box(
+                    ui,
+                    crate::theme::ACCENT_AMBER,
+                    &message,
+                    "Ritira",
+                    sfx,
+                    &mut cancel,
+                ) {
+                    action = Some(WarUiAction::Withdraw(held.iso.clone()));
+                    cancel = true;
+                }
+                if cancel {
+                    world_ui.withdraw_confirm = None;
+                }
+            }
+            ui.add_space(6.0);
+        }
+    });
+    action
 }

@@ -1,7 +1,18 @@
 use super::*;
 
-/// An event, a mandate window or a red phone call waits for the player's answer.
+/// An event, a mandate window, a red phone call or a finished war waits for the
+/// player's answer.
 pub(crate) fn decision_pending(
+    events: &EventState,
+    mandate: &MandateState,
+    nexus: &crate::nexus::NexusState,
+    wars: &ActiveWars,
+) -> bool {
+    peacetime_decision_pending(events, mandate, nexus) || wars.awaits_player()
+}
+
+/// The windows that come before those of a finished war.
+pub(crate) fn peacetime_decision_pending(
     events: &EventState,
     mandate: &MandateState,
     nexus: &crate::nexus::NexusState,
@@ -11,7 +22,8 @@ pub(crate) fn decision_pending(
 
 /// Time gate, the same for the manual buttons and for the running clock.
 pub(crate) fn time_blocked(overlay: &UiOverlayState, world: &WorldResources) -> bool {
-    overlay.any_modal_open() || decision_pending(&world.events, &world.mandate, &world.nexus)
+    overlay.any_modal_open()
+        || decision_pending(&world.events, &world.mandate, &world.nexus, &world.wars)
 }
 
 /// A window covers the game: no shortcuts, map clicks or HUD popovers under it.
@@ -23,10 +35,11 @@ pub(crate) fn game_blocked_by_window(
     events: &EventState,
     mandate: &MandateState,
     nexus: &crate::nexus::NexusState,
+    wars: &ActiveWars,
 ) -> bool {
     overlay.any_modal_open()
         || government_modal_open(gov_ui)
-        || decision_pending(events, mandate, nexus)
+        || decision_pending(events, mandate, nexus, wars)
 }
 
 /// Un giorno di mondo + valutazione mandato: lo stesso step usato dai

@@ -302,6 +302,7 @@ pub(crate) fn draw_nation_panel(
         &world.events,
         &world.mandate,
         &world.nexus,
+        &world.wars,
     );
     block.modal_open = modal_open;
     let drawer_iso = effective_drawer_iso(focus.selected.as_deref(), player_iso).to_string();
@@ -574,6 +575,11 @@ pub(crate) fn draw_nation_panel(
                     &world.events,
                     &world.mandate,
                     &world.wars,
+                );
+                let treaty = treaty_hud_deadline(
+                    clock.day,
+                    player_iso,
+                    &world.wars,
                     world.campaign.player_government,
                 );
 
@@ -582,12 +588,21 @@ pub(crate) fn draw_nation_panel(
                         .max_rect(kpi_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::TOP)),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 20.0;
+                        // The treaty comes first and stays when something nearer expires.
+                        let deadlines: Vec<&HudDeadline> = treaty.iter().chain(&deadline).collect();
+                        let fit = hud_fit(ui, economy, &deadlines);
+                        ui.spacing_mut().item_spacing.x = fit.gap;
                         for kpi in HudKpi::ALL {
                             let inspected = world_ui.hovered_hud_kpi == Some(kpi);
                             let guide_open = world_ui.hud_guide_kpi == Some(kpi);
-                            let (response, help_clicked) =
-                                draw_hud_kpi_chip(ui, kpi, economy, inspected, guide_open);
+                            let (response, help_clicked) = draw_hud_kpi_chip(
+                                ui,
+                                kpi,
+                                economy,
+                                inspected,
+                                guide_open,
+                                fit.shows_extra(kpi),
+                            );
                             if help_clicked {
                                 toggled_guide = Some((kpi, response.rect));
                             } else {
@@ -600,11 +615,7 @@ pub(crate) fn draw_nation_panel(
                                 }
                             }
                         }
-                        if let Some(ref next_dl) = deadline {
-                            if draw_hud_deadline_chip(ui, next_dl).clicked() {
-                                clicked_deadline = Some(next_dl.clone());
-                            }
-                        }
+                        clicked_deadline = draw_hud_deadlines(ui, &deadlines, fit);
                     },
                 );
 
@@ -678,6 +689,7 @@ pub(crate) fn draw_nation_panel(
         &world.events,
         &world.mandate,
         &world.nexus,
+        &world.wars,
     );
     if let (Some(guide_kpi), Some(anchor)) = (world_ui.hud_guide_kpi, world_ui.hud_guide_anchor) {
         if modal_blocks_hud {
@@ -782,7 +794,7 @@ pub(crate) fn draw_nation_panel(
         && clock.day == 0
         && time_speed.speed == GameSpeed::Paused
         && !overlay.any_modal_open()
-        && !decision_pending(&world.events, &world.mandate, &world.nexus)
+        && !decision_pending(&world.events, &world.mandate, &world.nexus, &world.wars)
     {
         egui::Area::new(egui::Id::new("start-paused-invite"))
             .order(egui::Order::Foreground)
@@ -834,7 +846,7 @@ pub(crate) fn draw_nation_panel(
         }
         if shell.tutorial.is_active()
             && !overlay.any_modal_open()
-            && !decision_pending(&world.events, &world.mandate, &world.nexus)
+            && !decision_pending(&world.events, &world.mandate, &world.nexus, &world.wars)
         {
             let step = shell.tutorial.current_step();
             let lang = settings.language;
@@ -1483,6 +1495,7 @@ pub(crate) fn draw_nation_panel(
                                                         &mut economies,
                                                         &mut notice,
                                                         &mut news,
+                                                        world_ui,
                                                         sfx,
                                                     ),
                                                     UiTab::Intelligence => draw_tab_intelligence(
@@ -1585,6 +1598,7 @@ pub(crate) fn draw_nation_panel(
             &world.events,
             &world.mandate,
             &world.nexus,
+            &world.wars,
         );
     // Entering the floating shell clears map hover (web onPointerEnter={clearHover}).
     if let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) {
@@ -1713,6 +1727,16 @@ pub(crate) fn draw_nation_panel(
         &mut news,
         sfx,
         &mut shell.world_ui,
+    );
+    draw_war_windows(
+        ctx,
+        &clock,
+        &mut world,
+        &mut economies,
+        &mut notice,
+        &mut news,
+        &mut shell.world_ui,
+        sfx,
     );
     draw_crisis_modal(ctx, &mut clock, &mut world, &mut economies, &mut news);
     draw_red_phone_modal(
