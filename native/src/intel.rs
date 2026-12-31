@@ -567,7 +567,7 @@ impl Agency {
             .map(|(index, agent)| AgentCard {
                 id: agent.id.clone(),
                 label: format!(
-                    "Agente {} · skill {:.0} · stealth {:.0}",
+                    "Agente {} · Abilità {:.0} · Furtività {:.0}",
                     index + 1,
                     agent.skill,
                     agent.stealth

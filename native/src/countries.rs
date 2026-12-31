@@ -349,6 +349,9 @@ struct NationMetrics {
     debt_to_gdp_pct: f64,
     drought_severity: f64,
     bloc: Option<BlocId>,
+    relation: f64,
+    stability_pct: f64,
+    in_war: bool,
 }
 
 /// Fallback per nazioni senza economia (o con valori non finiti) nei modi
@@ -392,6 +395,33 @@ pub(crate) const DROUGHT_COLORS: [[u8; 3]; 3] = [
 pub(crate) const BLOC_WESTERN_COLOR: [u8; 3] = [0x4c, 0x82, 0xb8];
 pub(crate) const BLOC_EASTERN_COLOR: [u8; 3] = [0xc4, 0x4d, 0x45];
 pub(crate) const BLOC_NONALIGNED_COLOR: [u8; 3] = [0xb3, 0xa2, 0x82];
+pub(crate) const RELATIONS_THRESHOLDS: [f64; 2] = [-20.0, 20.0];
+pub(crate) const RELATIONS_COLORS: [[u8; 3]; 3] = [
+    [0xc0, 0x4b, 0x3e], // <-20 ostile
+    [0xb8, 0xa9, 0x8a], // -20..+20 neutrale
+    [0x4f, 0x99, 0x7a], // >+20 amichevole
+];
+pub(crate) const STABILITY_THRESHOLDS: [f64; 2] = [45.0, 70.0];
+pub(crate) const STABILITY_COLORS: [[u8; 3]; 3] = [
+    [0xc0, 0x4b, 0x3e], // <45 instabile
+    [0xdc, 0xaa, 0x46], // 45-70 fragile
+    [0x5c, 0x9b, 0x62], // >70 stabile
+];
+pub(crate) const WAR_COLORS: [[u8; 3]; 2] = [
+    [0x4e, 0x6d, 0x88], // in pace
+    [0xc4, 0x42, 0x3b], // in conflitto
+];
+/// Okabe-Ito inspired colorblind-safe 3-band palettes (#149): zero red-green ambiguity.
+pub(crate) const COLORBLIND_BANDS_BAD_TO_GOOD: [[u8; 3]; 3] = [
+    [0xd5, 0x5e, 0x00], // vermilion
+    [0xe6, 0x9f, 0x00], // amber
+    [0x00, 0x72, 0xb2], // blue
+];
+pub(crate) const COLORBLIND_BANDS_GOOD_TO_BAD: [[u8; 3]; 3] = [
+    [0x00, 0x72, 0xb2], // blue
+    [0xe6, 0x9f, 0x00], // amber
+    [0xd5, 0x5e, 0x00], // vermilion
+];
 
 /// Fascia 0 (< soglia bassa), 1 (tra le soglie), 2 (oltre la soglia alta).
 /// `upper_inclusive` replica i confini chiusi di debito e siccita' (<= soglia).
@@ -423,7 +453,17 @@ fn debt_color(pct: f64) -> Color {
 /// Colore di una nazione nel modo dato. In `Politica` ignora le metriche e
 /// usa il colore politico esistente; negli altri modi, metriche assenti o non
 /// finite => `NO_DATA_COLOR`.
+#[cfg(test)]
 fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> Color {
+    paint_color_cb(mode, iso_num, metrics, false)
+}
+
+fn paint_color_cb(
+    mode: MapMode,
+    iso_num: &str,
+    metrics: Option<NationMetrics>,
+    colorblind: bool,
+) -> Color {
     let finite = metrics.filter(|m| {
         m.gdp_per_capita_k.is_finite()
             && m.energy_reserve_ratio.is_finite()
@@ -434,22 +474,99 @@ fn paint_color(mode: MapMode, iso_num: &str, metrics: Option<NationMetrics>) -> 
         MapMode::Politica => nation_color(iso_num),
         MapMode::PilProCapite => finite.map_or_else(
             || srgb(NO_DATA_COLOR),
-            |m| gdp_per_capita_color(m.gdp_per_capita_k),
+            |m| {
+                if colorblind {
+                    srgb(
+                        COLORBLIND_BANDS_BAD_TO_GOOD
+                            [band_index(m.gdp_per_capita_k, GDP_PER_CAPITA_THRESHOLDS, false)],
+                    )
+                } else {
+                    gdp_per_capita_color(m.gdp_per_capita_k)
+                }
+            },
         ),
         MapMode::Energia => finite.map_or_else(
             || srgb(NO_DATA_COLOR),
-            |m| energy_color(m.energy_reserve_ratio),
+            |m| {
+                if colorblind {
+                    srgb(
+                        COLORBLIND_BANDS_BAD_TO_GOOD
+                            [band_index(m.energy_reserve_ratio, ENERGY_THRESHOLDS, false)],
+                    )
+                } else {
+                    energy_color(m.energy_reserve_ratio)
+                }
+            },
         ),
-        MapMode::Debito => {
-            finite.map_or_else(|| srgb(NO_DATA_COLOR), |m| debt_color(m.debt_to_gdp_pct))
-        }
+        MapMode::Debito => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| {
+                if colorblind {
+                    srgb(
+                        COLORBLIND_BANDS_GOOD_TO_BAD
+                            [band_index(m.debt_to_gdp_pct, DEBT_THRESHOLDS, true)],
+                    )
+                } else {
+                    debt_color(m.debt_to_gdp_pct)
+                }
+            },
+        ),
         MapMode::Clima => finite.map_or_else(
             || srgb(NO_DATA_COLOR),
-            |m| drought_color(m.drought_severity),
+            |m| {
+                if colorblind {
+                    srgb(
+                        COLORBLIND_BANDS_GOOD_TO_BAD
+                            [band_index(m.drought_severity, DROUGHT_THRESHOLDS, true)],
+                    )
+                } else {
+                    drought_color(m.drought_severity)
+                }
+            },
         ),
         MapMode::Blocco => finite.map_or_else(
             || srgb(NO_DATA_COLOR),
             |m| m.bloc.map_or_else(|| srgb(NO_DATA_COLOR), bloc_color),
+        ),
+        MapMode::Relazioni => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| {
+                let palette = if colorblind {
+                    COLORBLIND_BANDS_BAD_TO_GOOD
+                } else {
+                    RELATIONS_COLORS
+                };
+                srgb(palette[band_index(m.relation, RELATIONS_THRESHOLDS, true)])
+            },
+        ),
+        MapMode::Stabilita => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| {
+                let palette = if colorblind {
+                    COLORBLIND_BANDS_BAD_TO_GOOD
+                } else {
+                    STABILITY_COLORS
+                };
+                srgb(palette[band_index(m.stability_pct, STABILITY_THRESHOLDS, true)])
+            },
+        ),
+        MapMode::Guerra => finite.map_or_else(
+            || srgb(NO_DATA_COLOR),
+            |m| {
+                if colorblind {
+                    srgb(if m.in_war {
+                        COLORBLIND_BANDS_GOOD_TO_BAD[2]
+                    } else {
+                        COLORBLIND_BANDS_GOOD_TO_BAD[0]
+                    })
+                } else {
+                    srgb(if m.in_war {
+                        WAR_COLORS[1]
+                    } else {
+                        WAR_COLORS[0]
+                    })
+                }
+            },
         ),
     }
 }
@@ -529,11 +646,12 @@ fn paint_color_with_context(
     metrics: Option<NationMetrics>,
     controller_iso: &str,
     player: &str,
+    colorblind: bool,
 ) -> Color {
     if mode == MapMode::Politica {
         political_base_color(iso_num, controller_iso, player)
     } else {
-        paint_color(mode, iso_num, metrics)
+        paint_color_cb(mode, iso_num, metrics, colorblind)
     }
 }
 
@@ -593,6 +711,9 @@ fn recolor_nations_by_mode(
     mode: Res<MapMode>,
     presentation: Res<GlobePresentation>,
     focus: Res<NationFocus>,
+    settings: Res<crate::settings::GameSettings>,
+    intel: Res<crate::intel::IntelState>,
+    wars: Res<crate::war::ActiveWars>,
     changed: Query<(), Changed<NationEconomy>>,
     economies: Query<(&Nation, &NationEconomy)>,
     mut paints: Query<(
@@ -607,7 +728,14 @@ fn recolor_nations_by_mode(
     player: Res<crate::economy::PlayerNation>,
 ) {
     let player = player.iso();
-    if last_sig.is_some() && !mode.is_changed() && !presentation.is_changed() && changed.is_empty()
+    let colorblind = settings.graphics.colorblind_mode;
+    if last_sig.is_some()
+        && !mode.is_changed()
+        && !presentation.is_changed()
+        && !settings.is_changed()
+        && !intel.is_changed()
+        && !wars.is_changed()
+        && changed.is_empty()
     {
         return;
     }
@@ -617,7 +745,7 @@ fn recolor_nations_by_mode(
         .collect();
     controller_sig.sort();
     let mut sig = format!(
-        "{:?}|{:?}|{}|{}",
+        "{:?}|{:?}|cb={colorblind}|{}|{}",
         *mode,
         *presentation,
         player,
@@ -632,14 +760,26 @@ fn recolor_nations_by_mode(
                 } else {
                     0.0
                 };
+                let relation = if nation.iso_num == player {
+                    100.0
+                } else {
+                    intel.relation(player, &nation.iso_num)
+                };
+                let in_war = wars
+                    .fronts
+                    .iter()
+                    .any(|f| f.attacker == nation.iso_num || f.defender == nation.iso_num);
                 format!(
-                    "{}:{:.4}:{:.4}:{:.4}:{:.4}:{:?}",
+                    "{}:{:.4}:{:.4}:{:.4}:{:.4}:{:?}:{:.1}:{:.1}:{}",
                     nation.iso_num,
                     per_capita,
                     economy.energy_reserve_ratio,
                     economy.debt_to_gdp_pct,
                     economy.drought(),
-                    economy.bloc
+                    economy.bloc,
+                    relation,
+                    economy.stability_pct,
+                    in_war as u8
                 )
             })
             .collect();
@@ -658,6 +798,15 @@ fn recolor_nations_by_mode(
     let metrics: BTreeMap<String, NationMetrics> = economies
         .iter()
         .filter_map(|(nation, economy)| {
+            let relation = if nation.iso_num == player {
+                100.0
+            } else {
+                intel.relation(player, &nation.iso_num)
+            };
+            let in_war = wars
+                .fronts
+                .iter()
+                .any(|f| f.attacker == nation.iso_num || f.defender == nation.iso_num);
             (economy.population_m > 0.0).then_some((
                 nation.iso_num.clone(),
                 NationMetrics {
@@ -666,6 +815,9 @@ fn recolor_nations_by_mode(
                     debt_to_gdp_pct: economy.debt_to_gdp_pct,
                     drought_severity: economy.drought(),
                     bloc: economy.bloc,
+                    relation,
+                    stability_pct: economy.stability_pct,
+                    in_war,
                 },
             ))
         })
@@ -685,6 +837,7 @@ fn recolor_nations_by_mode(
                 metrics.get(effective_iso).copied(),
                 controller_iso,
                 player,
+                colorblind,
             ),
             *mode,
             is_map,
@@ -1890,6 +2043,9 @@ mod tests {
             debt_to_gdp_pct: 10.0,
             drought_severity: 0.0,
             bloc: None,
+            relation: 0.0,
+            stability_pct: 50.0,
+            in_war: false,
         };
         assert_color(
             paint_color(MapMode::Blocco, "380", Some(metrics)),
@@ -1932,6 +2088,9 @@ mod tests {
             debt_to_gdp_pct: debt,
             drought_severity: drought,
             bloc,
+            relation: 0.0,
+            stability_pct: 60.0,
+            in_war: false,
         };
         let assert_stops = |mode: MapMode, samples: &[NationMetrics]| {
             let model = mode.legend_model("380");
@@ -2007,6 +2166,9 @@ mod tests {
             debt_to_gdp_pct: 10.0,
             drought_severity: 0.0,
             bloc: None,
+            relation: 0.0,
+            stability_pct: 50.0,
+            in_war: false,
         };
         assert_color(
             paint_color(MapMode::Energia, "380", Some(bad)),
@@ -2051,6 +2213,9 @@ mod tests {
             debt_to_gdp_pct: 80.0,
             drought_severity: 0.1,
             bloc: Some(BlocId::Western),
+            relation: 30.0,
+            stability_pct: 75.0,
+            in_war: false,
         };
         assert_eq!(
             color_channels(paint_color_with_context(
@@ -2059,6 +2224,7 @@ mod tests {
                 Some(metrics),
                 "643",
                 "380",
+                false,
             )),
             color_channels(paint_color(MapMode::PilProCapite, "804", Some(metrics),))
         );

@@ -862,7 +862,7 @@ pub(crate) fn draw_quarterly_report_modal(
                 });
             crate::modals::modal_footer(ui, width, |ui| {
                     ui.horizontal(|ui| {
-ui.set_height(32.0);
+                        ui.set_height(32.0);
                         ui.label(
                             egui::RichText::new("Disattivabile in Impostazioni, scheda Grafica")
                                 .size(12.0)

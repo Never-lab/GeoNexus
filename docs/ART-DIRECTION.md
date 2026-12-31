@@ -10,7 +10,7 @@
 ## 1. Identità visiva
 
 **Nome interno:** *War Room 2026*  
-**Metafora:** sala operativa geopolitica moderna, strumenti di comando, cruscotto di Stato. Non è un videogioco, non è un intrattenimento: è una plancia di comando. Ogni schermo, ogni bottone, ogni illustrazione deve sembrare parte dello stesso sistema.
+**Metafora:** videogioco di grande strategia geopolitica moderno — sala operativa War Room 2026, strumenti di comando chiari e coesi. Ogni schermo, ogni bottone, ogni illustrazione deve sembrare parte dello stesso linguaggio visivo.
 
 **Caratteristiche distintive:**
 - Sfondi scuri opachi (void/deep/panel), mai bianchi o chiari.
@@ -48,11 +48,7 @@ Tutti i colori vivono in `native/src/theme.rs`. Le illustrazioni **devono usare 
 
 ## 3. Stile visuale: illustrazioni originali fittizie
 
-**Regola di contenuto:** ogni immagine è inventata e disegnata da codice
-(`native/tools/generate_scenes.py`, `native/tools/generate_portraits.py`). Mai
-fotografie, persone reali o somiglianze volute, bandiere, sagome geografiche,
-monumenti, loghi o marchi reali. Per cambiare un'immagine si modifica il
-generatore e lo si rilancia, non il PNG.
+**Regola di contenuto:** stile unico **War Room 2026 illustrato** con **leader e partiti interamente fittizi**. Ogni immagine è inventata e generata tramite pipeline dedicate (`native/tools/generate_scenes.py`, `native/tools/generate_portraits.py` e asset documentati in [CREDITS.md](../CREDITS.md)). Mai fotografie di persone reali, somiglianze volute, loghi o marchi reali.
 
 Tutti i media UI del progetto sono gestiti in modo centralizzato da `native/src/artwork.rs` tramite `ArtKey` (zero file esterni a runtime, zero dipendenze aggiuntive, decodifica PNG nativa via `bevy::image::Image::from_buffer`):
 

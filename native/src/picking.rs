@@ -497,24 +497,49 @@ fn refresh_nation_look(
     }
 }
 
+fn window_title_for_selection<'a>(
+    selected: Option<&str>,
+    economies: impl Iterator<Item = (&'a str, &'a str)>,
+    nations: impl Iterator<Item = (&'a str, &'a str)>,
+) -> String {
+    let Some(iso) = selected else {
+        return "GeoNexus".into();
+    };
+    let name = economies
+        .into_iter()
+        .find(|(n_iso, _)| *n_iso == iso)
+        .map(|(_, name)| name)
+        .or_else(|| {
+            nations
+                .into_iter()
+                .find(|(n_iso, _)| *n_iso == iso)
+                .map(|(_, name)| name)
+        });
+    match name {
+        Some(name) => format!("GeoNexus - {name}"),
+        None => "GeoNexus".into(),
+    }
+}
+
 fn update_window_title(
     focus: Res<NationFocus>,
     nations: Query<&Nation>,
+    economies: Query<(&Nation, &crate::economy::NationEconomy)>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     if !focus.is_changed() {
         return;
     }
     if let Ok(mut window) = windows.single_mut() {
-        window.title = match focus.selected.as_deref().and_then(|iso| {
+        window.title = window_title_for_selection(
+            focus.selected.as_deref(),
+            economies
+                .iter()
+                .map(|(n, e)| (n.iso_num.as_str(), e.name.as_str())),
             nations
                 .iter()
-                .find(|nation| nation.iso_num == iso)
-                .map(|nation| nation.name.as_str())
-        }) {
-            Some(name) => format!("GeoNexus - {name}"),
-            None => "GeoNexus".into(),
-        };
+                .map(|n| (n.iso_num.as_str(), n.name.as_str())),
+        );
     }
 }
 

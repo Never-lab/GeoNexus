@@ -395,6 +395,7 @@ impl Plugin for WarRoomAudioPlugin {
             .add_systems(
                 Update,
                 (
+                    poll_pending_music_tracks,
                     apply_audio_volumes,
                     tick_pending_sfx,
                     (detect_crisis_alert, detect_politics_stingers)
@@ -408,8 +409,16 @@ impl Plugin for WarRoomAudioPlugin {
     }
 }
 
-fn setup_audio_assets(
+type MusicTrackPair = (Vec<f32>, Vec<f32>);
+
+/// Background music synthesis receiver so startup stays non-blocking (#155).
+#[derive(Resource)]
+struct PendingMusicTracks(std::sync::Mutex<Option<std::sync::mpsc::Receiver<MusicTrackPair>>>);
+
+#[allow(clippy::too_many_arguments)]
+fn poll_pending_music_tracks(
     mut commands: Commands,
+    pending: Option<Res<PendingMusicTracks>>,
     mut clips: ResMut<Assets<SynthClip>>,
     settings: Option<Res<GameSettings>>,
     phase: Option<Res<State<PlayPhase>>>,
@@ -417,18 +426,22 @@ fn setup_audio_assets(
     events: Option<Res<EventState>>,
     mut mix: ResMut<MusicMixState>,
 ) {
-    let score = clips.add(SynthClip::from_mono(synth_music_base(SAMPLE_RATE)));
-    let tension = clips.add(SynthClip::from_mono(synth_music_tension(SAMPLE_RATE)));
-    let ui_click = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::UiClick)));
-    let nation_select = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::NationSelect)));
-    let pause = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Pause)));
-    let resume = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Resume)));
-    let alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Alert)));
-    let law_passed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::LawPassed)));
-    let law_rejected = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::LawRejected)));
-    let treaty_signed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::TreatySigned)));
-    let scandal = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Scandal)));
-    let critical_alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::CriticalAlert)));
+    let Some(pending) = pending else {
+        return;
+    };
+    let received = pending
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().and_then(|rx| rx.try_recv().ok()));
+    let Some((base_samples, tension_samples)) = received else {
+        return;
+    };
+    if let Ok(mut guard) = pending.0.lock() {
+        *guard = None;
+    }
+    let score = clips.add(SynthClip::from_mono(base_samples));
+    let tension = clips.add(SynthClip::from_mono(tension_samples));
     let audio = settings
         .as_deref()
         .map(|settings| settings.audio.clone())
@@ -457,6 +470,32 @@ fn setup_audio_assets(
             music_bus * tension_level * MUSIC_TENSION_MAX_MIX,
         )),
     ));
+    commands.remove_resource::<PendingMusicTracks>();
+}
+
+fn setup_audio_assets(mut commands: Commands, mut clips: ResMut<Assets<SynthClip>>) {
+    // Synthesize the two 96 s music stems off the main thread so the menu
+    // becomes interactive immediately (#155).
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("geonexus-music-synth".into())
+        .spawn(move || {
+            let base = synth_music_base(SAMPLE_RATE);
+            let tension = synth_music_tension(SAMPLE_RATE);
+            let _ = tx.send((base, tension));
+        });
+    commands.insert_resource(PendingMusicTracks(std::sync::Mutex::new(Some(rx))));
+
+    let ui_click = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::UiClick)));
+    let nation_select = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::NationSelect)));
+    let pause = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Pause)));
+    let resume = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Resume)));
+    let alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Alert)));
+    let law_passed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::LawPassed)));
+    let law_rejected = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::LawRejected)));
+    let treaty_signed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::TreatySigned)));
+    let scandal = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Scandal)));
+    let critical_alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::CriticalAlert)));
     commands.insert_resource(AudioAssets {
         ui_click,
         nation_select,

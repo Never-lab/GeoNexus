@@ -279,6 +279,8 @@ pub(crate) fn draw_tab_energy(
     placement: &mut PlantPlacementState,
     land_index: Option<&crate::countries::CountryLandIndex>,
     province_index: Option<&crate::map::ProvinceIndex>,
+    tab: &mut UiTab,
+    politics_ui: &mut PoliticsUiState,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
@@ -687,7 +689,7 @@ pub(crate) fn draw_tab_energy(
                             );
                         });
                         if option.kind == "nuclear" && nuclear_locked {
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 crate::icons::icon(
                                     ui,
                                     Icon::AlertTriangle,
@@ -701,6 +703,22 @@ pub(crate) fn draw_tab_energy(
                                     .size(13.0)
                                     .color(crate::theme::TEXT_WARN),
                                 );
+                                if theme::button(
+                                    ui,
+                                    "Apri legge →",
+                                    ButtonVariant::Ghost,
+                                    ButtonSize::Small,
+                                )
+                                .on_hover_text(
+                                    "Apre Politica → Leggi sul Piano Nucleare di Nuova Generazione (SMR)",
+                                )
+                                .clicked()
+                                {
+                                    sfx.play(SfxKind::UiClick);
+                                    politics_ui.tab = PoliticsSubTab::Laws;
+                                    politics_ui.selected_law = "nuclear_revival".to_string();
+                                    *tab = UiTab::Politics;
+                                }
                             });
                         }
                     });

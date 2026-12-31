@@ -739,7 +739,7 @@ pub(crate) fn draw_tab_government(
                     });
                     ui.add_space(8.0);
                     ui.columns(4, |cols| {
-                        draw_mini_stat_bar(&mut cols[0], "Comp.", pm.competence);
+                        draw_mini_stat_bar(&mut cols[0], "Competenza", pm.competence);
                         draw_mini_stat_bar(&mut cols[1], "Lealtà", pm.loyalty);
                         draw_mini_stat_bar(&mut cols[2], "Carisma", pm.charisma);
                         draw_mini_stat_bar(&mut cols[3], "Integrità", pm.integrity);
@@ -760,7 +760,7 @@ pub(crate) fn draw_tab_government(
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(format!(
-                                "Dicasteri {}/{} · Comp. {}",
+                                "Dicasteri {}/{} · Competenza {}",
                                 mods.filled_ministries,
                                 mods.total_ministries,
                                 mods.avg_competence.round() as i32
@@ -928,127 +928,184 @@ pub(crate) fn draw_tab_government(
                     .iter()
                     .find(|person| person.ministry == Some(ministry));
                 let is_scandal = minister.is_some_and(|person| person.in_scandal);
+                let expanded = gov_ui.expanded_ministries.contains(&ministry);
                 crate::theme::section().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        crate::icons::icon(
-                            ui,
-                            ministry_icon(meta.icon_key),
-                            18.0,
-                            crate::theme::ACCENT_BRASS,
-                        );
-                        ui.label(
-                            egui::RichText::new(meta.label)
-                                .font(crate::theme::font_ui_regular(ui.ctx(), 16.0))
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if is_scandal {
-                                ui.label(
-                                    egui::RichText::new("Scandalo")
-                                        .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
-                                        .color(crate::theme::ACCENT_CRIMSON),
-                                );
-                            }
-                        });
-                    });
-                    ui.label(
-                        egui::RichText::new(meta.primary_impact)
-                            .size(13.0)
-                            .color(crate::theme::ACCENT_STEEL),
-                    );
-                    ui.separator();
                     if let Some(person) = minister {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 12.0;
+                            ui.spacing_mut().item_spacing.x = 10.0;
                             draw_politician_portrait_in_roster(
                                 ui,
                                 person,
                                 &player.politicians,
                                 Some(&player.iso_num),
-                                72.0,
+                                44.0,
                             );
                             ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                ui.label(
-                                    egui::RichText::new(person.full_name())
-                                        .font(crate::theme::font_ui_regular(ui.ctx(), 18.0))
-                                        .color(crate::theme::TEXT_PRIMARY),
-                                );
-                                ui.horizontal_wrapped(|ui| {
-                                    draw_party_pill(ui, &player, person);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.horizontal(|ui| {
+                                    crate::icons::icon(
+                                        ui,
+                                        ministry_icon(meta.icon_key),
+                                        15.0,
+                                        crate::theme::ACCENT_BRASS,
+                                    );
                                     ui.label(
-                                        egui::RichText::new(&person.ideology_label)
-                                            .size(13.0)
+                                        egui::RichText::new(meta.label)
+                                            .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
                                             .color(crate::theme::TEXT_SECONDARY),
                                     );
+                                    if is_scandal {
+                                        ui.label(
+                                            egui::RichText::new("Scandalo")
+                                                .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                                                .color(crate::theme::ACCENT_CRIMSON),
+                                        );
+                                    }
                                 });
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(person.full_name())
+                                            .font(crate::theme::font_ui_regular(ui.ctx(), 15.0))
+                                            .color(crate::theme::TEXT_PRIMARY),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "· Competenza {}",
+                                            person.competence
+                                        ))
+                                        .size(12.0)
+                                        .color(crate::theme::TEXT_MUTED),
+                                    );
+                                });
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let toggle_label = if expanded { "Chiudi" } else { "Dettagli" };
+                                    if theme::button(
+                                        ui,
+                                        toggle_label,
+                                        ButtonVariant::Ghost,
+                                        ButtonSize::Small,
+                                    )
+                                    .clicked()
+                                    {
+                                        if expanded {
+                                            gov_ui
+                                                .expanded_ministries
+                                                .retain(|m| *m != ministry);
+                                        } else {
+                                            gov_ui.expanded_ministries.push(ministry);
+                                        }
+                                    }
+                                    if theme::button(
+                                        ui,
+                                        "Dossier",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                    )
+                                    .clicked()
+                                    {
+                                        gov_ui.dossier = Some(person.id.clone());
+                                    }
+                                },
+                            );
+                        });
+                        if expanded {
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(meta.primary_impact)
+                                    .size(12.0)
+                                    .color(crate::theme::ACCENT_STEEL),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                draw_party_pill(ui, &player, person);
+                                ui.label(
+                                    egui::RichText::new(&person.ideology_label)
+                                        .size(12.0)
+                                        .color(crate::theme::TEXT_SECONDARY),
+                                );
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "{} anni · {}",
+                                        "· {} anni · {}",
                                         person.age, person.birthplace
                                     ))
-                                    .size(13.0)
+                                    .size(12.0)
                                     .color(crate::theme::TEXT_MUTED),
                                 );
                             });
-                        });
-                        ui.add_space(6.0);
-                        ui.columns(3, |cols| {
-                            draw_mini_stat_bar(&mut cols[0], "Comp.", person.competence);
-                            draw_mini_stat_bar(&mut cols[1], "Lealtà", person.loyalty);
-                            draw_mini_stat_bar(&mut cols[2], "Integrità", person.integrity);
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for trait_id in &person.traits {
-                                draw_trait_pill(ui, *trait_id);
-                            }
-                        });
-                        ui.add_space(5.0);
-                        ui.horizontal_wrapped(|ui| {
-                            if theme::button(
-                                ui,
-                                "Dossier",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Medium,
-                            )
-                            .clicked()
-                            {
-                                gov_ui.dossier = Some(person.id.clone());
-                            }
-                            if theme::button_enabled(
-                                ui,
-                                "Revoca",
-                                ButtonVariant::Danger,
-                                ButtonSize::Medium,
-                                is_gov,
-                            )
-                            .on_disabled_hover_text(
-                                "Azione riservata al Governo in carica (sei all’Opposizione)",
-                            )
-                            .clicked()
-                                && is_gov
-                            {
-                                pending = Some(GovAction::Dismiss(ministry));
-                            }
-                            if theme::button_enabled(
-                                ui,
-                                "Sostituisci",
-                                ButtonVariant::Secondary,
-                                ButtonSize::Medium,
-                                is_gov,
-                            )
-                            .on_disabled_hover_text(
-                                "Azione riservata al Governo in carica (sei all’Opposizione)",
-                            )
-                            .clicked()
-                                && is_gov
-                            {
-                                gov_ui.candidate_search.clear();
-                                gov_ui.replace_ministry = Some(ministry);
-                            }
-                        });
+                            ui.add_space(4.0);
+                            ui.columns(3, |cols| {
+                                draw_mini_stat_bar(&mut cols[0], "Competenza", person.competence);
+                                draw_mini_stat_bar(&mut cols[1], "Lealtà", person.loyalty);
+                                draw_mini_stat_bar(&mut cols[2], "Integrità", person.integrity);
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for trait_id in &person.traits {
+                                    draw_trait_pill(ui, *trait_id);
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if theme::button_enabled(
+                                    ui,
+                                    "Sostituisci",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Small,
+                                    is_gov,
+                                )
+                                .on_disabled_hover_text(
+                                    "Azione riservata al Governo in carica (sei all’Opposizione)",
+                                )
+                                .clicked()
+                                    && is_gov
+                                {
+                                    gov_ui.candidate_search.clear();
+                                    gov_ui.replace_ministry = Some(ministry);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if theme::button_enabled(
+                                            ui,
+                                            "Revoca",
+                                            ButtonVariant::Danger,
+                                            ButtonSize::Small,
+                                            is_gov,
+                                        )
+                                        .on_disabled_hover_text(
+                                            "Azione riservata al Governo in carica (sei all’Opposizione)",
+                                        )
+                                        .clicked()
+                                            && is_gov
+                                        {
+                                            pending = Some(GovAction::Dismiss(ministry));
+                                        }
+                                    },
+                                );
+                            });
+                        }
                     } else {
+                        ui.horizontal(|ui| {
+                            crate::icons::icon(
+                                ui,
+                                ministry_icon(meta.icon_key),
+                                18.0,
+                                crate::theme::ACCENT_BRASS,
+                            );
+                            ui.label(
+                                egui::RichText::new(meta.label)
+                                    .font(crate::theme::font_ui_regular(ui.ctx(), 16.0))
+                                    .color(crate::theme::TEXT_PRIMARY),
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(meta.primary_impact)
+                                .size(13.0)
+                                .color(crate::theme::ACCENT_STEEL),
+                        );
+                        ui.separator();
                         ui.label(
                             egui::RichText::new("Vacante, malus operativo")
                                 .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))

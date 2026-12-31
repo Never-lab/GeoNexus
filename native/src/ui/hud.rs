@@ -497,15 +497,23 @@ pub(crate) fn draw_hud_date_box(
     })
 }
 
-/// HUD speed cluster: pause/play button and 0.5x–8x labels. The running (or
+/// HUD speed cluster: pause/play button, +1g step, and 0.5x–8x labels. The running (or
 /// preselected) speed is one surface step up, Play is the brass action.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_speed_controls(
     ui: &mut egui::Ui,
     time_speed: &mut ClockSpeed,
+    phase: PlayPhase,
+    clock: &mut GameClock,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    news: &mut NewsLog,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
+    show_quarterly_briefing: bool,
 ) {
     let paused = time_speed.speed == GameSpeed::Paused;
+    let blocked = phase != PlayPhase::Running || time_blocked(overlay, world);
     ui.scope(|ui| {
         // The HUD right slot is laid out right-to-left and centred: children
         // added first end up on the right.
@@ -516,14 +524,22 @@ pub(crate) fn draw_speed_controls(
             .rev()
         {
             let label = candidate.label();
+            let digit_hint = match candidate {
+                GameSpeed::X0_5 => "0",
+                GameSpeed::X1 => "1",
+                GameSpeed::X2 => "2",
+                GameSpeed::X4 => "3",
+                GameSpeed::X8 => "4",
+                GameSpeed::Paused => "",
+            };
             let preselected = paused && overlay.pause_last_running_speed == candidate;
             let active = !paused && time_speed.speed == candidate;
             let tooltip = if paused {
                 format!(
-                    "Preseleziona velocità {label} (resta in pausa finché non premi Play o Spazio)"
+                    "Preseleziona velocità {label} (tasto {digit_hint} · resta in pausa finché non premi Play o Spazio)"
                 )
             } else {
-                format!("Velocità {label}")
+                format!("Velocità {label} (tasto {digit_hint})")
             };
             if theme::segmented_button(ui, label, active || preselected, true)
                 .on_hover_text(tooltip)
@@ -532,10 +548,35 @@ pub(crate) fn draw_speed_controls(
                 overlay.select_speed(time_speed, candidate, sfx);
             }
         }
-        let (glyph, variant, tooltip) = if paused {
-            (Icon::Play, ButtonVariant::Primary, "Riprendi simulazione")
+        if theme::button_enabled(
+            ui,
+            "+1g",
+            ButtonVariant::Ghost,
+            ButtonSize::Small,
+            !blocked,
+        )
+        .on_hover_text(if blocked {
+            "Avanzamento bloccato da modale o decisione in corso"
         } else {
-            (Icon::Pause, ButtonVariant::Ghost, "Metti in pausa")
+            "Avanza manualmente di un giorno"
+        })
+        .clicked()
+            && !blocked
+        {
+            advance_one_day(clock, world, economies, news, show_quarterly_briefing);
+        }
+        let (glyph, variant, tooltip) = if paused {
+            (
+                Icon::Play,
+                ButtonVariant::Primary,
+                "Riprendi simulazione (Spazio)",
+            )
+        } else {
+            (
+                Icon::Pause,
+                ButtonVariant::Ghost,
+                "Metti in pausa (Spazio)",
+            )
         };
         let pause_clicked =
             theme::icon_button(ui, glyph, variant, ButtonSize::Medium, Some(tooltip)).clicked();

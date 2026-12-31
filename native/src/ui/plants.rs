@@ -242,6 +242,30 @@ fn globe_badge_visible(world: Vec3, cam_pos: Vec3) -> bool {
 
 /// Draws crisp 2D energy-plant badges for the player and selected nation on the
 /// 2D flat map (and when zoomed in on the 3D globe), aligned with 3D miniature
+/// Groups nearby screen-space plant markers so distant/world zoom stays readable (#141).
+pub(crate) fn cluster_plant_markers(
+    points: &[(usize, egui::Pos2)],
+    min_dist: f32,
+) -> Vec<Vec<usize>> {
+    let mut clusters: Vec<(egui::Pos2, Vec<usize>)> = Vec::new();
+    for &(idx, pos) in points {
+        if let Some((center, members)) = clusters
+            .iter_mut()
+            .find(|(c, _)| c.distance(pos) <= min_dist)
+        {
+            let n = members.len() as f32;
+            *center = egui::pos2(
+                (center.x * n + pos.x) / (n + 1.0),
+                (center.y * n + pos.y) / (n + 1.0),
+            );
+            members.push(idx);
+        } else {
+            clusters.push((pos, vec![idx]));
+        }
+    }
+    clusters.into_iter().map(|(_, members)| members).collect()
+}
+
 /// positions so clicking any 3D power plant opens Energia directly.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_plant_badges_overlay(
@@ -325,38 +349,113 @@ pub(crate) fn draw_plant_badges_overlay(
                 continue;
             }
             let close_3d_map = view == MapView::Map && cam_pos.z < 89.2;
-            let hit_r = if close_3d_map {
-                radius + 9.0
-            } else {
-                radius + 4.5
-            };
-            let is_hovered = pointer.is_some_and(|p| p.distance(pos) <= hit_r);
-            // When zoomed into the 2.5D flat map (camera tilted), keep the 3D
-            // power plant unobstructed; show crisp highlight ring only on hover.
             if close_3d_map {
+                let hit_r = radius + 9.0;
+                let is_hovered = pointer.is_some_and(|p| p.distance(pos) <= hit_r);
                 if is_hovered {
                     let accent = plant_color32(plant.kind);
                     painter.circle_stroke(pos, radius + 4.0, egui::Stroke::new(2.0, accent));
+                    hovered_info = Some(PlantMarkerInfo::from_plant(
+                        &nation.iso_num,
+                        &nation.name,
+                        economy.population_m,
+                        plant,
+                    ));
+                    if clicked_frame && iso == player_iso {
+                        clicked_plant_region = Some(None);
+                    }
                 }
-            } else {
-                paint_plant_badge(
-                    &painter,
-                    pos,
-                    radius,
-                    plant.kind,
-                    plant.build_days_left > 0,
-                    is_hovered,
-                );
             }
-            if is_hovered {
-                hovered_info = Some(PlantMarkerInfo::from_plant(
-                    &nation.iso_num,
-                    &nation.name,
-                    economy.population_m,
-                    plant,
-                ));
-                if clicked_frame && iso == player_iso {
-                    clicked_plant_region = Some(None);
+        }
+        // Cluster overlapping badges when zoomed out so icons do not bury Italy (#141).
+        let close_3d_map = view == MapView::Map && cam_pos.z < 89.2;
+        if !close_3d_map {
+            let mut projected: Vec<(usize, egui::Pos2)> = Vec::new();
+            for (idx, shown) in player_plants.shown.iter().enumerate() {
+                let world = match view {
+                    MapView::Map => shown.on_map,
+                    MapView::Globe => {
+                        if !globe_badge_visible(shown.on_globe, cam_pos) {
+                            continue;
+                        }
+                        shown.on_globe
+                    }
+                };
+                let Ok(vp) = camera.world_to_viewport(cam_transform, world) else {
+                    continue;
+                };
+                let pos = egui::pos2(vp.x, vp.y);
+                if !rect.contains(pos) {
+                    continue;
+                }
+                let badge_rect =
+                    egui::Rect::from_center_size(pos, egui::vec2(radius * 2.0, radius * 2.0));
+                if overlaps_shell(block, &badge_rect) {
+                    continue;
+                }
+                projected.push((idx, pos));
+            }
+            for members in cluster_plant_markers(&projected, 22.0) {
+                if members.len() == 1 {
+                    let idx = members[0];
+                    let shown = &player_plants.shown[idx];
+                    let (_, pos) = projected.iter().find(|(i, _)| *i == idx).copied().unwrap();
+                    let is_hovered = pointer.is_some_and(|p| p.distance(pos) <= radius + 4.5);
+                    paint_plant_badge(
+                        &painter,
+                        pos,
+                        radius,
+                        shown.plant.kind,
+                        shown.plant.build_days_left > 0,
+                        is_hovered,
+                    );
+                    if is_hovered {
+                        hovered_info = Some(PlantMarkerInfo::from_plant(
+                            &nation.iso_num,
+                            &nation.name,
+                            economy.population_m,
+                            shown.plant,
+                        ));
+                        if clicked_frame && iso == player_iso {
+                            clicked_plant_region = Some(None);
+                        }
+                    }
+                } else {
+                    let mut sum = egui::Vec2::ZERO;
+                    for &m in &members {
+                        if let Some((_, p)) = projected.iter().find(|(i, _)| *i == m) {
+                            sum += p.to_vec2();
+                        }
+                    }
+                    let center = (sum / members.len() as f32).to_pos2();
+                    let cr = radius + 2.5;
+                    let is_hovered = pointer.is_some_and(|p| p.distance(center) <= cr + 4.0);
+                    painter.circle(
+                        center,
+                        cr,
+                        egui::Color32::from_rgba_unmultiplied(24, 30, 42, 238),
+                        egui::Stroke::new(if is_hovered { 2.0 } else { 1.3 }, theme::ACCENT_BRASS),
+                    );
+                    painter.text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        format!("×{}", members.len()),
+                        theme::font_ui_bold(ctx, 11.0),
+                        theme::TEXT_PRIMARY,
+                    );
+                    if is_hovered {
+                        if let Some(first) = members.first().map(|&m| &player_plants.shown[m]) {
+                            hovered_info = Some(PlantMarkerInfo::from_plant(
+                                &nation.iso_num,
+                                &nation.name,
+                                economy.population_m,
+                                first.plant,
+                            ));
+                        }
+                        if clicked_frame && iso == player_iso {
+                            clicked_plant_region = Some(None);
+                        }
+                    }
                 }
             }
         }
@@ -1061,12 +1160,13 @@ pub(crate) fn draw_nexus_map_overlay(
         // Clickable War Front badge riding directly on the real moving contact line!
         let (mid_lat, mid_lon) = geo.contact;
         if let Some(fpos) = project_geo(mid_lat, mid_lon, 0.036) {
+            let pct = front.attacker_progress.abs().round() as i32;
             let status_txt = if front.attacker_progress.abs() < 1.5 {
                 "Stallo".to_string()
             } else if front.attacker_progress > 0.0 {
-                format!("{} +{:.0}%", att.name, front.attacker_progress.abs())
+                format!("{} +{pct}%", att.name)
             } else {
-                format!("{} +{:.0}%", def.name, front.attacker_progress.abs())
+                format!("{} +{pct}%", def.name)
             };
             let tag = format!("FRONTE {} · {}", def.name.to_uppercase(), status_txt);
             let galley =

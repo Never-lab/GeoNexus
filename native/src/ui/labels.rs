@@ -1,9 +1,9 @@
 use super::*;
 
 /// Shared label candidates (globe + flat map): priority labels (player,
-/// selected, hovered) first, then ALL remaining nations ordered by GDP desc so
-/// medium and smaller countries (e.g. Europe) also get cleanly labeled whenever
-/// screen space allows, rather than stopping at 40.
+/// selected, hovered) first, then major nations weighted by GDP and geographic
+/// footprint so Russia, Poland, Norway, Libya, Sudan, Saudi Arabia, and
+/// Greenland outrank tiny microstates at world zoom (#141, #144).
 pub(crate) fn label_candidates(
     economies: &Query<(&Nation, &mut NationEconomy)>,
     player: &str,
@@ -14,7 +14,11 @@ pub(crate) fn label_candidates(
     let ranked: Vec<(String, f64)> = economies
         .iter()
         .filter(|(_, economy)| !economy.annexed)
-        .map(|(nation, economy)| (nation.iso_num.clone(), economy.gdp_b))
+        .map(|(nation, economy)| {
+            let pop_weight = economy.population_m.max(0.1).sqrt() * 12.0;
+            let score = economy.gdp_b + pop_weight * 6.0;
+            (nation.iso_num.clone(), score)
+        })
         .collect();
     label_candidate_order(ranked, player, selected, hovered)
 }
@@ -1353,7 +1357,7 @@ pub(crate) fn draw_globe_labels(
     let by_iso = labels_by_iso_cached(ctx, centroids);
     let rect = ctx.viewport_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::new("globe-labels"),
     ));
 
@@ -1623,7 +1627,7 @@ pub(crate) fn draw_map_labels(
     let by_iso = labels_by_iso_cached(ctx, centroids);
     let rect = ctx.viewport_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::new("map-labels"),
     ));
     let (base_font, ortho_height) = map_label_metrics(camera, cam_transform, &rect);
@@ -1840,7 +1844,7 @@ pub(crate) fn draw_province_highlight(
     let dark = egui::Color32::from_rgba_unmultiplied(20, 24, 30, (165.0 * vis) as u8);
     let accent = egui::Color32::from_rgba_unmultiplied(236, 224, 194, (205.0 * vis) as u8);
     let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
+        egui::Order::Background,
         egui::Id::new("province-highlight"),
     ));
     let dark_stroke = egui::Stroke::new(2.0, dark);

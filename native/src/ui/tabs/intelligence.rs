@@ -212,7 +212,7 @@ pub(crate) fn draw_tab_intelligence(
     ui.columns(4, |columns| {
         crate::theme::stat_note(
             &mut columns[0],
-            "IP disponibili",
+            "Punti Intelligence (IP)",
             &format!("{:.0}/100", agency.intel_points().floor()),
             "",
             crate::theme::TEXT_PRIMARY,

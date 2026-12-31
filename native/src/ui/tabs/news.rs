@@ -56,14 +56,39 @@ pub(crate) fn news_severity_color(severity: &str) -> egui::Color32 {
     }
 }
 
+/// Maps a news item to its actionable tab, optional foreign nation ISO, and
+/// Italian CTA label (#146).
+pub(crate) fn news_action_target(
+    item: &NewsItem,
+    player_iso: &str,
+) -> Option<(UiTab, Option<String>, &'static str)> {
+    let valid_iso = (!item.nation_iso.is_empty()
+        && world_isos().any(|iso| iso == item.nation_iso.as_str()))
+    .then(|| item.nation_iso.clone());
+    let foreign_iso = valid_iso.filter(|iso| iso != player_iso);
+    match item.category.as_str() {
+        "energy" => Some((UiTab::Energy, None, "Apri Energia →")),
+        "economy" => Some((UiTab::Economy, None, "Apri Economia →")),
+        "politics" => Some((UiTab::Politics, None, "Apri Politica →")),
+        "war" => Some((UiTab::War, foreign_iso, "Apri Guerra →")),
+        "diplomacy" => Some((UiTab::World, foreign_iso, "Apri Mondo →")),
+        "intelligence" => Some((UiTab::Intelligence, foreign_iso, "Apri Intelligence →")),
+        "ai" => Some((UiTab::State, None, "Apri Stato →")),
+        _ => foreign_iso.map(|iso| (UiTab::World, Some(iso), "Apri Nazione →")),
+    }
+}
+
 pub(crate) fn draw_news_card(
     ui: &mut egui::Ui,
     item: &NewsItem,
     index: usize,
-    clickable: bool,
+    highlighted: bool,
+    scroll_to: bool,
+    action_label: Option<&str>,
 ) -> bool {
     let accent = news_severity_color(&item.severity);
     let wash = ui.painter().add(egui::Shape::Noop);
+    let clickable = action_label.is_some();
     let card = crate::theme::row().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -105,19 +130,46 @@ pub(crate) fn draw_news_card(
                         .wrap(),
                     );
                 }
+                if let Some(cta) = action_label {
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new(cta)
+                            .size(12.0)
+                            .color(crate::theme::ACCENT_BRASS),
+                    );
+                }
             });
         });
     });
     let rect = card.response.rect;
+    if highlighted {
+        ui.painter().set(
+            wash,
+            egui::Shape::rect_filled(
+                rect.expand2(egui::vec2(crate::theme::LEDGER_BLEED, 0.0)),
+                crate::theme::RADIUS_SM,
+                egui::Color32::from_rgba_unmultiplied(197, 163, 90, 32),
+            ),
+        );
+        ui.painter().rect_stroke(
+            rect.expand2(egui::vec2(crate::theme::LEDGER_BLEED, 0.0)),
+            crate::theme::RADIUS_SM,
+            egui::Stroke::new(1.5, crate::theme::ACCENT_BRASS),
+            egui::StrokeKind::Inside,
+        );
+    }
     let response = ui.interact(
         rect,
         ui.id()
             .with(("news-card", index, item.day, item.title.as_str())),
         egui::Sense::click(),
     );
+    if scroll_to {
+        response.scroll_to_me(Some(egui::Align::Center));
+    }
     if clickable {
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.hovered() {
+        if response.hovered() && !highlighted {
             ui.painter().set(
                 wash,
                 egui::Shape::rect_filled(
@@ -133,12 +185,14 @@ pub(crate) fn draw_news_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_news(
     player_iso: &str,
     ui: &mut egui::Ui,
     news: &NewsLog,
     world_ui: &mut WorldUiState,
     focus: &mut NationFocus,
+    tab: &mut UiTab,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
@@ -181,18 +235,37 @@ pub(crate) fn draw_tab_news(
         return;
     }
     ui.spacing_mut().item_spacing.y = 0.0;
+    let should_scroll = world_ui.scroll_to_highlighted_news;
+    let mut scrolled = false;
     for (index, item) in filtered.iter().enumerate() {
-        let clickable =
-            !item.nation_iso.is_empty() && world_isos().any(|iso| iso == item.nation_iso.as_str());
-        if draw_news_card(ui, item, index, clickable) && clickable {
-            sfx.play(SfxKind::NationSelect);
-            let iso = item.nation_iso.clone();
-            focus.selected = Some(iso.clone());
-            focus.hovered = None;
-            focus.hovered_province = None;
-            if iso != player_iso {
-                overlay.drawer_open = false;
+        let highlighted = world_ui
+            .highlighted_news_key
+            .as_ref()
+            .is_some_and(|(day, title)| *day == item.day && title == &item.title);
+        let scroll_to = highlighted && should_scroll && !scrolled;
+        if scroll_to {
+            scrolled = true;
+        }
+        let target = news_action_target(item, player_iso);
+        let action_label = target.as_ref().map(|(_, _, label)| *label);
+        if draw_news_card(ui, item, index, highlighted, scroll_to, action_label) {
+            if let Some((dest_tab, foreign_iso, _)) = target {
+                sfx.play(SfxKind::UiClick);
+                world_ui.highlighted_news_key = Some((item.day, item.title.clone()));
+                if let Some(iso) = foreign_iso {
+                    focus.selected = Some(iso);
+                    focus.hovered = None;
+                    focus.hovered_province = None;
+                    overlay.drawer_open = dest_tab != UiTab::World;
+                } else {
+                    focus.selected = Some(player_iso.to_string());
+                    overlay.drawer_open = true;
+                }
+                *tab = dest_tab;
             }
         }
+    }
+    if scrolled || should_scroll {
+        world_ui.scroll_to_highlighted_news = false;
     }
 }

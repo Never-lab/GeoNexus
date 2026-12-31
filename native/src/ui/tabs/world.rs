@@ -421,93 +421,106 @@ pub(crate) fn draw_tab_world(
             }
         }
     });
-    struct WorldRow {
-        iso: String,
-        name: String,
-        gdp_b: f64,
-        meta_text: String,
-        rel: i64,
-        treaties: i64,
-        at_war: bool,
-        has_trade: bool,
-        has_energy: bool,
-        sanctioned: bool,
-    }
     let q = world_ui.search.trim().to_lowercase();
-    let mut rows: Vec<WorldRow> = economies
-        .iter()
-        .map(|(_, nation)| nation)
-        .filter(|nation| nation.iso_num != player_iso && !nation.annexed)
-        .filter_map(|nation| {
-            if !q.is_empty()
-                && !nation.name.to_lowercase().contains(&q)
-                && !nation.continent.to_lowercase().contains(&q)
-            {
-                return None;
+    let cache_key = format!(
+        "{player_iso}|{}|{:?}|{q}|{}|{}|{}|{}|{}",
+        clock.day,
+        world_ui.filter,
+        world.wars.fronts.len(),
+        world.diplomacy.treaties.len(),
+        world.diplomacy.treaties.iter().filter(|t| t.active).count(),
+        world.intel.sanctions_by(player_iso).len(),
+        economies.iter().len()
+    );
+    if world_ui.cached_world_key.as_deref() != Some(cache_key.as_str()) {
+        // Count active treaties per partner once in O(treaties) instead of O(nations*treaties).
+        let mut treaty_counts: std::collections::HashMap<&str, i64> =
+            std::collections::HashMap::new();
+        for treaty in &world.diplomacy.treaties {
+            if !treaty.active {
+                continue;
             }
-            let rel = world.intel.relation(player_iso, &nation.iso_num);
-            let at_war = world.wars.at_war(player_iso, &nation.iso_num);
-            let has_trade = player.trades_with(&nation.iso_num);
-            let has_energy = player
-                .energy_partner_isos()
-                .iter()
-                .any(|iso| iso == &nation.iso_num);
-            let treaties = world
-                .diplomacy
-                .treaties
-                .iter()
-                .filter(|treaty| {
-                    treaty.active
-                        && ((treaty.a == player_iso && treaty.b == nation.iso_num)
-                            || (treaty.a == nation.iso_num && treaty.b == player_iso))
-                })
-                .count();
-            let sanctioned = world.intel.sanctions_against(player_iso, &nation.iso_num);
-            let keep = match world_ui.filter {
-                WorldFilter::Major => nation.is_major,
-                WorldFilter::Allies => {
-                    rel >= 40.0
-                        || has_trade
-                        || treaties > 0
-                        || nation
-                            .alliances
-                            .iter()
-                            .any(|alliance| player.has_alliance(alliance))
+            if treaty.a == player_iso {
+                *treaty_counts.entry(treaty.b.as_str()).or_insert(0) += 1;
+            } else if treaty.b == player_iso {
+                *treaty_counts.entry(treaty.a.as_str()).or_insert(0) += 1;
+            }
+        }
+        let mut built: Vec<CachedWorldRow> = economies
+            .iter()
+            .map(|(_, nation)| nation)
+            .filter(|nation| nation.iso_num != player_iso && !nation.annexed)
+            .filter_map(|nation| {
+                if !q.is_empty()
+                    && !nation.name.to_lowercase().contains(&q)
+                    && !nation.continent.to_lowercase().contains(&q)
+                {
+                    return None;
                 }
-                WorldFilter::Rivals => rel < -15.0 || at_war || sanctioned,
-                WorldFilter::All => true,
-            };
-            if !keep {
-                return None;
-            }
-            let meta_text = format!(
-                "PIL {} · {}",
-                crate::economy::format_billions(nation.gdp_b),
-                nation
-                    .bloc
-                    .map(|bloc| bloc.label().to_string())
-                    .unwrap_or_else(|| if nation.alliances.is_empty() {
-                        nation.continent.clone()
-                    } else {
-                        nation.alliances.join(", ")
-                    })
-            );
-            Some(WorldRow {
-                iso: nation.iso_num.clone(),
-                name: nation.name.clone(),
-                gdp_b: nation.gdp_b,
-                meta_text,
-                rel: rel.round() as i64,
-                treaties: treaties as i64,
-                at_war,
-                has_trade,
-                has_energy,
-                sanctioned,
+                let rel = world.intel.relation(player_iso, &nation.iso_num);
+                let at_war = world.wars.at_war(player_iso, &nation.iso_num);
+                let has_trade = player.trades_with(&nation.iso_num);
+                let has_energy = player
+                    .energy_partner_isos()
+                    .iter()
+                    .any(|iso| iso == &nation.iso_num);
+                let treaties = treaty_counts
+                    .get(nation.iso_num.as_str())
+                    .copied()
+                    .unwrap_or(0);
+                let sanctioned = world.intel.sanctions_against(player_iso, &nation.iso_num);
+                let keep = match world_ui.filter {
+                    WorldFilter::Major => nation.is_major,
+                    WorldFilter::Allies => {
+                        rel >= 40.0
+                            || has_trade
+                            || treaties > 0
+                            || nation
+                                .alliances
+                                .iter()
+                                .any(|alliance| player.has_alliance(alliance))
+                    }
+                    WorldFilter::Rivals => rel < -15.0 || at_war || sanctioned,
+                    WorldFilter::All => true,
+                };
+                if !keep {
+                    return None;
+                }
+                let meta_text = format!(
+                    "PIL {} · {}",
+                    crate::economy::format_billions(nation.gdp_b),
+                    nation
+                        .bloc
+                        .map(|bloc| bloc.label().to_string())
+                        .unwrap_or_else(|| if nation.alliances.is_empty() {
+                            nation.continent.clone()
+                        } else {
+                            nation.alliances.join(", ")
+                        })
+                );
+                Some(CachedWorldRow {
+                    iso: nation.iso_num.clone(),
+                    name: nation.name.clone(),
+                    gdp_b: nation.gdp_b,
+                    meta_text,
+                    rel: rel.round() as i64,
+                    treaties,
+                    at_war,
+                    has_trade,
+                    has_energy,
+                    sanctioned,
+                })
             })
-        })
-        .collect();
-    rows.sort_by(|a, b| b.gdp_b.total_cmp(&a.gdp_b));
-    let total_rows = rows.len();
+            .collect();
+        built.sort_by(|a, b| b.gdp_b.total_cmp(&a.gdp_b));
+        world_ui.cached_world_rows = built;
+        world_ui.cached_world_key = Some(cache_key);
+        #[cfg(test)]
+        {
+            world_ui.world_rebuild_count += 1;
+        }
+    }
+    let total_rows = world_ui.cached_world_rows.len();
     let visible_rows = world_visible_count(total_rows, world_ui.world_limit);
     let mut show_more = false;
     ui.horizontal(|ui| {
@@ -531,12 +544,11 @@ pub(crate) fn draw_tab_world(
             });
         }
     });
-    rows.truncate(visible_rows);
     let can_gov_act = world.campaign.player_government;
     let mut pending_action: Option<(String, crate::foreign::ForeignAction)> = None;
     let mut pending_select: Option<(String, bool)> = None;
-    for row in rows {
-        let WorldRow {
+    for row in world_ui.cached_world_rows.iter().take(visible_rows) {
+        let CachedWorldRow {
             iso,
             name,
             meta_text,
@@ -548,6 +560,12 @@ pub(crate) fn draw_tab_world(
             sanctioned,
             ..
         } = row;
+        let rel = *rel;
+        let treaties = *treaties;
+        let at_war = *at_war;
+        let has_trade = *has_trade;
+        let has_energy = *has_energy;
+        let sanctioned = *sanctioned;
         let rel_color = if at_war {
             crate::theme::ACCENT_CRIMSON
         } else if rel >= 0 {
@@ -564,10 +582,10 @@ pub(crate) fn draw_tab_world(
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                crate::flags::draw_flag(ui, &iso, 14.0);
+                crate::flags::draw_flag(ui, iso, 14.0);
                 let name_response = ui.add(
                     egui::Label::new(
-                        egui::RichText::new(&name)
+                        egui::RichText::new(name.as_str())
                             .size(14.0)
                             .color(crate::theme::TEXT_PRIMARY),
                     )
@@ -576,7 +594,7 @@ pub(crate) fn draw_tab_world(
                 );
                 let name_response = name_response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(&name);
+                    .on_hover_text(name.as_str());
                 if name_response.clicked() {
                     pending_select = Some((iso.clone(), false));
                 }
@@ -588,7 +606,7 @@ pub(crate) fn draw_tab_world(
                     );
                 });
             });
-            let mut meta = meta_text;
+            let mut meta = meta_text.clone();
             if treaties > 0 {
                 meta.push_str(&format!(
                     " · {treaties} {}",

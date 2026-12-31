@@ -61,6 +61,10 @@ impl Default for AudioSettings {
     }
 }
 
+pub const DEFAULT_UI_SCALE: f32 = 1.0;
+pub const MIN_UI_SCALE: f32 = 0.85;
+pub const MAX_UI_SCALE: f32 = 1.35;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GraphicsSettings {
@@ -69,6 +73,9 @@ pub struct GraphicsSettings {
     pub cap_dpr: bool,
     pub reduced_animations: bool,
     pub show_fps: bool,
+    pub ui_scale: f32,
+    pub colorblind_mode: bool,
+    pub monitor_index: Option<usize>,
 }
 
 impl Default for GraphicsSettings {
@@ -79,6 +86,9 @@ impl Default for GraphicsSettings {
             cap_dpr: false,
             reduced_animations: false,
             show_fps: false,
+            ui_scale: DEFAULT_UI_SCALE,
+            colorblind_mode: false,
+            monitor_index: None,
         }
     }
 }
@@ -94,6 +104,10 @@ pub struct GameSettings {
     pub graphics: GraphicsSettings,
     #[serde(default = "default_true")]
     pub show_quarterly_briefing: bool,
+    #[serde(default)]
+    pub language: crate::i18n::Lang,
+    #[serde(default = "default_true")]
+    pub auto_save: bool,
 }
 
 impl Default for GameSettings {
@@ -102,7 +116,17 @@ impl Default for GameSettings {
             audio: AudioSettings::default(),
             graphics: GraphicsSettings::default(),
             show_quarterly_briefing: true,
+            language: crate::i18n::Lang::It,
+            auto_save: true,
         }
+    }
+}
+
+fn clamp_ui_scale(value: f32) -> f32 {
+    if !value.is_finite() {
+        DEFAULT_UI_SCALE
+    } else {
+        value.clamp(MIN_UI_SCALE, MAX_UI_SCALE)
     }
 }
 
@@ -179,11 +203,28 @@ pub fn parse_settings_value(value: &Value) -> GameSettings {
                 graphics.and_then(|g| g.get("showFps")),
                 defaults.graphics.show_fps,
             ),
+            ui_scale: graphics
+                .and_then(|g| g.get("uiScale"))
+                .and_then(Value::as_f64)
+                .map_or(DEFAULT_UI_SCALE, |v| clamp_ui_scale(v as f32)),
+            colorblind_mode: parse_bool(
+                graphics.and_then(|g| g.get("colorblindMode")),
+                defaults.graphics.colorblind_mode,
+            ),
+            monitor_index: graphics
+                .and_then(|g| g.get("monitorIndex"))
+                .and_then(Value::as_u64)
+                .map(|v| v as usize),
         },
         show_quarterly_briefing: parse_bool(
             value.get("showQuarterlyBriefing"),
             defaults.show_quarterly_briefing,
         ),
+        language: match value.get("language").and_then(Value::as_str) {
+            Some("en") => crate::i18n::Lang::En,
+            _ => crate::i18n::Lang::It,
+        },
+        auto_save: parse_bool(value.get("autoSave"), defaults.auto_save),
     }
 }
 
@@ -198,8 +239,13 @@ pub fn sanitize_settings(settings: &GameSettings) -> GameSettings {
             music_volume: clamp01_f32(settings.audio.music_volume, defaults.audio.music_volume),
             sfx_volume: clamp01_f32(settings.audio.sfx_volume, defaults.audio.sfx_volume),
         },
-        graphics: settings.graphics.clone(),
+        graphics: GraphicsSettings {
+            ui_scale: clamp_ui_scale(settings.graphics.ui_scale),
+            ..settings.graphics.clone()
+        },
         show_quarterly_briefing: settings.show_quarterly_briefing,
+        language: settings.language,
+        auto_save: settings.auto_save,
     }
 }
 
@@ -239,24 +285,33 @@ pub fn save_settings_to(path: &Path, settings: &GameSettings) -> Result<(), Stri
 /// wgpu surface/device at startup on the tested AMD driver (Bevy 0.20/wgpu 30),
 /// so it falls back to borderless fullscreen (`DisplayMode::Borderless` stays
 /// borderless fullscreen, `Windowed` stays windowed).
-pub fn window_mode_for(mode: DisplayMode) -> WindowMode {
+pub fn monitor_selection_for(monitor_index: Option<usize>) -> MonitorSelection {
+    match monitor_index {
+        Some(index) => MonitorSelection::Index(index),
+        None => MonitorSelection::Primary,
+    }
+}
+
+pub fn window_mode_for_monitor(mode: DisplayMode, monitor_index: Option<usize>) -> WindowMode {
+    let monitor = monitor_selection_for(monitor_index);
     match mode {
         DisplayMode::Fullscreen => {
             #[cfg(target_os = "windows")]
             {
-                WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+                WindowMode::BorderlessFullscreen(monitor)
             }
             #[cfg(not(target_os = "windows"))]
             {
-                WindowMode::Fullscreen(
-                    MonitorSelection::Primary,
-                    bevy::window::VideoModeSelection::Current,
-                )
+                WindowMode::Fullscreen(monitor, bevy::window::VideoModeSelection::Current)
             }
         }
-        DisplayMode::Borderless => WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+        DisplayMode::Borderless => WindowMode::BorderlessFullscreen(monitor),
         DisplayMode::Windowed => WindowMode::Windowed,
     }
+}
+
+pub fn window_mode_for(mode: DisplayMode) -> WindowMode {
+    window_mode_for_monitor(mode, None)
 }
 
 /// Electron `getWindowedBounds` formula on the monitor logical size (Bevy
@@ -319,7 +374,7 @@ pub fn graphics_profile(settings: &GraphicsSettings) -> GraphicsProfile {
 }
 
 #[derive(Resource, Default)]
-pub struct AppliedDisplayMode(pub Option<DisplayMode>);
+pub struct AppliedDisplayMode(pub Option<(DisplayMode, Option<usize>)>);
 
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct FpsMeter {
@@ -357,10 +412,12 @@ impl Plugin for SettingsPlugin {
         // mode. Mark it as applied so the first Update does not reassign the
         // same fullscreen mode (which reconfigures the swapchain mid-first
         // frame and can lose the surface/device on some Windows drivers).
-        let initial_mode = app
-            .world()
-            .get_resource::<GameSettings>()
-            .map(|settings| settings.graphics.display_mode);
+        let initial_mode = app.world().get_resource::<GameSettings>().map(|settings| {
+            (
+                settings.graphics.display_mode,
+                settings.graphics.monitor_index,
+            )
+        });
         app.init_resource::<GameSettings>()
             .insert_resource(AppliedDisplayMode(initial_mode))
             .init_resource::<FpsMeter>()
@@ -384,14 +441,15 @@ fn apply_display_mode(
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
 ) {
     let mode = settings.graphics.display_mode;
-    if applied.0 == Some(mode) {
+    let monitor_index = settings.graphics.monitor_index;
+    if applied.0 == Some((mode, monitor_index)) {
         return;
     }
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
-    applied.0 = Some(mode);
-    window.mode = window_mode_for(mode);
+    applied.0 = Some((mode, monitor_index));
+    window.mode = window_mode_for_monitor(mode, monitor_index);
     match mode {
         DisplayMode::Fullscreen | DisplayMode::Borderless => {
             window.resizable = false;
@@ -668,6 +726,31 @@ mod tests {
         graphics.quality = GraphicsQuality::Performance;
         let capped_perf = graphics_profile(&graphics);
         assert!(!capped_perf.atmosphere && !capped_perf.stars);
+    }
+
+    #[test]
+    fn accessibility_settings_sanitize_and_round_trip() {
+        let mut s = GameSettings::default();
+        s.graphics.ui_scale = 2.5;
+        s.graphics.colorblind_mode = true;
+        s.graphics.monitor_index = Some(1);
+        let san = sanitize_settings(&s);
+        assert_eq!(san.graphics.ui_scale, MAX_UI_SCALE);
+        assert!(san.graphics.colorblind_mode);
+        assert_eq!(san.graphics.monitor_index, Some(1));
+        assert_eq!(monitor_selection_for(None), MonitorSelection::Primary);
+        assert_eq!(monitor_selection_for(Some(1)), MonitorSelection::Index(1));
+        let val = serde_json::json!({
+            "graphics": {
+                "uiScale": f64::NAN,
+                "colorblindMode": true,
+                "monitorIndex": 0
+            }
+        });
+        let parsed = parse_settings_value(&val);
+        assert_eq!(parsed.graphics.ui_scale, DEFAULT_UI_SCALE);
+        assert!(parsed.graphics.colorblind_mode);
+        assert_eq!(parsed.graphics.monitor_index, Some(0));
     }
 
     #[test]

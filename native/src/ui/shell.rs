@@ -28,6 +28,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) sfx: ResMut<'w, SfxRequests>,
     pub(crate) fps: Res<'w, FpsMeter>,
     pub(crate) camera_focus: ResMut<'w, CameraFocus>,
+    pub(crate) tutorial: ResMut<'w, crate::tutorial::TutorialState>,
 }
 
 /// The simulated world as the UI and the daily tick see it.
@@ -63,7 +64,6 @@ pub(crate) const HUD_HEIGHT: f32 = 60.0;
 pub(crate) const DRAWER_HEADER_HEIGHT: f32 = 104.0;
 /// Horizontal padding of the drawer: every block sits on this one column.
 pub(crate) const DRAWER_PAD_X: f32 = 20.0;
-pub(crate) const DRAWER_FOOTER_ROW_HEIGHT: f32 = 32.0;
 pub(crate) const DRAWER_FOOTER_PAD_Y: f32 = 12.0;
 
 /// Expanded command drawer width: `clamp(540px, 40vw, 660px)` so enlarged HD
@@ -114,14 +114,13 @@ pub(crate) fn inspector_max_height(viewport_height: f32) -> f32 {
 }
 
 /// Drawer footer height from the wrapped notice height (0 when empty):
-/// top 1px divider + padding + buttons + notice gap/text + padding.
+/// only renders when there is a notice message (#136).
 pub(crate) fn drawer_footer_height(notice_height: f32) -> f32 {
-    let notice = if notice_height > 0.0 {
-        6.0 + notice_height
-    } else {
+    if notice_height <= 0.0 {
         0.0
-    };
-    1.0 + DRAWER_FOOTER_PAD_Y + DRAWER_FOOTER_ROW_HEIGHT + notice + DRAWER_FOOTER_PAD_Y
+    } else {
+        1.0 + DRAWER_FOOTER_PAD_Y + notice_height + DRAWER_FOOTER_PAD_Y
+    }
 }
 
 /// Rail/drawer tab icon mapping (web `App.tsx:1845-1864`, `1361-1385`).
@@ -155,41 +154,92 @@ pub(crate) fn drawer_art(tab: UiTab) -> Option<crate::artwork::ArtKey> {
     }
 }
 
-/// Per-tab rail alerts derived from real state (web `App.tsx:1391-1426`).
-/// Overview/intelligence warnings need engine helpers not ported yet and stay
-/// off rather than inventing thresholds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Per-tab rail alerts derived from real state with counts, reasons, and
+/// `Alt+1..9` shortcut hints (#136).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RailAlerts {
-    pub(crate) government: bool,
-    pub(crate) energy: bool,
-    pub(crate) politics: bool,
+    pub(crate) state_count: usize,
+    pub(crate) state_reason: Option<String>,
+    pub(crate) government_count: usize,
+    pub(crate) government_reason: Option<String>,
+    pub(crate) economy_count: usize,
+    pub(crate) economy_reason: Option<String>,
+    pub(crate) energy_count: usize,
+    pub(crate) energy_reason: Option<String>,
+    pub(crate) politics_count: usize,
+    pub(crate) politics_reason: Option<String>,
     pub(crate) world_proposals: usize,
-    pub(crate) war: bool,
+    pub(crate) war_count: usize,
+    pub(crate) war_reason: Option<String>,
+    pub(crate) intel_count: usize,
+    pub(crate) intel_reason: Option<String>,
+    pub(crate) news_unread: usize,
 }
 
 impl RailAlerts {
-    pub(crate) fn alert_for(self, tab: UiTab) -> bool {
+    pub(crate) fn count_for(&self, tab: UiTab) -> usize {
         match tab {
-            UiTab::Government => self.government,
-            UiTab::Energy => self.energy,
-            UiTab::Politics => self.politics,
-            UiTab::World => self.world_proposals > 0,
-            UiTab::War => self.war,
-            UiTab::State | UiTab::Economy | UiTab::Intelligence | UiTab::News => false,
+            UiTab::State => self.state_count,
+            UiTab::Government => self.government_count,
+            UiTab::Economy => self.economy_count,
+            UiTab::Energy => self.energy_count,
+            UiTab::Politics => self.politics_count,
+            UiTab::World => self.world_proposals,
+            UiTab::War => self.war_count,
+            UiTab::Intelligence => self.intel_count,
+            UiTab::News => self.news_unread,
         }
     }
 
-    pub(crate) fn tooltip_for(self, tab: UiTab) -> String {
+    #[cfg(test)]
+    pub(crate) fn alert_for(&self, tab: UiTab) -> bool {
+        self.count_for(tab) > 0
+    }
+
+    pub(crate) fn shortcut_for(tab: UiTab) -> &'static str {
         match tab {
+            UiTab::State => "Alt+1",
+            UiTab::Government => "Alt+2",
+            UiTab::Economy => "Alt+3",
+            UiTab::Energy => "Alt+4",
+            UiTab::Politics => "Alt+5",
+            UiTab::World => "Alt+6",
+            UiTab::War => "Alt+7",
+            UiTab::Intelligence => "Alt+8",
+            UiTab::News => "Alt+9",
+        }
+    }
+
+    pub(crate) fn tooltip_for(&self, tab: UiTab) -> String {
+        let key = Self::shortcut_for(tab);
+        let base = match tab {
+            UiTab::World => "Mondo, Trattati & Vertici",
+            _ => tab.title(),
+        };
+        let reason: Option<String> = match tab {
+            UiTab::State => self.state_reason.clone(),
+            UiTab::Government => self.government_reason.clone(),
+            UiTab::Economy => self.economy_reason.clone(),
+            UiTab::Energy => self.energy_reason.clone(),
+            UiTab::Politics => self.politics_reason.clone(),
             UiTab::World if self.world_proposals == 1 => {
-                "Mondo — 1 proposta diplomatica in arrivo".to_string()
+                Some("1 proposta diplomatica in arrivo".to_string())
             }
-            UiTab::World if self.world_proposals > 1 => format!(
-                "Mondo — {} proposte diplomatiche in arrivo",
+            UiTab::World if self.world_proposals > 1 => Some(format!(
+                "{} proposte diplomatiche in arrivo",
                 self.world_proposals
-            ),
-            UiTab::World => "Mondo, Trattati & Vertici".to_string(),
-            _ => tab.title().to_string(),
+            )),
+            UiTab::War => self.war_reason.clone(),
+            UiTab::Intelligence => self.intel_reason.clone(),
+            UiTab::News if self.news_unread == 1 => Some("1 notizia non letta".to_string()),
+            UiTab::News if self.news_unread > 1 => {
+                Some(format!("{} notizie non lette", self.news_unread))
+            }
+            _ => None,
+        };
+        match reason {
+            Some(detail) => format!("{base} ({key}) — {detail}"),
+            None => format!("{base} ({key})"),
         }
     }
 }
@@ -221,9 +271,17 @@ pub(crate) fn draw_nation_panel(
     mut app_exit: MessageWriter<AppExit>,
 ) -> Result {
     let player_iso = world.player.iso();
-    // Apply the single source of truth for the war-room egui style each frame.
+    // Apply the single source of truth for the war-room egui style and user UI scale (#149).
     let ctx = contexts.ctx_mut()?;
     crate::theme::apply_theme(ctx);
+    let desired_zoom = shell
+        .settings
+        .graphics
+        .ui_scale
+        .clamp(crate::settings::MIN_UI_SCALE, crate::settings::MAX_UI_SCALE);
+    if (ctx.zoom_factor() - desired_zoom).abs() > 0.005 {
+        ctx.set_zoom_factor(desired_zoom);
+    }
     // ensure z-order: hud 20, drawer 25 (set via block rects below)
     let phase = **shell.phase;
     let next_phase = &mut shell.next_phase;
@@ -475,7 +533,18 @@ pub(crate) fn draw_nation_panel(
                         }
                     }
                     ui.add_space(8.0);
-                    draw_speed_controls(ui, &mut time_speed, overlay, sfx);
+                    draw_speed_controls(
+                        ui,
+                        &mut time_speed,
+                        phase,
+                        &mut clock,
+                        &mut world,
+                        &mut economies,
+                        &mut news,
+                        overlay,
+                        sfx,
+                        settings.show_quarterly_briefing,
+                    );
                     ui.add_space(8.0);
                     let date_resp =
                         draw_hud_date_box(ui, clock.day, time_speed.hour, time_speed.speed);
@@ -698,38 +767,302 @@ pub(crate) fn draw_nation_panel(
                 0,
                 egui::Color32::WHITE,
             ));
-            draw_news_ticker(player_iso, ui, &news, focus, &mut tab, overlay, sfx);
+            draw_news_ticker(
+                player_iso, ui, &news, world_ui, focus, &mut tab, overlay, sfx,
+            );
         });
     block.ticker = Some(ui_rect(ticker.response.rect));
     let viewport = ctx.viewport_rect();
-    // Shell cards float in `Order::Middle`: above the background map UI and
-    // below `Order::Foreground` (modals, KPI popover, map labels) and
-    // `Order::Tooltip` (hover tooltip, widget tooltips).
-    let gov_warning = player.as_ref().is_some_and(|economy| {
-        let mods = cabinet::compute_modifiers(economy);
-        mods.active_scandals > 0 || mods.filled_ministries < mods.total_ministries
-    });
+    // Initial paused start invite pill (#136): clears itself once time runs.
+    if phase == PlayPhase::Running
+        && clock.day == 0
+        && time_speed.speed == GameSpeed::Paused
+        && !overlay.any_modal_open()
+        && !decision_pending(&world.events, &world.mandate, &world.nexus)
+    {
+        egui::Area::new(egui::Id::new("start-paused-invite"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, [0.0, HUD_HEIGHT + 10.0])
+            .show(ctx, |ui| {
+                theme::popover_frame().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.label(
+                            egui::RichText::new(
+                                "Simulazione in pausa · esamina la situazione e scegli quando iniziare",
+                            )
+                            .size(13.0)
+                            .color(theme::TEXT_PRIMARY),
+                        );
+                        if theme::button_with_icon(
+                            ui,
+                            "Avvia (Spazio)",
+                            Icon::Play,
+                            ButtonVariant::Primary,
+                            ButtonSize::Small,
+                        )
+                        .clicked()
+                        {
+                            overlay.select_speed(&mut time_speed, GameSpeed::X1, sfx);
+                        }
+                    });
+                });
+            });
+    }
+    // Track real tutorial completion from player actions and render compact guide (#91).
+    if phase == PlayPhase::Running {
+        if let Some(ref p) = player {
+            if !shell.tutorial.budget_done && notice.message.to_lowercase().contains("manovra") {
+                shell.tutorial.mark_budget_done();
+            }
+            if !shell.tutorial.energy_done
+                && shell
+                    .player_plants
+                    .shown
+                    .iter()
+                    .any(|s| s.plant.build_days_left > 0)
+            {
+                shell.tutorial.mark_energy_done();
+            }
+            if !shell.tutorial.parliament_done && p.active_bill.is_some() {
+                shell.tutorial.mark_parliament_done();
+            }
+        }
+        if shell.tutorial.is_active()
+            && !overlay.any_modal_open()
+            && !decision_pending(&world.events, &world.mandate, &world.nexus)
+        {
+            let step = shell.tutorial.current_step();
+            let lang = settings.language;
+            egui::Area::new(egui::Id::new("tutorial-guide-card"))
+                .order(egui::Order::Middle)
+                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -52.0])
+                .show(ctx, |ui| {
+                    theme::popover_frame().show(ui, |ui| {
+                        ui.set_max_width(440.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(crate::i18n::tr(
+                                    lang,
+                                    crate::i18n::TextKey::TutorialTitle,
+                                ))
+                                .size(12.0)
+                                .color(theme::ACCENT_BRASS),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("· {}", step.title()))
+                                    .size(12.0)
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                        });
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(step.instruction())
+                                    .size(12.0)
+                                    .color(theme::TEXT_SECONDARY),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let (cta_label, target_tab) = match step {
+                                crate::tutorial::TutorialStep::Budget => {
+                                    ("Apri Economia", UiTab::Economy)
+                                }
+                                crate::tutorial::TutorialStep::Energy => {
+                                    ("Apri Energia", UiTab::Energy)
+                                }
+                                crate::tutorial::TutorialStep::Parliament => {
+                                    ("Apri Politica", UiTab::Politics)
+                                }
+                                crate::tutorial::TutorialStep::Complete => {
+                                    ("Apri Stato", UiTab::State)
+                                }
+                            };
+                            if theme::button(
+                                ui,
+                                cta_label,
+                                ButtonVariant::Primary,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
+                                sfx.play(SfxKind::UiClick);
+                                *tab = target_tab;
+                                overlay.drawer_open = true;
+                            }
+                            if theme::button(
+                                ui,
+                                crate::i18n::tr(lang, crate::i18n::TextKey::TutorialSkip),
+                                ButtonVariant::Ghost,
+                                ButtonSize::Small,
+                            )
+                            .clicked()
+                            {
+                                sfx.play(SfxKind::UiClick);
+                                shell.tutorial.skip();
+                            }
+                        });
+                    });
+                });
+        } else if shell.tutorial.skipped
+            && shell.tutorial.current_step() != crate::tutorial::TutorialStep::Complete
+            && overlay.drawer_open
+            && *tab == UiTab::State
+            && !overlay.any_modal_open()
+        {
+            let lang = settings.language;
+            egui::Area::new(egui::Id::new("tutorial-resume-pill"))
+                .order(egui::Order::Middle)
+                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -52.0])
+                .show(ctx, |ui| {
+                    if theme::button(
+                        ui,
+                        crate::i18n::tr(lang, crate::i18n::TextKey::TutorialResume),
+                        ButtonVariant::Secondary,
+                        ButtonSize::Small,
+                    )
+                    .clicked()
+                    {
+                        sfx.play(SfxKind::UiClick);
+                        shell.tutorial.resume();
+                    }
+                });
+        }
+    }
+    // Keep seen news synced when the player views the News tab (#136).
+    let total_news = news.structured_items().len();
+    if overlay.drawer_open && *tab == UiTab::News {
+        world_ui.seen_news_count = total_news;
+    }
+    let unread_news = total_news.saturating_sub(world_ui.seen_news_count);
+    let mut state_reasons: Vec<&str> = Vec::new();
+    let mut state_count = 0usize;
+    if !world.events.alerts.is_empty() {
+        state_count += world.events.alerts.len();
+        state_reasons.push("allerta crisi");
+    }
+    if world.mandate.council.open {
+        state_count += 1;
+        state_reasons.push("consiglio mensile");
+    }
+    if crate::initiative::open_ultimatum(&world.wars, player_iso).is_some() {
+        state_count += 1;
+        state_reasons.push("ultimatum aperto");
+    }
+    let (gov_count, gov_reason) = player
+        .as_ref()
+        .map(|economy| {
+            let mods = cabinet::compute_modifiers(economy);
+            let vacant = mods.total_ministries.saturating_sub(mods.filled_ministries);
+            let count = (mods.active_scandals + vacant) as usize;
+            let reason = if mods.active_scandals > 0 && vacant > 0 {
+                Some(format!(
+                    "{} scandali, {} dicasteri vacanti",
+                    mods.active_scandals, vacant
+                ))
+            } else if mods.active_scandals > 0 {
+                Some(format!("{} scandalo/i in corso", mods.active_scandals))
+            } else if vacant > 0 {
+                Some(format!("{vacant} dicastero/i vacanti"))
+            } else {
+                None
+            };
+            (count, reason)
+        })
+        .unwrap_or((0, None));
+    let (econ_count, econ_reason) = player
+        .as_ref()
+        .map(|economy| {
+            let mut count = 0usize;
+            let mut parts: Vec<&str> = Vec::new();
+            if economy.monthly_balance_b < -2.0 {
+                count += 1;
+                parts.push("saldo mensile negativo");
+            }
+            if economy.spread_bps > 220.0 {
+                count += 1;
+                parts.push("spread elevato");
+            }
+            if economy.treasury_b < 0.0 {
+                count += 1;
+                parts.push("cassa in rosso");
+            }
+            let reason = (!parts.is_empty()).then(|| parts.join(" · "));
+            (count, reason)
+        })
+        .unwrap_or((0, None));
+    let (energy_count, energy_reason) = player
+        .as_ref()
+        .map(|economy| {
+            if economy.energy_reserve_ratio < 0.96 {
+                (
+                    1,
+                    Some(format!(
+                        "copertura rete {:.0}%",
+                        economy.energy_reserve_ratio * 100.0
+                    )),
+                )
+            } else {
+                (0, None)
+            }
+        })
+        .unwrap_or((0, None));
+    let (pol_count, pol_reason) = player
+        .as_ref()
+        .map(|economy| {
+            let mut count = 0usize;
+            let mut parts: Vec<&str> = Vec::new();
+            let strikes = economy.active_strikes().len();
+            if strikes > 0 {
+                count += strikes;
+                parts.push("scioperi attivi");
+            }
+            if economy.unrest_pct > 50.0 {
+                count += 1;
+                parts.push("tensioni sociali");
+            }
+            if economy.next_election_day.saturating_sub(clock.day) <= 180 {
+                count += 1;
+                parts.push("elezioni vicine");
+            }
+            let reason = (!parts.is_empty()).then(|| parts.join(" · "));
+            (count, reason)
+        })
+        .unwrap_or((0, None));
+    let war_count = world
+        .wars
+        .fronts
+        .iter()
+        .filter(|front| front.attacker == player_iso || front.defender == player_iso)
+        .count();
+    let intel_count = world
+        .intel
+        .agency(player_iso)
+        .map(|agency| agency.operations.len())
+        .unwrap_or(0);
     let alerts = RailAlerts {
-        government: gov_warning,
-        energy: player
-            .as_ref()
-            .is_some_and(|economy| economy.energy_reserve_ratio < 0.96),
-        politics: player.as_ref().is_some_and(|economy| {
-            !economy.active_strikes().is_empty()
-                || economy.unrest_pct > 50.0
-                || economy.next_election_day.saturating_sub(clock.day) <= 180
-        }),
+        state_count,
+        state_reason: (!state_reasons.is_empty()).then(|| state_reasons.join(" · ")),
+        government_count: gov_count,
+        government_reason: gov_reason,
+        economy_count: econ_count,
+        economy_reason: econ_reason,
+        energy_count,
+        energy_reason,
+        politics_count: pol_count,
+        politics_reason: pol_reason,
         world_proposals: world
             .diplomacy
             .proposals
             .iter()
             .filter(|proposal| proposal.to_iso == player_iso && proposal.expires_day > clock.day)
             .count(),
-        war: world
-            .wars
-            .fronts
-            .iter()
-            .any(|front| front.attacker == player_iso || front.defender == player_iso),
+        war_count,
+        war_reason: (war_count > 0).then(|| format!("{war_count} fronte/i attivo/i")),
+        intel_count,
+        intel_reason: (intel_count > 0).then(|| format!("{intel_count} operazione/i in corso")),
+        news_unread: unread_news,
     };
     // Nav rail: floating card LEFT_TOP (12, 70), 72px wide, scrollable.
     let rail = egui::Area::new(egui::Id::new("nav-rail"))
@@ -753,7 +1086,7 @@ pub(crate) fn draw_nation_panel(
                         .max_height(rail_max_height(viewport.height()))
                         .show(ui, |ui| {
                             ui.set_width(inner_w);
-                            draw_tab_rail(ui, &mut tab, alerts, overlay, sfx);
+                            draw_tab_rail(ui, &mut tab, &alerts, overlay, sfx);
                         });
                 });
         });
@@ -765,10 +1098,10 @@ pub(crate) fn draw_nation_panel(
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.y = 7.0;
-                let satellite_active =
-                    **presentation == crate::game::GlobePresentation::Geographic;
+                let satellite_active = **presentation == crate::game::GlobePresentation::Geographic;
                 if !satellite_active {
-                    draw_view_legend(player_iso,
+                    draw_view_legend(
+                        player_iso,
                         ui,
                         view,
                         *map_mode,
@@ -777,10 +1110,10 @@ pub(crate) fn draw_nation_panel(
                                 .unwrap_or(nation.name.as_str())
                         }),
                         marker_layer.visible,
+                        settings.graphics.colorblind_mode,
                     );
                 }
-                // Explicit LTR: the parent right-aligned top_down layout makes
-                // nested horizontal rows lay out right-to-left otherwise.
+                // Stable single-row dock separating Vista, Sfondo, Livelli, and Colori (#143).
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     theme::chrome_frame()
@@ -789,13 +1122,14 @@ pub(crate) fn draw_nation_panel(
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
+                                    ui.set_height(28.0);
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     if map_view_button(
                                         ui,
                                         "Mappa",
                                         Icon::Map,
                                         view == MapView::Map,
-                                        "Mappa tattica piana con confini, fronti e province",
+                                        "Vista: Mappa tattica 2.5D con confini, fronti e province",
                                     )
                                     .clicked()
                                     {
@@ -807,19 +1141,20 @@ pub(crate) fn draw_nation_panel(
                                         "Globo 3D",
                                         Icon::Globe,
                                         view == MapView::Globe,
-                                        "Globo 3D cartografico",
+                                        "Vista: Globo 3D cartografico",
                                     )
                                     .clicked()
                                     {
                                         sfx.play(SfxKind::UiClick);
                                         switch_map_view(next_view, MapView::Globe, focus);
                                     }
+                                    ui.separator();
                                     if map_view_button(
                                         ui,
                                         "Satellite",
                                         Icon::Eye,
                                         satellite_active,
-                                        "Vista satellitare pura dallo spazio (ISS · NASA Blue Marble senza colori politici)",
+                                        "Sfondo: immagini satellitari NASA Blue Marble",
                                     )
                                     .clicked()
                                     {
@@ -833,12 +1168,13 @@ pub(crate) fn draw_nation_panel(
                                             }
                                         };
                                     }
+                                    ui.separator();
                                     if map_view_button(
                                         ui,
                                         "Centrali",
                                         Icon::Zap,
                                         marker_layer.visible,
-                                        "Mostra/nascondi le icone delle centrali su Mappa e Globo",
+                                        "Livello: mostra/nascondi icone delle centrali",
                                     )
                                     .clicked()
                                     {
@@ -848,45 +1184,32 @@ pub(crate) fn draw_nation_panel(
                                 },
                             );
                         });
-                    if !satellite_active {
-                        theme::chrome_frame()
-                            .inner_margin(egui::Margin {
-                                left: 10,
-                                right: 8,
-                                top: 4,
-                                bottom: 4,
-                            })
-                            .show(ui, |ui| {
-                                ui.with_layout(
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-ui.set_height(28.0);
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        ui.label(
-                                            egui::RichText::new("Colori")
-                                                .size(13.0)
-                                                .color(theme::TEXT_MUTED),
-                                        );
-                                        if map_mode_combo(ui, &mut map_mode) {
-                                            sfx.play(SfxKind::UiClick);
-                                        }
-                                    },
-                                );
-                            });
-                    } else {
-                        theme::chrome_frame()
-                            .inner_margin(egui::Margin::symmetric(12, 10))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} · Immagini NASA Blue Marble",
-                                        view.label()
-                                    ))
-                                        .font(theme::font_ui_regular(ui.ctx(), 13.0))
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                            });
-                    }
+                    theme::chrome_frame()
+                        .inner_margin(egui::Margin {
+                            left: 10,
+                            right: 8,
+                            top: 4,
+                            bottom: 4,
+                        })
+                        .show(ui, |ui| {
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_height(28.0);
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(egui::RichText::new("Colori").size(12.0).color(
+                                        if satellite_active {
+                                            theme::TEXT_MUTED
+                                        } else {
+                                            theme::TEXT_SECONDARY
+                                        },
+                                    ));
+                                    if map_mode_combo(ui, &mut map_mode, !satellite_active) {
+                                        sfx.play(SfxKind::UiClick);
+                                    }
+                                },
+                            );
+                        });
                 });
             });
         });
@@ -946,54 +1269,45 @@ ui.set_height(28.0);
                             egui::pos2(card_rect.left(), card_rect.bottom() - footer_height),
                             egui::vec2(width, footer_height),
                         );
-                        ui.painter()
-                            .add(egui::Shape::Rect(egui::epaint::RectShape::new(
-                                footer_rect,
-                                egui::CornerRadius {
-                                    nw: 0,
-                                    ne: 0,
-                                    sw: theme::RADIUS_LG,
-                                    se: theme::RADIUS_LG,
+                        if footer_height > 0.0 {
+                            ui.painter()
+                                .add(egui::Shape::Rect(egui::epaint::RectShape::new(
+                                    footer_rect,
+                                    egui::CornerRadius {
+                                        nw: 0,
+                                        ne: 0,
+                                        sw: theme::RADIUS_LG,
+                                        se: theme::RADIUS_LG,
+                                    },
+                                    theme::DRAWER_FOOTER_BG,
+                                    egui::Stroke::NONE,
+                                    egui::StrokeKind::Inside,
+                                )));
+                            ui.painter().hline(
+                                footer_rect.x_range(),
+                                footer_rect.top() + 0.5,
+                                egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
+                            );
+                            let footer_inner = egui::Rect::from_min_max(
+                                egui::pos2(
+                                    footer_rect.left() + DRAWER_PAD_X,
+                                    footer_rect.top() + 1.0 + DRAWER_FOOTER_PAD_Y,
+                                ),
+                                egui::pos2(
+                                    footer_rect.right() - DRAWER_PAD_X,
+                                    footer_rect.bottom() - DRAWER_FOOTER_PAD_Y,
+                                ),
+                            );
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .max_rect(footer_inner)
+                                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                                |ui| {
+                                    ui.set_width((width - 2.0 * DRAWER_PAD_X).max(60.0));
+                                    draw_drawer_footer(ui, &notice);
                                 },
-                                theme::DRAWER_FOOTER_BG,
-                                egui::Stroke::NONE,
-                                egui::StrokeKind::Inside,
-                            )));
-                        ui.painter().hline(
-                            footer_rect.x_range(),
-                            footer_rect.top() + 0.5,
-                            egui::Stroke::new(1.0, theme::BORDER_SUBTLE),
-                        );
-                        let footer_inner = egui::Rect::from_min_max(
-                            egui::pos2(
-                                footer_rect.left() + DRAWER_PAD_X,
-                                footer_rect.top() + 1.0 + DRAWER_FOOTER_PAD_Y,
-                            ),
-                            egui::pos2(
-                                footer_rect.right() - DRAWER_PAD_X,
-                                footer_rect.bottom() - DRAWER_FOOTER_PAD_Y,
-                            ),
-                        );
-                        ui.scope_builder(
-                            egui::UiBuilder::new()
-                                .max_rect(footer_inner)
-                                .layout(egui::Layout::top_down(egui::Align::Min)),
-                            |ui| {
-                                ui.set_width((width - 2.0 * DRAWER_PAD_X).max(60.0));
-                                draw_drawer_footer(
-                                    ui,
-                                    phase,
-                                    &mut clock,
-                                    &mut world,
-                                    &mut economies,
-                                    &mut notice,
-                                    &mut news,
-                                    overlay,
-                                    sfx,
-                                    settings.show_quarterly_briefing,
-                                );
-                            },
-                        );
+                            );
+                        }
                         // Pinned Economy maneuver dock right above the footer so
                         // staged changes + CP + confirm stay visible while scrolling (#133).
                         let show_maneuver_dock = active == UiTab::Economy
@@ -1127,6 +1441,8 @@ ui.set_height(28.0);
                                                         &mut shell.placement,
                                                         shell.land_index.as_deref(),
                                                         shell.province_index.as_deref(),
+                                                        &mut tab,
+                                                        &mut shell.politics_ui,
                                                         overlay,
                                                         sfx,
                                                     ),
@@ -1175,7 +1491,7 @@ ui.set_height(28.0);
                                                     ),
                                                     UiTab::News => draw_tab_news(
                                                         player_iso, ui, &news, world_ui, focus,
-                                                        overlay, sfx,
+                                                        &mut tab, overlay, sfx,
                                                     ),
                                                 }
                                             });
@@ -1362,6 +1678,8 @@ ui.set_height(28.0);
             hovered_province.as_deref(),
             effective_hovered_plant,
             &world.intel,
+            &world.wars,
+            *map_mode,
             &block,
         );
     }

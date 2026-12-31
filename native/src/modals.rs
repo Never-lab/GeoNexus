@@ -501,9 +501,9 @@ const SIM_CONTROLS: [(&[&str], &str, &str); 5] = [
         "Ferma o riavvia istantaneamente lo scorrimento dei giorni.",
     ),
     (
-        &["1", "2", "3", "4"],
-        "Velocità 1x – 8x",
-        "Imposta la velocità della simulazione (1=1x, 2=2x, 3=4x, 4=8x).",
+        &["0", "1", "2", "3", "4"],
+        "Velocità 0.5x – 8x",
+        "Imposta la velocità della simulazione (0=0.5x, 1=1x, 2=2x, 3=4x, 4=8x).",
     ),
     (
         &["Esc"],
@@ -918,6 +918,82 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
             if theme::switch(ui, graphics.show_fps).clicked() {
                 sfx.play(SfxKind::UiClick);
                 graphics.show_fps = !graphics.show_fps;
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Scala interfaccia",
+        "Ridimensiona pannelli, pulsanti e testi su monitor grandi o piccoli",
+        |ui| {
+            // Right-to-left: highest scale appears on the right.
+            for (label, scale) in [
+                ("130%", 1.30_f32),
+                ("115%", 1.15),
+                ("100%", 1.0),
+                ("90%", 0.90),
+            ] {
+                let active = (graphics.ui_scale - scale).abs() < 0.03;
+                if theme::segmented_button(ui, label, active, true).clicked() {
+                    sfx.play(SfxKind::UiClick);
+                    graphics.ui_scale = scale;
+                }
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Palette per daltonici",
+        "Usa contrasti blu/ambra/arancio distinguibili senza rosso-verde",
+        |ui| {
+            if theme::switch(ui, graphics.colorblind_mode).clicked() {
+                sfx.play(SfxKind::UiClick);
+                graphics.colorblind_mode = !graphics.colorblind_mode;
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Monitor",
+        "Scegli lo schermo usato in modalità a schermo intero o senza bordi",
+        |ui| {
+            // Right-to-left.
+            for (label, idx) in [
+                ("Monitor 2", Some(1usize)),
+                ("Monitor 1", Some(0)),
+                ("Principale", None),
+            ] {
+                if theme::segmented_button(ui, label, graphics.monitor_index == idx, true).clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    graphics.monitor_index = idx;
+                }
+            }
+        },
+    );
+    setting_row(
+        ui,
+        crate::i18n::tr(settings.language, crate::i18n::TextKey::LanguageLabel),
+        crate::i18n::tr(settings.language, crate::i18n::TextKey::LanguageHint),
+        |ui| {
+            for lang in crate::i18n::Lang::ALL.into_iter().rev() {
+                if theme::segmented_button(ui, lang.label(), settings.language == lang, true)
+                    .clicked()
+                {
+                    sfx.play(SfxKind::UiClick);
+                    settings.language = lang;
+                }
+            }
+        },
+    );
+    setting_row(
+        ui,
+        crate::i18n::tr(settings.language, crate::i18n::TextKey::AutoSaveLabel),
+        crate::i18n::tr(settings.language, crate::i18n::TextKey::AutoSaveHint),
+        |ui| {
+            if theme::switch(ui, settings.auto_save).clicked() {
+                sfx.play(SfxKind::UiClick);
+                settings.auto_save = !settings.auto_save;
             }
         },
     );
@@ -1505,7 +1581,7 @@ mod tests {
         assert_eq!(MAP_CONTROLS[3].0, &["W", "A", "S", "D"]);
         assert_eq!(MAP_CONTROLS[5].1, "Apri la scheda");
         assert_eq!(SIM_CONTROLS[0].1, "Pausa o riprendi");
-        assert_eq!(SIM_CONTROLS[1].1, "Velocità 1x – 8x");
+        assert_eq!(SIM_CONTROLS[1].1, "Velocità 0.5x – 8x");
         assert_eq!(SIM_CONTROLS[2].1, "Chiudi o menu di pausa");
         assert_eq!(SIM_CONTROLS[3].0, &["F11", "Alt+Invio"]);
         // Native extension row documents the Alt+1..9 tab hotkeys.

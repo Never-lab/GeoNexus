@@ -14,7 +14,7 @@ selezionabili. Il motore attuale è un'app desktop **Rust** (Bevy 0.20.1 + egui
   (economia, energia, clima, politica, leggi, gabinetto, diplomazia, intelligence,
   guerra, eventi).
 - Blocchi di porting 1-5 implementati; **verifica visiva e uditiva in attesa**.
-- Ultima release: `v1.4.0` (2026-12-29).
+- Ultima release pubblicata: `v1.9.0` (2026-12-31); sprint `v1.10.0` in lavorazione.
 - Asset (mondo, province, confini, ritratti, modelli 3D, shader) inclusi nel binario: l'EXE
   release è autonomo.
 - Dettaglio completo: [docs/STATUS.md](docs/STATUS.md) · indice documentazione:
@@ -67,7 +67,7 @@ Altri comandi (cargo-deny, validazione skill agenti, CI, release) in
 - [Stato attuale](docs/STATUS.md) · [Architettura](docs/ARCHITECTURE.md) ·
   [Build/CI/release](docs/BUILD.md) · [Come contribuire](docs/CONTRIBUTING.md)
 - [Dipendenze](docs/DEPENDENCIES.md) · [Roadmap](docs/ROADMAP.md) ·
-  [Track migrazione](docs/TRACK-MIGRAZIONE-NATIVA.md)
+  [Track migrazione](docs/TRACK-MIGRAZIONE-NATIVA.md) · [Crediti e AI](CREDITS.md)
 - [Legacy TypeScript](docs/LEGACY-TYPESCRIPT.md): rimosso, come consultarlo.
 - Documentazione in inglese: [docs/en/](docs/en/README.md). Fa fede l'italiano.
 

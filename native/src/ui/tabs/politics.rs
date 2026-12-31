@@ -1,5 +1,37 @@
 use super::*;
 
+/// Resolves visually distinct RGB colours for all parties in a parliament so
+/// two parties never share the same dot/chip colour (e.g. BAS vs TIM, #140).
+pub(crate) fn distinct_party_colors(parties: &[crate::cabinet::Party]) -> Vec<egui::Color32> {
+    const FALLBACKS: [&str; 12] = [
+        "#38bdf8", "#f97316", "#22c55e", "#eab308", "#f43f5e", "#14b8a6", "#ec4899", "#84cc16",
+        "#06b6d4", "#f59e0b", "#60a5fa", "#a855f7",
+    ];
+    let mut used: Vec<egui::Color32> = Vec::with_capacity(parties.len());
+    for party in parties {
+        let candidate = parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS);
+        let too_close = |c: egui::Color32| {
+            used.iter().any(|u| {
+                let dr = i32::from(c.r()) - i32::from(u.r());
+                let dg = i32::from(c.g()) - i32::from(u.g());
+                let db = i32::from(c.b()) - i32::from(u.b());
+                dr * dr + dg * dg + db * db < 38 * 38
+            })
+        };
+        let chosen = if too_close(candidate) {
+            FALLBACKS
+                .iter()
+                .map(|hex| parse_hex_color(hex, candidate))
+                .find(|c| !too_close(*c))
+                .unwrap_or(candidate)
+        } else {
+            candidate
+        };
+        used.push(chosen);
+    }
+    used
+}
+
 pub(crate) fn stance_color(stance: crate::laws::VoteStance) -> egui::Color32 {
     match stance {
         crate::laws::VoteStance::Yes => crate::theme::VOTE_YES_TEXT,
@@ -138,6 +170,14 @@ pub(crate) fn draw_hemicycle(
             party_name: String,
             seats: u32,
         }
+        let party_palette = distinct_party_colors(parties);
+        let color_for_party = |party_id: &str| -> egui::Color32 {
+            parties
+                .iter()
+                .position(|p| p.id == party_id)
+                .and_then(|idx| party_palette.get(idx).copied())
+                .unwrap_or(crate::theme::ACCENT_BRASS)
+        };
         let mut seat_assignments: Vec<SeatAssignment> = Vec::new();
         let mut assigned = 0i64;
         let party_count = sorted.len();
@@ -161,7 +201,7 @@ pub(crate) fn draw_hemicycle(
                     _ => parse_hex_color("#7c8896", crate::theme::TEXT_SECONDARY),
                 }
             } else {
-                parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS)
+                color_for_party(&party.id)
             };
             for _ in 0..count {
                 seat_assignments.push(SeatAssignment {
@@ -330,8 +370,7 @@ pub(crate) fn draw_hemicycle(
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             for party in sorted_parties {
-                let party_color =
-                    parse_hex_color(&party.display_color(), crate::theme::ACCENT_BRASS);
+                let party_color = color_for_party(&party.id);
                 let vote = forecast.and_then(|forecast| {
                     forecast
                         .party_votes

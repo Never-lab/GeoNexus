@@ -147,11 +147,55 @@ pub(crate) fn quit_confirm_box(
     }
 }
 
+/// Data-driven starting difficulty label and colour for a nation in Nuova partita (#147).
+pub(crate) fn nation_difficulty(
+    economy: &crate::economy::NationEconomy,
+    in_war: bool,
+) -> (&'static str, egui::Color32) {
+    let mut score: i32 = 0;
+    if economy.gdp_b < 80.0 {
+        score += 3;
+    } else if economy.gdp_b < 400.0 {
+        score += 2;
+    } else if economy.gdp_b < 1_500.0 {
+        score += 1;
+    }
+    if economy.debt_to_gdp_pct > 130.0 {
+        score += 2;
+    } else if economy.debt_to_gdp_pct > 90.0 {
+        score += 1;
+    }
+    if economy.energy_reserve_ratio < 0.90 {
+        score += 2;
+    } else if economy.energy_reserve_ratio < 0.98 {
+        score += 1;
+    }
+    if economy.spread_bps > 300.0 {
+        score += 2;
+    } else if economy.spread_bps > 150.0 {
+        score += 1;
+    }
+    if in_war {
+        score += 3;
+    }
+    if score >= 7 {
+        ("Estrema", theme::TEXT_DANGER)
+    } else if score >= 5 {
+        ("Alta", theme::TEXT_WARN)
+    } else if score >= 3 {
+        ("Media", theme::ACCENT_BRASS)
+    } else {
+        ("Facile", theme::TEXT_OK)
+    }
+}
+
 pub(crate) fn draw_start_dossier(
     ui: &mut egui::Ui,
     economy: &crate::economy::NationEconomy,
     role_government: bool,
+    in_war: bool,
 ) {
+    let (diff_label, diff_color) = nation_difficulty(economy, in_war);
     theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -169,6 +213,25 @@ pub(crate) fn draw_start_dossier(
                         .size(12.0)
                         .color(theme::TEXT_MUTED),
                 );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgba_unmultiplied(
+                        diff_color.r(),
+                        diff_color.g(),
+                        diff_color.b(),
+                        28,
+                    ))
+                    .stroke(egui::Stroke::new(1.0, diff_color))
+                    .corner_radius(egui::CornerRadius::same(theme::RADIUS_SM))
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Difficoltà: {diff_label}"))
+                                .size(12.0)
+                                .color(diff_color),
+                        );
+                    });
             });
         });
         ui.add_space(10.0);
@@ -490,7 +553,12 @@ pub(crate) fn draw_start_new_game(
     let player_iso = world.player.iso();
     let viewport = ctx.viewport_rect();
     let pad = 22.0;
-    let panel_w = (viewport.width() - pad * 2.0).clamp(360.0, 650.0);
+    let two_col = viewport.width() >= 900.0;
+    let panel_w = if two_col {
+        (viewport.width() - pad * 2.0).clamp(760.0, 960.0)
+    } else {
+        (viewport.width() - pad * 2.0).clamp(360.0, 650.0)
+    };
     let panel_h = (viewport.height() - pad * 2.0).max(360.0);
     let area = egui::Area::new(egui::Id::new("start-newgame-panel"))
         .order(egui::Order::Middle)
@@ -500,27 +568,40 @@ pub(crate) fn draw_start_new_game(
                     ui.set_width(panel_w);
                     ui.set_max_height(panel_h);
                     let footer_reserve = if overlay.menu_confirm_quit {
-                        178.0
+                        204.0
                     } else {
-                        132.0
+                        158.0
                     };
-                    let scroll_h = (panel_h - footer_reserve).max(180.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("start-newgame-scroll")
-                        .max_height(scroll_h)
-                        .show(ui, |ui| {
+                    let body_h = (panel_h - footer_reserve).max(200.0);
+                    let briefs = crate::economy::world_briefs();
+                    let displayed = filter_menu_nations(&briefs, &menu.search);
+                    let mut chosen_nation: Option<String> = None;
+                    let picked = focus.selected.clone();
+                    let picked_economy = picked.as_deref().and_then(|iso| {
+                        economies
+                            .iter()
+                            .find(|(nation, _)| nation.iso_num == iso)
+                            .map(|(_, economy)| economy.clone())
+                            .or_else(|| crate::economy::opening_nation_for(player_iso, iso))
+                    });
+                    let picked_in_war = picked.as_deref().is_some_and(|iso| {
+                        world
+                            .wars
+                            .fronts
+                            .iter()
+                            .any(|front| front.attacker == iso || front.defender == iso)
+                    });
+
+                    // Top header bar (non-scrolling)
                     egui::Frame::new()
                         .inner_margin(egui::Margin {
                             left: 20,
-                            right: 6,
-                            top: 16,
-                            bottom: 10,
+                            right: 20,
+                            top: 14,
+                            bottom: 8,
                         })
                         .show(ui, |ui| {
-                            let content_w = ui.available_width().max(220.0);
-                            ui.set_width(content_w);
-                            ui.spacing_mut().item_spacing.y = 10.0;
-                            // Back bar + date
+                            ui.set_width(panel_w - 40.0);
                             ui.horizontal(|ui| {
                                 if theme::button_with_icon_colored(
                                     ui,
@@ -536,10 +617,15 @@ pub(crate) fn draw_start_new_game(
                                     sfx.play(SfxKind::UiClick);
                                     menu.view = StartMenuView::Main;
                                 }
+                                ui.add_space(8.0);
+                                ui.label(
+                                    egui::RichText::new("Nuova partita")
+                                        .font(theme::font_title(ui.ctx(), 24.0))
+                                        .color(theme::TEXT_PRIMARY),
+                                );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
                                         ui.label(
                                             egui::RichText::new("1 gennaio 2026")
                                                 .size(12.0)
@@ -548,325 +634,569 @@ pub(crate) fn draw_start_new_game(
                                     },
                                 );
                             });
-                            // Title
                             ui.label(
-                                egui::RichText::new("Nuova partita")
-                                    .font(theme::font_title(ui.ctx(), 26.0))
-                                    .color(theme::TEXT_PRIMARY),
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(
-                                        "Scegli una nazione dalla lista o sulla mappa, poi il ruolo.",
-                                    )
-                                    .size(12.0)
-                                    .color(theme::TEXT_MUTED),
+                                egui::RichText::new(
+                                    "Scegli una nazione dalla lista o sulla mappa, poi ruolo, leader e scenario.",
                                 )
-                                .wrap(),
+                                .size(12.0)
+                                .color(theme::TEXT_MUTED),
                             );
-                            // 1. Nation picker
-                            theme::section_title(ui, "Nazione");
-                            theme::text_input(
-                                ui,
-                                "menu-search",
-                                &mut menu.search,
-                                "Cerca nazione, capitale o continente",
-                                0.0,
-                                34.0,
-                                Some(Icon::Search),
-                            );
-                            let briefs = crate::economy::world_briefs();
-                            let displayed = filter_menu_nations(&briefs, &menu.search);
-                            let mut chosen_nation: Option<String> = None;
-                            egui::ScrollArea::vertical()
-                                .id_salt("menu_nations")
-                                .max_height(168.0)
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing.y = 6.0;
-                                    let grid_w = ui.available_width();
-                                    let cols = if grid_w >= 500.0 { 3 } else { 2 };
-                                    let col_w =
-                                        ((grid_w - 6.0 * (cols - 1) as f32) / cols as f32).max(90.0);
-                                    for row in displayed.chunks(cols) {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                            for brief in row {
-                                                let active = focus.selected.as_deref()
-                                                    == Some(brief.iso_num.as_str());
-                                                if nation_pick_card(ui, brief, active, col_w)
-                                                    .clicked()
-                                                {
-                                                    chosen_nation = Some(brief.iso_num.clone());
-                                                }
-                                            }
-                                        });
-                                    }
-                                });
-                            if let Some(iso) = chosen_nation {
-                                sfx.play(SfxKind::NationSelect);
-                                focus.selected = Some(iso.clone());
-                                if let Some((_, econ)) =
-                                    economies.iter().find(|(nation, _)| nation.iso_num == iso)
-                                {
-                                    let (lat, lon, dist) = crate::camera::nation_focus_target(
-                                        &iso,
-                                        econ.lat as f32,
-                                        econ.lon as f32,
-                                    );
-                                    camera_focus.lat = lat;
-                                    camera_focus.lon = lon;
-                                    camera_focus.distance = dist;
-                                    camera_focus.nonce = camera_focus.nonce.wrapping_add(1).max(1);
-                                }
-                            }
-                            let picked = focus.selected.clone();
-                            match picked.as_deref() {
-                                Some(iso) => {
-                                    let economy = economies
-                                        .iter()
-                                        .find(|(nation, _)| nation.iso_num == iso)
-                                        .map(|(_, economy)| economy.clone())
-                                        .or_else(|| {
-                                            crate::economy::opening_nation_for(player_iso, iso)
-                                        });
-                                    if let Some(economy) = economy {
-                                        draw_start_dossier(ui, &economy, menu.role_government);
-                                    }
-                                }
-                                None => {
-                                    theme::section().show(ui, |ui| {
-                                            ui.label(
-                                                egui::RichText::new("Nessuna nazione selezionata")
-                                                    .size(13.0)
-                                                    .color(theme::TEXT_MUTED),
-                                            );
-                                        });
-                                }
-                            }
-                            // 2. Role (with crisp HD photography above each choice)
-                            theme::section_title(ui, "Ruolo");
-                            let role_w = ((content_w - 10.0) * 0.5).max(140.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                if role_card(
-                                    ui,
-                                    role_w,
-                                    menu.role_government,
-                                    crate::artwork::ArtKey::RoleGovernment,
-                                    "Governo",
-                                    "Guidi subito l’esecutivo: bilancio, tasse, energia, leggi e guerra.",
-                                )
-                                .clicked()
-                                {
-                                    sfx.play(SfxKind::UiClick);
-                                    menu.role_government = true;
-                                }
-                                if role_card(
-                                    ui,
-                                    role_w,
-                                    !menu.role_government,
-                                    crate::artwork::ArtKey::RoleOpposition,
-                                    "Opposizione",
-                                    "Costruisci consenso, gestisci la campagna e vinci le elezioni.",
-                                )
-                                .clicked()
-                                {
-                                    sfx.play(SfxKind::UiClick);
-                                    menu.role_government = false;
-                                }
-                            });
-                            ui.add_space(4.0);
-                            // 3. Custom President / Leader & Party Creator
-                            theme::section_title(ui, "Leader e partito");
-                            theme::section().show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new("Crea il tuo leader")
-                                                .size(13.0)
-                                                .color(theme::TEXT_PRIMARY),
-                                        );
-                                        if theme::switch(ui, menu.custom_leader.enabled).clicked()
-                                        {
-                                            sfx.play(SfxKind::UiClick);
-                                            menu.custom_leader.enabled = !menu.custom_leader.enabled;
-                                        }
-                                    });
-                                    if menu.custom_leader.enabled {
-                                        ui.add_space(8.0);
-                                        let assets = &crate::portraits::PORTRAIT_ASSETS;
-                                        let p_idx = menu.custom_leader.portrait_index % assets.len();
-                                        let p_key = assets[p_idx].key;
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 12.0;
-                                            ui.vertical(|ui| {
-                                                if let Some(tex) =
-                                                    crate::portraits::texture_for_size(ui.ctx(), p_key, 76.0)
-                                                {
-                                                    let (prect, _) = ui.allocate_exact_size(
-                                                        egui::vec2(76.0, 76.0),
-                                                        egui::Sense::hover(),
-                                                    );
-                                                    let _ = ui.put(
-                                                        prect,
-                                                        egui::Image::new((
-                                                            tex.id(),
-                                                            egui::vec2(76.0, 76.0),
-                                                        ))
-                                                        .corner_radius(egui::CornerRadius::same(8)),
-                                                    );
-                                                    ui.painter().rect_stroke(
-                                                        prect,
-                                                        egui::CornerRadius::same(8),
-                                                        egui::Stroke::new(1.0, theme::BORDER_MEDIUM),
-                                                        egui::StrokeKind::Inside,
-                                                    );
-                                                }
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                                    if theme::icon_button(ui, Icon::ArrowLeft, ButtonVariant::Secondary, ButtonSize::Small, Some("Ritratto precedente"))
-                                                    .clicked()
-                                                    {
-                                                        sfx.play(SfxKind::UiClick);
-                                                        menu.custom_leader.portrait_index =
-                                                            (p_idx + assets.len() - 1) % assets.len();
-                                                    }
-                                                    if theme::icon_button(ui, Icon::ArrowRight, ButtonVariant::Secondary, ButtonSize::Small, Some("Ritratto successivo"))
-                                                    .clicked()
-                                                    {
-                                                        sfx.play(SfxKind::UiClick);
-                                                        menu.custom_leader.portrait_index =
-                                                            (p_idx + 1) % assets.len();
-                                                    }
-                                                });
-                                            });
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 6.0;
-                                                ui.columns(2, |cols| {
-                                                    cols[0].label(
-                                                        egui::RichText::new("Nome")
-                                                            .size(12.0)
-                                                            .color(theme::TEXT_MUTED),
-                                                    );
-                                                    theme::text_input(&mut cols[0], "leader-first_name", &mut menu.custom_leader.first_name, "Nome", 0.0, 30.0, None);
-                                                    cols[1].label(
-                                                        egui::RichText::new("Cognome")
-                                                            .size(12.0)
-                                                            .color(theme::TEXT_MUTED),
-                                                    );
-                                                    theme::text_input(&mut cols[1], "leader-last_name", &mut menu.custom_leader.last_name, "Cognome", 0.0, 30.0, None);
-                                                });
-                                                ui.columns(3, |cols| {
-                                                    cols[0].label(
-                                                        egui::RichText::new("Partito")
-                                                            .size(12.0)
-                                                            .color(theme::TEXT_MUTED),
-                                                    );
-                                                    theme::text_input(&mut cols[0], "leader-party_name", &mut menu.custom_leader.party_name, "Partito", 0.0, 30.0, None);
-                                                    cols[1].label(
-                                                        egui::RichText::new("Sigla")
-                                                            .size(12.0)
-                                                            .color(theme::TEXT_MUTED),
-                                                    );
-                                                    theme::text_input(&mut cols[1], "leader-party_short", &mut menu.custom_leader.party_short, "Es. AC26", 0.0, 30.0, None);
-                                                    cols[2].label(
-                                                        egui::RichText::new("Età leader")
-                                                            .size(12.0)
-                                                            .color(theme::TEXT_MUTED),
-                                                    );
-                                                    cols[2].horizontal(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                                        let avail = ui.available_width();
-                                                        ui.spacing_mut().slider_width =
-                                                            (avail - 64.0).max(70.0);
-                                                        ui.add(
-                                                            egui::Slider::new(
-                                                                &mut menu.custom_leader.age,
-                                                                32..=78,
-                                                            )
-                                                            .show_value(false),
-                                                        );
-                                                        ui.add(
-                                                            egui::DragValue::new(
-                                                                &mut menu.custom_leader.age,
-                                                            )
-                                                            .range(32..=78)
-                                                            .suffix(" anni"),
-                                                        );
-                                                    });
-                                                });
-                                            });
-                                        });
-                                        ui.add_space(6.0);
-                                        ui.label(
-                                            egui::RichText::new("Orientamento")
-                                                .size(12.0)
-                                                .color(theme::TEXT_MUTED),
-                                        );
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-                                            for (idx, &(label, _, _, _)) in
-                                                CUSTOM_IDEOLOGIES.iter().enumerate()
-                                            {
-                                                if theme::segmented_button(
-                                                    ui,
-                                                    label,
-                                                    menu.custom_leader.ideology_index == idx,
-                                                    true,
-                                                )
-                                                .clicked()
-                                                {
-                                                    sfx.play(SfxKind::UiClick);
-                                                    menu.custom_leader.ideology_index = idx;
-                                                }
-                                            }
-                                        });
-                                    }
-                                });
-                            ui.add_space(4.0);
-                            // 4. Playable Scenarios 2026 with crisp HD photos on every card
-                            theme::section_title(ui, "Scenario");
-                            let sc_cols = if content_w >= 520.0 { 3 } else { 2 };
-                            let sc_w = ((content_w - 8.0 * (sc_cols - 1) as f32) / sc_cols as f32)
-                                .max(140.0);
-                            for row in crate::nexus::ScenarioId::ALL.chunks(sc_cols) {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    for &sc in row {
-                                        if scenario_photo_card(ui, sc_w, sc, menu.scenario == sc)
-                                            .clicked()
-                                        {
-                                            sfx.play(SfxKind::UiClick);
-                                            menu.scenario = sc;
-                                        }
-                                    }
-                                });
-                            }
-                            theme::section().show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(menu.scenario.title())
-                                                .font(theme::font_ui_regular(ui.ctx(), 13.0))
-                                                .color(theme::TEXT_PRIMARY),
-                                        );
-                                    });
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(menu.scenario.summary())
-                                                .size(12.0)
-                                                .color(theme::TEXT_SECONDARY),
-                                        )
-                                        .wrap(),
-                                    );
-                                });
                         });
-                });
-                    // Pinned sticky footer: primary CTA always visible at 1080p/900p without scrolling.
-                    let picked = focus.selected.clone();
+
+                    let body_avail_h = (body_h - 62.0).max(160.0);
+                    if two_col {
+                        // Two columns, exactly ONE vertical ScrollArea per column (no nested scroll, #147).
+                        let left_w = ((panel_w - 48.0) * 0.39).clamp(270.0, 360.0);
+                        let right_w = (panel_w - 48.0 - left_w - 16.0).max(320.0);
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin {
+                                left: 20,
+                                right: 20,
+                                top: 2,
+                                bottom: 8,
+                            })
+                            .show(ui, |ui| {
+                                ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 16.0;
+                                    // Left column: Nation search + single scroll list
+                                    ui.vertical(|ui| {
+                                        ui.set_width(left_w);
+                                        theme::section_title(
+                                            ui,
+                                            format!("Nazione ({})", displayed.len()),
+                                        );
+                                        theme::text_input(
+                                            ui,
+                                            "menu-search",
+                                            &mut menu.search,
+                                            "Cerca nazione, capitale o continente",
+                                            0.0,
+                                            34.0,
+                                            Some(Icon::Search),
+                                        );
+                                        ui.add_space(6.0);
+                                        let list_h = (body_avail_h - 62.0).max(120.0);
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("menu_nations_col")
+                                            .max_height(list_h)
+                                            .auto_shrink([false, false])
+                                            .show(ui, |ui| {
+                                                ui.spacing_mut().item_spacing.y = 6.0;
+                                                let grid_w = ui.available_width();
+                                                let cols = if grid_w >= 310.0 { 2 } else { 1 };
+                                                let col_w = ((grid_w
+                                                    - 6.0 * (cols - 1) as f32)
+                                                    / cols as f32)
+                                                    .max(90.0);
+                                                for row in displayed.chunks(cols) {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                                        for brief in row {
+                                                            let active =
+                                                                focus.selected.as_deref()
+                                                                    == Some(brief.iso_num.as_str());
+                                                            if nation_pick_card(
+                                                                ui, brief, active, col_w,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                chosen_nation =
+                                                                    Some(brief.iso_num.clone());
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                            });
+                                    });
+                                    // Right column: Dossier + Role + Leader + Scenario (single scroll)
+                                    ui.vertical(|ui| {
+                                        ui.set_width(right_w);
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("start-config-scroll")
+                                            .max_height(body_avail_h)
+                                            .auto_shrink([false, false])
+                                            .show(ui, |ui| {
+                                                let content_w = ui.available_width().max(220.0);
+                                                ui.set_width(content_w);
+                                                ui.spacing_mut().item_spacing.y = 10.0;
+                                                match picked_economy.as_ref() {
+                                                    Some(economy) => {
+                                                        draw_start_dossier(
+                                                            ui,
+                                                            economy,
+                                                            menu.role_government,
+                                                            picked_in_war,
+                                                        );
+                                                    }
+                                                    None => {
+                                                        theme::section().show(ui, |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(
+                                                                    "Nessuna nazione selezionata",
+                                                                )
+                                                                .size(13.0)
+                                                                .color(theme::TEXT_MUTED),
+                                                            );
+                                                        });
+                                                    }
+                                                }
+                                                // 2. Role
+                                                theme::section_title(ui, "Ruolo");
+                                                let role_w =
+                                                    ((content_w - 10.0) * 0.5).max(140.0);
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                                    if role_card(
+                                                        ui,
+                                                        role_w,
+                                                        menu.role_government,
+                                                        crate::artwork::ArtKey::RoleGovernment,
+                                                        "Governo",
+                                                        "Guidi subito l’esecutivo: bilancio, tasse, energia, leggi e guerra.",
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        sfx.play(SfxKind::UiClick);
+                                                        menu.role_government = true;
+                                                    }
+                                                    if role_card(
+                                                        ui,
+                                                        role_w,
+                                                        !menu.role_government,
+                                                        crate::artwork::ArtKey::RoleOpposition,
+                                                        "Opposizione",
+                                                        "Costruisci consenso, gestisci la campagna e vinci le elezioni.",
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        sfx.play(SfxKind::UiClick);
+                                                        menu.role_government = false;
+                                                    }
+                                                });
+                                                ui.add_space(4.0);
+                                                // 3. Custom leader & party
+                                                theme::section_title(ui, "Leader e partito");
+                                                theme::section().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(
+                                                                "Crea il tuo leader",
+                                                            )
+                                                            .size(13.0)
+                                                            .color(theme::TEXT_PRIMARY),
+                                                        );
+                                                        if theme::switch(
+                                                            ui,
+                                                            menu.custom_leader.enabled,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            sfx.play(SfxKind::UiClick);
+                                                            menu.custom_leader.enabled =
+                                                                !menu.custom_leader.enabled;
+                                                        }
+                                                    });
+                                                    if menu.custom_leader.enabled {
+                                                        ui.add_space(8.0);
+                                                        let assets =
+                                                            &crate::portraits::PORTRAIT_ASSETS;
+                                                        let p_idx =
+                                                            menu.custom_leader.portrait_index
+                                                                % assets.len();
+                                                        let p_key = assets[p_idx].key;
+                                                        ui.horizontal(|ui| {
+                                                            ui.spacing_mut().item_spacing.x = 12.0;
+                                                            ui.vertical(|ui| {
+                                                                if let Some(tex) =
+                                                                    crate::portraits::texture_for_size(
+                                                                        ui.ctx(),
+                                                                        p_key,
+                                                                        76.0,
+                                                                    )
+                                                                {
+                                                                    let (prect, _) = ui
+                                                                        .allocate_exact_size(
+                                                                            egui::vec2(76.0, 76.0),
+                                                                            egui::Sense::hover(),
+                                                                        );
+                                                                    let _ = ui.put(
+                                                                        prect,
+                                                                        egui::Image::new((
+                                                                            tex.id(),
+                                                                            egui::vec2(76.0, 76.0),
+                                                                        ))
+                                                                        .corner_radius(
+                                                                            egui::CornerRadius::same(
+                                                                                8,
+                                                                            ),
+                                                                        ),
+                                                                    );
+                                                                    ui.painter().rect_stroke(
+                                                                        prect,
+                                                                        egui::CornerRadius::same(8),
+                                                                        egui::Stroke::new(
+                                                                            1.0,
+                                                                            theme::BORDER_MEDIUM,
+                                                                        ),
+                                                                        egui::StrokeKind::Inside,
+                                                                    );
+                                                                }
+                                                                ui.horizontal(|ui| {
+                                                                    ui.spacing_mut()
+                                                                        .item_spacing
+                                                                        .x = 4.0;
+                                                                    if theme::icon_button(
+                                                                        ui,
+                                                                        Icon::ArrowLeft,
+                                                                        ButtonVariant::Secondary,
+                                                                        ButtonSize::Small,
+                                                                        Some("Ritratto precedente"),
+                                                                    )
+                                                                    .clicked()
+                                                                    {
+                                                                        sfx.play(SfxKind::UiClick);
+                                                                        menu.custom_leader
+                                                                            .portrait_index =
+                                                                            (p_idx + assets.len()
+                                                                                - 1)
+                                                                                % assets.len();
+                                                                    }
+                                                                    if theme::icon_button(
+                                                                        ui,
+                                                                        Icon::ArrowRight,
+                                                                        ButtonVariant::Secondary,
+                                                                        ButtonSize::Small,
+                                                                        Some("Ritratto successivo"),
+                                                                    )
+                                                                    .clicked()
+                                                                    {
+                                                                        sfx.play(SfxKind::UiClick);
+                                                                        menu.custom_leader
+                                                                            .portrait_index =
+                                                                            (p_idx + 1)
+                                                                                % assets.len();
+                                                                    }
+                                                                });
+                                                            });
+                                                            ui.vertical(|ui| {
+                                                                ui.spacing_mut().item_spacing.y =
+                                                                    6.0;
+                                                                ui.columns(2, |cols| {
+                                                                    cols[0].label(
+                                                                        egui::RichText::new("Nome")
+                                                                            .size(12.0)
+                                                                            .color(
+                                                                                theme::TEXT_MUTED,
+                                                                            ),
+                                                                    );
+                                                                    theme::text_input(
+                                                                        &mut cols[0],
+                                                                        "leader-first_name",
+                                                                        &mut menu
+                                                                            .custom_leader
+                                                                            .first_name,
+                                                                        "Nome",
+                                                                        0.0,
+                                                                        30.0,
+                                                                        None,
+                                                                    );
+                                                                    cols[1].label(
+                                                                        egui::RichText::new(
+                                                                            "Cognome",
+                                                                        )
+                                                                        .size(12.0)
+                                                                        .color(theme::TEXT_MUTED),
+                                                                    );
+                                                                    theme::text_input(
+                                                                        &mut cols[1],
+                                                                        "leader-last_name",
+                                                                        &mut menu
+                                                                            .custom_leader
+                                                                            .last_name,
+                                                                        "Cognome",
+                                                                        0.0,
+                                                                        30.0,
+                                                                        None,
+                                                                    );
+                                                                });
+                                                                ui.columns(3, |cols| {
+                                                                    cols[0].label(
+                                                                        egui::RichText::new(
+                                                                            "Partito",
+                                                                        )
+                                                                        .size(12.0)
+                                                                        .color(theme::TEXT_MUTED),
+                                                                    );
+                                                                    theme::text_input(
+                                                                        &mut cols[0],
+                                                                        "leader-party_name",
+                                                                        &mut menu
+                                                                            .custom_leader
+                                                                            .party_name,
+                                                                        "Partito",
+                                                                        0.0,
+                                                                        30.0,
+                                                                        None,
+                                                                    );
+                                                                    cols[1].label(
+                                                                        egui::RichText::new(
+                                                                            "Sigla",
+                                                                        )
+                                                                        .size(12.0)
+                                                                        .color(theme::TEXT_MUTED),
+                                                                    );
+                                                                    theme::text_input(
+                                                                        &mut cols[1],
+                                                                        "leader-party_short",
+                                                                        &mut menu
+                                                                            .custom_leader
+                                                                            .party_short,
+                                                                        "Es. AC26",
+                                                                        0.0,
+                                                                        30.0,
+                                                                        None,
+                                                                    );
+                                                                    cols[2].label(
+                                                                        egui::RichText::new(
+                                                                            "Età leader",
+                                                                        )
+                                                                        .size(12.0)
+                                                                        .color(theme::TEXT_MUTED),
+                                                                    );
+                                                                    cols[2].horizontal(|ui| {
+                                                                        ui.spacing_mut()
+                                                                            .item_spacing
+                                                                            .x = 6.0;
+                                                                        let avail =
+                                                                            ui.available_width();
+                                                                        ui.spacing_mut()
+                                                                            .slider_width =
+                                                                            (avail - 64.0)
+                                                                                .max(70.0);
+                                                                        ui.add(
+                                                                            egui::Slider::new(
+                                                                                &mut menu
+                                                                                    .custom_leader
+                                                                                    .age,
+                                                                                32..=78,
+                                                                            )
+                                                                            .show_value(false),
+                                                                        );
+                                                                        ui.add(
+                                                                            egui::DragValue::new(
+                                                                                &mut menu
+                                                                                    .custom_leader
+                                                                                    .age,
+                                                                            )
+                                                                            .range(32..=78)
+                                                                            .suffix(" anni"),
+                                                                        );
+                                                                    });
+                                                                });
+                                                            });
+                                                        });
+                                                        ui.add_space(6.0);
+                                                        ui.label(
+                                                            egui::RichText::new("Orientamento")
+                                                                .size(12.0)
+                                                                .color(theme::TEXT_MUTED),
+                                                        );
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            ui.spacing_mut().item_spacing =
+                                                                egui::vec2(5.0, 5.0);
+                                                            for (idx, &(label, _, _, _)) in
+                                                                CUSTOM_IDEOLOGIES.iter().enumerate()
+                                                            {
+                                                                if theme::segmented_button(
+                                                                    ui,
+                                                                    label,
+                                                                    menu.custom_leader
+                                                                        .ideology_index
+                                                                        == idx,
+                                                                    true,
+                                                                )
+                                                                .clicked()
+                                                                {
+                                                                    sfx.play(SfxKind::UiClick);
+                                                                    menu.custom_leader
+                                                                        .ideology_index = idx;
+                                                                }
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                                ui.add_space(4.0);
+                                                // 4. Scenario
+                                                theme::section_title(ui, "Scenario");
+                                                let sc_cols =
+                                                    if content_w >= 480.0 { 3 } else { 2 };
+                                                let sc_w = ((content_w - 8.0 * (sc_cols - 1) as f32)
+                                                    / sc_cols as f32)
+                                                    .max(120.0);
+                                                for row in
+                                                    crate::nexus::ScenarioId::ALL.chunks(sc_cols)
+                                                {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                                        for &sc in row {
+                                                            if scenario_photo_card(
+                                                                ui,
+                                                                sc_w,
+                                                                sc,
+                                                                menu.scenario == sc,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                sfx.play(SfxKind::UiClick);
+                                                                menu.scenario = sc;
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                                theme::section().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.label(
+                                                        egui::RichText::new(menu.scenario.title())
+                                                            .font(theme::font_ui_regular(
+                                                                ui.ctx(),
+                                                                13.0,
+                                                            ))
+                                                            .color(theme::TEXT_PRIMARY),
+                                                    );
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(
+                                                                menu.scenario.summary(),
+                                                            )
+                                                            .size(12.0)
+                                                            .color(theme::TEXT_SECONDARY),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                });
+                                            });
+                                    });
+                                });
+                            });
+                    } else {
+                        // Narrow fallback: single scroll area, NO nested scroll area.
+                        egui::ScrollArea::vertical()
+                            .id_salt("start-newgame-scroll")
+                            .max_height(body_avail_h)
+                            .show(ui, |ui| {
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin {
+                                        left: 20,
+                                        right: 12,
+                                        top: 4,
+                                        bottom: 10,
+                                    })
+                                    .show(ui, |ui| {
+                                        let content_w = ui.available_width().max(220.0);
+                                        ui.set_width(content_w);
+                                        ui.spacing_mut().item_spacing.y = 8.0;
+                                        theme::section_title(ui, "Nazione");
+                                        theme::text_input(
+                                            ui,
+                                            "menu-search",
+                                            &mut menu.search,
+                                            "Cerca nazione, capitale o continente",
+                                            0.0,
+                                            34.0,
+                                            Some(Icon::Search),
+                                        );
+                                        let cols = if content_w >= 460.0 { 2 } else { 1 };
+                                        let col_w = ((content_w - 6.0 * (cols - 1) as f32)
+                                            / cols as f32)
+                                            .max(90.0);
+                                        for row in displayed.iter().take(12).collect::<Vec<_>>().chunks(cols) {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                for brief in row {
+                                                    let active = focus.selected.as_deref()
+                                                        == Some(brief.iso_num.as_str());
+                                                    if nation_pick_card(ui, brief, active, col_w)
+                                                        .clicked()
+                                                    {
+                                                        chosen_nation = Some(brief.iso_num.clone());
+                                                    }
+                                                }
+                                            });
+                                        }
+                                        if let Some(economy) = picked_economy.as_ref() {
+                                            draw_start_dossier(
+                                                ui,
+                                                economy,
+                                                menu.role_government,
+                                                picked_in_war,
+                                            );
+                                        }
+                                    });
+                            });
+                    }
+                    if let Some(iso) = chosen_nation {
+                        sfx.play(SfxKind::NationSelect);
+                        focus.selected = Some(iso.clone());
+                        if let Some((_, econ)) =
+                            economies.iter().find(|(nation, _)| nation.iso_num == iso)
+                        {
+                            let (lat, lon, dist) = crate::camera::nation_focus_target(
+                                &iso,
+                                econ.lat as f32,
+                                econ.lon as f32,
+                            );
+                            camera_focus.lat = lat;
+                            camera_focus.lon = lon;
+                            camera_focus.distance = dist;
+                            camera_focus.nonce = camera_focus.nonce.wrapping_add(1).max(1);
+                        }
+                    }
+                    // Pinned sticky footer with live selection summary right above Start (#147).
                     let mut start_clicked = false;
                     crate::modals::modal_footer(ui, panel_w, |ui| {
                             ui.spacing_mut().item_spacing.y = 7.0;
+                            let summary_line = {
+                                let nation_part = picked_economy
+                                    .as_ref()
+                                    .map(|e| {
+                                        let (d, _) = nation_difficulty(e, picked_in_war);
+                                        format!("{} ({d})", e.name)
+                                    })
+                                    .unwrap_or_else(|| "Nessuna nazione".into());
+                                let role_part = if menu.role_government {
+                                    "Governo"
+                                } else {
+                                    "Opposizione"
+                                };
+                                let leader_part = if menu.custom_leader.enabled {
+                                    let fn_ = menu.custom_leader.first_name.trim();
+                                    let ln_ = menu.custom_leader.last_name.trim();
+                                    if !fn_.is_empty() || !ln_.is_empty() {
+                                        format!("{fn_} {ln_}").trim().to_string()
+                                    } else {
+                                        "Leader personalizzato".into()
+                                    }
+                                } else {
+                                    picked_economy
+                                        .as_ref()
+                                        .and_then(|e| cabinet::head_of_government(&e.politicians))
+                                        .map(|h| h.full_name())
+                                        .unwrap_or_else(|| "Leader di default".into())
+                                };
+                                format!(
+                                    "{nation_part} · {role_part} · {leader_part} · {}",
+                                    menu.scenario.title()
+                                )
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(summary_line)
+                                        .size(12.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                )
+                                .truncate(),
+                            );
                             let saves_count = overlay.save_slots.len();
                             let load_label = format!("Carica ({saves_count})");
                             let load_size = theme::button_auto_size(
@@ -943,7 +1273,8 @@ pub(crate) fn draw_start_new_game(
                                     overlay.refresh_saves();
                                     focus.hovered = None;
                                     focus.hovered_province = None;
-                                    time_speed.set_speed(GameSpeed::X1);
+                                    // Start paused with a clear invite to begin (#136).
+                                    time_speed.set_speed(GameSpeed::Paused);
                                     menu.view = StartMenuView::Main;
                                     menu.search.clear();
                                 }

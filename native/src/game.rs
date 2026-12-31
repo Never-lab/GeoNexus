@@ -90,16 +90,22 @@ pub enum MapMode {
     Debito,
     Clima,
     Blocco,
+    Relazioni,
+    Stabilita,
+    Guerra,
 }
 
 impl MapMode {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Politica,
         Self::PilProCapite,
         Self::Energia,
         Self::Debito,
         Self::Clima,
         Self::Blocco,
+        Self::Relazioni,
+        Self::Stabilita,
+        Self::Guerra,
     ];
 
     pub fn label(self) -> &'static str {
@@ -110,6 +116,9 @@ impl MapMode {
             Self::Debito => "Debito",
             Self::Clima => "Clima",
             Self::Blocco => "Blocco",
+            Self::Relazioni => "Relazioni",
+            Self::Stabilita => "Stabilità",
+            Self::Guerra => "Guerra",
         }
     }
 
@@ -122,13 +131,21 @@ impl MapMode {
             Self::Debito => "Debito/PIL: <60% / 60-100% / >100%",
             Self::Clima => "Siccità: <0.2 / 0.2-0.5 / >0.5",
             Self::Blocco => "Blocco: occidentale / orientale / non allineato",
+            Self::Relazioni => "Relazioni: <-20 / -20..+20 / >+20",
+            Self::Stabilita => "Stabilità: <45% / 45-70% / >70%",
+            Self::Guerra => "Guerra: in pace / in conflitto",
         }
     }
 
-    /// Modello puro della legenda dock: campioni discreti per Politica/Blocco,
-    /// barra gradiente con gli stop reali di `countries::paint_color` per le
-    /// viste tematiche. Etichette allineate con `legend()`.
+    /// Modello puro della legenda dock: campioni discreti reali (nessun
+    /// gradiente fittizio dove la mappa usa 3 fasce, #143), con supporto
+    /// palette per daltonici (#149).
+    #[cfg(test)]
     pub fn legend_model(self, player: &str) -> MapLegendModel {
+        self.legend_model_for(player, false)
+    }
+
+    pub fn legend_model_for(self, player: &str, colorblind: bool) -> MapLegendModel {
         // Real-world samples: political palette colour of each named nation.
         const POLITICAL_SAMPLES: [(&str, &str); 4] = [
             ("380", "Italia"),
@@ -136,6 +153,20 @@ impl MapMode {
             ("156", "Cina"),
             ("643", "Russia"),
         ];
+        let band_colors = |normal: [[u8; 3]; 3]| -> [[u8; 3]; 3] {
+            if colorblind {
+                crate::countries::COLORBLIND_BANDS_BAD_TO_GOOD
+            } else {
+                normal
+            }
+        };
+        let rev_colors = |normal: [[u8; 3]; 3]| -> [[u8; 3]; 3] {
+            if colorblind {
+                crate::countries::COLORBLIND_BANDS_GOOD_TO_BAD
+            } else {
+                normal
+            }
+        };
         match self {
             Self::Politica => discrete_legend(
                 POLITICAL_SAMPLES
@@ -143,30 +174,22 @@ impl MapMode {
                     .map(|(iso, label)| (crate::countries::political_rgb(iso, player), label))
                     .collect(),
             ),
-            Self::PilProCapite => gradient_legend(
-                (0.0, 60.0),
-                crate::countries::GDP_PER_CAPITA_THRESHOLDS,
-                crate::countries::GDP_PER_CAPITA_COLORS,
-                ["<10k", "10-30k", ">30k $"],
-            ),
-            Self::Energia => gradient_legend(
-                (0.9, 1.1),
-                crate::countries::ENERGY_THRESHOLDS,
-                crate::countries::ENERGY_COLORS,
-                ["<97%", "97-100%", ">=100%"],
-            ),
-            Self::Debito => gradient_legend(
-                (0.0, 150.0),
-                crate::countries::DEBT_THRESHOLDS,
-                crate::countries::DEBT_COLORS,
-                ["<60%", "60-100%", ">100%"],
-            ),
-            Self::Clima => gradient_legend(
-                (0.0, 1.0),
-                crate::countries::DROUGHT_THRESHOLDS,
-                crate::countries::DROUGHT_COLORS,
-                ["<0.2", "0.2-0.5", ">0.5"],
-            ),
+            Self::PilProCapite => {
+                let c = band_colors(crate::countries::GDP_PER_CAPITA_COLORS);
+                discrete_legend(vec![(c[0], "<10k"), (c[1], "10-30k"), (c[2], ">30k $")])
+            }
+            Self::Energia => {
+                let c = band_colors(crate::countries::ENERGY_COLORS);
+                discrete_legend(vec![(c[0], "<97%"), (c[1], "97-100%"), (c[2], ">=100%")])
+            }
+            Self::Debito => {
+                let c = rev_colors(crate::countries::DEBT_COLORS);
+                discrete_legend(vec![(c[0], "<60%"), (c[1], "60-100%"), (c[2], ">100%")])
+            }
+            Self::Clima => {
+                let c = rev_colors(crate::countries::DROUGHT_COLORS);
+                discrete_legend(vec![(c[0], "<0.2"), (c[1], "0.2-0.5"), (c[2], ">0.5")])
+            }
             Self::Blocco => discrete_legend(vec![
                 (
                     crate::countries::bloc_rgb(crate::blocs::BlocId::Western),
@@ -182,6 +205,25 @@ impl MapMode {
                 ),
                 (crate::countries::NO_DATA_COLOR, "N/D"),
             ]),
+            Self::Relazioni => {
+                let c = band_colors(crate::countries::RELATIONS_COLORS);
+                discrete_legend(vec![(c[0], "<-20"), (c[1], "-20..+20"), (c[2], ">+20")])
+            }
+            Self::Stabilita => {
+                let c = band_colors(crate::countries::STABILITY_COLORS);
+                discrete_legend(vec![(c[0], "<45%"), (c[1], "45-70%"), (c[2], ">70%")])
+            }
+            Self::Guerra => {
+                let c = if colorblind {
+                    [
+                        crate::countries::COLORBLIND_BANDS_GOOD_TO_BAD[0],
+                        crate::countries::COLORBLIND_BANDS_GOOD_TO_BAD[2],
+                    ]
+                } else {
+                    crate::countries::WAR_COLORS
+                };
+                discrete_legend(vec![(c[0], "In pace"), (c[1], "In conflitto")])
+            }
         }
     }
 }
@@ -192,6 +234,7 @@ pub enum MapLegendKind {
     /// Campioni colorati discreti (Politica, Blocco).
     Discrete,
     /// Barra gradiente costruita sugli stop reali delle fasce.
+    #[cfg(test)]
     Gradient,
 }
 
@@ -216,6 +259,7 @@ pub struct MapLegendModel {
 /// Costruisce gli stop di una legenda a gradiente dalle soglie e dai colori
 /// reali delle tre fasce. Ogni stop e' al centro della propria fascia nel
 /// range di visualizzazione `range = (min, max)`.
+#[cfg(test)]
 fn gradient_legend(
     range: (f64, f64),
     thresholds: [f64; 2],
@@ -264,6 +308,7 @@ fn discrete_legend(stops: Vec<([u8; 3], &'static str)>) -> MapLegendModel {
 }
 
 /// Colore interpolato lungo gli stop ordinati della legenda (`t` in 0..=1).
+#[cfg(test)]
 pub fn legend_gradient_color(stops: &[MapLegendStop], t: f32) -> [u8; 3] {
     let Some(first) = stops.first() else {
         return crate::countries::NO_DATA_COLOR;
@@ -287,6 +332,7 @@ pub fn legend_gradient_color(stops: &[MapLegendStop], t: f32) -> [u8; 3] {
     stops.last().map_or(first.color, |stop| stop.color)
 }
 
+#[cfg(test)]
 fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
     (a as f32 + (b as f32 - a as f32) * t)
         .round()
@@ -792,43 +838,25 @@ mod tests {
     }
 
     #[test]
-    fn map_legend_models_cover_all_six_modes() {
+    fn map_legend_models_cover_all_nine_modes() {
         for mode in MapMode::ALL {
             let model = mode.legend_model("380");
             assert!(!model.stops.is_empty(), "{mode:?} needs legend stops");
-            match mode {
-                MapMode::Politica | MapMode::Blocco => {
-                    assert_eq!(model.kind, MapLegendKind::Discrete, "{mode:?}");
-                    for (index, stop) in model.stops.iter().enumerate() {
-                        assert!(
-                            (0.0..=1.0).contains(&stop.position),
-                            "{mode:?} stop {index} position {}",
-                            stop.position
-                        );
-                    }
-                }
-                _ => {
-                    assert_eq!(model.kind, MapLegendKind::Gradient, "{mode:?}");
-                    assert_eq!(model.stops.len(), 3, "{mode:?}");
-                    for pair in model.stops.windows(2) {
-                        assert!(
-                            pair[0].position < pair[1].position,
-                            "{mode:?} stops not sorted: {:?}",
-                            model.stops
-                        );
-                    }
-                    for stop in &model.stops {
-                        assert!(!stop.label.is_empty(), "{mode:?} empty band label");
-                        assert!(
-                            mode.legend().contains(stop.label),
-                            "{mode:?} legend {:?} misses band label {:?}",
-                            mode.legend(),
-                            stop.label
-                        );
-                    }
-                }
+            assert_eq!(model.kind, MapLegendKind::Discrete, "{mode:?}");
+            for (index, stop) in model.stops.iter().enumerate() {
+                assert!(
+                    (0.0..=1.0).contains(&stop.position),
+                    "{mode:?} stop {index} position {}",
+                    stop.position
+                );
+                assert!(!stop.label.is_empty(), "{mode:?} empty band label");
             }
         }
+        assert_eq!(MapMode::ALL.len(), 9);
+        assert_ne!(
+            MapMode::Energia.legend_model_for("380", false).stops[0].color,
+            MapMode::Energia.legend_model_for("380", true).stops[0].color
+        );
     }
 
     #[test]
@@ -912,12 +940,12 @@ mod tests {
             MapMode::Energia,
             MapMode::Debito,
             MapMode::Clima,
+            MapMode::Relazioni,
+            MapMode::Stabilita,
         ] {
             let model = mode.legend_model("380");
-            let first = model.stops.first().expect("first stop").color;
-            let last = model.stops.last().expect("last stop").color;
-            assert_eq!(legend_gradient_color(&model.stops, 0.0), first, "{mode:?}");
-            assert_eq!(legend_gradient_color(&model.stops, 1.0), last, "{mode:?}");
+            assert_eq!(model.kind, MapLegendKind::Discrete, "{mode:?}");
+            assert_eq!(model.stops.len(), 3, "{mode:?}");
         }
     }
 

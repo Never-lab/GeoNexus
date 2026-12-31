@@ -18,6 +18,7 @@ mod foreign;
 mod game;
 mod globe;
 mod hdri;
+mod i18n;
 mod icon_mesh;
 mod icons;
 mod initiative;
@@ -48,6 +49,7 @@ mod skin;
 mod steady_state_tests;
 mod terrain;
 mod theme;
+mod tutorial;
 mod ui;
 mod vfx_smoke;
 mod view;
@@ -139,6 +141,7 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/port.glb");
     bevy::asset::embedded_asset!(app, "assets/models/globe.glb");
     app.insert_resource(settings)
+        .init_resource::<tutorial::TutorialState>()
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.86, 0.91, 0.98),

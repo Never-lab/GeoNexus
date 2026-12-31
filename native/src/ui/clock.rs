@@ -77,6 +77,7 @@ pub(crate) fn advance_continuous_time(
     mut world: WorldResources,
     mut economies: Query<(&Nation, &mut NationEconomy)>,
     mut news: ResMut<NewsLog>,
+    mut notice: ResMut<SaveNotice>,
 ) {
     // Web heartbeat pauses while Pause/Settings/SaveLoad are open (and
     // Pause has already forced GameSpeed::Paused, keeping Settings/SaveLoad
@@ -101,6 +102,34 @@ pub(crate) fn advance_continuous_time(
             &mut news,
             settings.show_quarterly_briefing,
         );
+        // Rotating monthly autosave on dedicated slots (#91).
+        if settings.auto_save && clock.is_month_end() {
+            let slot = crate::save::autosave_slot_for_day(clock.day);
+            let snapshot = crate::save::NativeSave::capture(
+                *world.player,
+                &clock,
+                time_speed.hour,
+                &world.market,
+                &world.climate,
+                &world.wars,
+                &world.intel,
+                &world.diplomacy,
+                &world.campaign,
+                &world.events,
+                &world.mandate,
+                &world.nexus,
+                &world.rng,
+                &news,
+                &economies,
+            );
+            if let Err(err) =
+                crate::save::write_save_slot(&crate::save::save_dir(), &slot, &snapshot)
+            {
+                notice.message = format!("Autosalvataggio fallito ({slot}): {err}");
+            } else {
+                notice.message = format!("Autosalvataggio completato ({slot}).");
+            }
+        }
         if time_blocked(&overlay, &world) {
             time_speed.hour = 0;
             time_speed.carry_secs = 0.0;

@@ -19,26 +19,15 @@ inventate qui.
 
 ## Issue GitHub aperte
 
-Elenco letto da `andreimariocojocaru/GeoNexus` il 2026-12-30: 15 issue.
+Le milestone `v1.6.0`, `v1.8.0` e `v1.9.0` sono state chiuse; lo sprint corrente è **`v1.10.0`**:
 
-**Da fare**
-
-| Issue | Priorità | Tema |
+| Blocco | Issue | Stato codice |
 |---|---|---|
-| #89 | P1 | Obiettivi, rivalità e ultimatum per le nazioni IA |
-| #90 | P1 | Ciclo mensile di decisioni, spiegazione delle cause, finale di legislatura |
-| #91 | P2 | Tutorial giocabile, salvataggio automatico, gioco in inglese |
-| #92 | P2 | Documentazione: identità, direzione artistica, provenienza dei ritratti |
+| Flusso, UI e onboarding | #136, #140, #146, #147 | Implementate, verifica manuale a schermo in attesa |
+| Mappa, globo e accessibilità | #141, #143, #144, #149 | Implementate, verifica manuale a schermo in attesa |
+| Performance, pulizia, docs e feature | #91, #92, #113, #154, #155 | Implementate lato base/core, verifica manuale e benchmark release in attesa |
 
-**Chiuse dopo la lettura:** #84, #85, #86, #87 e #88, con la PR #99.
-
-**Implementate, issue ancora aperte** (in attesa di verifica o chiusura)
-
-- #28 mappa 2D, #30 globo 3D, #32 difesa in pace, manovra e stinger audio;
-- #58, #59, #60: transizione globo↔mappa, trade-off del gabinetto, rapporto trimestrale
-  (PR #72).
-
-**Ombrello:** #18, funzioni mancanti nel gioco.
+Nuove segnalazioni aperte dal playtest manuale del `2026-12-31` (`v1.9.0`): **#180–#187** (da pianificare).
 
 ## Blocco 5 — allineamento al web `573eaa5` (commit `e5deb6b`)
 

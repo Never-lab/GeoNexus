@@ -5,7 +5,7 @@ pub(crate) fn rail_button(
     ui: &mut egui::Ui,
     tab: UiTab,
     active: bool,
-    warning: bool,
+    alert_count: usize,
     tooltip: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(76.0, 52.0), egui::Sense::click());
@@ -38,11 +38,28 @@ pub(crate) fn rail_button(
             theme::font_ui_regular(ui.ctx(), 12.0),
             color,
         );
-        if warning {
-            painter.circle_filled(
-                egui::pos2(icon_rect.right() + 6.0, icon_rect.top() + 2.0),
-                3.5,
+        if alert_count > 0 {
+            let badge_text = if alert_count > 9 {
+                "9+".to_string()
+            } else {
+                alert_count.to_string()
+            };
+            let badge_w = if alert_count > 9 { 20.0 } else { 15.0 };
+            let badge_rect = egui::Rect::from_center_size(
+                egui::pos2(icon_rect.right() + 9.0, icon_rect.top() + 2.0),
+                egui::vec2(badge_w, 15.0),
+            );
+            painter.rect_filled(
+                badge_rect,
+                egui::CornerRadius::same(8),
                 theme::ACCENT_CRIMSON,
+            );
+            painter.text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                badge_text,
+                theme::font_ui_regular(ui.ctx(), 10.5),
+                egui::Color32::WHITE,
             );
         }
     }
@@ -54,7 +71,7 @@ pub(crate) fn rail_button(
 pub(crate) fn draw_tab_rail(
     ui: &mut egui::Ui,
     tab: &mut UiTab,
-    alerts: RailAlerts,
+    alerts: &RailAlerts,
     overlay: &mut UiOverlayState,
     sfx: &mut SfxRequests,
 ) {
@@ -73,9 +90,9 @@ pub(crate) fn draw_tab_rail(
                 );
             }
             let active = *tab == candidate && overlay.drawer_open;
-            let warning = alerts.alert_for(candidate);
+            let count = alerts.count_for(candidate);
             let tooltip = alerts.tooltip_for(candidate);
-            if rail_button(ui, candidate, active, warning, &tooltip).clicked() {
+            if rail_button(ui, candidate, active, count, &tooltip).clicked() {
                 sfx.play(SfxKind::UiClick);
                 if overlay.drawer_open && *tab == candidate {
                     overlay.drawer_open = false;

@@ -1,5 +1,7 @@
 # Analisi competitiva — Geoplanetical (Steam) vs GeoNexus
 
+> **STATO: storico / nota decisionale (#92).** La direzione scelta per GeoNexus 2026 è: **leader e partiti fittizi** e **stile unico War Room 2026 illustrato** (vedi [CREDITS.md](../CREDITS.md) e [ART-DIRECTION.md](ART-DIRECTION.md)). Eventuali riferimenti sottostanti a «politici veri» sono precedenti a questa decisione.
+
 Fonte: pagina Steam di Geoplanetical (Polytale Games, Early Access dal 28 ottobre 2026, ~25 €).
 URL: https://store.steampowered.com/app/940230/Geoplanetical/
 

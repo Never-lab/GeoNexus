@@ -27,6 +27,15 @@ impl Plugin for SavePlugin {
     }
 }
 
+pub const AUTOSAVE_SLOT_COUNT: usize = 3;
+
+/// Rotating autosave slot name (`autosave_1..=autosave_3`) that never overwrites
+/// manual player slots (#91).
+pub fn autosave_slot_for_day(day: u32) -> String {
+    let idx = ((day / 30) as usize % AUTOSAVE_SLOT_COUNT) + 1;
+    format!("autosave_{idx}")
+}
+
 fn migrate_legacy_on_startup() {
     if let Err(err) = migrate_legacy_slot(&save_dir()) {
         warn!("Legacy save migration failed: {err}");
@@ -1681,6 +1690,15 @@ mod slot_tests {
 mod tests {
     use super::*;
     use crate::economy::{economy_for, world_isos, ClimateState, GlobalMarket};
+
+    #[test]
+    fn autosave_slots_rotate_without_touching_manual_slots() {
+        assert_eq!(autosave_slot_for_day(0), "autosave_1");
+        assert_eq!(autosave_slot_for_day(30), "autosave_2");
+        assert_eq!(autosave_slot_for_day(60), "autosave_3");
+        assert_eq!(autosave_slot_for_day(90), "autosave_1");
+        assert_ne!(autosave_slot_for_day(30), "partita_1");
+    }
 
     fn sample_save() -> NativeSave {
         NativeSave {

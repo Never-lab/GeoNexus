@@ -23,8 +23,7 @@ use crate::{
     events::{resolve_choice, EventState},
     game::{
         advance_clock_hours, view_legend_detail, ClockSpeed, GameClock, GameSet, GameSpeed,
-        MapLegendKind, MapLegendStop, MapMode, MapView, PlayPhase, FEATURED_NATIONS,
-        MAX_FRAME_SECS,
+        MapLegendKind, MapMode, MapView, PlayPhase, FEATURED_NATIONS, MAX_FRAME_SECS,
     },
     globe::{plant_marker_tooltip, GLOBE_RADIUS},
     icons::Icon,
@@ -156,6 +155,8 @@ pub struct GovernmentUiState {
     pub reserve_ministry: Ministry,
     /// Directive whose trade-off is waiting for the player's go-ahead (#59).
     pub confirm_directive: Option<CabinetDirectiveId>,
+    /// Ministry cards currently expanded in Governo (compact list by default, #140).
+    pub expanded_ministries: Vec<Ministry>,
     pub intel_report_target: String,
     pub last_intel_report: Option<String>,
 }
@@ -283,7 +284,7 @@ fn filter_menu_nations(
     filtered
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum WorldFilter {
     #[default]
     Major,
@@ -464,6 +465,22 @@ pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy) -> HudChipState {
 /// Initial page size of the World nation list (web loads 60 at a time).
 pub const WORLD_PAGE: usize = 60;
 
+/// Cached row data for the World tab so steady-state open frames do not
+/// rebuild, format, and sort 173 nations every frame (#154).
+#[derive(Clone, Debug)]
+pub struct CachedWorldRow {
+    pub iso: String,
+    pub name: String,
+    pub gdp_b: f64,
+    pub meta_text: String,
+    pub rel: i64,
+    pub treaties: i64,
+    pub at_war: bool,
+    pub has_trade: bool,
+    pub has_energy: bool,
+    pub sanctioned: bool,
+}
+
 #[derive(Resource)]
 pub struct WorldUiState {
     pub search: String,
@@ -480,8 +497,18 @@ pub struct WorldUiState {
     pub hud_guide_anchor: Option<egui::Rect>,
     /// News tab category filter (`None` = Tutte).
     pub news_filter: Option<String>,
+    /// News item highlighted & scrolled into view when clicked from the ticker (#146).
+    pub highlighted_news_key: Option<(u32, String)>,
+    pub scroll_to_highlighted_news: bool,
+    /// Last news count seen when the player opened the News tab (for RailAlerts #136).
+    pub seen_news_count: usize,
     /// Visible rows cap in the World list (`Mostra altre` adds `WORLD_PAGE`).
     pub world_limit: usize,
+    /// Cached sorted rows and cache key for `draw_tab_world` (#154).
+    pub cached_world_key: Option<String>,
+    pub cached_world_rows: Vec<CachedWorldRow>,
+    #[cfg(test)]
+    pub world_rebuild_count: usize,
     /// Treaty armed for two-step revoke confirmation (shared inspector/negotiator).
     pub treaty_revoke_confirm: Option<String>,
     /// Target nation ISO armed for two-step war declaration confirmation (#138).
@@ -499,7 +526,14 @@ impl Default for WorldUiState {
             hud_guide_kpi: None,
             hud_guide_anchor: None,
             news_filter: None,
+            highlighted_news_key: None,
+            scroll_to_highlighted_news: false,
+            seen_news_count: 0,
             world_limit: WORLD_PAGE,
+            cached_world_key: None,
+            cached_world_rows: Vec::new(),
+            #[cfg(test)]
+            world_rebuild_count: 0,
             treaty_revoke_confirm: None,
             war_declare_confirm: None,
         }
@@ -594,6 +628,7 @@ impl Default for GovernmentUiState {
             dossier_ministry: Ministry::Economy,
             reserve_ministry: Ministry::Economy,
             confirm_directive: None,
+            expanded_ministries: Vec::new(),
             intel_report_target: "643".to_string(),
             last_intel_report: None,
         }
@@ -831,7 +866,14 @@ fn handle_shortcuts(
         return;
     }
     if !shift {
-        for (digit, key, num) in digit_keys.into_iter().take(4) {
+        let speed_keys = [
+            (0u8, KeyCode::Digit0, KeyCode::Numpad0),
+            (1, KeyCode::Digit1, KeyCode::Numpad1),
+            (2, KeyCode::Digit2, KeyCode::Numpad2),
+            (3, KeyCode::Digit3, KeyCode::Numpad3),
+            (4, KeyCode::Digit4, KeyCode::Numpad4),
+        ];
+        for (digit, key, num) in speed_keys {
             if keys.just_pressed(key) || keys.just_pressed(num) {
                 if let Some(speed) = speed_for_digit(digit) {
                     overlay.select_speed(&mut clock_speed, speed, &mut sfx);

@@ -11,10 +11,12 @@ pub(crate) fn ticker_severity_dot_color(severity: &str) -> egui::Color32 {
 /// Full-width bottom news ticker strip (web `App.tsx:2084-2110`): label,
 /// up to 5 newest structured items with severity dot, date, truncated title,
 /// separators, hover wash and click to the News tab. Clipped horizontally.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_news_ticker(
     player_iso: &str,
     ui: &mut egui::Ui,
     news: &NewsLog,
+    world_ui: &mut WorldUiState,
     focus: &mut NationFocus,
     tab: &mut UiTab,
     overlay: &mut UiOverlayState,
@@ -176,6 +178,9 @@ pub(crate) fn draw_news_ticker(
             focus.selected = Some(player_iso.to_string());
             focus.hovered = None;
             focus.hovered_province = None;
+            world_ui.news_filter = None;
+            world_ui.highlighted_news_key = Some((item.day, item.title.clone()));
+            world_ui.scroll_to_highlighted_news = true;
             *tab = UiTab::News;
             overlay.drawer_open = true;
             return;

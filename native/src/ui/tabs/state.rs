@@ -504,7 +504,7 @@ pub(crate) fn causal_chain_nodes(input: &CausalInputs) -> Vec<CausalChainNode> {
         },
         CausalChainNode {
             label: "Bollette",
-            value: format!("idx {bill_idx}"),
+            value: format!("Indice {bill_idx}"),
             level: bill_level,
             tab: UiTab::Energy,
             hint: format!("Indice prezzo elettricità {bill_idx} (base 100)"),
@@ -1649,6 +1649,19 @@ pub(crate) fn draw_tab_state(
                 draw_nexus_overview_strip(ui, economy, clock, world, state_ui, sfx);
                 draw_council_strip(ui, world, clock.day);
                 ui.add_space(6.0);
+                // Main objective (Promesse di legislatura) visible on the first screen (#140).
+                draw_promises(
+                    ui,
+                    &world.mandate,
+                    &world.campaign,
+                    economy,
+                    clock.day,
+                    briefing,
+                );
+                if !world.mandate.objectives.is_empty() {
+                    draw_mandate_objectives(ui, &world.mandate.objectives);
+                }
+                ui.add_space(6.0);
                 draw_state_header_kpi(
                     ui,
                     economy,
@@ -1719,7 +1732,7 @@ pub(crate) fn draw_tab_state(
                                 );
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "· Comp. squadra {}/100",
+                                        "· Competenza squadra {}/100",
                                         mods.avg_competence.round() as i32
                                     ))
                                     .size(13.0)
@@ -1745,21 +1758,23 @@ pub(crate) fn draw_tab_state(
             draw_causal_chain_card(ui, economy, tab, overlay, sfx);
         }
     }
-    if let Some((_, economy)) = economies
-        .iter()
-        .find(|(nation, _)| nation.iso_num == player_iso)
-    {
-        draw_promises(
-            ui,
-            &world.mandate,
-            &world.campaign,
-            economy,
-            clock.day,
-            briefing,
-        );
-    }
-    if !world.mandate.objectives.is_empty() {
-        draw_mandate_objectives(ui, &world.mandate.objectives);
+    if !is_player {
+        if let Some((_, economy)) = economies
+            .iter()
+            .find(|(nation, _)| nation.iso_num == player_iso)
+        {
+            draw_promises(
+                ui,
+                &world.mandate,
+                &world.campaign,
+                economy,
+                clock.day,
+                briefing,
+            );
+        }
+        if !world.mandate.objectives.is_empty() {
+            draw_mandate_objectives(ui, &world.mandate.objectives);
+        }
     }
     if let Some(closed) = &world.mandate.last_closed_mandate {
         crate::theme::section().show(ui, |ui| {

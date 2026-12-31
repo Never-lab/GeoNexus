@@ -145,10 +145,10 @@ pub(crate) fn make_ocean_material(
                 sun_dir.x,
                 sun_dir.y,
                 sun_dir.z,
-                if is_globe { 0.92 } else { 1.48 },
+                if is_globe { 0.32 } else { 0.95 },
             ),
             // Deep rich maritime sapphire-cerulean (linear RGB) + pronounced lively wave relief
-            deep_color: Vec4::new(0.014, 0.054, 0.116, if is_globe { 0.54 } else { 0.88 }),
+            deep_color: Vec4::new(0.014, 0.054, 0.116, if is_globe { 0.28 } else { 0.72 }),
             // Crystalline Mediterranean shallow shelf turquoise-azure + crisp shoreline surf
             shallow_color: Vec4::new(0.026, 0.178, 0.242, if is_satellite { 0.48 } else { 0.82 }),
             // Luminous alpine HDRI sky horizon & zenith reflection

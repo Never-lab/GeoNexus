@@ -258,7 +258,7 @@ fn causal_chain_matches_italy_day0_values() {
     let inputs = causal_inputs(&italy);
     let nodes = causal_chain_nodes(&inputs);
     let values: Vec<&str> = nodes.iter().map(|node| node.value.as_str()).collect();
-    assert_eq!(values, vec!["98%", "idx 121", "2.1%", "50%", "24%"]);
+    assert_eq!(values, vec!["98%", "Indice 121", "2.1%", "50%", "24%"]);
     // Live Italia Day-0 has oil shortage > 12%, so Gas & Rete is critical
     // (web rule: energy < 0.96 || oilShortage > 12) while the displayed
     // coverage value stays 98%.
@@ -278,7 +278,7 @@ fn causal_chain_matches_italy_day0_values() {
     assert_eq!(causal_bottlenecks(&nodes).len(), 3);
     assert_eq!(
         causal_footer_text(&nodes),
-        "Pressione attiva su: Gas & Rete (98%) · Bollette (idx 121) · Famiglie (50%)"
+        "Pressione attiva su: Gas & Rete (98%) · Bollette (Indice 121) · Famiglie (50%)"
     );
     let tabs: Vec<UiTab> = nodes.iter().map(|node| node.tab).collect();
     assert_eq!(
@@ -549,8 +549,8 @@ fn floating_shell_geometry_matches_web_clamps_and_offsets() {
     assert_eq!(rail_max_height(900.0), 764.0);
     assert_eq!(drawer_height(900.0), 780.0);
     assert_eq!(inspector_max_height(900.0), 680.0);
-    assert_eq!(drawer_footer_height(0.0), 57.0);
-    assert_eq!(drawer_footer_height(14.0), 77.0);
+    assert_eq!(drawer_footer_height(0.0), 0.0);
+    assert_eq!(drawer_footer_height(14.0), 39.0);
 }
 
 #[test]
@@ -565,24 +565,36 @@ fn rail_icons_and_alerts_match_web_items() {
     assert_eq!(rail_icon(UiTab::Intelligence), Icon::Eye);
     assert_eq!(rail_icon(UiTab::News), Icon::Newspaper);
     let alerts = RailAlerts {
-        government: true,
-        energy: true,
-        politics: true,
+        state_count: 1,
+        state_reason: Some("allerta crisi".to_string()),
+        government_count: 1,
+        government_reason: Some("1 dicastero/i vacanti".to_string()),
+        economy_count: 1,
+        economy_reason: Some("saldo mensile negativo".to_string()),
+        energy_count: 1,
+        energy_reason: Some("copertura rete 94%".to_string()),
+        politics_count: 1,
+        politics_reason: Some("scioperi attivi".to_string()),
         world_proposals: 2,
-        war: true,
+        war_count: 1,
+        war_reason: Some("1 fronte/i attivo/i".to_string()),
+        intel_count: 1,
+        intel_reason: Some("1 operazione/i in corso".to_string()),
+        news_unread: 3,
     };
+    assert!(alerts.alert_for(UiTab::State));
     assert!(alerts.alert_for(UiTab::Government));
+    assert!(alerts.alert_for(UiTab::Economy));
     assert!(alerts.alert_for(UiTab::Energy));
     assert!(alerts.alert_for(UiTab::Politics));
     assert!(alerts.alert_for(UiTab::World));
     assert!(alerts.alert_for(UiTab::War));
-    assert!(!alerts.alert_for(UiTab::State));
-    assert!(!alerts.alert_for(UiTab::Economy));
-    assert!(!alerts.alert_for(UiTab::Intelligence));
-    assert!(!alerts.alert_for(UiTab::News));
+    assert!(alerts.alert_for(UiTab::Intelligence));
+    assert!(alerts.alert_for(UiTab::News));
+    assert_eq!(alerts.count_for(UiTab::News), 3);
     assert_eq!(
         alerts.tooltip_for(UiTab::World),
-        "Mondo — 2 proposte diplomatiche in arrivo"
+        "Mondo, Trattati & Vertici (Alt+6) — 2 proposte diplomatiche in arrivo"
     );
     let single = RailAlerts {
         world_proposals: 1,
@@ -590,11 +602,87 @@ fn rail_icons_and_alerts_match_web_items() {
     };
     assert_eq!(
         single.tooltip_for(UiTab::World),
-        "Mondo — 1 proposta diplomatica in arrivo"
+        "Mondo, Trattati & Vertici (Alt+6) — 1 proposta diplomatica in arrivo"
     );
     let quiet = RailAlerts::default();
-    assert_eq!(quiet.tooltip_for(UiTab::World), "Mondo, Trattati & Vertici");
-    assert_eq!(quiet.tooltip_for(UiTab::News), "Notizie");
+    assert_eq!(
+        quiet.tooltip_for(UiTab::World),
+        "Mondo, Trattati & Vertici (Alt+6)"
+    );
+    assert_eq!(quiet.tooltip_for(UiTab::News), "Notizie (Alt+9)");
+}
+
+#[test]
+fn block_one_helpers_difficulty_parties_and_news_targets() {
+    let usa = crate::economy::opening_nation_for("840", "840").expect("usa");
+    let ita = crate::economy::opening_nation_for("380", "380").expect("italy");
+    let (usa_diff, _) = nation_difficulty(&usa, false);
+    let (ita_war_diff, _) = nation_difficulty(&ita, true);
+    assert_ne!(usa_diff, "Estrema");
+    assert!(matches!(ita_war_diff, "Alta" | "Estrema"));
+
+    let colors = distinct_party_colors(&ita.parties);
+    assert_eq!(colors.len(), ita.parties.len());
+    for i in 0..colors.len() {
+        for j in (i + 1)..colors.len() {
+            assert_ne!(
+                colors[i],
+                colors[j],
+                "duplicate hemicycle colour between {} and {}",
+                ita.parties[i].short_label(),
+                ita.parties[j].short_label()
+            );
+        }
+    }
+
+    let energy_news = NewsItem {
+        day: 1,
+        category: "energy".into(),
+        severity: "warning".into(),
+        title: "Rete sotto pressione".into(),
+        body: String::new(),
+        nation_iso: "380".into(),
+    };
+    assert_eq!(
+        news_action_target(&energy_news, "380"),
+        Some((UiTab::Energy, None, "Apri Energia →"))
+    );
+    let war_news = NewsItem {
+        day: 2,
+        category: "war".into(),
+        severity: "critical".into(),
+        title: "Fronte attivo".into(),
+        body: String::new(),
+        nation_iso: "804".into(),
+    };
+    assert_eq!(
+        news_action_target(&war_news, "380"),
+        Some((UiTab::War, Some("804".into()), "Apri Guerra →"))
+    );
+}
+
+#[test]
+fn block_two_helpers_tooltip_modes_and_plant_clustering() {
+    let ita = crate::economy::opening_nation_for("380", "380").expect("italy");
+    for mode in MapMode::ALL {
+        let res = tooltip_mode_highlight(mode, &ita, 35.0, false, false);
+        if mode == MapMode::Politica {
+            assert!(res.is_none());
+        } else {
+            let (label, val) = res.expect("thematic tooltip");
+            assert!(!label.is_empty());
+            assert!(!val.is_empty());
+        }
+    }
+    let pts = vec![
+        (0usize, egui::pos2(100.0, 100.0)),
+        (1, egui::pos2(110.0, 108.0)),
+        (2, egui::pos2(240.0, 240.0)),
+    ];
+    let clusters = cluster_plant_markers(&pts, 22.0);
+    assert_eq!(clusters.len(), 2);
+    assert_eq!(clusters[0].len(), 2);
+    assert_eq!(clusters[1].len(), 1);
 }
 
 #[test]
@@ -615,7 +703,7 @@ fn floating_shell_widgets_paint_headless_in_middle_order() {
                     "Mappa tattica piana con confini, fronti e province",
                 );
                 assert!(map.rect.width() > 13.0);
-                let rail = rail_button(ui, UiTab::World, true, true, "Mondo");
+                let rail = rail_button(ui, UiTab::World, true, 1, "Mondo");
                 assert_eq!(rail.rect.size(), egui::vec2(76.0, 52.0));
             });
         assert!(area.response.rect.is_positive());
@@ -634,7 +722,7 @@ fn map_mode_changes_only_when_another_view_is_picked() {
         .init_resource::<Changes>()
         .add_systems(Update, move |mut mode: ResMut<MapMode>| {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                assert!(!map_mode_combo(ui, &mut mode));
+                assert!(!map_mode_combo(ui, &mut mode, true));
             });
             output.textures_delta.clear();
         })

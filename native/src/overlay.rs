@@ -294,9 +294,10 @@ impl UiOverlayState {
     }
 }
 
-/// Web keyboard mapping: 1=1x, 2=2x, 3=4x, 4=8x (`App.tsx:565-577`).
+/// Keyboard speed mapping: 0=0.5x, 1=1x, 2=2x, 3=4x, 4=8x (`#136`).
 pub fn speed_for_digit(digit: u8) -> Option<GameSpeed> {
     match digit {
+        0 => Some(GameSpeed::X0_5),
         1 => Some(GameSpeed::X1),
         2 => Some(GameSpeed::X2),
         3 => Some(GameSpeed::X4),
@@ -472,12 +473,12 @@ mod tests {
 
     #[test]
     fn digit_mapping_matches_web_speed_table() {
+        assert_eq!(speed_for_digit(0), Some(GameSpeed::X0_5));
         assert_eq!(speed_for_digit(1), Some(GameSpeed::X1));
         assert_eq!(speed_for_digit(2), Some(GameSpeed::X2));
         assert_eq!(speed_for_digit(3), Some(GameSpeed::X4));
         assert_eq!(speed_for_digit(4), Some(GameSpeed::X8));
         assert_eq!(speed_for_digit(5), None);
-        assert_eq!(speed_for_digit(0), None);
     }
 
     #[test]

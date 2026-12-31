@@ -31,9 +31,9 @@ use crate::{
 pub const GLOBE_RADIUS: f32 = 2.0;
 // Wider than the old flat 1.025 shell: the Fresnel falloff needs annulus
 // width outside the ocean limb to read as a halo instead of a 1px rim.
-pub const ATMOSPHERE_RADIUS: f32 = GLOBE_RADIUS * 1.10;
+pub const ATMOSPHERE_RADIUS: f32 = GLOBE_RADIUS * 1.065;
 // Thin warm inner rim (war-room brass) just outside the ocean limb.
-pub const ATMOSPHERE_INNER_RADIUS: f32 = GLOBE_RADIUS * 1.035;
+pub const ATMOSPHERE_INNER_RADIUS: f32 = GLOBE_RADIUS * 1.028;
 pub const GRATICULE_RADIUS: f32 = GLOBE_RADIUS + 0.004;
 pub const GRATICULE_MERIDIANS: usize = 24;
 pub const GRATICULE_PARALLELS: [f32; 11] = [
@@ -103,10 +103,10 @@ pub(crate) struct GlobePresentationAssets {
 /// the halo does not overwhelm the surface being inspected.
 pub(crate) const ATMOSPHERE_FAR_DISTANCE: f32 = 6.0;
 pub(crate) const ATMOSPHERE_CLOSE_DISTANCE: f32 = 3.2;
-pub(crate) const ATMOSPHERE_COLD_ALPHA_FAR: f32 = 0.65;
-pub(crate) const ATMOSPHERE_COLD_ALPHA_CLOSE: f32 = 0.38;
-pub(crate) const ATMOSPHERE_BRASS_ALPHA_FAR: f32 = 0.16;
-pub(crate) const ATMOSPHERE_BRASS_ALPHA_CLOSE: f32 = 0.07;
+pub(crate) const ATMOSPHERE_COLD_ALPHA_FAR: f32 = 0.42;
+pub(crate) const ATMOSPHERE_COLD_ALPHA_CLOSE: f32 = 0.24;
+pub(crate) const ATMOSPHERE_BRASS_ALPHA_FAR: f32 = 0.12;
+pub(crate) const ATMOSPHERE_BRASS_ALPHA_CLOSE: f32 = 0.05;
 
 /// `(cold, brass)` peak limb alphas at a camera->origin distance, linearly
 /// interpolated between the close and far anchors and clamped outside them.

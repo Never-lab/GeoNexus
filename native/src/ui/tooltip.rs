@@ -89,6 +89,101 @@ pub(crate) fn map_cursor_icon(
 /// input: Area su layer Tooltip, non interagibile e senza sense. Le metriche
 /// sono le stesse gia' mostrate per le nazioni in HUD/tab Economia/tab
 /// Energia/inspector Diplomacy.
+/// Contextual headline metric shown at the top of the hover tooltip for the
+/// active `MapMode`, including a text band so data reads without colour (#143).
+pub(crate) fn tooltip_mode_highlight(
+    mode: MapMode,
+    economy: &NationEconomy,
+    relation: f64,
+    in_war: bool,
+    is_player: bool,
+) -> Option<(&'static str, String)> {
+    match mode {
+        MapMode::Politica => None,
+        MapMode::PilProCapite => {
+            let k = if economy.population_m > 0.0 {
+                economy.gdp_b / economy.population_m
+            } else {
+                0.0
+            };
+            let band = if k < 10.0 {
+                "Basso"
+            } else if k < 30.0 {
+                "Medio"
+            } else {
+                "Alto"
+            };
+            Some(("PIL pro capite", format!("${k:.1}k ({band})")))
+        }
+        MapMode::Energia => {
+            let pct = economy.energy_reserve_ratio * 100.0;
+            let band = if pct < 97.0 {
+                "Deficit"
+            } else if pct < 100.0 {
+                "Al limite"
+            } else {
+                "Surplus"
+            };
+            Some(("Energia", format!("{pct:.0}% ({band})")))
+        }
+        MapMode::Debito => {
+            let d = economy.debt_to_gdp_pct;
+            let band = if d < 60.0 {
+                "Basso"
+            } else if d <= 100.0 {
+                "Medio"
+            } else {
+                "Alto"
+            };
+            Some(("Debito/PIL", format!("{d:.0}% ({band})")))
+        }
+        MapMode::Clima => {
+            let s = economy.drought();
+            let band = if s < 0.2 {
+                "Normale"
+            } else if s <= 0.5 {
+                "Secco"
+            } else {
+                "Critico"
+            };
+            Some(("Siccità", format!("{s:.2} ({band})")))
+        }
+        MapMode::Blocco => {
+            let b = economy.bloc.map_or("Non assegnato", |b| b.label());
+            Some(("Blocco", b.to_string()))
+        }
+        MapMode::Relazioni => {
+            if is_player {
+                Some(("Relazioni", "Tua nazione".to_string()))
+            } else {
+                let band = if relation < -20.0 {
+                    "Ostili"
+                } else if relation <= 20.0 {
+                    "Neutrali"
+                } else {
+                    "Amichevoli"
+                };
+                Some(("Relazioni", format!("{relation:+.0} ({band})")))
+            }
+        }
+        MapMode::Stabilita => {
+            let s = economy.stability_pct;
+            let band = if s < 45.0 {
+                "Instabile"
+            } else if s <= 70.0 {
+                "Fragile"
+            } else {
+                "Stabile"
+            };
+            Some(("Stabilità", format!("{s:.0}% ({band})")))
+        }
+        MapMode::Guerra => Some((
+            "Stato bellico",
+            if in_war { "In conflitto" } else { "In pace" }.to_string(),
+        )),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_hover_tooltip(
     player_iso: &str,
@@ -98,6 +193,8 @@ pub(crate) fn draw_hover_tooltip(
     hovered_province: Option<&str>,
     hovered_plant: Option<&crate::globe::PlantMarkerInfo>,
     intel: &IntelState,
+    wars: &ActiveWars,
+    map_mode: MapMode,
     block: &ShellPointerBlock,
 ) {
     // Web clears the tooltip under any modal (pending/outcome included via
@@ -187,7 +284,39 @@ pub(crate) fn draw_hover_tooltip(
                     );
                 }
                 let mut facts: Vec<(&str, String)> = Vec::new();
+                let is_player = nation.iso_num == player_iso;
+                let relation = if is_player {
+                    100.0
+                } else {
+                    intel.relation(player_iso, &nation.iso_num)
+                };
+                let in_war = wars
+                    .fronts
+                    .iter()
+                    .any(|f| f.attacker == nation.iso_num || f.defender == nation.iso_num);
                 if let Some(economy) = economy {
+                    if let Some((label, value)) =
+                        tooltip_mode_highlight(map_mode, economy, relation, in_war, is_player)
+                    {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(label)
+                                    .size(12.0)
+                                    .color(crate::theme::ACCENT_BRASS),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(value)
+                                            .size(13.0)
+                                            .color(crate::theme::ACCENT_BRASS),
+                                    );
+                                },
+                            );
+                        });
+                        ui.separator();
+                    }
                     facts.push(("PIL", format_billions(economy.gdp_b)));
                     facts.push(("Popolazione", format!("{:.1}M", economy.population_m)));
                     facts.push((
@@ -200,8 +329,7 @@ pub(crate) fn draw_hover_tooltip(
                         facts.push(("Blocco", bloc.label().to_string()));
                     }
                 }
-                if nation.iso_num != player_iso {
-                    let relation = intel.relation(player_iso, &nation.iso_num);
+                if !is_player {
                     facts.push(("Relazioni", format!("{relation:+.0}")));
                 }
                 ui.spacing_mut().item_spacing.y = 2.0;
