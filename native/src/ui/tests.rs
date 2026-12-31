@@ -942,9 +942,9 @@ fn plant_lines_parse_mix_and_energy_stats() {
     let italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
     let stats = energy_stats(&italy);
     assert_eq!(stats.coverage_pct, 98);
-    assert!((stats.supply_gw - italy.energy_supply_gw()).abs() < 1e-9);
+    assert!((stats.own_gw + stats.import_gw - italy.energy_supply_gw()).abs() < 1e-9);
     assert!((stats.demand_gw - italy.energy_demand_gw()).abs() < 1e-9);
-    assert!((stats.margin_gw - (stats.supply_gw - stats.demand_gw)).abs() < 1e-9);
+    assert!((stats.margin_gw - (stats.available_gw - stats.demand_gw)).abs() < 1e-9);
     assert!((stats.price_idx - italy.electricity_price_idx).abs() < 1e-9);
 }
 
@@ -2246,4 +2246,366 @@ fn a_day_marks_every_nation_as_changed() {
         schedule.run(&mut world);
     }
     assert_eq!(world.resource::<Seen>().0, [count, 0, count, 0]);
+}
+
+/// Issue #222: coverage, GW and message agree, with and without a reserve bonus.
+#[test]
+fn energy_tab_tells_one_story_with_and_without_bonus() {
+    let (market, wars, diplomacy) = Default::default();
+    let opening: Vec<NationEconomy> = world_isos()
+        .map(|iso| crate::economy::economy_for(iso).expect(iso))
+        .collect();
+    let mut seen = [false; 2];
+    for iso in ["380", "804", "840", "233"] {
+        for bonus in [0.0, 0.03, 0.14, 0.45, -0.12, 3.0] {
+            for just_bought in [false, true] {
+                let mut nations = opening.clone();
+                let index = nations.iter().position(|n| n.iso_num == iso).unwrap();
+                nations[index].add_emergency_power("prova", 0.5, 30);
+                if !just_bought {
+                    nations[index].nexus_reserve_bonus = bonus;
+                }
+                crate::economy::refresh_nation(&mut nations, iso, &market, &wars, &diplomacy, 0);
+                if just_bought {
+                    // A doctrine moves the coverage at once, the recalculation comes later.
+                    nations[index].energy_reserve_ratio =
+                        (nations[index].energy_reserve_ratio + bonus).min(1.45);
+                }
+                let nation = &nations[index];
+                let stats = energy_stats(nation);
+                let case = format!("{iso} bonus {bonus} bought {just_bought}: {stats:?}");
+                assert!(stats.import_gw >= 0.5 - 1e-9, "{case}");
+                assert!(
+                    (stats.own_gw + stats.import_gw + stats.bonus_gw - stats.available_gw).abs()
+                        < 0.006,
+                    "{case}"
+                );
+                if bonus == 0.0 {
+                    assert_eq!(stats.bonus_gw, 0.0, "{case}");
+                }
+                let deficit = energy_verdict(nation).0.contains("Deficit");
+                assert_eq!(deficit, stats.coverage_pct < 100, "{case}");
+                if stats.coverage_pct > 100 {
+                    assert!(stats.margin_gw >= 0.0, "{case}");
+                } else if stats.coverage_pct < 100 {
+                    assert!(stats.margin_gw <= 0.0, "{case}");
+                }
+                // The text appears only when growth really pays for the missing power.
+                let brake = crate::economy::compute_nation_breakdowns(
+                    nation, &nations, &wars, &diplomacy, 0,
+                )
+                .gdp
+                .factors
+                .iter()
+                .any(|factor| factor.label == "Deficit e caro energia");
+                assert_eq!(deficit, brake, "{case}");
+                seen[usize::from(deficit)] = true;
+            }
+        }
+    }
+    assert_eq!(seen, [true, true]);
+}
+
+/// Text painted by a frame, with the centre of each piece.
+fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Pos2)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(text) => out.push((
+                text.galley.text().to_string(),
+                text.pos + text.galley.size() / 2.0,
+            )),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in shapes {
+        walk(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Issue #208: the first click only asks; the plant goes with "Conferma".
+#[test]
+fn first_click_on_decommission_never_removes_the_plant() {
+    let (market, wars, diplomacy) = Default::default();
+    let mut nations: Vec<NationEconomy> = world_isos()
+        .map(|iso| crate::economy::economy_for(iso).expect(iso))
+        .collect();
+    let index = nations.iter().position(|n| n.iso_num == "380").unwrap();
+    nations[index].treasury_b = 100.0;
+    crate::economy::build_player_plant(
+        "380",
+        &mut nations,
+        &market,
+        &wars,
+        &diplomacy,
+        0,
+        "solar",
+        true,
+        None,
+    )
+    .expect("building site");
+    let preview = |nations: &[NationEconomy], plant| {
+        crate::economy::preview_decommission(
+            "380", nations, &market, &wars, &diplomacy, 0, plant, true,
+        )
+    };
+    let lines = nations[index].plant_lines();
+    let running = (0..lines.len())
+        .find(|plant| preview(&nations, *plant).is_ok_and(|preview| !preview.building))
+        .expect("a plant that can go");
+    let site = (0..lines.len())
+        .find(|plant| preview(&nations, *plant).is_ok_and(|preview| preview.building))
+        .expect("a site");
+
+    let ctx = egui::Context::default();
+    theme::apply_theme(&ctx);
+    let frame = |economy: &NationEconomy,
+                 pending: Option<&PendingDecommission>,
+                 events: Vec<egui::Event>| {
+        let mut action = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(620.0, 4000.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| action = action.or(draw_plant_list(ui, economy, pending)),
+        );
+        output.textures_delta.clear();
+        (action, painted_texts(&output.shapes))
+    };
+    let click = |economy: &NationEconomy,
+                 pending: Option<&PendingDecommission>,
+                 label: &str,
+                 nth: usize| {
+        frame(economy, pending, Vec::new());
+        let (_, texts) = frame(economy, pending, Vec::new());
+        let pos = texts
+            .iter()
+            .filter(|(text, _)| text == label)
+            .nth(nth)
+            .unwrap_or_else(|| panic!("{label} not painted: {texts:?}"))
+            .1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            economy,
+            pending,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
+        frame(economy, pending, vec![button(false)]).0
+    };
+
+    for plant in [running, site] {
+        assert_eq!(
+            click(&nations[index], None, "Dismetti", plant),
+            Some(PlantListAction::Ask(plant))
+        );
+        let pending = PendingDecommission {
+            index: plant,
+            day: 0,
+            preview: preview(&nations, plant).unwrap(),
+        };
+        // A second click on the same button still removes nothing.
+        assert_eq!(
+            click(&nations[index], Some(&pending), "Dismetti", plant),
+            Some(PlantListAction::Ask(plant))
+        );
+        assert_eq!(
+            click(&nations[index], Some(&pending), "Mantieni", 0),
+            Some(PlantListAction::Cancel)
+        );
+        assert_eq!(
+            click(&nations[index], Some(&pending), "Conferma", 0),
+            Some(PlantListAction::Confirm(plant))
+        );
+        assert_eq!(nations[index].plant_lines(), lines);
+
+        // What was announced is what happens.
+        let mut after = nations.clone();
+        crate::economy::decommission_player_plant(
+            "380", &mut after, &market, &wars, &diplomacy, 0, plant, true,
+        )
+        .unwrap();
+        assert_eq!(
+            after[index].energy_reserve_ratio,
+            pending.preview.coverage_after
+        );
+        let refund = after[index].treasury_b - nations[index].treasury_b;
+        assert!((refund - pending.preview.refund_b).abs() < 0.011);
+        assert_eq!(pending.preview.building, refund > 0.0);
+        let text = pending.text();
+        if plant == site {
+            assert!(
+                text.contains(&crate::economy::format_billions(refund)),
+                "{text}"
+            );
+        } else {
+            assert!(
+                text.contains(&format!("{:.1} GW", pending.preview.capacity_gw))
+                    && text.contains(&format!("a {:.0}%", pending.preview.coverage_after * 100.0)),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// Issue #208: scrolling a tab does not move the others.
+#[test]
+fn every_tab_keeps_its_own_scroll() {
+    let ctx = egui::Context::default();
+    let show = |tab: UiTab, scroll_to: Option<f32>| {
+        let mut offset = 0.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut area = tab_body_scroll(tab).max_height(200.0);
+            if let Some(y) = scroll_to {
+                area = area.vertical_scroll_offset(y);
+            }
+            offset = area
+                .show(ui, |ui| ui.allocate_space(egui::vec2(50.0, 3000.0)))
+                .state
+                .offset
+                .y;
+        });
+        output.textures_delta.clear();
+        offset
+    };
+    show(UiTab::Politics, Some(900.0));
+    assert_eq!(show(UiTab::Politics, None), 900.0);
+    for tab in UiTab::ALL {
+        if tab != UiTab::Politics {
+            assert_eq!(show(tab, None), 0.0, "{tab:?}");
+        }
+    }
+    assert_eq!(show(UiTab::Politics, None), 900.0);
+}
+
+/// Issue #220: the rating reads the accounts in proportion and never denies an alarm.
+#[test]
+fn sovereign_rating_agrees_with_the_accounts_and_the_alarm() {
+    const ORDER: [&str; 6] = ["CCC", "BB", "BBB", "A", "AA", "AAA"];
+    let grade = |economy: &NationEconomy, alarm: bool| {
+        let rating = sovereign_credit_rating(economy, alarm).0;
+        ORDER.iter().position(|step| *step == rating).unwrap()
+    };
+    // The same accounts, in proportion, on a small and on a large economy.
+    let healthy = |iso: &str| {
+        let mut nation = crate::economy::opening_nation_for(iso, iso).expect(iso);
+        nation.debt_to_gdp_pct = 50.0;
+        nation.spread_bps = 80.0;
+        nation.gdp_growth_pct = 1.0;
+        nation.treasury_b = 10.0;
+        nation.monthly_balance_b = 0.0;
+        nation
+    };
+    for iso in ["233", "840"] {
+        let base = healthy(iso);
+        assert_eq!(grade(&base, false), 5, "{iso}");
+        let mut deficit = base.clone();
+        deficit.monthly_balance_b = -base.gdp_b * 0.08 / 12.0;
+        assert_eq!(grade(&deficit, false), 4, "{iso}");
+        deficit.monthly_balance_b = -base.gdp_b * 0.12 / 12.0;
+        assert_eq!(grade(&deficit, false), 3, "{iso}");
+
+        let (hard_floor, _, _) = mandate::default_thresholds(base.gdp_b);
+        let mut overdraft = base.clone();
+        overdraft.treasury_b = hard_floor * 0.6;
+        assert!(!mandate::default_alarm(
+            &MandateState::default(),
+            &overdraft
+        ));
+        assert!(grade(&overdraft, false) < 5, "{iso}");
+
+        // The alarm wins over otherwise perfect numbers, until the cash is back.
+        overdraft.treasury_b = hard_floor * 0.7;
+        assert!(mandate::default_alarm(&MandateState::default(), &overdraft));
+        assert!(grade(&overdraft, true) < 3, "{iso}");
+        let warned = MandateState {
+            last_default_warning_day: 30,
+            ..Default::default()
+        };
+        overdraft.treasury_b = -0.1;
+        assert!(mandate::default_alarm(&warned, &overdraft));
+        assert!(!mandate::default_alarm(&warned, &base));
+
+        // A default caps the rating for as long as it is remembered.
+        let mut defaulted = base.clone();
+        defaulted.recent_defaults = 1;
+        defaulted.default_memory_until = vec![100];
+        defaulted.refresh_default_memory(99);
+        assert_eq!(grade(&defaulted, false), 2, "{iso}");
+        defaulted.refresh_default_memory(100);
+        assert_eq!(grade(&defaulted, false), 5, "{iso}");
+    }
+    // The playtest: Estonia, June 2034.
+    let mut estonia = healthy("233");
+    estonia.debt_to_gdp_pct = 102.0;
+    estonia.spread_bps = 204.0;
+    estonia.treasury_b = -6.03;
+    estonia.monthly_balance_b = -0.31;
+    estonia.recent_defaults = 3;
+    assert!(grade(&estonia, false) < 3);
+}
+
+/// Issue #223: the lines of the draft, with the extra ones, add up to the total.
+#[test]
+fn maneuver_draft_lines_add_up_to_the_total() {
+    let italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let drafts: [&[(&str, f64)]; 5] = [
+        &[("income", 1.0)],
+        &[("income", 5.0), ("vat", 4.0)],
+        &[("income", 25.0), ("vat", 10.0), ("corporate", 15.0)],
+        &[("income", -15.0), ("vat", -10.0)],
+        &[("welfare", -5.0), ("healthcare", -3.0)],
+    ];
+    let mut seen = [false; 3];
+    for steps in drafts {
+        let mut draft = crate::economy::TaxManeuverDraft::default();
+        for (field, step) in steps {
+            let current = crate::economy::tax_rate_of(&italy, field)
+                .or_else(|| crate::economy::budget_rate_of(&italy, field))
+                .unwrap();
+            draft.set(field, current + step);
+        }
+        let changes = draft.changes(&italy);
+        let forecast = crate::economy::forecast_maneuver(&italy, &changes);
+        let balance: f64 = changes.iter().map(|c| c.preview.balance_delta_b).sum();
+        let approval: f64 = changes.iter().map(|c| c.preview.approval_delta_pt).sum();
+        assert!(
+            (balance + forecast.shock_balance_b - forecast.balance_delta_b).abs() < 1e-6,
+            "{steps:?} {forecast:?}"
+        );
+        assert!(
+            (approval + forecast.approval_cap_cut_pt + forecast.shock_approval_pt
+                - forecast.approval_delta_pt)
+                .abs()
+                < 1e-6,
+            "{steps:?} {forecast:?}"
+        );
+        let text = maneuver_extra_lines(&forecast).join("\n");
+        let capped = forecast.approval_cap_cut_pt != 0.0;
+        assert_eq!(text.contains("Tetto di ±5 pt"), capped, "{text}");
+        assert_eq!(
+            text.contains("Effetto d’urto"),
+            forecast.is_shock(),
+            "{text}"
+        );
+        if forecast.is_shock() {
+            assert!(text.contains(&format!("{:+.2}B/m", forecast.shock_balance_b)));
+            assert!(text.contains(&format!("{:+.2}", forecast.shock_approval_pt)));
+        }
+        seen[0] |= capped;
+        seen[1] |= forecast.is_shock() && !text.contains("(al tetto)");
+        seen[2] |= text.contains("(al tetto)");
+    }
+    assert_eq!(seen, [true; 3]);
 }

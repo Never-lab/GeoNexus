@@ -425,7 +425,7 @@ pub(crate) fn causal_inputs(economy: &NationEconomy) -> CausalInputs {
         approval_pct: economy.approval_pct,
         unrest_pct: economy.unrest_pct,
         active_strikes: economy.active_strikes().len(),
-        energy_supply_gw: economy.energy_supply_gw(),
+        energy_supply_gw: economy.energy_available_gw(),
         energy_demand_gw: economy.energy_demand_gw(),
         vat_tax: economy.vat_tax(),
     }

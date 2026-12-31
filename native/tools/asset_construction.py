@@ -8,9 +8,10 @@ python tools/asset_construction.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, lerp, rect, run_pipeline, site
+from surface_kit import dressed, overgrow
 
 BUDGET = 3000
-MATERIALS = {
+MATERIALS = dressed({
     "Dirt": {"color": "#8A6A48", "roughness": 0.96, "metallic": 0.0, "variation": ("#6B5036", 0.6, 7)},
     "Concrete": {"color": "#BDBAB1", "roughness": 0.88, "metallic": 0.0, "variation": ("#98958C", 0.5, 6)},
     "Steel": {"color": "#8A4B32", "roughness": 0.65, "metallic": 0.40},
@@ -19,7 +20,7 @@ MATERIALS = {
     "White": {"color": "#ECECE6", "roughness": 0.60, "metallic": 0.05},
     "Blue": {"color": "#2C6AA3", "roughness": 0.55, "metallic": 0.15},
     "Dark": {"color": "#2B3035", "roughness": 0.80, "metallic": 0.20},
-}
+}, Dirt=("earth", 2.0, True))
 
 RECT = "rectang"
 PLAN = {
@@ -141,6 +142,7 @@ def build(plan):
     for k in range(9):
         fx = -0.40 + k * 0.1
         m.box("Orange" if k % 2 else "White", (fx, pad, 0.468), (0.088, 0.026, 0.008))
+    overgrow(m, pad, 40, 0.018)
     return m
 
 

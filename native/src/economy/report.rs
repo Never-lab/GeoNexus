@@ -129,14 +129,16 @@ impl MonthTerms {
 }
 
 impl NationEconomy {
-    /// Monthly income from the energy the grid produces beyond its own demand.
+    /// Monthly income from the energy the country produces beyond its own demand.
     pub(crate) fn energy_sales(&self, market: &GlobalMarket, demand_gw: f64, ratio: f64) -> f64 {
         // The web fixtures were recorded without energy sales.
         #[cfg(test)]
         if crate::game::WebCalendar::active() {
             return 0.0;
         }
-        let surplus_gw = (ratio - 1.0).clamp(0.0, 1.0) * demand_gw;
+        // Energy imported through treaties or emergency supplies is not resold.
+        let surplus_gw =
+            ((ratio - 1.0).clamp(0.0, 1.0) * demand_gw - self.energy_import_gw()).max(0.0);
         let embargo = (1.0 - self.sanction_energy * 0.3).max(0.4);
         round2(surplus_gw * SALE_B_PER_GW_MONTH * market.prices[ENERGY] / 100.0 * embargo)
     }

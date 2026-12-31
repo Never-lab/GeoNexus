@@ -273,8 +273,8 @@ pub(crate) fn hud_kpi_content(
             )
         }
         HudKpi::Energy => {
-            let margin = economy.energy_supply_gw() - economy.energy_demand_gw();
-            let margin_color = if margin >= 0.0 {
+            let margin = economy.energy_available_gw() - economy.energy_demand_gw();
+            let margin_color = if economy.energy_reserve_ratio >= 1.0 {
                 crate::theme::TEXT_SECONDARY
             } else {
                 crate::theme::TEXT_DANGER

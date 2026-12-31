@@ -9,9 +9,10 @@ import math
 
 from asset_kit import (Model, add, chaikin, cross, lerp, mul, normalize, rect, run_pipeline, site,
                        smoothstep, sub)
+from surface_kit import dressed
 
 BUDGET = 3000
-MATERIALS = {
+MATERIALS = dressed({
     "Grass": {"color": "#7E9164", "roughness": 0.95, "metallic": 0.0, "variation": ("#A39C6A", 0.55, 4)},
     "Rock": {"color": "#77736A", "roughness": 0.92, "metallic": 0.0},
     "Track": {"color": "#B3A78C", "roughness": 0.95, "metallic": 0.0, "variation": ("#8E8570", 0.5, 7)},
@@ -23,7 +24,7 @@ MATERIALS = {
     "Roof": {"color": "#334A57", "roughness": 0.46, "metallic": 0.50},
     "Steel": {"color": "#87A6B3", "roughness": 0.34, "metallic": 0.70},
     "Safety": {"color": "#D17A1F", "roughness": 0.48, "metallic": 0.18},
-}
+}, Track=("earth", 2.5, True))
 ROTOR_MATERIALS = ("Blade", "BladeTip")
 
 # (plan position, hub height, blade length) in drawing units

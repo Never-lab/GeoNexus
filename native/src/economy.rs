@@ -190,6 +190,9 @@ pub struct NationEconomy {
     /// Emergency supplies bought in a crisis: they expire and are not plants (#126).
     #[serde(default)]
     pub(crate) emergency_power: Vec<EmergencyPower>,
+    /// Share of `energy_supply_gw` that comes from treaty corridors (#222).
+    #[serde(default)]
+    treaty_import_gw: f64,
     sanctioned_by: f64,
     sanction_trade: f64,
     sanction_finance: f64,
@@ -990,14 +993,14 @@ fn player_energy_news(
 ) -> Option<crate::news::NewsDraft> {
     let next_ratio = next.energy_reserve_ratio;
     let pct = js_round(next_ratio * 100.0);
-    let supply = format!("{:.1}", next.energy_supply_gw);
+    let supply = format!("{:.1}", next.energy_available_gw());
     let demand = format!("{:.1}", next.energy_demand_gw);
     let (severity, title, body) = if prev_ratio >= 0.96 && next_ratio < 0.96 {
         (
             "critical",
             format!("{}: rete elettrica al {}%", next.name, pct),
             format!(
-                "La copertura è scesa sotto la soglia critica del 96%. Produzione {supply} GW, domanda {demand} GW."
+                "La copertura è scesa sotto la soglia critica del 96%. Disponibili {supply} GW, domanda {demand} GW."
             ),
         )
     } else if prev_ratio >= 1.0 && next_ratio < 1.0 {
@@ -1005,7 +1008,7 @@ fn player_energy_news(
             "warning",
             format!("{}: margine elettrico sotto il 100%", next.name),
             format!(
-                "La rete è in tensione al {pct}%. Produzione {supply} GW, domanda {demand} GW."
+                "La rete è in tensione al {pct}%. Disponibili {supply} GW, domanda {demand} GW."
             ),
         )
     } else if prev_ratio < 0.96 && next_ratio >= 0.96 {
@@ -1013,7 +1016,7 @@ fn player_energy_news(
             "info",
             format!("{}: rete elettrica di nuovo sopra il 96%", next.name),
             format!(
-                "La copertura è risalita al {pct}%. Produzione {supply} GW, domanda {demand} GW."
+                "La copertura è risalita al {pct}%. Disponibili {supply} GW, domanda {demand} GW."
             ),
         )
     } else {
@@ -1208,14 +1211,7 @@ impl NationEconomy {
                 + self.emergency_gw();
         let supply = round2(supply);
         let base_ratio = if demand > 0.0 { supply / demand } else { 1.2 };
-        let ratio = round2(clamp(
-            base_ratio
-                + self.nexus_reserve_bonus
-                + self.scenario_reserve_shock
-                + self.energy_effects.iter().map(|e| e.reserve).sum::<f64>(),
-            0.30,
-            2.0,
-        ));
+        let ratio = round2(clamp(base_ratio + self.reserve_modifiers(), 0.30, 2.0));
         let deficit = ((demand - supply) / demand.max(0.1)).max(0.0);
         let surplus = ((supply - demand) / demand.max(0.1)).max(0.0);
         let raw_price = 100.0
@@ -1247,6 +1243,7 @@ impl NationEconomy {
         let electricity = round2(clamp(raw_price, 65.0, 420.0));
         self.energy_demand_gw = demand;
         self.energy_supply_gw = supply;
+        self.treaty_import_gw = treaty.energy_bonus_gw;
         self.energy_reserve_ratio = ratio;
         self.electricity_price_idx = electricity;
         self.resources[ENERGY] = ResourceBalance {
@@ -2230,7 +2227,8 @@ fn build_causal_log(
             ),
             detail: format!(
                 "La domanda ({:.1} GW) supera la fornitura ({:.1} GW): l’elettricità cara frena manifattura e tech, spinge l’inflazione e aumenta le proteste.",
-                nation.energy_demand_gw, nation.energy_supply_gw
+                nation.energy_demand_gw,
+                nation.energy_available_gw()
             ),
             impact: CausalImpact::Negative,
         });
@@ -2244,7 +2242,7 @@ fn build_causal_log(
             ),
             detail: format!(
                 "Energia abbondante ({:.1} GW vs {:.1} GW) mantiene le bollette basse (indice {}) e sostiene l’industria.",
-                nation.energy_supply_gw,
+                nation.energy_available_gw(),
                 nation.energy_demand_gw,
                 js_round(nation.electricity_price_idx)
             ),
@@ -2260,7 +2258,8 @@ fn build_causal_log(
             ),
             detail: format!(
                 "La capacità copre appena i picchi stagionali ({:.1} / {:.1} GW). Nuove centrali eviterebbero rincari improvvisi.",
-                nation.energy_supply_gw, nation.energy_demand_gw
+                nation.energy_available_gw(),
+                nation.energy_demand_gw
             ),
             impact: CausalImpact::Neutral,
         });
@@ -3637,6 +3636,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         scenario_reserve_shock: 0.0,
         energy_effects: Vec::new(),
         emergency_power: Vec::new(),
+        treaty_import_gw: 0.0,
         scenario_elec_price_shock: 0.0,
         sanctioned_by: seed.sanctioned_by,
         sanction_trade: seed.sanctioned_by,
@@ -4129,6 +4129,40 @@ impl NationEconomy {
 
     pub(crate) fn energy_supply_gw(&self) -> f64 {
         self.energy_supply_gw
+    }
+
+    /// Reserve added or removed by doctrines, scenarios and decrees.
+    fn reserve_modifiers(&self) -> f64 {
+        self.nexus_reserve_bonus
+            + self.scenario_reserve_shock
+            + self.energy_effects.iter().map(|e| e.reserve).sum::<f64>()
+    }
+
+    /// GW already counted in the supply that come from treaties and emergencies.
+    pub(crate) fn energy_import_gw(&self) -> f64 {
+        round2((self.treaty_import_gw + self.emergency_gw()).min(self.energy_supply_gw))
+    }
+
+    /// The reserve modifiers in GW, so supply, bonus and coverage tell one story (#222).
+    pub(crate) fn energy_bonus_gw(&self) -> f64 {
+        let demand = self.energy_demand_gw;
+        if demand <= 0.0 {
+            return 0.0;
+        }
+        let physical = self.energy_supply_gw / demand;
+        let modifiers = self.reserve_modifiers();
+        let expected = clamp(physical + modifiers, 0.30, 2.0);
+        round2(if (self.energy_reserve_ratio - expected).abs() <= 0.0051 {
+            modifiers * demand
+        } else {
+            // The coverage moved after the last recalculation (doctrine just bought).
+            (self.energy_reserve_ratio - physical) * demand
+        })
+    }
+
+    /// What the grid can count on: supply plus reserve modifiers.
+    pub(crate) fn energy_available_gw(&self) -> f64 {
+        round2(self.energy_supply_gw + self.energy_bonus_gw())
     }
 
     pub(crate) fn partner_isos(&self) -> &[String] {
@@ -6223,6 +6257,56 @@ pub(crate) fn refresh_nation(
     }
 }
 
+/// What decommissioning a plant (or cancelling its site) would change (#208).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DecommissionPreview {
+    pub capacity_gw: f64,
+    pub building: bool,
+    pub refund_b: f64,
+    pub coverage_before: f64,
+    pub coverage_after: f64,
+}
+
+/// Runs the real decommission on a copy, so the preview cannot disagree with it.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_decommission(
+    player: &str,
+    nations: &[NationEconomy],
+    market: &GlobalMarket,
+    wars: &ActiveWars,
+    diplomacy: &DiplomacyState,
+    day: u32,
+    index: usize,
+    government: bool,
+) -> Result<DecommissionPreview, String> {
+    let mut after = nations.to_vec();
+    decommission_player_plant(
+        player, &mut after, market, wars, diplomacy, day, index, government,
+    )?;
+    let position = nations
+        .iter()
+        .position(|nation| nation.iso_num == player)
+        .ok_or("Nazione giocatore assente")?;
+    let before = &nations[position];
+    let plant = &before.plants[index];
+    Ok(DecommissionPreview {
+        capacity_gw: plant.capacity_gw,
+        building: plant.build_days_left > 0,
+        refund_b: cancelled_site_refund(plant),
+        coverage_before: before.energy_reserve_ratio,
+        coverage_after: after[position].energy_reserve_ratio,
+    })
+}
+
+/// 40% of the cost for a site still being built, nothing for a finished plant.
+fn cancelled_site_refund(plant: &PlantSeed) -> f64 {
+    if plant.build_days_left == 0 {
+        return 0.0;
+    }
+    let (blueprint_gw, cost_b, _) = plant_blueprint(plant.kind);
+    round2(cost_b * 0.4 * plant.capacity_gw / blueprint_gw)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn decommission_player_plant(
     player: &str,
@@ -6266,12 +6350,7 @@ pub fn decommission_player_plant(
             );
         }
     }
-    let refund = if plant.build_days_left > 0 {
-        let (blueprint_gw, cost_b, _) = plant_blueprint(plant.kind);
-        round2(cost_b * 0.4 * plant.capacity_gw / blueprint_gw)
-    } else {
-        0.0
-    };
+    let refund = cancelled_site_refund(&plant);
     nations[nation_index].plants.remove(index);
     let shifted_regions: std::collections::BTreeMap<usize, String> = nations[nation_index]
         .plant_regions
@@ -7206,8 +7285,18 @@ pub struct ManeuverForecast {
     pub lasting_growth_pt: f64,
     pub lasting_approval_pt: f64,
     pub shock_months: u32,
+    /// Part of the totals that belongs to no single line of the draft (#223).
+    pub shock_balance_b: f64,
+    pub shock_approval_pt: f64,
+    /// Approval taken off the sum of the lines by `MANEUVER_APPROVAL_CAP`.
+    pub approval_cap_cut_pt: f64,
     polls_hit_pt: f64,
 }
+
+/// The lines of one maneuver cannot move approval by more than this.
+pub const MANEUVER_APPROVAL_CAP: f64 = 5.0;
+/// Most approval the shock of one maneuver can cost.
+pub const MANEUVER_SHOCK_APPROVAL_CAP: f64 = 7.5;
 
 impl ManeuverForecast {
     pub fn is_shock(&self) -> bool {
@@ -7251,10 +7340,13 @@ pub fn forecast_maneuver(
         } else {
             0.0
         };
+    let lines_approval = round2(total(|preview| preview.approval_delta_pt));
+    let capped_approval = lines_approval.clamp(-MANEUVER_APPROVAL_CAP, MANEUVER_APPROVAL_CAP);
     let mut forecast = ManeuverForecast {
         balance_delta_b: round2(total(|preview| preview.balance_delta_b)),
         inflation_delta_pt: round2(total(|preview| preview.inflation_delta_pt)),
-        approval_delta_pt: round2(total(|preview| preview.approval_delta_pt).clamp(-5.0, 5.0)),
+        approval_delta_pt: capped_approval,
+        approval_cap_cut_pt: round2(capped_approval - lines_approval),
         ..Default::default()
     };
     let mut hikes = hikes_after(nation, changes);
@@ -7265,8 +7357,9 @@ pub fn forecast_maneuver(
         forecast.shock_months += 1;
     }
     if shock > 0.0 {
+        forecast.shock_approval_pt = -round2(clamp(shock, 0.5, MANEUVER_SHOCK_APPROVAL_CAP));
         forecast.approval_delta_pt =
-            round2(forecast.approval_delta_pt - round2(clamp(shock, 0.5, 7.5)));
+            round2(forecast.approval_delta_pt + forecast.shock_approval_pt);
         forecast.unrest_delta_pt = clamp(shock * 1.25, 0.8, 15.0);
         forecast.stability_delta_pt = -clamp(shock * 0.65, 0.4, 8.5);
         forecast.polls_hit_pt = clamp(shock * 0.45, 0.3, 5.5);
@@ -7288,7 +7381,8 @@ pub fn forecast_maneuver(
             - social_spread_bps(nation.stability_pct, nation.unrest_pct);
         let debt_b = nation.gdp_b * nation.debt_to_gdp_pct / 100.0;
         let interest = debt_b * (spread_bps / 10_000.0) * 0.88 / 12.0;
-        forecast.balance_delta_b = round2(forecast.balance_delta_b - revenue_loss - interest);
+        forecast.shock_balance_b = round2(-revenue_loss - interest);
+        forecast.balance_delta_b = round2(forecast.balance_delta_b + forecast.shock_balance_b);
     }
     forecast
 }

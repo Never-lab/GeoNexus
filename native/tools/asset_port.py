@@ -8,9 +8,10 @@ python tools/asset_port.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, rect, run_pipeline, site
+from surface_kit import dressed
 
 BUDGET = 4000
-MATERIALS = {
+MATERIALS = dressed({
     "Quay": {"color": "#7D8387", "roughness": 0.92, "metallic": 0.0, "variation": ("#666C70", 0.5, 6)},
     "Asphalt": {"color": "#454B50", "roughness": 0.94, "metallic": 0.0},
     "Crane": {"color": "#2D6FB0", "roughness": 0.45, "metallic": 0.25},
@@ -21,7 +22,7 @@ MATERIALS = {
     "Steel": {"color": "#8C98A1", "roughness": 0.45, "metallic": 0.55},
     "Dark": {"color": "#23292E", "roughness": 0.80, "metallic": 0.15},
     "Light": {"color": "#FFE2A0", "roughness": 0.30, "metallic": 0.0, "emissive": "#FFC65C"},
-}
+}, Steel=("paintwork", 2.0, True))
 
 RECT = "rectang"
 PLAN = {

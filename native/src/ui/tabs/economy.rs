@@ -58,15 +58,35 @@ pub(crate) fn laffer_row_metrics(
 }
 
 /// Sovereign credit rating & macro regime diagnostic for the redesigned
-/// Ministry of Finance Economy dashboard.
+/// Ministry of Finance Economy dashboard. Balance and treasury weigh in proportion
+/// to GDP. While markets remember a default (`DEFAULT_MEMORY_DAYS`) it stops at BBB,
+/// and at BB while the treasury alarm is on (#220).
 pub(crate) fn sovereign_credit_rating(
     economy: &NationEconomy,
+    default_alarm: bool,
 ) -> (&'static str, egui::Color32, &'static str) {
+    let balance_pct_gdp = economy.monthly_balance_b * 12.0 / economy.gdp_b.max(0.1) * 100.0;
+    let (hard_floor, _, _) = mandate::default_thresholds(economy.gdp_b);
     let score = 100.0
         - (economy.debt_to_gdp_pct - 60.0).max(0.0) * 0.48
         - (economy.spread_bps - 75.0).max(0.0) * 0.16
         + economy.gdp_growth_pct * 5.0
-        + economy.monthly_balance_b.clamp(-12.0, 8.0) * 1.6;
+        + balance_pct_gdp.clamp(-12.0, 4.0) * 4.0
+        - (economy.treasury_b / hard_floor).clamp(0.0, 1.0) * 40.0;
+    if default_alarm && score >= 26.0 {
+        return (
+            "BB",
+            crate::theme::ACCENT_AMBER,
+            "Allarme tesoreria attivo · rischio di default finché la cassa resta in rosso",
+        );
+    }
+    if economy.recent_defaults > 0 && score >= 40.0 {
+        return (
+            "BBB",
+            crate::theme::TEXT_WARN,
+            "Un default recente limita il rating finché i mercati lo ricordano (10 anni)",
+        );
+    }
     if score >= 82.0 {
         (
             "AAA",
@@ -411,7 +431,8 @@ pub(crate) fn draw_tab_economy(
     if economy_ui.sub_tab != EconomySubTab::Chains {
         // Ministry of Finance strategic overview: Sovereign Credit Rating,
         // Macro Regime, visual Entrate vs Spese+Interessi budget bar.
-        let (rating, rating_color, rating_hint) = sovereign_credit_rating(economy);
+        let (rating, rating_color, rating_hint) =
+            sovereign_credit_rating(economy, mandate::default_alarm(&world.mandate, economy));
         let (regime, regime_color) = macro_regime_diagnosis(economy);
         let total_out = economy.monthly_expense_b + economy.monthly_interest_b;
         let interest_share_pct = if total_out > 0.01 {
@@ -922,6 +943,32 @@ pub(crate) fn draw_tab_economy(
     let _ = news;
 }
 
+/// What the maneuver does beyond the sum of its lines, so the total adds up (#223).
+pub(crate) fn maneuver_extra_lines(forecast: &crate::economy::ManeuverForecast) -> Vec<String> {
+    let mut lines = Vec::new();
+    if forecast.approval_cap_cut_pt != 0.0 {
+        lines.push(format!(
+            "Tetto di ±{:.0} pt al consenso delle voci: {:+.2}",
+            crate::economy::MANEUVER_APPROVAL_CAP,
+            forecast.approval_cap_cut_pt
+        ));
+    }
+    if forecast.is_shock() {
+        let cap = crate::economy::MANEUVER_SHOCK_APPROVAL_CAP;
+        lines.push(format!(
+            "Effetto d’urto (proteste, evasione, interessi): Saldo {:+.2}B/m · Consenso {:+.2}{}",
+            forecast.shock_balance_b,
+            forecast.shock_approval_pt,
+            if forecast.shock_approval_pt <= -cap {
+                " (al tetto)"
+            } else {
+                ""
+            }
+        ));
+    }
+    lines
+}
+
 /// Pinned Economy maneuver confirmation dock rendered above the drawer footer
 /// whenever the player has staged fiscal draft changes, so the summary, CP cost,
 /// and confirm button stay reachable while scrolling through all 13 levers (#133).
@@ -965,11 +1012,17 @@ pub(crate) fn draw_economy_maneuver_dock(
             for change in &changes {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{}: {:.1}% → {:.1}% · {}",
+                        "{}: {:.1}% → {:.1}% · Saldo {:+.2}B/m · Consenso {:+.2}{}",
                         change.label,
                         change.from,
                         change.to,
-                        economy_ui.hint(change.field).unwrap_or_default(),
+                        change.preview.balance_delta_b,
+                        change.preview.approval_delta_pt,
+                        if change.preview.inflation_delta_pt.abs() > 0.005 {
+                            format!(" · Infl. {:+.2}", change.preview.inflation_delta_pt)
+                        } else {
+                            String::new()
+                        }
                     ))
                     .size(11.5)
                     .color(crate::theme::TEXT_SECONDARY),
@@ -983,9 +1036,16 @@ pub(crate) fn draw_economy_maneuver_dock(
                 .color(crate::theme::TEXT_PRIMARY),
         );
     }
+    for line in maneuver_extra_lines(&forecast) {
+        ui.label(
+            egui::RichText::new(line)
+                .size(11.5)
+                .color(crate::theme::TEXT_WARN),
+        );
+    }
     let mut total = format!(
-        "Subito: saldo {:+.2}B/m · consenso {:+.1} pt",
-        forecast.balance_delta_b, forecast.approval_delta_pt
+        "Totale: Saldo {:+.2}B/m · Consenso {:+.2} pt · Inflazione {:+.2} pt",
+        forecast.balance_delta_b, forecast.approval_delta_pt, forecast.inflation_delta_pt
     );
     if forecast.is_shock() {
         total.push_str(&format!(

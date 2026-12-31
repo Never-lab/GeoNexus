@@ -181,22 +181,99 @@ pub(crate) fn energy_mix(lines: &[String]) -> Vec<(String, f64)> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EnergyStats {
     pub(crate) coverage_pct: i32,
-    pub(crate) supply_gw: f64,
+    pub(crate) own_gw: f64,
+    pub(crate) import_gw: f64,
+    /// Doctrines, contracts and decrees; negative when a crisis takes reserve away.
+    pub(crate) bonus_gw: f64,
+    /// Sum of the three parts above.
+    pub(crate) available_gw: f64,
     pub(crate) demand_gw: f64,
     pub(crate) margin_gw: f64,
     pub(crate) price_idx: f64,
 }
 
 pub(crate) fn energy_stats(economy: &NationEconomy) -> EnergyStats {
-    let supply_gw = economy.energy_supply_gw();
+    let import_gw = economy.energy_import_gw();
+    let available_gw = economy.energy_available_gw();
     let demand_gw = economy.energy_demand_gw();
     EnergyStats {
         coverage_pct: (economy.energy_reserve_ratio * 100.0).round() as i32,
-        supply_gw,
+        own_gw: economy.energy_supply_gw() - import_gw,
+        import_gw,
+        bonus_gw: economy.energy_bonus_gw(),
+        available_gw,
         demand_gw,
-        margin_gw: supply_gw - demand_gw,
+        margin_gw: available_gw - demand_gw,
         price_idx: economy.electricity_price_idx,
     }
+}
+
+/// The simulation slows growth down only below full coverage: so does the text (#222).
+pub(crate) fn energy_verdict(economy: &NationEconomy) -> (String, egui::Color32) {
+    let margin = energy_stats(economy).margin_gw;
+    if economy.energy_reserve_ratio < 1.0 {
+        (
+            format!(
+                "Deficit di {:.2} GW: le industrie stanno rallentando",
+                margin.abs()
+            ),
+            crate::theme::TEXT_WARN,
+        )
+    } else if economy.energy_reserve_ratio > 1.0 {
+        (
+            format!("Margine di riserva +{margin:.2} GW"),
+            crate::theme::TEXT_SECONDARY,
+        )
+    } else {
+        (
+            "Rete in equilibrio: la disponibilità copre appena la domanda".into(),
+            crate::theme::TEXT_SECONDARY,
+        )
+    }
+}
+
+/// A decommission asked by the player and not yet confirmed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PendingDecommission {
+    pub(crate) index: usize,
+    /// The preview depends on the season and on the grid: it is redone every day.
+    pub(crate) day: u32,
+    pub(crate) preview: crate::economy::DecommissionPreview,
+}
+
+impl PendingDecommission {
+    /// Another game loaded meanwhile may have a different plant in the same place.
+    fn is_for(&self, info: &PlantLineInfo) -> bool {
+        self.index == info.index
+            && self.preview.building == info.build_days_left.is_some()
+            && (self.preview.capacity_gw - info.capacity_gw).abs() < 0.051
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let preview = &self.preview;
+        if preview.building {
+            format!(
+                "Annullare il cantiere da {:.1} GW? Recuperi {} dei fondi spesi.",
+                preview.capacity_gw,
+                crate::economy::format_billions(preview.refund_b)
+            )
+        } else {
+            format!(
+                "Dismettere l’impianto? Perdi {:.1} GW e la copertura passa da {:.0}% a {:.0}%. Non si recupera nulla.",
+                preview.capacity_gw,
+                preview.coverage_before * 100.0,
+                preview.coverage_after * 100.0
+            )
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PlantListAction {
+    /// First click: only asks for confirmation.
+    Ask(usize),
+    Confirm(usize),
+    Cancel,
 }
 
 #[derive(Clone, Debug)]
@@ -266,6 +343,104 @@ fn player_energy_regions(
     regions
 }
 
+/// List of the player's plants. It only reports the click: nothing changes here.
+pub(crate) fn draw_plant_list(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    pending: Option<&PendingDecommission>,
+) -> Option<PlantListAction> {
+    let lines = economy.plant_lines();
+    let mut action = None;
+    crate::theme::section().show(ui, |ui| {
+        crate::theme::section_title(ui, format!("Impianti ({})", lines.len()));
+        ui.add_space(4.0);
+        if lines.is_empty() {
+            ui.label(
+                egui::RichText::new("Nessun impianto presente.")
+                    .size(12.0)
+                    .color(crate::theme::TEXT_MUTED),
+            );
+        }
+        for line in &lines {
+            let Some(info) = parse_plant_line(line) else {
+                ui.label(line);
+                continue;
+            };
+            crate::theme::row().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(
+                        dot_rect.center(),
+                        4.0,
+                        plant_kind_color(&info.kind),
+                    );
+                    ui.vertical(|ui| {
+                        let title_line = match economy.plant_region(info.index) {
+                            Some(reg) => format!("{} · {}", info.label, reg),
+                            None => info.label.clone(),
+                        };
+                        ui.label(
+                            egui::RichText::new(title_line)
+                                .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        if info.build_days_left.is_some() {
+                            ui.label(
+                                egui::RichText::new("In costruzione")
+                                    .size(12.0)
+                                    .color(crate::theme::TEXT_MUTED),
+                            );
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::button(ui, "Dismetti", ButtonVariant::Ghost, ButtonSize::Small)
+                            .on_hover_text(if info.build_days_left.is_some() {
+                                "Annulla il cantiere: prima vedi quanto recuperi"
+                            } else {
+                                "Dismetti l’impianto: prima vedi che cosa perdi"
+                            })
+                            .clicked()
+                        {
+                            action = Some(PlantListAction::Ask(info.index));
+                        }
+                    });
+                });
+            });
+            if let Some(pending) = pending.filter(|pending| pending.is_for(&info)) {
+                crate::theme::notice(crate::theme::ACCENT_CRIMSON).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        egui::RichText::new(pending.text())
+                            .size(13.0)
+                            .color(crate::theme::TEXT_PRIMARY),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if theme::button(ui, "Conferma", ButtonVariant::Danger, ButtonSize::Small)
+                            .clicked()
+                        {
+                            action = Some(PlantListAction::Confirm(info.index));
+                        }
+                        if theme::button(
+                            ui,
+                            "Mantieni",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Small,
+                        )
+                        .clicked()
+                        {
+                            action = Some(PlantListAction::Cancel);
+                        }
+                    });
+                });
+            }
+            ui.add_space(4.0);
+        }
+    });
+    action
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_energy(
     ui: &mut egui::Ui,
@@ -308,29 +483,15 @@ pub(crate) fn draw_tab_energy(
             } else {
                 crate::theme::section_title(ui, "Rete elettrica nazionale");
             }
-            ui.label(
-                egui::RichText::new(if stats.margin_gw >= 0.0 {
-                    format!("Margine di riserva +{:.1} GW", stats.margin_gw)
-                } else {
-                    format!(
-                        "Deficit di {:.1} GW: le industrie stanno rallentando",
-                        stats.margin_gw.abs()
-                    )
-                })
-                .size(13.0)
-                .color(if stats.margin_gw >= 0.0 {
-                    crate::theme::TEXT_SECONDARY
-                } else {
-                    crate::theme::TEXT_WARN
-                }),
-            );
+            let (verdict, verdict_color) = energy_verdict(economy);
+            ui.label(egui::RichText::new(verdict).size(13.0).color(verdict_color));
             ui.add_space(6.0);
             ui.columns(4, |columns| {
                 let figures = [
                     ("Copertura", format!("{}%", stats.coverage_pct), coverage_color),
                     (
-                        "Produzione",
-                        format!("{:.1} GW", stats.supply_gw),
+                        "Disponibile",
+                        format!("{:.1} GW", stats.available_gw),
                         crate::theme::TEXT_PRIMARY,
                     ),
                     (
@@ -348,6 +509,14 @@ pub(crate) fn draw_tab_energy(
                     crate::theme::stat(column, label, &value, color, None);
                 }
             });
+            ui.label(
+                egui::RichText::new(format!(
+                    "Produzione propria {:.2} · importazioni {:+.2} · bonus di dottrine, contratti e decreti {:+.2} = {:.2} GW",
+                    stats.own_gw, stats.import_gw, stats.bonus_gw, stats.available_gw
+                ))
+                .size(12.0)
+                .color(crate::theme::TEXT_MUTED),
+            );
             ui.add_space(6.0);
             let buildings = economy.building_plants();
             if buildings > 0 {
@@ -735,78 +904,52 @@ pub(crate) fn draw_tab_energy(
     let Some(economy) = player_nation(player_iso, economies) else {
         return;
     };
-    let lines = economy.plant_lines();
-    let mut decommission_index: Option<usize> = None;
-    crate::theme::section().show(ui, |ui| {
-        crate::theme::section_title(ui, format!("Impianti ({})", lines.len()));
-        ui.add_space(4.0);
-        if lines.is_empty() {
-            ui.label(
-                egui::RichText::new("Nessun impianto presente.")
-                    .size(12.0)
-                    .color(crate::theme::TEXT_MUTED),
-            );
-        }
-        for line in &lines {
-            let Some(info) = parse_plant_line(line) else {
-                ui.label(line);
-                continue;
-            };
-            crate::theme::row().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (dot_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                    ui.painter().circle_filled(
-                        dot_rect.center(),
-                        4.0,
-                        plant_kind_color(&info.kind),
-                    );
-                    ui.vertical(|ui| {
-                        let title_line = match economy.plant_region(info.index) {
-                            Some(reg) => format!("{} · {}", info.label, reg),
-                            None => info.label.clone(),
-                        };
-                        ui.label(
-                            egui::RichText::new(title_line)
-                                .font(crate::theme::font_ui_regular(ui.ctx(), 14.0))
-                                .color(crate::theme::TEXT_PRIMARY),
-                        );
-                        if info.build_days_left.is_some() {
-                            ui.label(
-                                egui::RichText::new("In costruzione")
-                                    .size(12.0)
-                                    .color(crate::theme::TEXT_MUTED),
-                            );
-                        }
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::button(ui, "Dismetti", ButtonVariant::Ghost, ButtonSize::Small)
-                            .on_hover_text(if info.build_days_left.is_some() {
-                                "Annulla il cantiere (recupera il 40% del costo)"
-                            } else {
-                                "Dismetti l’impianto"
-                            })
-                            .clicked()
-                        {
-                            decommission_index = Some(info.index);
-                        }
-                    });
-                });
-            });
-            ui.add_space(4.0);
-        }
-    });
-    if let Some(index) = decommission_index {
-        notice.message = run_decommission(
+    let preview = |index: usize, economies: &Query<(&Nation, &mut NationEconomy)>| {
+        crate::economy::preview_decommission(
             player_iso,
+            &nation_slice(economies),
             &world.market,
             &world.wars,
             &world.diplomacy,
-            &world.campaign,
-            clock,
-            economies,
+            clock.day,
             index,
-        );
+            government,
+        )
+        .map(|preview| PendingDecommission {
+            index,
+            day: clock.day,
+            preview,
+        })
+    };
+    if let Some(stale) = placement
+        .pending_decommission
+        .take_if(|pending| pending.day != clock.day)
+    {
+        placement.pending_decommission = preview(stale.index, economies).ok().filter(|fresh| {
+            fresh.preview.capacity_gw == stale.preview.capacity_gw
+                && fresh.preview.building == stale.preview.building
+        });
+    }
+    match draw_plant_list(ui, &economy, placement.pending_decommission.as_ref()) {
+        Some(PlantListAction::Ask(index)) => match preview(index, economies) {
+            Ok(pending) => placement.pending_decommission = Some(pending),
+            Err(message) => notice.message = message,
+        },
+        Some(PlantListAction::Confirm(index)) => {
+            placement.pending_decommission = None;
+            notice.message = run_decommission(
+                player_iso,
+                &world.market,
+                &world.wars,
+                &world.diplomacy,
+                &world.campaign,
+                clock,
+                economies,
+                index,
+            );
+        }
+        Some(PlantListAction::Cancel) => placement.pending_decommission = None,
+        None => {}
     }
 
     // GeoNexus Pillar: Sovereign AI Super-Data Centers (Energia <-> AI <-> Economia)

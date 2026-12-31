@@ -195,6 +195,19 @@ Gate Rust eseguiti (613 test). Nel gioco reale (Russia, fronte ucraino) carri e 
 con mimetica, orientamento e colori giusti; navi, caccia e drone con le texture nuove sono stati
 guardati solo nei render. Nicholas ha approvato i modelli sulle preview, con i soldati a 0,16.
 
+## Superfici dei siti e modelli della mappa viva: `#242`, `#244` (2026-12-31, branch `feat/v1.12.0-map-life-models`)
+
+- Le sei centrali, `port`, `construction`, `ai_datacenter` e `city_skyline` hanno in gioco superfici
+  dettagliate (cemento gettato, mattoni, lamiera, asfalto, roccia). Nessuna modifica al codice Rust:
+  pale, vapore, fumo e blackout sono quelli di prima. Il peso dei dieci file scende da 17,5 a 14,5 MB.
+- Modelli pronti ma **non ancora nel motore**: `village`, `town`, `airport`, `pylon`, `fishing_boat`,
+  tre pezzi di montagna, `bridge`, `river_bank`, `river_rocks`.
+- Le superfici sono generate da `tools/surface_kit.py`; servono Pillow e numpy, solo per rifare i modelli.
+
+Nel gioco reale (Italia, mappa piatta) i dieci modelli sono stati guardati da vicino con vapore, fumo,
+pale, cantiere, data center acceso e fermo, blackout su Roma. Non provati: Globo e prestazioni.
+Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
+
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Ogni obiettivo parte dalle cifre del primo giorno (`GoalStart`) e ha una durata: 90 giorni per
@@ -222,6 +235,19 @@ Verificato solo con i test automatici: **la prova a schermo non è stata eseguit
   meno. Il fondo di co-investimento esce dalla cassa di chi lo offre.
 
 Verifica a schermo non eseguita.
+
+## Numeri mostrati: `#222`, `#208`, `#220`, `#223` (2026-12-31, branch `fix/v1.13.0-shown-numbers`)
+
+- **Energia (`#222`):** copertura, GW e messaggio comprendono gli stessi bonus. La scheda separa
+  produzione propria, importazioni e bonus; il messaggio di deficit compare solo sotto il 100%,
+  quando la simulazione frena la crescita.
+- **Dismissione (`#208`):** «Dismetti» mostra GW persi e copertura prevista (o il recupero di un
+  cantiere) e chiede conferma. Ogni scheda ha la propria posizione di scorrimento.
+- **Rating (`#220`):** saldo e cassa pesano in rapporto al PIL. Con un default ricordato dai mercati
+  (10 anni) il massimo è BBB, con l'allarme tesoreria attivo è BB.
+- **Manovra e Dialogo (`#223`):** la bozza mostra a parte effetto d'urto e tetto del consenso, e la
+  somma torna. «Dialogo» annuncia costo ed effetto reale, ministri compresi, in Mondo e nella scheda.
+- Verifica a schermo non eseguita: resta a Nicholas.
 
 ## Dottrine e Data Center AI: `#142`, `#150` (2026-12-31, branch `fix/v1.9.0-doctrines-and-ai`)
 

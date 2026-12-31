@@ -11,9 +11,10 @@ python tools/asset_ai_datacenter.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, rect, run_pipeline, site
+from surface_kit import dressed
 
 BUDGET = 4000
-MATERIALS = {
+MATERIALS = dressed({
     "Pad": {"color": "#6B7178", "roughness": 0.90, "metallic": 0.0, "variation": ("#565C63", 0.5, 6)},
     "Asphalt": {"color": "#3A4046", "roughness": 0.94, "metallic": 0.0},
     "Obsidian": {"color": "#37425F", "roughness": 0.22, "metallic": 0.70, "variation": ("#475478", 0.4, 4)},
@@ -24,7 +25,7 @@ MATERIALS = {
     "Amber": {"color": "#D99A35", "roughness": 0.45, "metallic": 0.30},
     "LightCyan": {"color": "#5FE6FF", "roughness": 0.25, "metallic": 0.0, "emissive": "#38D6F5"},
     "LightViolet": {"color": "#B388FF", "roughness": 0.25, "metallic": 0.0, "emissive": "#9A62FF"},
-}
+})
 
 RECT = "rectang"
 PLAN = {
