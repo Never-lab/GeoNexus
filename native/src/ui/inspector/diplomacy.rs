@@ -142,6 +142,7 @@ pub(crate) fn draw_inspector_diplomacy(
                     economies,
                     &proposal.id,
                     accept,
+                    world.nexus.memory_for(&proposal.from_iso).trust,
                     news,
                     sfx,
                 );
@@ -227,7 +228,11 @@ pub(crate) fn draw_inspector_diplomacy(
                             .map(|economy| economy.treasury_b)
                             .unwrap_or(0.0),
                     );
-                    let tooltip = summit_tooltip(meta, host_present, guest_present);
+                    let tooltip = format!(
+                        "{}{}",
+                        summit_tooltip(meta, host_present, guest_present),
+                        summit_trust_note(world.nexus.memory_for(&target).trust)
+                    );
                     let response = summit_track_button(
                         ui,
                         meta.short_label,
@@ -255,6 +260,7 @@ pub(crate) fn draw_inspector_diplomacy(
                 &target,
                 track,
                 false,
+                world.nexus.memory_for(&target).trust,
                 news,
                 sfx,
             );
@@ -730,6 +736,13 @@ fn draw_agenda(
         },
     );
     let mood = attitude(state, economy, player, &world.wars, &world.intel, day);
+    let memory = world.nexus.memory_for(&economy.iso_num);
+    let trust = format!(
+        "{} ({:+.0}): {}",
+        memory.stance_label(),
+        memory.trust,
+        crate::nexus::trust_effects(memory.trust)
+    );
     ui.add_space(4.0);
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -737,6 +750,7 @@ fn draw_agenda(
             ("Obiettivo", agenda.goal.label().to_string()),
             ("Rivale", rival),
             ("Verso di noi", mood),
+            ("Fiducia", trust),
         ] {
             ui.horizontal_wrapped(|ui| {
                 ui.label(

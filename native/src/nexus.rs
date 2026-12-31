@@ -481,6 +481,59 @@ pub struct LeaderMemory {
     pub last_note: String,
 }
 
+pub type LeaderMemories = BTreeMap<String, LeaderMemory>;
+
+/// Points of acceptance probability a leader's trust adds to our treaties: ±25.
+pub fn trust_treaty_points(trust: f64) -> f64 {
+    // Adding zero turns -0 into 0 for the texts.
+    (trust * 0.25).round() + 0.0
+}
+
+/// Points moved from a stalled summit to a breakthrough: ±15.
+pub fn trust_summit_points(trust: f64) -> f64 {
+    (trust * 0.15).round() + 0.0
+}
+
+/// Weight on the chance that this leader opens a dispute with us: 0.5 to 1.5.
+pub fn trust_dispute_mult(trust: f64) -> f64 {
+    1.0 - trust / 200.0
+}
+
+/// Monthly move of the relations towards what the leader's trust allows.
+const TRUST_PULL: f64 = 10.0;
+
+/// Range of relations compatible with a leader's trust. Zero trust allows
+/// everything; at -100 the relations end at -20 or less, at +100 at +20 or more.
+pub fn relation_range(trust: f64) -> (f64, f64) {
+    (-100.0 + 1.2 * trust.max(0.0), 100.0 + 1.2 * trust.min(0.0))
+}
+
+/// Month end: relations out of the range set by trust move back towards it.
+pub(crate) fn align_relations_with_trust(
+    player_iso: &str,
+    nexus: &NexusState,
+    intel: &mut IntelState,
+) {
+    for (iso, memory) in &nexus.leader_memory {
+        let relation = intel.relation(player_iso, iso);
+        let (floor, ceiling) = relation_range(memory.trust);
+        let delta = (relation.clamp(floor, ceiling) - relation).clamp(-TRUST_PULL, TRUST_PULL);
+        if delta != 0.0 {
+            intel.shift_relation(player_iso, iso, delta);
+        }
+    }
+}
+
+/// What a leader's trust is worth, in one line for the panels.
+pub fn trust_effects(trust: f64) -> String {
+    format!(
+        "Trattati {:+.0} punti · svolta nei vertici {:+.0} · rischio di crisi {:+.0}%",
+        trust_treaty_points(trust),
+        trust_summit_points(trust),
+        ((trust_dispute_mult(trust) - 1.0) * 100.0).round() + 0.0
+    )
+}
+
 impl LeaderMemory {
     pub fn stance_label(&self) -> &'static str {
         if self.trust >= 35.0 {
@@ -566,7 +619,7 @@ pub struct NexusState {
     #[serde(default = "default_chokepoints")]
     pub chokepoints: Vec<ChokepointState>,
     #[serde(default)]
-    pub leader_memory: BTreeMap<String, LeaderMemory>,
+    pub leader_memory: LeaderMemories,
     #[serde(default)]
     pub pending_call: Option<RedPhoneCall>,
     #[serde(default)]
@@ -2051,9 +2104,10 @@ pub fn open_council_red_phone(
                 format!("Linea sicura attiva con {name}. Siamo pronti a discutere energia, commercio o sicurezza regionale.")
             },
             context: format!(
-                "Memoria diplomatica di {name}: {} (Fiducia {:+.0} · Accordi onorati: {} · Tradimenti: {}).{}",
+                "Memoria diplomatica di {name}: {} (Fiducia {:+.0} · {} · Accordi onorati: {} · Tradimenti: {}).{}",
                 mem.stance_label(),
                 mem.trust,
+                trust_effects(mem.trust),
                 mem.treaties_honored,
                 mem.betrayals,
                 if mem.last_note.is_empty() {
@@ -2923,5 +2977,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn trust_bounds_the_relations_month_after_month() {
+        let mut nexus = NexusState::default();
+        let mut intel = IntelState::default();
+        intel.set_relation_pair("380", "250", 70.0);
+        align_relations_with_trust("380", &nexus, &mut intel);
+        assert_eq!(intel.relation("380", "250"), 70.0);
+        // The example of issue #145: a leader at -100 does not stay a friend.
+        nexus.record_leader_memory("250", -100.0, false, false, "");
+        align_relations_with_trust("380", &nexus, &mut intel);
+        assert_eq!(intel.relation("380", "250"), 60.0);
+        for _ in 0..12 {
+            align_relations_with_trust("380", &nexus, &mut intel);
+        }
+        assert_eq!(intel.relation("380", "250"), -20.0);
+        // Trust works the other way as well.
+        intel.set_relation_pair("380", "250", -60.0);
+        nexus.record_leader_memory("250", 200.0, true, false, "");
+        for _ in 0..12 {
+            align_relations_with_trust("380", &nexus, &mut intel);
+        }
+        assert_eq!(intel.relation("380", "250"), 20.0);
+        assert_eq!(
+            trust_effects(-50.0),
+            "Trattati -13 punti · svolta nei vertici -8 · rischio di crisi +25%"
+        );
     }
 }

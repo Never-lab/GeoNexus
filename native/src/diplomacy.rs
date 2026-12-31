@@ -370,6 +370,7 @@ pub fn respond_with_news(
     player_government: bool,
     proposal_id: &str,
     accept: bool,
+    trust: f64,
 ) -> Result<Vec<crate::news::NewsDraft>, String> {
     if !player_government {
         return Err("solo il governo risponde alle proposte".into());
@@ -469,6 +470,7 @@ pub fn respond_with_news(
                 &proposal.from_iso,
                 track,
                 true,
+                trust,
             ) {
                 Ok(outcome) => Ok(outcome.news),
                 Err(_) => {
@@ -491,9 +493,10 @@ pub fn hold_summit(
     target_iso: &str,
     track: SummitTrack,
     free: bool,
+    trust: f64,
 ) -> Result<SummitOutcome, String> {
     hold_summit_roll(
-        player_iso, diplomacy, intel, wars, nations, day, target_iso, track, free, None,
+        player_iso, diplomacy, intel, wars, nations, day, target_iso, track, free, None, trust,
     )
 }
 
@@ -510,6 +513,7 @@ pub fn hold_summit_roll(
     track: SummitTrack,
     free: bool,
     roll_override: Option<f64>,
+    trust: f64,
 ) -> Result<SummitOutcome, String> {
     hold_summit_inner(
         player_iso,
@@ -522,6 +526,7 @@ pub fn hold_summit_roll(
         track,
         free,
         roll_override,
+        trust,
     )
 }
 
@@ -537,6 +542,7 @@ fn hold_summit_inner(
     track: SummitTrack,
     free: bool,
     roll_override: Option<f64>,
+    trust: f64,
 ) -> Result<SummitOutcome, String> {
     if wars.at_war(player, target_iso) {
         return Err("guerra".into());
@@ -597,6 +603,7 @@ fn hold_summit_inner(
                     0.0
                 }
                 + if shared { 10.0 } else { 0.0 }
+                + crate::nexus::trust_summit_points(trust)
                 - if sanctioned { 22.0 } else { 0.0 },
         ),
         6.0,
@@ -606,6 +613,7 @@ fn hold_summit_inner(
         js_round(
             28.0 - synergy * 20.0 - if rel >= 20.0 { 10.0 } else { 0.0 }
                 + if rel < -20.0 { 18.0 } else { 0.0 }
+                - crate::nexus::trust_summit_points(trust)
                 + if sanctioned { 18.0 } else { 0.0 },
         ),
         5.0,
@@ -1650,6 +1658,7 @@ pub fn evaluate_treaty_acceptance(
     wars: &ActiveWars,
     diplomacy: &DiplomacyState,
     player_government: bool,
+    trust: f64,
 ) -> TreatyEvaluation {
     let meta = treaty_meta(kind);
     let invalid = || TreatyEvaluation {
@@ -1777,6 +1786,15 @@ pub fn evaluate_treaty_acceptance(
         reasons.push(TreatyAcceptanceReason {
             label: format!("Relazioni bilaterali ({})", signed_int(rel)),
             delta: rel_delta,
+        });
+    }
+
+    let trust_delta = crate::nexus::trust_treaty_points(trust);
+    if trust_delta != 0.0 {
+        score += trust_delta;
+        reasons.push(TreatyAcceptanceReason {
+            label: format!("Fiducia del leader ({})", signed_int(js_round(trust))),
+            delta: trust_delta,
         });
     }
 
@@ -1974,6 +1992,7 @@ pub fn propose_detailed_treaty(
     target_iso: &str,
     kind: TreatyKind,
     roll_override: Option<f64>,
+    trust: f64,
 ) -> TreatyActionResult {
     let evaluation = evaluate_treaty_acceptance(
         player,
@@ -1984,6 +2003,7 @@ pub fn propose_detailed_treaty(
         wars,
         diplomacy,
         player_government,
+        trust,
     );
     let meta = treaty_meta(kind);
     let player_index = nations.iter().position(|nation| nation.iso_num == player);
@@ -2637,6 +2657,7 @@ mod b3_tests {
             SummitTrack::HeadsOfGovernment,
             false,
             Some(1.0),
+            0.0,
         )
         .expect("breakthrough");
         assert_eq!(diplomacy.eu_federation_progress, 56.0);
@@ -2659,6 +2680,7 @@ mod b3_tests {
             SummitTrack::HeadsOfGovernment,
             false,
             Some(80.0),
+            0.0,
         )
         .expect("positive");
         assert_eq!(diplomacy.eu_federation_progress, 54.0);
@@ -2677,6 +2699,7 @@ mod b3_tests {
             SummitTrack::HeadsOfGovernment,
             false,
             Some(99.0),
+            0.0,
         )
         .expect("stalled");
         assert_eq!(diplomacy.eu_federation_progress, 51.0);
@@ -2698,6 +2721,7 @@ mod b3_tests {
             SummitTrack::HeadsOfGovernment,
             false,
             Some(1.0),
+            0.0,
         )
         .expect("sanctioned breakthrough");
         assert_eq!(diplomacy.eu_federation_progress, 56.0);
@@ -2720,6 +2744,7 @@ mod b3_tests {
             SummitTrack::Foreign,
             false,
             Some(50.0),
+            0.0,
         )
         .expect("foreign positive");
         assert_eq!(diplomacy.eu_federation_progress, 52.0);
@@ -2739,6 +2764,7 @@ mod b3_tests {
             SummitTrack::Foreign,
             false,
             Some(99.0),
+            0.0,
         )
         .expect("foreign stalled");
         assert_eq!(diplomacy.eu_federation_progress, 50.0);
@@ -2759,6 +2785,7 @@ mod b3_tests {
             SummitTrack::Foreign,
             false,
             Some(50.0),
+            0.0,
         )
         .expect("sanctioned foreign positive");
         assert_eq!(diplomacy.eu_federation_progress, 52.0);
@@ -2778,6 +2805,7 @@ mod b3_tests {
             SummitTrack::HeadsOfGovernment,
             false,
             Some(1.0),
+            0.0,
         )
         .expect("milestone summit");
         assert_eq!(diplomacy.eu_federation_progress, 100.0);
@@ -2846,6 +2874,7 @@ mod b3_treaty_tests {
             true,
             "prop_sanction_test",
             true,
+            0.0,
         )
         .unwrap_err();
         assert_eq!(
@@ -2877,6 +2906,7 @@ mod b3_treaty_tests {
             true,
             "prop_sanction_test",
             true,
+            0.0,
         )
         .expect("non aggression accepted");
         assert!(drafts.is_empty());
@@ -3116,6 +3146,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(evaluation.kind, TreatyKind::PreferentialTrade);
         assert_eq!(evaluation.target_iso, "724");
@@ -3153,6 +3184,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(defense.probability_pct, 95);
         assert_eq!(defense.host_official.as_deref(), Some("Marco Valeri"));
@@ -3167,6 +3199,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(tech.probability_pct, 98);
         assert_reason(&tech, "Complementarità tecnologica e ricerca", 7.0);
@@ -3180,6 +3213,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(intel_eval.probability_pct, 90);
         assert_reason(&intel_eval, "Alleanze condivise (UE, NATO)", 24.0);
@@ -3195,6 +3229,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(energy.probability_pct, 81);
         assert_reason(&energy, "Relazioni bilaterali (+20)", 11.0);
@@ -3217,6 +3252,7 @@ mod detailed_treaty_tests {
                 &wars,
                 &diplomacy,
                 true,
+                0.0,
             );
             assert_eq!(invalid.probability_pct, 0);
             assert!(!invalid.can_propose);
@@ -3239,6 +3275,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             false,
+            0.0,
         );
         assert!(!opposition.can_propose);
         assert_eq!(
@@ -3258,6 +3295,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(!duplicate.can_propose);
         assert_eq!(
@@ -3276,6 +3314,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(annexed_eval.probability_pct, 0);
         assert!(!annexed_eval.can_propose);
@@ -3302,6 +3341,7 @@ mod detailed_treaty_tests {
             &war_world,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(war_eval.probability_pct, 0);
         assert!(!war_eval.can_propose);
@@ -3326,6 +3366,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_eq!(sanctioned_defense.probability_pct, 0);
         assert!(!sanctioned_defense.can_propose);
@@ -3354,6 +3395,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(non_aggression.can_propose);
         assert_eq!(non_aggression.blocker, None);
@@ -3371,6 +3413,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(!relations_block.can_propose);
         assert_eq!(
@@ -3389,6 +3432,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(!cp_block.can_propose);
         assert_eq!(
@@ -3408,6 +3452,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(!treasury_block.can_propose);
         assert_eq!(
@@ -3434,6 +3479,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_reason(
             &same_eval,
@@ -3453,6 +3499,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_reason(
             &opposite_trade,
@@ -3468,6 +3515,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_reason(
             &opposite_defense,
@@ -3484,6 +3532,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(opposite_defense.probability_pct < opposite_defense_with_same_bloc.probability_pct);
 
@@ -3504,6 +3553,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_reason(&close_eval, "Affinità ideologica tra i due esecutivi", 7.0);
         assert_eq!(close_eval.probability_pct, 98);
@@ -3525,6 +3575,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_reason(&far_eval, "Distanza ideologica tra i Governi", -16.0);
         assert!(close_eval.probability_pct > far_eval.probability_pct);
@@ -3550,6 +3601,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         let mut strong = weak.clone();
         for person in &mut strong[italy_index].politicians {
@@ -3568,6 +3620,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(strong_eval.probability_pct > weak_eval.probability_pct);
 
@@ -3588,6 +3641,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert!(strong_both_eval.probability_pct > strong_eval.probability_pct);
 
@@ -3600,6 +3654,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         assert_reason(&trust_one, "Fiducia da 1 trattato attivo", 4.0);
         let mut more_treaties = diplomacy.clone();
@@ -3620,6 +3675,7 @@ mod detailed_treaty_tests {
             &wars,
             &more_treaties,
             true,
+            0.0,
         );
         assert_reason(&trust_two, "Fiducia da 2 trattati attivi", 8.0);
         more_treaties.treaties.push(Treaty {
@@ -3639,6 +3695,7 @@ mod detailed_treaty_tests {
             &wars,
             &more_treaties,
             true,
+            0.0,
         );
         assert_reason(&trust_three, "Fiducia da 3 trattati attivi", 10.0);
     }
@@ -3666,6 +3723,7 @@ mod detailed_treaty_tests {
             "724",
             TreatyKind::PreferentialTrade,
             Some(0.0),
+            0.0,
         );
         assert!(result.ok);
         assert!(result.accepted);
@@ -3740,6 +3798,7 @@ mod detailed_treaty_tests {
             "724",
             TreatyKind::PreferentialTrade,
             Some(0.0),
+            0.0,
         );
         assert!(!duplicate.ok);
         assert!(!duplicate.accepted);
@@ -3772,6 +3831,7 @@ mod detailed_treaty_tests {
             "724",
             TreatyKind::EnergyCorridor,
             Some(0.0),
+            0.0,
         );
         assert!(result.ok);
         assert!(result.accepted);
@@ -3843,6 +3903,7 @@ mod detailed_treaty_tests {
                 "724",
                 kind,
                 Some(0.0),
+                0.0,
             );
             assert!(result.ok && result.accepted, "{kind:?}");
             let treaty = &diplomacy.treaties[0];
@@ -3900,6 +3961,7 @@ mod detailed_treaty_tests {
             "724",
             TreatyKind::PreferentialTrade,
             Some(99.9),
+            0.0,
         );
         assert!(!result.ok);
         assert!(!result.accepted);
@@ -3941,6 +4003,7 @@ mod detailed_treaty_tests {
             &wars,
             &diplomacy,
             true,
+            0.0,
         );
         let roll = deterministic_roll("treaty:0:380:724:preferential_trade:12:68");
         let result = propose_detailed_treaty(
@@ -3954,6 +4017,7 @@ mod detailed_treaty_tests {
             "724",
             TreatyKind::PreferentialTrade,
             None,
+            0.0,
         );
         assert_eq!(
             result.accepted,
@@ -4402,6 +4466,7 @@ mod detailed_treaty_tests {
             "724",
             SummitTrack::Foreign,
             false,
+            0.0,
         )
         .expect("summit");
         assert!(outcome.headline.contains("Esteri"));
@@ -4454,6 +4519,7 @@ mod detailed_treaty_tests {
             "276",
             SummitTrack::Economy,
             false,
+            0.0,
         )
         .expect("economy summit");
         assert!(outcome.effects_summary.contains("Agricoltori -2.0"));
@@ -4474,10 +4540,85 @@ mod detailed_treaty_tests {
                 "840",
                 SummitTrack::Defense,
                 false,
+                0.0,
             )
             .expect("defense summit");
             assert!(def_out.effects_summary.contains("Contropartita alleata"));
             assert!(nations[italy_idx].budget_defense() > def_before);
         }
+    }
+
+    /// Issue #145: the same proposal with trust +50 and -50.
+    #[test]
+    fn leader_trust_moves_treaties_and_summits() {
+        let nations: Vec<NationEconomy> = crate::economy::world_isos()
+            .filter_map(crate::economy::economy_for)
+            .collect();
+        let mut intel = IntelState::default();
+        let wars = ActiveWars::default();
+        let diplomacy = DiplomacyState::default();
+        let treaty = |intel: &IntelState, trust| {
+            evaluate_treaty_acceptance(
+                "380",
+                "792",
+                TreatyKind::TechExchange,
+                &nations,
+                intel,
+                &wars,
+                &diplomacy,
+                true,
+                trust,
+            )
+        };
+        // An open question, away from the 5% and 98% limits.
+        (-60..=90)
+            .find(|relation| {
+                intel.set_relation_pair("380", "792", f64::from(*relation));
+                (40..=60).contains(&treaty(&intel, 0.0).probability_pct)
+            })
+            .expect("an uncertain proposal");
+        let (warm, neutral, cold) = (
+            treaty(&intel, 50.0),
+            treaty(&intel, 0.0),
+            treaty(&intel, -50.0),
+        );
+        assert!(warm.probability_pct >= neutral.probability_pct + 12);
+        assert!(neutral.probability_pct >= cold.probability_pct + 12);
+        assert!(warm
+            .reasons
+            .iter()
+            .any(|r| r.label == "Fiducia del leader (+50)" && r.delta == 13.0));
+        assert!(!neutral.reasons.iter().any(|r| r.label.contains("leader")));
+
+        let outcomes = |trust| {
+            (0..100)
+                .map(|roll| {
+                    let mut diplomacy = DiplomacyState::default();
+                    hold_summit_roll(
+                        "380",
+                        &mut diplomacy,
+                        &mut intel.clone(),
+                        &wars,
+                        &mut nations.clone(),
+                        3,
+                        "792",
+                        SummitTrack::Foreign,
+                        false,
+                        Some(f64::from(roll)),
+                        trust,
+                    )
+                    .expect("summit");
+                    diplomacy.exchange_log[0].outcome.clone()
+                })
+                .fold((0, 0), |(best, worst), outcome| {
+                    (
+                        best + i32::from(outcome == "breakthrough"),
+                        worst + i32::from(outcome == "stalled"),
+                    )
+                })
+        };
+        let (warm, cold) = (outcomes(50.0), outcomes(-50.0));
+        assert!(warm.0 > cold.0, "breakthroughs {warm:?} {cold:?}");
+        assert!(warm.1 < cold.1, "stalled {warm:?} {cold:?}");
     }
 }

@@ -1488,7 +1488,7 @@ fn draw_chokepoints_and_memory(
             crate::theme::section_title(ui, "Telefono rosso");
             ui.label(
                 egui::RichText::new(
-                    "I capi di stato ricordano patti mantenuti, crisi e attacchi. Apri una linea diretta per negoziare o rassicurare una cancelleria.",
+                    "I capi di stato ricordano patti mantenuti, crisi e attacchi: la fiducia pesa su trattati, vertici e crisi, e ogni mese le relazioni si adeguano. Apri una linea diretta per negoziare o rassicurare una cancelleria.",
                 )
                 .size(12.0)
                 .color(crate::theme::TEXT_SECONDARY),
@@ -1524,6 +1524,11 @@ fn draw_chokepoints_and_memory(
                                     ))
                                     .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
                                     .color(mem_color),
+                                );
+                                ui.label(
+                                    egui::RichText::new(crate::nexus::trust_effects(mem.trust))
+                                        .size(12.0)
+                                        .color(crate::theme::TEXT_SECONDARY),
                                 );
                                 if !mem.last_note.is_empty() {
                                     ui.label(

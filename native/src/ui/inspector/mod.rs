@@ -85,6 +85,14 @@ pub(crate) fn summit_tooltip(
     tooltip
 }
 
+/// Weight of the leader's trust on the outcome of a summit.
+pub(crate) fn summit_trust_note(trust: f64) -> String {
+    format!(
+        "\nFiducia del leader ({trust:+.0}): svolta {:+.0} punti.",
+        crate::nexus::trust_summit_points(trust)
+    )
+}
+
 pub(crate) fn map_summit_error(err: &str) -> String {
     match err {
         "vertice in ricarica" => "Vertice in ricarica".to_string(),
@@ -205,6 +213,7 @@ pub(crate) fn perform_propose_treaty(
 ) -> (String, bool) {
     let player_iso = world.player.iso();
     let mut nations = nation_slice(economies);
+    let trust = world.nexus.memory_for(target_iso).trust;
     let result = propose_detailed_treaty(
         player_iso,
         &mut world.diplomacy,
@@ -216,6 +225,7 @@ pub(crate) fn perform_propose_treaty(
         target_iso,
         kind,
         None,
+        trust,
     );
     write_back(economies, &nations);
     news.push_drafts(&result.news);
@@ -606,6 +616,7 @@ pub(crate) fn draw_summit_row(
     host_present: bool,
     guest_present: bool,
     clicked: &mut Option<SummitTrack>,
+    trust: f64,
 ) {
     let treasury = if meta.treasury_cost_b > 0.0 {
         format!(" · {}", format_billions(meta.treasury_cost_b))
@@ -685,7 +696,11 @@ pub(crate) fn draw_summit_row(
                 );
             }
             let enabled = availability.enabled;
-            let tooltip = summit_tooltip(meta, host_present, guest_present);
+            let tooltip = format!(
+                "{}{}",
+                summit_tooltip(meta, host_present, guest_present),
+                summit_trust_note(trust)
+            );
             let response = theme::button_sized_surface(
                 ui,
                 "Tieni vertice",
@@ -978,6 +993,7 @@ pub(crate) fn perform_hold_summit(
     target_iso: &str,
     track: SummitTrack,
     free: bool,
+    trust: f64,
     news: &mut NewsLog,
     sfx: &mut SfxRequests,
 ) -> String {
@@ -992,6 +1008,7 @@ pub(crate) fn perform_hold_summit(
         target_iso,
         track,
         free,
+        trust,
     ) {
         Ok(outcome) => {
             news.push_drafts(&outcome.news);
