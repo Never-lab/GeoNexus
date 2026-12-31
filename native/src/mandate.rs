@@ -1,11 +1,11 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::campaign::{CampaignState, CareerRank};
+use crate::campaign::{CampaignState, CareerRank, FallCause, GovernmentFall};
 use crate::choices::{self, Area, Choice};
 use crate::economy::{
     format_billions, weighted_approval, NationEconomy, SocialGroup, SocialGroupId,
-    DEFAULT_SPREAD_FADE_BPS_PER_MONTH,
+    DEFAULT_MEMORY_DAYS, DEFAULT_SPREAD_FADE_BPS_PER_MONTH,
 };
 use crate::game::GameClock;
 use crate::news::{NewsDraft, NewsLog};
@@ -167,8 +167,58 @@ impl DebtCrisisChoice {
     }
 }
 
-/// Defaults within the memory of the markets that bring the government down.
+/// Defaults within `DEFAULT_MEMORY_DAYS` that bring the government down.
 pub const DEFAULTS_BEFORE_FALL: u32 = 3;
+
+/// How many past defaults still count, until when, and what this one adds (#210).
+pub fn default_memory_notice(nation: &NationEconomy, day: u32) -> String {
+    let date = crate::diplomacy::format_italian_date;
+    let past = nation.remembered_defaults(day);
+    let memory = match past.as_slice() {
+        [] => "Nessun default precedente pesa ancora.".to_string(),
+        [until] => format!(
+            "Pesa ancora 1 default precedente, fino al {}.",
+            date(*until)
+        ),
+        many => format!(
+            "Pesano ancora {} default precedenti, fino al {}.",
+            many.len(),
+            many.iter()
+                .map(|until| date(*until))
+                .collect::<Vec<_>>()
+                .join(" e al ")
+        ),
+    };
+    let count = past.len() as u32 + 1;
+    let consequence = if count >= DEFAULTS_BEFORE_FALL {
+        format!("Con questo sono {count} in dieci anni: il governo cade.")
+    } else {
+        format!(
+            "Questo peserà fino al {}. Al terzo in dieci anni il governo cade.",
+            date(day + DEFAULT_MEMORY_DAYS)
+        )
+    };
+    format!("{memory} {consequence}")
+}
+
+/// Why the government fell, who governs now, when the vote is and what it costs (#209).
+pub fn government_fall_notice(nation: &NationEconomy, cause: FallCause, day: u32) -> String {
+    let date = crate::diplomacy::format_italian_date;
+    let vote = date(crate::politics::election_day_after_fall(nation, day));
+    let successor = if crate::politics::rivals_have_majority(nation) {
+        format!("Si insedia un governo rivale con la maggioranza dei seggi: si vota il {vote}.")
+    } else {
+        format!(
+            "Senza il tuo partito non c’è una maggioranza: un governo provvisorio porta il Paese al voto anticipato il {vote}."
+        )
+    };
+    format!(
+        "Il tuo governo cade per {}. {successor} Fino al {} non puoi presentare una mozione di sfiducia. Al voto il tuo partito parte con {:.0} punti in meno; se torni al governo entro un anno, non ricevi il bonus di inizio mandato.",
+        cause.label(),
+        date(day + crate::politics::NO_CONFIDENCE_LOCK_DAYS),
+        cause.vote_penalty()
+    )
+}
 
 /// Everything one way out of a sovereign default leaves behind: the preview prints
 /// it and `resolve_debt_crisis` copies it on the nation. Nothing vanishes: what the
@@ -191,7 +241,7 @@ pub struct DebtCrisisPlan {
     /// Welfare, healthcare and infrastructure, % of GDP.
     pub social_budgets: [f64; 3],
     social_groups: Vec<SocialGroup>,
-    /// Defaults still remembered by the markets, this one included.
+    /// Defaults of the last ten years, this one included.
     pub defaults: u32,
     pub government_falls: bool,
 }
@@ -314,6 +364,9 @@ pub struct MandateState {
     pub baseline_support: f64,
     pub streak: u32,
     pub outcome: Option<String>,
+    /// Why the government fell, while `outcome` is the fall (#209).
+    #[serde(default)]
+    pub fall_cause: FallCause,
     #[serde(default)]
     pub promises: Vec<LegislaturePromise>,
     #[serde(default)]
@@ -993,6 +1046,15 @@ pub fn evaluate(
         mandate.outcome = Some("Collasso istituzionale".into());
     } else if grace_over && (mandate.streak >= 2 || acute) {
         mandate.outcome = Some("Caduta del governo".into());
+        mandate.fall_cause = if nation.war_count >= 1.0 && nation.war_exhaustion >= 50.0 {
+            FallCause::War
+        } else if nation.approval_pct <= 26.0 {
+            FallCause::Unpopularity
+        } else if nation.stability_pct <= 24.0 {
+            FallCause::Unrest
+        } else {
+            FallCause::Coalition
+        };
     }
 }
 
@@ -1677,7 +1739,7 @@ pub fn acknowledge(mandate: &mut MandateState, nation: &mut NationEconomy) {
 
 /// Acknowledge outcome with real regime transition on government fall (Issue #38):
 /// drops the player into playable Opposition with caretaker rival coalition and
-/// schedules elections in 180 days. Passes `strategic` choices so pre-existing
+/// schedules elections, sooner when nobody has a majority (#209). Passes `strategic` choices so pre-existing
 /// doctrines and treaties are not miscounted as new decisions (#120).
 pub fn acknowledge_with_transition(
     mandate: &mut MandateState,
@@ -1699,6 +1761,14 @@ pub fn acknowledge_with_transition(
             // immediately after falling into opposition.
             nation.political_capital = nation.political_capital.max(18.0);
             nation.coalition_cohesion = 65.0;
+            let cause = mandate.fall_cause;
+            let notice = government_fall_notice(nation, cause, day);
+            nation.next_election_day = crate::politics::election_day_after_fall(nation, day);
+            campaign.last_fall = Some(GovernmentFall { day, cause });
+            campaign.opposition_cooldowns.insert(
+                crate::politics::OppositionAction::NoConfidence.id().into(),
+                day + crate::politics::NO_CONFIDENCE_LOCK_DAYS,
+            );
             crate::politics::form_caretaker_opposition_government(nation);
             campaign.player_government = false;
             campaign.active = true;
@@ -1710,7 +1780,6 @@ pub fn acknowledge_with_transition(
             ) {
                 campaign.rank = CareerRank::OppositionChief;
             }
-            nation.next_election_day = day + 180;
             campaign.announced_election_day = Some(nation.next_election_day);
             reopen_mandate(mandate, nation, campaign, strategic, day);
             news.push(NewsDraft {
@@ -1718,7 +1787,7 @@ pub fn acknowledge_with_transition(
                 category: "politics",
                 severity: "critical",
                 title: format!("{}: cade l'esecutivo, passi all'Opposizione", nation.name),
-                body: "Sfiduciato in Parlamento: si insedia una nuova maggioranza e si apriranno le urne tra 180 giorni. Usa la scheda Politica per riorganizzare la campagna.".into(),
+                body: format!("{notice} Usa la scheda Politica per riorganizzare la campagna."),
                 nation_iso: nation.iso_num.clone(),
             });
         }
@@ -1775,6 +1844,9 @@ pub fn resolve_debt_crisis(
     mandate.outcome = plan
         .government_falls
         .then(|| "Caduta del governo".to_string());
+    if plan.government_falls {
+        mandate.fall_cause = FallCause::SovereignDefault;
+    }
     mandate.streak = 0;
     mandate.last_outcome_day = day;
     // The next default needs its own warning.
@@ -1784,7 +1856,9 @@ pub fn resolve_debt_crisis(
     nation.debt_to_gdp_pct = plan.debt_to_gdp_pct;
     nation.spread_bps = plan.spread_bps;
     nation.default_spread_bps = plan.market_penalty_bps;
-    nation.recent_defaults = plan.defaults;
+    nation.default_memory_until = nation.remembered_defaults(day);
+    nation.default_memory_until.push(day + DEFAULT_MEMORY_DAYS);
+    nation.recent_defaults = nation.default_memory_until.len() as u32;
     nation.gdp_growth_pct = plan.gdp_growth_pct;
     nation.approval_pct = plan.approval_pct;
     nation.stability_pct = plan.stability_pct;
@@ -1823,9 +1897,12 @@ pub fn resolve_debt_crisis(
         plan.penalty_months()
     );
     if plan.government_falls {
-        body.push_str(" È il terzo default ravvicinato: la maggioranza si dissolve.");
+        body.push_str(&format!(
+            " Sono {} default in dieci anni: la maggioranza si dissolve.",
+            plan.defaults
+        ));
     } else if plan.defaults > 1 {
-        body.push_str(" È il secondo default ravvicinato: al prossimo il governo cade.");
+        body.push_str(" È il secondo default in dieci anni: al prossimo il governo cade.");
     }
     nation.social_groups = plan.social_groups;
     vec![NewsDraft {
@@ -3038,5 +3115,161 @@ mod tests {
                 "{iso}"
             );
         }
+    }
+
+    #[test]
+    fn issue210_a_default_is_remembered_for_ten_years() {
+        let mut nation = italy();
+        let resolve = |nation: &mut NationEconomy, day| {
+            let mut mandate = MandateState::default();
+            nation.treasury_b = -130.0;
+            resolve_debt_crisis(&mut mandate, nation, DebtCrisisChoice::TroikaAusterity, day);
+            mandate.outcome.is_some()
+        };
+        assert!(default_memory_notice(&nation, 100).contains("Nessun default"));
+        assert!(!resolve(&mut nation, 100));
+        assert!(!resolve(&mut nation, 1900));
+        let date = crate::diplomacy::format_italian_date;
+        let notice = default_memory_notice(&nation, 3700);
+        assert!(notice.contains("2 default precedenti"), "{notice}");
+        assert!(
+            notice.contains(&date(100 + DEFAULT_MEMORY_DAYS)),
+            "{notice}"
+        );
+        assert!(
+            notice.contains(&date(1900 + DEFAULT_MEMORY_DAYS)),
+            "{notice}"
+        );
+        assert!(notice.contains("il governo cade"), "{notice}");
+
+        // Inside ten years the third one is fatal, after that the first is forgotten.
+        let mut late = nation.clone();
+        assert!(resolve(&mut nation, 99 + DEFAULT_MEMORY_DAYS));
+        late.refresh_default_memory(100 + DEFAULT_MEMORY_DAYS);
+        assert_eq!(late.recent_defaults, 1);
+        assert!(!resolve(&mut late, 100 + DEFAULT_MEMORY_DAYS));
+
+        // A save older than #210 has the counter without the dates.
+        let mut old = italy();
+        old.recent_defaults = 2;
+        old.refresh_default_memory(500);
+        assert_eq!(old.default_memory_until, [500 + DEFAULT_MEMORY_DAYS; 2]);
+        old.refresh_default_memory(530);
+        assert_eq!(old.default_memory_until, [500 + DEFAULT_MEMORY_DAYS; 2]);
+    }
+
+    /// Government fall on day 60 of an Italy where the player's party holds
+    /// `share` of the seats and of the votes.
+    fn fallen(share: f64, cause: FallCause) -> (NationEconomy, CampaignState, MandateState) {
+        let mut nation = italy();
+        let total = nation.total_seats;
+        let own = (f64::from(total) * share) as u32;
+        let others = nation.parties.len() as u32 - 1;
+        let mut rest = total - own;
+        let mut left = others;
+        for party in &mut nation.parties {
+            if party.is_player_party {
+                party.seats = own;
+                party.support_pct = share * 100.0;
+            } else {
+                party.seats = rest / left;
+                rest -= party.seats;
+                left -= 1;
+                party.support_pct = (1.0 - share) * 100.0 / f64::from(others);
+            }
+        }
+        nation.approval_pct = 29.0;
+        nation.stability_pct = 30.0;
+        nation.political_capital = 40.0;
+        let mut campaign = CampaignState::default();
+        let mut mandate = MandateState {
+            outcome: Some("Caduta del governo".into()),
+            fall_cause: cause,
+            ..Default::default()
+        };
+        acknowledge_with_transition(&mut mandate, &mut nation, &mut campaign, &[], 60);
+        (nation, campaign, mandate)
+    }
+
+    fn coalition_seats(nation: &NationEconomy) -> u32 {
+        let coalition = nation.parties.iter().filter(|party| party.in_coalition);
+        coalition.map(|party| party.seats).sum()
+    }
+
+    #[test]
+    fn issue209_the_successor_has_a_majority_or_the_country_votes_soon() {
+        let (nation, _, _) = fallen(0.30, FallCause::Coalition);
+        assert!(coalition_seats(&nation) > nation.total_seats / 2);
+        assert_eq!(nation.next_election_day, 60 + 180);
+        let (nation, campaign, _) = fallen(0.60, FallCause::Coalition);
+        assert!(coalition_seats(&nation) <= nation.total_seats / 2);
+        assert_eq!(nation.next_election_day, 60 + 60);
+        assert_eq!(campaign.announced_election_day, Some(120));
+    }
+
+    #[test]
+    fn issue209_fall_then_no_confidence_then_vote_gives_no_fresh_mandate() {
+        use crate::politics::{perform_opposition, run_due_elections, OppositionAction};
+        let vote = |mut nation: NationEconomy, campaign: &mut CampaignState, day: u32| {
+            nation.next_election_day = day;
+            let mut nations = vec![nation];
+            let order = ["380".to_string()];
+            run_due_elections(
+                "380",
+                &mut nations,
+                &order,
+                day,
+                true,
+                campaign,
+                &mut || 0.5,
+            );
+            nations.remove(0)
+        };
+        let support = |nation: &NationEconomy| player_party_support(nation).unwrap();
+
+        let (mut nation, mut campaign, _) = fallen(0.60, FallCause::War);
+        // The day after, and until the lock ends, the motion is refused for free.
+        let capital = nation.political_capital;
+        for day in [61, 239] {
+            let refused = perform_opposition(
+                &mut nation,
+                &mut campaign,
+                day,
+                OppositionAction::NoConfidence,
+            )
+            .expect_err("locked");
+            let until = crate::diplomacy::format_italian_date(240);
+            assert!(refused.contains(&until), "{refused}");
+        }
+        assert_eq!(nation.political_capital, capital);
+        assert!(!campaign.player_government);
+
+        let mut unlocked = (nation.clone(), campaign.clone());
+        let motion = OppositionAction::NoConfidence;
+        perform_opposition(&mut unlocked.0, &mut unlocked.1, 240, motion).expect("unlocked");
+
+        // Same vote without the fall: honeymoon and a better result.
+        let mut clean_campaign = campaign.clone();
+        clean_campaign.last_fall = None;
+        let clean = vote(nation.clone(), &mut clean_campaign, 120);
+        assert!(clean_campaign.player_government);
+        assert!(clean.approval_pct >= 48.0 && clean.political_capital >= 55.0);
+
+        let (approval, capital) = (nation.approval_pct, nation.political_capital);
+        let after_war = vote(nation.clone(), &mut campaign, 120);
+        assert!(campaign.player_government, "60% of the votes still wins");
+        assert_eq!(after_war.approval_pct, approval);
+        assert_eq!(after_war.political_capital, capital);
+        assert!(support(&after_war) < support(&clean) - 1.0);
+        let report = campaign.last_election_report.expect("report");
+        assert!(report
+            .drivers
+            .iter()
+            .any(|driver| driver.label == "Caduta del governo" && driver.delta == -5.0));
+
+        // The reason of the fall matters.
+        let (nation, mut campaign, _) = fallen(0.60, FallCause::Coalition);
+        let after_quarrel = vote(nation, &mut campaign, 120);
+        assert!(support(&after_quarrel) > support(&after_war));
     }
 }

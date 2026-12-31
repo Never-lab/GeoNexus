@@ -873,7 +873,9 @@ pub(crate) fn draw_tab_politics(
                         } else {
                             "Sfiducia".into()
                         };
-                        let confidence_desc = format!(
+                        let nc_wait =
+                            crate::politics::no_confidence_wait_note(&world.campaign, clock.day);
+                        let mut confidence_desc = format!(
                             "Voto in Aula (soglia {}): stima {} sì / {} no (franchi tiratori: {}). Richiede Consenso < 42% (ora {:.0}%) o Stabilità < 45% (ora {:.0}%). Costo: 20 CP, attesa {}g.",
                             nc_vote.majority_needed,
                             nc_vote.for_seats,
@@ -883,6 +885,9 @@ pub(crate) fn draw_tab_politics(
                             nation.stability_pct,
                             nc_action.cooldown_days()
                         );
+                        if let Some(wait) = &nc_wait {
+                            confidence_desc = format!("{wait} {confidence_desc}");
+                        }
                         if opposition_action_row(
                             ui,
                             "Mozione di sfiducia in Aula",
@@ -895,11 +900,9 @@ pub(crate) fn draw_tab_politics(
                                 ButtonVariant::Secondary
                             },
                             nc_cd == 0 && can_topple && capital >= nc_action.cp_cost(),
-                            if nc_cd > 0 {
-                                "Mozione in attesa"
-                            } else {
-                                "Richiede Consenso Gov < 42% o Stabilità < 45% e 20 CP"
-                            },
+                            nc_wait.as_deref().unwrap_or(
+                                "Richiede Consenso Gov < 42% o Stabilità < 45% e 20 CP",
+                            ),
                         ) {
                             action = Some(nc_action);
                         }

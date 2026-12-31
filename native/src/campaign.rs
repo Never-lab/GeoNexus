@@ -28,6 +28,49 @@ pub struct ElectionReport {
     pub drivers: Vec<ElectionDriver>,
 }
 
+/// Why the player's government fell (#209).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FallCause {
+    SovereignDefault,
+    War,
+    Unpopularity,
+    Unrest,
+    #[default]
+    Coalition,
+}
+
+impl FallCause {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SovereignDefault => "troppi default sovrani",
+            Self::War => "il logoramento della guerra",
+            Self::Unpopularity => "il crollo del consenso",
+            Self::Unrest => "l’instabilità del Paese",
+            Self::Coalition => "la rottura della coalizione",
+        }
+    }
+
+    /// Points the player's party loses at a vote held soon after the fall.
+    pub fn vote_penalty(self) -> f64 {
+        match self {
+            Self::SovereignDefault => 6.0,
+            Self::War => 5.0,
+            Self::Unpopularity | Self::Unrest => 4.0,
+            Self::Coalition => 2.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GovernmentFall {
+    pub day: u32,
+    pub cause: FallCause,
+}
+
+/// How long a fall weighs on the votes and denies the honeymoon of a new government.
+pub const FALL_MEMORY_DAYS: u32 = 365;
+
 /// Campaign drift, monthly donations, and player propaganda actions.
 /// shortcut: manifesto plank changes and election promises stay out until those controls exist
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,6 +117,9 @@ pub struct CampaignState {
     /// Post-election vote shift breakdown shown in the Politics panel (#137).
     #[serde(default)]
     pub last_election_report: Option<ElectionReport>,
+    /// Last time the player's government fell before its term (#209).
+    #[serde(default)]
+    pub last_fall: Option<GovernmentFall>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,11 +229,18 @@ impl Default for CampaignState {
             opposition_recent_uses: HashMap::new(),
             opposition_last_day: HashMap::new(),
             last_election_report: None,
+            last_fall: None,
         }
     }
 }
 
 impl CampaignState {
+    /// The fall voters still hold against the player's party on `day`.
+    pub fn recent_fall(&self, day: u32) -> Option<GovernmentFall> {
+        self.last_fall
+            .filter(|fall| day < fall.day + FALL_MEMORY_DAYS)
+    }
+
     /// Start-of-run role selection (`StartScreen` Governo/Opposizione).
     /// Native reduction documented in the track: opposition starts the career
     /// campaign with the web XP/funds/momentum/180-day election state, without

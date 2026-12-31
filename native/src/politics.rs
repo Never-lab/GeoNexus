@@ -107,11 +107,23 @@ fn run_election(
     let unemp_part = -(nation.unemployment_pct - 8.0).max(0.0) * 0.35;
     let growth_part = (nation.gdp_growth_pct - 1.0) * 0.65;
     let unrest_part = -(nation.unrest_pct - 40.0).max(0.0) * 0.08;
-    let gov = clamp(
+    let mut gov = clamp(
         appr_part + infl_part + unemp_part + growth_part + unrest_part,
         -5.0,
         5.0,
     );
+    // Issue #209: whoever has just lost the government earns no protest vote from the
+    // state it left behind, and pays for the reason of the fall.
+    let fall = if player {
+        campaign.recent_fall(day)
+    } else {
+        None
+    };
+    let inherited_record = fall.is_some() && !campaign.player_government && gov < 0.0;
+    if inherited_record {
+        gov = 0.0;
+    }
+    let fall_penalty = fall.map_or(0.0, |fall| fall.cause.vote_penalty());
     let opp_count = nation
         .parties
         .iter()
@@ -151,7 +163,7 @@ fn run_election(
             let campaign_swing = if party.is_player_party {
                 player_mood_delta = mood;
                 player_shift_delta = shift;
-                swing
+                swing - fall_penalty
             } else {
                 0.0
             };
@@ -264,7 +276,7 @@ fn run_election(
             .parties
             .iter()
             .any(|party| party.is_player_party && party.in_coalition);
-    if returning {
+    if returning && fall.is_none() {
         nation.political_capital = round2(nation.political_capital.max(55.0));
         // Fresh electoral mandate honeymoon (Bug #2): prevents a newly elected
         // government taking over from opposition from collapsing 30 days later!
@@ -288,7 +300,9 @@ fn run_election(
                 .filter(|party| party.in_coalition)
                 .map(|party| party.seats)
                 .sum();
-            let gov_sign = if was_coalition {
+            let gov_sign = if inherited_record {
+                0.0
+            } else if was_coalition {
                 0.38
             } else {
                 -(0.45 / opp_count.sqrt())
@@ -342,6 +356,16 @@ fn run_election(
                         .into(),
                 },
             ];
+            if let Some(fall) = fall {
+                drivers.push(crate::campaign::ElectionDriver {
+                    label: "Caduta del governo".into(),
+                    delta: -fall_penalty,
+                    detail: format!(
+                        "Gli elettori ricordano la caduta per {}.",
+                        fall.cause.label()
+                    ),
+                });
+            }
             drivers.sort_by(|a, b| {
                 b.delta
                     .abs()
@@ -362,6 +386,51 @@ fn run_election(
         }
         crate::campaign::finish_election(campaign, nation, day);
     }
+}
+
+/// Days to the vote after a fall, with a new majority or without one (#209).
+const ELECTION_AFTER_FALL_DAYS: u32 = 180;
+const ELECTION_WITHOUT_MAJORITY_DAYS: u32 = 60;
+/// Days after a fall in which the player cannot table a no-confidence motion (#209).
+pub const NO_CONFIDENCE_LOCK_DAYS: u32 = 180;
+
+/// Whether the other parties together hold a majority of the seats.
+pub fn rivals_have_majority(nation: &NationEconomy) -> bool {
+    let seats: u32 = nation
+        .parties
+        .iter()
+        .filter(|party| !party.is_player_party)
+        .map(|party| party.seats)
+        .sum();
+    seats > nation.total_seats / 2
+}
+
+pub fn election_day_after_fall(nation: &NationEconomy, day: u32) -> u32 {
+    day + if rivals_have_majority(nation) {
+        ELECTION_AFTER_FALL_DAYS
+    } else {
+        ELECTION_WITHOUT_MAJORITY_DAYS
+    }
+}
+
+/// Why the no-confidence motion is not available on `day`, and until when.
+pub fn no_confidence_wait_note(
+    campaign: &crate::campaign::CampaignState,
+    day: u32,
+) -> Option<String> {
+    let left = opposition_cooldown_left(campaign, OppositionAction::NoConfidence, day);
+    if left == 0 {
+        return None;
+    }
+    let until = crate::diplomacy::format_italian_date(day + left);
+    let after_fall = campaign
+        .last_fall
+        .is_some_and(|fall| day < fall.day + NO_CONFIDENCE_LOCK_DAYS);
+    Some(if after_fall {
+        format!("Non disponibile fino al {until}: il tuo governo è appena caduto.")
+    } else {
+        format!("Non disponibile fino al {until}: mozione già votata da poco.")
+    })
 }
 
 /// Transition government control to an opposition-led coalition after a
@@ -672,6 +741,11 @@ pub fn perform_opposition_detailed(
     }
     if !nation.parties.iter().any(|party| party.is_player_party) {
         return Err("Partito del giocatore assente".into());
+    }
+    if action == OppositionAction::NoConfidence {
+        if let Some(note) = no_confidence_wait_note(campaign, day) {
+            return Err(note);
+        }
     }
     let cd_left = opposition_cooldown_left(campaign, action, day);
     if cd_left > 0 {

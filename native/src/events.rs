@@ -69,6 +69,23 @@ fn capacity_preview(choice: &Choice, gw: f64) -> String {
     }
 }
 
+/// How a cost is paid: the cash there is, then new debt. The two parts always add up
+/// to the cost, so what the debt ceiling refuses stays on the treasury (Issue #217).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Funding {
+    pub cash_b: f64,
+    pub borrowed_b: f64,
+}
+
+pub fn funding_for(nation: &NationEconomy, cost_b: f64) -> Funding {
+    let room_b = (320.0 - nation.debt_to_gdp_pct).max(0.0) * nation.gdp_b / 100.0;
+    let borrowed_b = (cost_b - nation.treasury_b.max(0.0)).clamp(0.0, room_b);
+    Funding {
+        cash_b: cost_b - borrowed_b,
+        borrowed_b,
+    }
+}
+
 fn format_choice_preview(choice: &Choice, player: &NationEconomy) -> String {
     let scaled_t = scale_treasury_b(choice.treasury, player.gdp_b);
     let scaled_gw = scale_energy_gw(choice.energy_gw, player.energy_demand_gw());
@@ -78,7 +95,18 @@ fn format_choice_preview(choice: &Choice, player: &NationEconomy) -> String {
         .map(|part| {
             let trimmed = part.trim();
             if trimmed.starts_with("Cassa ") && choice.treasury != 0.0 {
-                format!("Cassa {}", format_scaled_cash(scaled_t))
+                let funding = funding_for(player, (-scaled_t).max(0.0));
+                if funding.borrowed_b > 0.0 {
+                    format!(
+                        "Costo {}: cassa {}, debito {} ({:+.1}% PIL)",
+                        format_scaled_cash(-scaled_t).trim_start_matches('+'),
+                        format_scaled_cash(-funding.cash_b),
+                        format_scaled_cash(funding.borrowed_b),
+                        funding.borrowed_b / player.gdp_b * 100.0
+                    )
+                } else {
+                    format!("Cassa {}", format_scaled_cash(scaled_t))
+                }
             } else if trimmed.contains("GW") && choice.energy_gw > 0.0 {
                 capacity_preview(choice, scaled_gw)
             } else {
@@ -559,19 +587,19 @@ fn apply_choice(
     player_government: bool,
 ) {
     let scaled_treasury = scale_treasury_b(choice.treasury, nation.gdp_b);
-    let next_treasury = round2(nation.treasury_b + scaled_treasury);
-    if scaled_treasury < 0.0 && next_treasury < 0.0 {
-        let borrowed = (-scaled_treasury).min(-next_treasury);
-        nation.debt_to_gdp_pct = round2(clamp(
-            nation.debt_to_gdp_pct + (borrowed / nation.gdp_b.max(1.0)) * 100.0,
-            0.0,
-            320.0,
-        ));
+    if scaled_treasury < 0.0 {
+        // Not rounded to 0.01: on a large GDP that step is worth billions, and on a
+        // small one the cost itself is a few millions.
+        let funding = funding_for(nation, -scaled_treasury);
+        nation.treasury_b -= funding.cash_b;
+        nation.debt_to_gdp_pct =
+            (nation.debt_to_gdp_pct + funding.borrowed_b / nation.gdp_b * 100.0).min(320.0);
+    } else {
+        nation.move_treasury(scaled_treasury);
     }
     if choice.debt != 0.0 {
         nation.debt_to_gdp_pct = round2(clamp(nation.debt_to_gdp_pct + choice.debt, 0.0, 320.0));
     }
-    nation.move_treasury(scaled_treasury);
     if choice.growth != 0.0 {
         nation.gdp_growth_pct = round2(clamp(nation.gdp_growth_pct + choice.growth, -9.5, 11.0));
     }
@@ -2632,6 +2660,7 @@ mod tests {
         assert!((nations[italy].stability_pct - 67.31).abs() <= 0.05);
         assert_eq!(nations[italy].energy_reserve_ratio, 1.01);
         assert!((nations[italy].electricity_price_idx - 116.81).abs() <= 0.15);
+        let debt_before = nations[italy].debt_to_gdp_pct;
         resolve_choice(
             "380",
             &mut events,
@@ -2647,7 +2676,11 @@ mod tests {
         .expect("storm_shield should succeed");
         assert!(events.pending.is_none());
         assert_eq!(events.solar_storm_days, 4);
-        assert!((nations[italy].treasury_b - (-3.74)).abs() <= 0.05);
+        // Cost 6.0: 2.26 of cash, the other 3.74 are new debt (Issue #217).
+        assert_eq!(nations[italy].treasury_b, 0.0);
+        let borrowed_b =
+            (nations[italy].debt_to_gdp_pct - debt_before) * nations[italy].gdp_b / 100.0;
+        assert!((borrowed_b - 3.74).abs() <= 0.05);
         assert!((nations[italy].stability_pct - 69.31).abs() <= 0.05);
         assert_eq!(nations[italy].energy_reserve_ratio, 0.93);
         assert!((nations[italy].electricity_price_idx - 139.64).abs() <= 0.25);
@@ -3131,5 +3164,60 @@ mod crisis_alert_tests {
         let old: NationEconomy = serde_json::from_value(json).unwrap();
         assert_eq!(old.emergency_gw(), 0.0);
         assert_eq!(old.plant_count(), nation.plant_count());
+    }
+
+    #[test]
+    fn issue217_an_emergency_is_paid_once_from_cash_or_debt() {
+        let choice = TEMPLATES
+            .iter()
+            .flat_map(|template| template.choices)
+            .find(|choice| choice.treasury <= -5.0 && choice.debt == 0.0)
+            .expect("costly choice");
+        for iso in ["840", "233", "548"] {
+            let base = economy_for(iso).expect(iso);
+            let cost = -scale_treasury_b(choice.treasury, base.gdp_b);
+            // Enough cash, part of it, none, already in the red.
+            for (treasury, cash) in [
+                (cost * 3.0, cost),
+                (cost * 0.25, cost * 0.25),
+                (0.0, 0.0),
+                (-cost, 0.0),
+            ] {
+                let mut nation = base.clone();
+                nation.treasury_b = treasury;
+                let debt_b = |n: &NationEconomy| n.gdp_b * n.debt_to_gdp_pct / 100.0;
+                let debt_before = debt_b(&nation);
+                let preview = format_choice_preview(choice, &nation);
+                apply_choice(
+                    &mut nation,
+                    &mut CampaignState::default(),
+                    &mut IntelState::default(),
+                    choice,
+                    true,
+                );
+                let paid = treasury - nation.treasury_b;
+                let borrowed = debt_b(&nation) - debt_before;
+                let label = format!("{iso}, treasury {treasury}: {preview}");
+                assert!((paid - cash).abs() < 1e-6, "{label}: paid {paid}");
+                assert!((paid + borrowed - cost).abs() < 1e-6, "{label}: {borrowed}");
+                assert_eq!(borrowed > 1e-6, preview.contains("debito +"), "{label}");
+                if borrowed > 1e-6 {
+                    assert!(
+                        preview.contains(&format!(
+                            "cassa {}, debito {}",
+                            format_scaled_cash(-cash),
+                            format_scaled_cash(cost - cash)
+                        )),
+                        "{label}"
+                    );
+                }
+            }
+            // The debt ceiling refuses the loan: the cost stays on the treasury.
+            let mut full = base.clone();
+            full.debt_to_gdp_pct = 320.0;
+            full.treasury_b = 0.0;
+            assert_eq!(funding_for(&full, cost).borrowed_b, 0.0);
+            assert_eq!(funding_for(&full, cost).cash_b, cost);
+        }
     }
 }
