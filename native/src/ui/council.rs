@@ -108,7 +108,7 @@ fn draw_proposal(
                 }
                 text(
                     ui,
-                    format!("«{}»", decision.pitch),
+                    format!("«{}»", decision.pitch_text(nation)),
                     13.0,
                     crate::theme::TEXT_SECONDARY,
                 );
@@ -169,21 +169,19 @@ pub(crate) fn draw_council_modal(
     sfx: &mut SfxRequests,
 ) {
     let player_iso = world.player.iso();
-    // Emergencies and reports come first: the council waits for its turn.
-    if !world.mandate.council.open
-        || world.mandate.outcome.is_some()
-        || world.mandate.pending_quarterly_report.is_some()
-        || !world.mandate.council.finales.is_empty()
-        || world.events.pending.is_some()
-        || world.nexus.pending_call.is_some()
-    {
-        return;
-    }
     let Some(nation) = player_nation(player_iso, economies) else {
         return;
     };
     let government = world.campaign.player_government;
-    let proposals: Vec<&'static Decision> = world.mandate.council.proposals().collect();
+    let proposals: Vec<&'static Decision> = world
+        .mandate
+        .council
+        .live_proposals(&nation, government)
+        .collect();
+    if world.mandate.council.still_open(&nation, government) == 0 {
+        world.mandate.council.open = false;
+        return;
+    }
     let width = 640.0_f32.min(ctx.viewport_rect().width() - 32.0).max(300.0);
     let height = (ctx.viewport_rect().height() - 210.0).max(160.0);
     let mut chosen: Option<&'static str> = None;
@@ -199,10 +197,11 @@ pub(crate) fn draw_council_modal(
                 "Governo ombra"
             },
             &format!(
-                "Giorno {} · {:.0} CP · cassa {}",
+                "Giorno {} · {:.0} CP · cassa {} · rete {:.0}%",
                 world.mandate.council.agenda_day,
                 nation.political_capital.floor(),
-                crate::economy::format_billions(nation.treasury_b)
+                crate::economy::format_billions(nation.treasury_b),
+                (nation.energy_reserve_ratio * 100.0).round()
             ),
             None,
         );
@@ -244,16 +243,13 @@ pub(crate) fn draw_council_modal(
             }
         }
     }
-    if closed || world.mandate.council.still_open() == 0 {
+    if closed {
         world.mandate.council.open = false;
     }
 }
 
 /// Closing balance of a scenario or legislature; the game goes on afterwards.
 pub(crate) fn draw_finale_modal(ctx: &egui::Context, world: &mut WorldResources) {
-    if world.mandate.outcome.is_some() || world.mandate.pending_quarterly_report.is_some() {
-        return;
-    }
     let Some(finale) = world.mandate.council.finales.first().cloned() else {
         return;
     };
@@ -326,7 +322,13 @@ pub(crate) fn draw_finale_modal(ctx: &egui::Context, world: &mut WorldResources)
 }
 
 /// Council and deadline summary at the top of the State overview.
-pub(crate) fn draw_council_strip(ui: &mut egui::Ui, world: &mut WorldResources, day: u32) {
+pub(crate) fn draw_council_strip(
+    ui: &mut egui::Ui,
+    world: &mut WorldResources,
+    nation: &NationEconomy,
+    day: u32,
+) {
+    let government = world.campaign.player_government;
     let scenario = world.nexus.scenario;
     let council = &mut world.mandate.council;
     let deadline = match council.scenario_won {
@@ -344,7 +346,7 @@ pub(crate) fn draw_council_strip(ui: &mut egui::Ui, world: &mut WorldResources, 
             ),
         },
     };
-    let waiting = council.still_open();
+    let waiting = council.still_open(nation, government);
     let agenda = if council.proposals.is_empty() {
         "La prossima seduta è a fine mese.".to_string()
     } else {

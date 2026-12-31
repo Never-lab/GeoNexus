@@ -123,6 +123,84 @@ pub(crate) fn drawer_footer_height(notice_height: f32) -> f32 {
     }
 }
 
+/// Where the last message for the player goes: never inside the card of another
+/// nation, which would seem to be its author (#183).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticePlace {
+    Drawer,
+    Toast,
+}
+
+pub(crate) fn notice_place(drawer_open: bool, drawer_iso: &str, player_iso: &str) -> NoticePlace {
+    if drawer_open && drawer_iso == player_iso {
+        NoticePlace::Drawer
+    } else {
+        NoticePlace::Toast
+    }
+}
+
+const TOAST_SECS: f64 = 8.0;
+
+/// Global toast under the HUD. A message expires `TOAST_SECS` after it was first
+/// shown, wherever that was, so that closing the drawer does not bring back old ones.
+fn draw_notice_toast(
+    ctx: &egui::Context,
+    notice: &mut SaveNotice,
+    place: NoticePlace,
+    modal_open: bool,
+) {
+    let id = egui::Id::new("player-notice-toast");
+    let now = ctx.input(|input| input.time);
+    let since = ctx
+        .data(|data| data.get_temp::<(String, f64)>(id))
+        .filter(|(message, _)| *message == notice.message && !modal_open)
+        .map_or(now, |(_, since)| since);
+    ctx.data_mut(|data| data.insert_temp(id, (notice.message.clone(), since)));
+    if notice.message.is_empty() || modal_open || place == NoticePlace::Drawer {
+        return;
+    }
+    let mut closed = now - since > TOAST_SECS;
+    if !closed {
+        egui::Area::new(id)
+            .order(egui::Order::Middle)
+            // Below the invitation shown on the first day.
+            .anchor(egui::Align2::CENTER_TOP, [0.0, HUD_HEIGHT + 62.0])
+            .show(ctx, |ui| {
+                theme::popover_frame().show(ui, |ui| {
+                    ui.set_max_width(420.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(380.0, 0.0),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&notice.message)
+                                            .size(13.0)
+                                            .color(theme::TEXT_PRIMARY),
+                                    )
+                                    .wrap(),
+                                );
+                            },
+                        );
+                        closed = theme::icon_button(
+                            ui,
+                            Icon::Close,
+                            ButtonVariant::Ghost,
+                            ButtonSize::Small,
+                            Some("Chiudi messaggio"),
+                        )
+                        .clicked();
+                    });
+                });
+            });
+    }
+    if closed {
+        notice.message.clear();
+    }
+}
+
 /// Rail/drawer tab icon mapping (web `App.tsx:1845-1864`, `1361-1385`).
 pub(crate) fn rail_icon(tab: UiTab) -> Icon {
     match tab {
@@ -575,6 +653,7 @@ pub(crate) fn draw_nation_panel(
                     &world.events,
                     &world.mandate,
                     &world.wars,
+                    world.campaign.player_government,
                 );
                 let treaty = treaty_hud_deadline(
                     clock.day,
@@ -1267,7 +1346,9 @@ pub(crate) fn draw_nation_panel(
                             overlay.drawer_open = false;
                         }
                         // Footer pinned to the card bottom; measured notice reserves height.
-                        let notice_height = if notice.message.is_empty() {
+                        let notice_here =
+                            notice_place(true, &drawer_iso, player_iso) == NoticePlace::Drawer;
+                        let notice_height = if notice.message.is_empty() || !notice_here {
                             0.0
                         } else {
                             ui.painter()
@@ -1728,56 +1809,79 @@ pub(crate) fn draw_nation_panel(
         &block,
     );
     draw_fps_badge(ctx, settings, &shell.fps, false, foreign_inspector_open);
-    draw_treaty_negotiator(
+    draw_notice_toast(
         ctx,
-        overlay,
-        &clock,
-        &mut world,
-        &mut economies,
         &mut notice,
-        &mut news,
-        sfx,
-        &mut shell.world_ui,
+        notice_place(overlay.drawer_open, &drawer_iso, player_iso),
+        block.modal_open,
     );
-    draw_war_windows(
-        ctx,
-        &clock,
-        &mut world,
-        &mut economies,
-        &mut notice,
-        &mut news,
-        &mut shell.world_ui,
-        sfx,
-    );
-    draw_crisis_modal(ctx, &mut clock, &mut world, &mut economies, &mut news);
-    draw_red_phone_modal(
-        ctx,
-        &clock,
-        &mut world,
-        &mut economies,
-        &mut notice,
-        &mut news,
-        sfx,
-    );
-    if draw_outcome_modal(ctx, &clock, &mut world, &mut economies, &mut news, &mut tab) {
-        return_to_main_menu(
-            overlay,
-            &mut clock,
-            &mut time_speed,
+    // One decision at a time, the most serious first; a dialog the player had opened
+    // comes back after them (#192).
+    let window = next_decision(&world.events, &world.mandate, &world.nexus);
+    if window != Some(DecisionWindow::QuarterlyReport) {
+        overlay.quarterly_opened = false;
+    }
+    match window {
+        // A finished war speaks before a dialog the player had opened.
+        None if world.wars.awaits_player() => draw_war_windows(
+            ctx,
+            &clock,
             &mut world,
             &mut economies,
+            &mut notice,
             &mut news,
-            focus,
-            next_phase,
-            &mut tab,
-            &mut inspector_tab,
-            &mut shell.start_menu,
-            &mut shell.economy_ui,
-        );
+            &mut shell.world_ui,
+            sfx,
+        ),
+        None => draw_treaty_negotiator(
+            ctx,
+            overlay,
+            &clock,
+            &mut world,
+            &mut economies,
+            &mut notice,
+            &mut news,
+            sfx,
+            &mut shell.world_ui,
+        ),
+        Some(DecisionWindow::Outcome) => {
+            if draw_outcome_modal(ctx, &clock, &mut world, &mut economies, &mut news, &mut tab) {
+                return_to_main_menu(
+                    overlay,
+                    &mut clock,
+                    &mut time_speed,
+                    &mut world,
+                    &mut economies,
+                    &mut news,
+                    focus,
+                    next_phase,
+                    &mut tab,
+                    &mut inspector_tab,
+                    &mut shell.start_menu,
+                    &mut shell.economy_ui,
+                );
+            }
+        }
+        Some(DecisionWindow::Crisis) => {
+            draw_crisis_modal(ctx, &mut clock, &mut world, &mut economies, &mut news);
+        }
+        Some(DecisionWindow::RedPhone) => draw_red_phone_modal(
+            ctx,
+            &clock,
+            &mut world,
+            &mut economies,
+            &mut notice,
+            &mut news,
+            sfx,
+        ),
+        Some(DecisionWindow::QuarterlyReport) => {
+            draw_quarterly_report_modal(ctx, &mut world, overlay, sfx);
+        }
+        Some(DecisionWindow::Finale) => draw_finale_modal(ctx, &mut world),
+        Some(DecisionWindow::Council) => {
+            draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
+        }
     }
-    draw_quarterly_report_modal(ctx, &mut world, overlay, sfx);
-    draw_finale_modal(ctx, &mut world);
-    draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
     // Nation labels and major cities (<= 5 per nation): never over modals.
     if phase == PlayPhase::Running && !modal_open && !block.modal_open {
         match view {

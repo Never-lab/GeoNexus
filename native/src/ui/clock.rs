@@ -1,5 +1,37 @@
 use super::*;
 
+/// Windows that stop the clock, the most serious first (#192).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecisionWindow {
+    Outcome,
+    Crisis,
+    RedPhone,
+    QuarterlyReport,
+    Finale,
+    Council,
+}
+
+/// The only decision window on screen: the others keep waiting in their own state.
+pub(crate) fn next_decision(
+    events: &EventState,
+    mandate: &MandateState,
+    nexus: &crate::nexus::NexusState,
+) -> Option<DecisionWindow> {
+    [
+        (mandate.outcome.is_some(), DecisionWindow::Outcome),
+        (events.pending.is_some(), DecisionWindow::Crisis),
+        (nexus.pending_call.is_some(), DecisionWindow::RedPhone),
+        (
+            mandate.pending_quarterly_report.is_some(),
+            DecisionWindow::QuarterlyReport,
+        ),
+        (!mandate.council.finales.is_empty(), DecisionWindow::Finale),
+        (mandate.council.open, DecisionWindow::Council),
+    ]
+    .into_iter()
+    .find_map(|(waiting, window)| waiting.then_some(window))
+}
+
 /// An event, a mandate window, a red phone call or a finished war waits for the
 /// player's answer.
 pub(crate) fn decision_pending(
@@ -17,7 +49,7 @@ pub(crate) fn peacetime_decision_pending(
     mandate: &MandateState,
     nexus: &crate::nexus::NexusState,
 ) -> bool {
-    events.pending.is_some() || mandate.awaits_player() || nexus.pending_call.is_some()
+    next_decision(events, mandate, nexus).is_some()
 }
 
 /// Time gate, the same for the manual buttons and for the running clock.

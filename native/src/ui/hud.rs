@@ -73,11 +73,26 @@ pub(crate) struct HudDeadline {
     pub(crate) tab: UiTab,
     pub(crate) politics_sub_tab: Option<PoliticsSubTab>,
     pub(crate) urgent: bool,
+    /// Longer explanation for the tooltip.
+    pub(crate) hint: Option<String>,
+}
+
+/// Tab where the player can act on a crisis alert (#195).
+pub(crate) fn alert_tab(alert: &crate::events::CrisisAlert) -> UiTab {
+    match alert.category() {
+        "energy" => UiTab::Energy,
+        "economy" => UiTab::Economy,
+        _ => UiTab::Politics,
+    }
 }
 
 impl HudDeadline {
     /// Name and time left without the caption, for a crowded bar.
     fn short(&self) -> (&str, String) {
+        // The default alert has no countdown: its figures are what matters.
+        if self.days_left == 0 && self.hint.is_some() {
+            return (self.label, self.detail.clone());
+        }
         let name = self
             .detail
             .split_once(" · ")
@@ -264,6 +279,7 @@ pub(crate) fn treaty_hud_deadline(
         tab: UiTab::War,
         politics_sub_tab: None,
         urgent: left <= 10,
+        hint: None,
     })
 }
 
@@ -275,7 +291,26 @@ pub(crate) fn next_hud_deadline(
     events: &EventState,
     mandate: &MandateState,
     wars: &ActiveWars,
+    government: bool,
 ) -> Option<HudDeadline> {
+    // A default ahead hides every other deadline until the treasury recovers (#195).
+    if government {
+        if let Some((floor, _)) = crate::mandate::default_risk(economy) {
+            return Some(HudDeadline {
+                label: "Rischio default",
+                detail: format!(
+                    "{} / {}",
+                    format_billions(economy.treasury_b),
+                    format_billions(floor)
+                ),
+                days_left: 0,
+                tab: UiTab::Economy,
+                politics_sub_tab: None,
+                urgent: true,
+                hint: crate::mandate::default_risk_text(economy, day),
+            });
+        }
+    }
     let mut best: Option<HudDeadline> = None;
     let mut consider = |candidate: HudDeadline| {
         if best
@@ -293,6 +328,7 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::Politics,
             politics_sub_tab: Some(PoliticsSubTab::Laws),
             urgent: bill.days_left <= 7,
+            hint: None,
         });
     }
     if crate::initiative::open_ultimatum(wars, &economy.iso_num).is_some() {
@@ -304,6 +340,7 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::State,
             politics_sub_tab: None,
             urgent: true,
+            hint: None,
         });
     }
     if let Some(alert) = events.alerts.first() {
@@ -312,9 +349,12 @@ pub(crate) fn next_hud_deadline(
             label: "Allerta crisi",
             detail: format!("Scatta tra {left}g"),
             days_left: left,
-            tab: UiTab::News,
+            tab: alert_tab(alert),
             politics_sub_tab: None,
             urgent: left <= 10,
+            hint: alert
+                .brief(economy, day)
+                .map(|(title, text)| format!("{title}. {text}")),
         });
     }
     if economy.next_election_day >= day {
@@ -326,6 +366,7 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::Politics,
             politics_sub_tab: Some(PoliticsSubTab::Elections),
             urgent: left <= 30,
+            hint: None,
         });
     }
     if let Some(left) = mandate
@@ -342,6 +383,7 @@ pub(crate) fn next_hud_deadline(
             tab: UiTab::State,
             politics_sub_tab: None,
             urgent: left <= 30,
+            hint: None,
         });
     }
     best
@@ -382,7 +424,10 @@ fn draw_hud_deadline_chip(
     painter.galley(egui::pos2(rect.left(), value_y), value, value_color);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("{} — clic per aprire la scheda", deadline.detail))
+        .on_hover_text(match &deadline.hint {
+            Some(hint) => format!("{hint}\nClic per aprire la scheda"),
+            None => format!("{} — clic per aprire la scheda", deadline.detail),
+        })
 }
 
 /// HUD KPI chip content (main value + optional coloured sub-value with units and trends, #135).
@@ -440,7 +485,7 @@ pub(crate) fn hud_kpi_content(
                 Some(("/100".to_string(), crate::theme::TEXT_MUTED))
             };
             (
-                format!("{:.0} CP", economy.political_capital.round()),
+                format!("{:.0} CP", economy.political_capital.floor()),
                 extra,
             )
         }

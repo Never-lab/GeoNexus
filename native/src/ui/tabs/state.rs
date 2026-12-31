@@ -38,20 +38,55 @@ pub(crate) fn draw_services_kpi(ui: &mut egui::Ui, economy: &NationEconomy) {
     });
 }
 
-pub(crate) fn draw_butterfly(ui: &mut egui::Ui, economy: &NationEconomy) {
+/// Risk of default and crisis alert, visible while they last (#195).
+fn draw_active_alerts(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    world: &WorldResources,
+    day: u32,
+    tab: &mut UiTab,
+    sfx: &mut SfxRequests,
+) {
+    let mut cards = Vec::new();
+    if world.campaign.player_government {
+        if let Some(text) = mandate::default_risk_text(economy, day) {
+            let title = "Rischio default sovrano".to_string();
+            cards.push((title, text, UiTab::Economy, theme::ACCENT_CRIMSON));
+        }
+    }
+    if let Some(alert) = world.events.alerts.first() {
+        if let Some((title, text)) = alert.brief(economy, day) {
+            cards.push((title, text, alert_tab(alert), theme::ACCENT_AMBER));
+        }
+    }
+    for (title, text, target, color) in cards {
+        crate::theme::notice(color).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (line, size, color) in [
+                (title, 15.0, theme::TEXT_PRIMARY),
+                (text, 13.0, theme::TEXT_SECONDARY),
+            ] {
+                ui.add(egui::Label::new(egui::RichText::new(line).size(size).color(color)).wrap());
+            }
+            let label = format!("Apri {}", target.title());
+            if theme::button(ui, &label, ButtonVariant::Secondary, ButtonSize::Small).clicked() {
+                sfx.play(SfxKind::UiClick);
+                *tab = target;
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+pub(crate) fn draw_butterfly(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    diplomacy: &DiplomacyState,
+    day: u32,
+) {
     crate::theme::section().show(ui, |ui| {
         crate::theme::section_title(ui, "Perché sta cambiando");
-        if economy.causal_log.is_empty() {
-            ui.label(
-                egui::RichText::new(
-                    "Avvia la simulazione per vedere i legami tra energia, industria, fisco e consenso.",
-                )
-                .size(13.0)
-                .color(crate::theme::TEXT_SECONDARY),
-            );
-            return;
-        }
-        for item in &economy.causal_log {
+        for item in &crate::economy::live_causal_log(economy, diplomacy, day) {
             let color = match item.impact {
                 crate::economy::CausalImpact::Positive => crate::theme::ACCENT_EMERALD,
                 crate::economy::CausalImpact::Negative => crate::theme::ACCENT_CRIMSON,
@@ -61,8 +96,11 @@ pub(crate) fn draw_butterfly(ui: &mut egui::Ui, economy: &NationEconomy) {
                 ui.horizontal_top(|ui| {
                     let (dot, _) =
                         ui.allocate_exact_size(egui::vec2(8.0, 18.0), egui::Sense::hover());
-                    ui.painter()
-                        .circle_filled(egui::pos2(dot.left() + 3.5, dot.center().y), 3.5, color);
+                    ui.painter().circle_filled(
+                        egui::pos2(dot.left() + 3.5, dot.center().y),
+                        3.5,
+                        color,
+                    );
                     ui.vertical(|ui| {
                         ui.add(
                             egui::Label::new(
@@ -1674,7 +1712,8 @@ pub(crate) fn draw_tab_state(
         Some(nation) => {
             if let Some(economy) = selected_economy {
                 draw_nexus_overview_strip(ui, economy, clock, world, state_ui, sfx);
-                draw_council_strip(ui, world, clock.day);
+                draw_active_alerts(ui, economy, world, clock.day, tab, sfx);
+                draw_council_strip(ui, world, economy, clock.day);
                 ui.add_space(6.0);
                 // Main objective (Promesse di legislatura) visible on the first screen (#140).
                 draw_promises(
@@ -1819,7 +1858,7 @@ pub(crate) fn draw_tab_state(
     if let Some(economy) = selected_economy {
         draw_services_kpi(ui, economy);
         ui.add_space(6.0);
-        draw_butterfly(ui, economy);
+        draw_butterfly(ui, economy, &world.diplomacy, clock.day);
         ui.add_space(6.0);
         draw_history_sparklines(ui, economy);
     }

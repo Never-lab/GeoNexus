@@ -759,7 +759,6 @@ pub(crate) fn draw_quarterly_report_modal(
     sfx: &mut SfxRequests,
 ) {
     let Some(report) = world.mandate.pending_quarterly_report.clone() else {
-        overlay.quarterly_opened = false;
         return;
     };
     let _ = crate::modals::backdrop(ctx, "quarterly-backdrop", 172);

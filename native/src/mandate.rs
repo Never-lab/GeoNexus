@@ -412,16 +412,6 @@ pub struct MandateState {
     pub council: crate::council::CouncilState,
 }
 
-impl MandateState {
-    /// A window about the mandate waits for the player: the clock is stopped.
-    pub fn awaits_player(&self) -> bool {
-        self.outcome.is_some()
-            || self.pending_quarterly_report.is_some()
-            || self.council.open
-            || !self.council.finales.is_empty()
-    }
-}
-
 /// Outcome of a lost war: the game goes on as a government in exile.
 pub const OUTCOME_OCCUPIED: &str = "Nazione occupata";
 /// Outcome of a full annexation: the nation is gone and the game is over.
@@ -829,18 +819,38 @@ pub fn default_thresholds(gdp_b: f64) -> (f64, f64, f64) {
     (hard_floor, spread_floor, debt_floor)
 }
 
-/// Accounts bad enough to raise the treasury alarm (Issue #84).
-fn default_risk(nation: &NationEconomy) -> bool {
+/// Treasury level of the sovereign default the nation is heading to, and why that
+/// level applies. `None` while the State is safe (#84, #195).
+pub fn default_risk(nation: &NationEconomy) -> Option<(f64, &'static str)> {
     let (hard_floor, spread_floor, debt_floor) = default_thresholds(nation.gdp_b);
-    nation.treasury_b <= hard_floor * 0.65
-        || (nation.spread_bps >= 320.0 && nation.treasury_b <= spread_floor * 0.65)
-        || (nation.debt_to_gdp_pct >= 170.0 && nation.treasury_b <= debt_floor * 0.65)
+    let near = |floor: f64| nation.treasury_b <= floor * 0.65;
+    if nation.debt_to_gdp_pct >= 170.0 && near(debt_floor) {
+        Some((debt_floor, " con il debito sopra il 180% del PIL"))
+    } else if nation.spread_bps >= 320.0 && near(spread_floor) {
+        Some((spread_floor, " con lo spread sopra 360 pb"))
+    } else {
+        near(hard_floor).then_some((hard_floor, ""))
+    }
+}
+
+/// Current treasury, default level, remedy and consequences.
+pub fn default_risk_text(nation: &NationEconomy, day: u32) -> Option<String> {
+    let (floor, why) = default_risk(nation)?;
+    Some(format!(
+        "Cassa a {} (spread {:.0} pb, debito {:.0}% del PIL). Dopo l’avviso di fine mese, lo Stato va in default se chiude un altro mese sotto {}{why}. Cosa puoi fare: riporta il saldo in attivo con una manovra dalla scheda Economia. Cosa comporta il default: i mercati chiudono e devi scegliere tra austerità della Troika, ristrutturazione del debito e patrimoniale. {}",
+        format_billions(nation.treasury_b),
+        nation.spread_bps.round(),
+        nation.debt_to_gdp_pct,
+        format_billions(floor),
+        default_memory_notice(nation, day)
+    ))
 }
 
 /// The alarm is on from the warning, or from the numbers that cause it, until the
 /// treasury is positive again (#220).
 pub fn default_alarm(mandate: &MandateState, nation: &NationEconomy) -> bool {
-    default_risk(nation) || (mandate.last_default_warning_day > 0 && nation.treasury_b < 0.0)
+    default_risk(nation).is_some()
+        || (mandate.last_default_warning_day > 0 && nation.treasury_b < 0.0)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1089,21 +1099,17 @@ pub fn evaluate_live(
     evaluate(mandate, nation, campaign, strategic, day, month_end);
     // Issue #84: warn the player before sovereign default triggers so they can react!
     if campaign.player_government && month_end && mandate.outcome.is_none() {
-        let (hard_floor, _, _) = default_thresholds(nation.gdp_b);
         // Every other month end: the shortest pair of months has 59 days.
         let cooldown_ok =
             mandate.last_default_warning_day == 0 || day >= mandate.last_default_warning_day + 59;
-        if default_risk(nation) && cooldown_ok {
+        if let Some(body) = default_risk_text(nation, day).filter(|_| cooldown_ok) {
             mandate.last_default_warning_day = day;
             drafts.push(NewsDraft {
                 day,
                 category: "economy",
                 severity: "critical",
                 title: "Allarme tesoreria: rischio default sovrano".to_string(),
-                body: format!(
-                    "Cassa a {:.1}B (soglia critica {:.1}B per un PIL di {:.0}B; spread {:.0} bps). Correggi bilancio o debito prima della chiusura del mese successivo.",
-                    nation.treasury_b, hard_floor, nation.gdp_b, nation.spread_bps
-                ),
+                body,
                 nation_iso: nation.iso_num.clone(),
             });
         }
@@ -1158,7 +1164,8 @@ pub fn evaluate_live(
         mandate.last_quarterly_day = day;
         let report = build_quarterly_report(mandate, nation, campaign, news, day);
         mandate.quarterly_baseline = Some(snapshot_baseline(nation, day));
-        if show_quarterly_briefing && mandate.outcome.is_none() {
+        // It waits behind the outcome of the mandate, if there is one (#192).
+        if show_quarterly_briefing {
             mandate.pending_quarterly_report = Some(report);
         }
     }

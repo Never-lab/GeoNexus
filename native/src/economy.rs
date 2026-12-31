@@ -206,7 +206,7 @@ pub struct NationEconomy {
     /// alliances and bilateral relations.
     #[serde(default)]
     pub(crate) ally_defense_bonus: f64,
-    drought_severity: f64,
+    pub(crate) drought_severity: f64,
     crop_yield: f64,
     pub(crate) cab_energy_build_speed: f64,
     pub(crate) cab_energy_efficiency: f64,
@@ -2239,6 +2239,20 @@ fn default_causal_log(
     insights
 }
 
+/// "Perché sta cambiando", from the same figures the panel shows: the log stored in
+/// the nation is only written at month end (#183).
+pub(crate) fn live_causal_log(
+    nation: &NationEconomy,
+    diplomacy: &DiplomacyState,
+    day: u32,
+) -> Vec<CausalInsight> {
+    build_causal_log(
+        nation,
+        diplomacy.eu_federated && nation.has_alliance("UE"),
+        day,
+    )
+}
+
 fn build_causal_log(
     nation: &NationEconomy,
     eu_federated_with_ue: bool,
@@ -3391,7 +3405,7 @@ pub fn compute_nation_breakdowns(
         },
         political_capital: KpiBreakdown {
             title: "Capitale Politico (CP)".into(),
-            summary_value: format!("{:.0}/100 CP", nation.political_capital.round()),
+            summary_value: format!("{:.0}/100 CP", nation.political_capital.floor()),
             subtitle: if committed_cp > 0.0 {
                 format!(
                     "Liberi: {:.0} CP · Impegnati per iter legge: {:.0} CP",

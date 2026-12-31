@@ -1250,10 +1250,10 @@ pub(crate) fn draw_tab_government(
             let cp_label = if committed_cp > 0.0 {
                 format!(
                     "{:.0} / 100 CP ({committed_cp:.0} impegnati)",
-                    player.political_capital.round()
+                    player.political_capital.floor()
                 )
             } else {
-                format!("{:.0} / 100 CP", player.political_capital.round())
+                format!("{:.0} / 100 CP", player.political_capital.floor())
             };
             ui.columns(2, |cols| {
                 for (index, (label, value, color)) in [
@@ -1814,8 +1814,11 @@ pub(crate) fn draw_tab_government(
         }
     }
 
+    // The dialogs below stay open but give way to a decision window (#192).
+    let dialogs = !decision_pending(&world.events, &world.mandate, &world.nexus, &world.wars);
+
     // Replacement / appointment modal with web candidate scoring.
-    if let Some(ministry) = gov_ui.replace_ministry {
+    if let Some(ministry) = gov_ui.replace_ministry.filter(|_| dialogs) {
         let cost = cabinet::appoint_cost(&player.politicians, &player.parties, ministry);
         let incumbent = player
             .politicians
@@ -2070,7 +2073,7 @@ pub(crate) fn draw_tab_government(
     }
 
     // Dossier modal.
-    if let Some(person_id) = gov_ui.dossier.clone() {
+    if let Some(person_id) = gov_ui.dossier.clone().filter(|_| dialogs) {
         if let Some(person) = player
             .politicians
             .iter()

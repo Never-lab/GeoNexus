@@ -434,6 +434,20 @@ Verificati solo con i test automatici: **la prova a schermo non è stata eseguit
   il salvataggio di un'altra partita chiede conferma con nazione e data; risalvare la
   propria resta un clic.
 
+## Finestre, allarmi e avvisi: `#192`, `#195`, `#183` (2026-12-31, branch `fix/v1.13.0-windows-alerts`)
+
+- **`#192`**: una sola finestra di decisione alla volta (`next_decision`): esito o default, crisi,
+  Telefono Rosso, rapporto, bilancio finale, Consiglio. Le altre aspettano; il rapporto
+  trimestrale non si perde più se nello stesso giorno arriva un esito.
+- **`#195`**: ogni allerta riporta valori, soglie, giorni rimasti e rimedio, letti dalla stessa
+  tabella che la fa scattare (`crisis_readings`). Se manca solo la cassa il titolo non parla di
+  deficit. Il rischio di default resta nell'HUD e nella scheda Stato finché dura.
+- **`#183`**: i messaggi al giocatore non compaiono più nelle schede estere, ma in un avviso sotto
+  l'HUD. Il Consiglio toglie le proposte superate e l'HUD arrotonda i CP per difetto come le
+  altre finestre. «Perché sta cambiando» usa i dati del giorno.
+
+Verificato solo con i test automatici: **la prova a schermo non è stata eseguita**.
+
 ## Default e cadute di governo: `#209`, `#210`, `#217` (2026-12-31, branch `fix/v1.11.0-defaults-and-falls`)
 
 Verificati solo con i test automatici: **la prova a schermo non è stata eseguita**.

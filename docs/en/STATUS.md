@@ -410,6 +410,20 @@ Verified with automated tests only: **no on-screen check was done**.
   another game asks for confirmation with nation and date; saving your own again stays one
   click.
 
+## Windows, alerts and messages: `#192`, `#195`, `#183` (2026-12-31, branch `fix/v1.13.0-windows-alerts`)
+
+- **`#192`**: one decision window at a time (`next_decision`): outcome or default, crisis, Red
+  Phone, report, final balance, Council. The others wait; the quarterly report is no longer lost
+  when an outcome falls on the same day.
+- **`#195`**: every alert shows figures, limits, days left and a remedy, read from the same table
+  that raises it (`crisis_readings`). When only the treasury is short the title does not mention
+  a deficit. The default risk stays in the HUD and in the State tab while it lasts.
+- **`#183`**: messages to the player no longer appear inside foreign cards, but in a toast under
+  the HUD. The Council drops outdated proposals and the HUD rounds political capital down like
+  the other windows. "Perché sta cambiando" uses the figures of the day.
+
+Verified with automated tests only: **no on-screen check was run**.
+
 ## Defaults and government falls: `#209`, `#210`, `#217` (2026-12-31, branch `fix/v1.11.0-defaults-and-falls`)
 
 Verified with automated tests only: **no on-screen check was done**.

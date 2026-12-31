@@ -738,7 +738,7 @@ pub(crate) fn draw_tab_politics(
                     crate::theme::stat(
                         &mut columns[0],
                         "Capitale politico",
-                        &format!("{:.0}/100", nation.political_capital.round()),
+                        &format!("{:.0}/100", nation.political_capital.floor()),
                         crate::theme::TEXT_PRIMARY,
                         cp_sub.as_deref(),
                     );
