@@ -34,8 +34,10 @@ parts, so they never block clicks on nations.
 | `city_skyline.glb` | City or capital skyline |
 | `carrier.glb` | Aircraft carrier (task forces in the strategic straits) |
 | `frigate.glb` | Patrol frigate |
-| `fighter.glb` | Fighter jet |
-| `tank.glb` | Tank / armoured division on war fronts |
+| `fighter.glb` | Fighter jet of the player and allies |
+| `fighter_enemy.glb` | Enemy fighter jet |
+| `tank.glb` | Tank / armoured division of the player and allies |
+| `tank_enemy.glb` | Enemy tank |
 | `soldier.glb` | Infantry squad next to the tanks |
 | `cargo_ship.glb` | Container ship on sea routes |
 | `missile.glb` | Air-to-ground missile fired by fighters |
@@ -61,18 +63,15 @@ and standby; `rotor_*` nodes spin around their local Z axis.
    - **Front** of ships, aircraft and tanks: Blender **`+Y`**. The exporter maps
      `(x, y, z) → (x, z, -y)`, so Blender `+Y` becomes **`-Z`** in glTF/Bevy, the game's
      forward direction. Checked with a test export on Blender 5.3.1.
-   - **Exception:** `tank`, `fighter`, `frigate`, `cruise_ship` and `soldier` are exported
-     facing `+Z`. The engine turns files with these names found in `models/`; for the
-     version in the executable, `native/tools/standardize_models.py` does it and also
-     evens out size and colours (it covers `cargo_ship` too, already on `-Z`). After a new
-     export, replace `native/assets/authoring/<slot>/<slot>_before.glb` and rerun the
-     script.
+   - **Exception:** `tank`, `tank_enemy`, `fighter`, `fighter_enemy`, `frigate`, `cruise_ship`
+     and `soldier` are expected to face `+Z`: the engine turns files with these names found in
+     `models/`. For the `soldier` in the executable, `native/tools/standardize_models.py` does
+     it and also evens out size and colours: after a new export, replace
+     `native/assets/authoring/soldier/soldier_before.glb` and rerun the script.
    - Map sizes all live in `map_size` (`native/src/world3d/mod.rs`).
    - The `IdPanel` material takes the friend/foe colour (tanks, fighters, infantry).
 4. **Polygon budget:**
    - Recommended: tactical low-poly PBR miniatures with **300–2,000 triangles** per model.
-     The smooth hero models made in Blender (`tank`, `cargo_ship`, `cruise_ship`,
-     `fighter`) use about 8,500–15,600.
    - Use **Principled BSDF** materials (base colour, roughness, metallic, optional
      emission for windows and neon). Avoid 4K textures on small miniatures: `512×512` or
      plain PBR colours are enough.

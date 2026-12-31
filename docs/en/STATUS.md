@@ -25,7 +25,7 @@ audio.
 | Strategic layer | 5 playable 2026 scenarios calibrated per nation, GDP-scaled National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
 | War | Active fronts, peacetime defence with posture and modernisation effects (`#32`), co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
-| 3D world | 20 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
+| 3D world | 23 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
 | Interface | HUD with 6 KPIs (including Political Capital with committed bill CP), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
 | Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects and stingers for votes, treaties, scandals and crises (`#32`); no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
@@ -150,6 +150,20 @@ Only automated tests have run (507): **there has been no on-screen check**.
   for Turkey.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
+
+## Ship, tank and fighter models: `#246` (2026-12-31, branch `feat/v1.12.0-unified-vehicle-models`)
+
+- `cargo_ship`, `cruise_ship`, `frigate`, `tank` and `fighter` are rebuilt with the asset process,
+  in the style of the aircraft carrier and the airliner: 632 to 1,916 triangles.
+- The LNG tanker has its own model (`tanker`) instead of the procedural mesh, as long as before.
+- Enemy tanks and fighters have their own, meaner models (`tank_enemy`, `fighter_enemy`). Only the
+  colour changed before. In wars between other countries the attacker is the enemy, as it already
+  was for the colours.
+- A personal `tank.glb` or `fighter.glb` in `models/` now changes friendly units only: enemies need
+  the `_enemy` files.
+
+Rust gates and the real game (Russia, war map) were run: the models show the right colours and
+orientation. **Nicholas's aesthetic approval is still pending.**
 
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Bring the Blender vehicles (tank, fighter, frigate, cruise ship, cargo ship,
-soldier) to the shared model standard: front towards -Z, longest side 0.98, base at Y=0,
-muted paint without clearcoat, and an `IdPanel` material that the game recolours
-for friend or foe. Geometry and textures of the source files are untouched.
+"""Bring the Blender soldier to the shared model standard: front towards -Z,
+longest side 0.98, base at Y=0, muted paint without clearcoat, and an `IdPanel`
+material that the game recolours for friend or foe. Geometry and textures of the
+source file are untouched.
 
 Usage: python tools/standardize_models.py
 """
@@ -14,11 +14,6 @@ from asset_kit import AUTHORING, EMBEDDED, hex_linear, muted, read_glb, write_gl
 SIDE = 0.98
 # slot -> (node on the front of the vehicle, None if it already faces -Z, materials that show the faction)
 MODELS = {
-    "tank": ("Tank_MainCannon", ("Tank_Tactical_Amber", "Tank_ERA_Dark")),
-    "fighter": ("F35_Radome", ("F35_RAM_LightTrim",)),
-    "frigate": ("Frigate_BowTurret", ()),
-    "cruise_ship": ("Cruise_BridgeWing", ()),
-    "cargo_ship": (None, ()),
     "soldier": ("Soldier_TacticalRifle", ("Sol_BrassPatch", "Sol_FAST_Helmet")),
 }
 

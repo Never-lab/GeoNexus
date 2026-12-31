@@ -89,23 +89,21 @@ coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animat
 e nuvole restano sistemi del motore. Il generatore `tools/asset_globe.py` legge il
 raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
-### Fatti in Blender dal collaboratore: non rifare
+### Fatto in Blender dal collaboratore: non rifare
 
-`tank`, `frigate`, `fighter`, `cruise_ship`, `cargo_ship` e `soldier`: il file del collaboratore è
-`<slot>/<slot>_before.glb`, quello in gioco lo genera `tools/standardize_models.py`
-(fronte, misura, colori, pannelli amico/nemico) senza toccare la geometria. Prima
-stavano in `native/models/`, che la release non distribuisce.
+`soldier`: il file del collaboratore è `soldier/soldier_before.glb`, quello in gioco lo genera
+`tools/standardize_models.py` (fronte, misura, colori, pannelli amico/nemico) senza toccare la
+geometria.
 
-### Rifatti per la v1.12.0 (issue #246): fase 4, non ancora importati
+### Rifatti per la v1.12.0 (issue #246): importati, manca l'approvazione visiva in partita
 
-`cargo_ship`, `tanker`, `cruise_ship`, `frigate`, `tank` e `fighter` hanno ora planimetria,
-script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
-`tools/vehicle_kit.py`. In gioco restano i modelli precedenti fino alla fase 5.
+Planimetria, script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
+`tools/vehicle_kit.py`. I modelli Blender precedenti restano in `<slot>/<slot>_before.glb`.
 
 | Slot | Triangoli | Materiali | Stati di gioco |
 |---|---:|---:|---|
 | `cargo_ship` | 1.749 | 8 | — |
-| `tanker` | 1.783 | 7 | — |
+| `tanker` | 1.783 | 7 | slot nuovo al posto della mesh procedurale; il motore lo ingrandisce di 1,32 (`TANKER_SCALE`) per tenere la misura di prima |
 | `cruise_ship` | 1.826 | 8 | — |
 | `frigate` | 871 | 7 | — |
 | `tank` | 1.916 | 6 | `IdPanel` amico/nemico su tetto e fianchi della torretta |
@@ -113,14 +111,15 @@ script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
 | `tank_enemy` | 1.986 | 5 | `IdPanel` su freccia del tetto, «occhi» e fari |
 | `fighter_enemy` | 942 | 6 | `IdPanel` su ali, derive, «occhi» e testate; due ugelli accesi (`Burner`) |
 
-`tank_enemy` e `fighter_enemy` sono i modelli del nemico, più aggressivi: slot nuovi, da collegare
-in fase 5. `tank` e `fighter` restano quelli del giocatore e degli alleati.
+`tank_enemy` e `fighter_enemy` sono i modelli del nemico, più aggressivi; `tank` e `fighter`
+quelli del giocatore e degli alleati. Nelle guerre fra altri Paesi il motore considera nemico
+l'attaccante.
 
 ### Restano procedurali
 
 | Asset | Perché |
 |---|---|
-| `missile`, `tanker` | mesh scolpite recenti, leggibili alla scala della mappa |
+| `missile` | mesh scolpita recente, leggibile alla scala della mappa |
 | Rilievi, costa, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
 
 ### Stati di gioco sui GLB

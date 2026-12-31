@@ -175,6 +175,19 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Modelli di navi, carri e caccia: `#246` (2026-12-31, branch `feat/v1.12.0-unified-vehicle-models`)
+
+- `cargo_ship`, `cruise_ship`, `frigate`, `tank` e `fighter` sono rifatti con il processo asset,
+  nello stesso stile di portaerei e aereo di linea: da 632 a 1.916 triangoli.
+- La metaniera ha un modello suo (`tanker`) al posto della mesh procedurale, lunga come prima.
+- Carri e caccia nemici hanno modelli propri, più aggressivi (`tank_enemy`, `fighter_enemy`). Prima
+  cambiava solo il colore. Nelle guerre fra altri Paesi il nemico è l'attaccante, come già per i colori.
+- Chi usa un `tank.glb` o `fighter.glb` personale in `models/` cambia solo i mezzi amici: per i
+  nemici servono i file `_enemy`.
+
+Eseguiti gate Rust e gioco reale (Russia, mappa di guerra): i modelli compaiono con colori e
+orientamento giusti. **Manca l'approvazione estetica di Nicholas.**
+
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Ogni obiettivo parte dalle cifre del primo giorno (`GoalStart`) e ha una durata: 90 giorni per

@@ -44,10 +44,12 @@ pub enum ModelSlot {
     Construction,
     Port,
     Globe,
+    TankEnemy,
+    FighterEnemy,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -70,6 +72,8 @@ impl ModelSlot {
         Self::Construction,
         Self::Port,
         Self::Globe,
+        Self::TankEnemy,
+        Self::FighterEnemy,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -97,6 +101,8 @@ impl ModelSlot {
             Self::Construction => "construction.glb",
             Self::Port => "port.glb",
             Self::Globe => "globe.glb",
+            Self::TankEnemy => "tank_enemy.glb",
+            Self::FighterEnemy => "fighter_enemy.glb",
         }
     }
 
@@ -139,7 +145,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 20] = [
+const ORIGINAL_MODELS: [ModelSlot; 23] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -160,12 +166,17 @@ const ORIGINAL_MODELS: [ModelSlot; 20] = [
     ModelSlot::CruiseShip,
     ModelSlot::Soldier,
     ModelSlot::CargoShip,
+    ModelSlot::Tanker,
+    ModelSlot::TankEnemy,
+    ModelSlot::FighterEnemy,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
 const CARRIER_MAST: Vec3 = Vec3::new(0.11, 0.275, 0.025);
 /// The original carrier is 1 unit long, the hull it replaces 1.4.
 const CARRIER_SCALE: f32 = 1.4;
+/// Same for the original tanker: 1 unit long, the hull it replaces 1.32.
+const TANKER_SCALE: f32 = 1.32;
 
 const NUCLEAR_VENTS: [Vec3; 2] = [
     Vec3::new(-0.22, 0.765, -0.18),
@@ -829,7 +840,9 @@ fn attach_model(
         && matches!(
             slot,
             ModelSlot::Fighter
+                | ModelSlot::FighterEnemy
                 | ModelSlot::Tank
+                | ModelSlot::TankEnemy
                 | ModelSlot::Soldier
                 | ModelSlot::CruiseShip
                 | ModelSlot::Frigate
@@ -1414,7 +1427,12 @@ pub(crate) fn spawn_fighter_children(
     overrides: &BlenderModelOverrides,
     friendly: bool,
 ) {
-    if attach_faction_model(parent, palette, overrides, ModelSlot::Fighter, friendly) {
+    let slot = if friendly {
+        ModelSlot::Fighter
+    } else {
+        ModelSlot::FighterEnemy
+    };
+    if attach_faction_model(parent, palette, overrides, slot, friendly) {
         return;
     }
 
@@ -1490,7 +1508,12 @@ pub(crate) fn spawn_tank_children(
 ) {
     spawn_contact_shadow(parent, palette, 0.94);
 
-    if attach_faction_model(parent, palette, overrides, ModelSlot::Tank, friendly) {
+    let slot = if friendly {
+        ModelSlot::Tank
+    } else {
+        ModelSlot::TankEnemy
+    };
+    if attach_faction_model(parent, palette, overrides, slot, friendly) {
         return;
     }
 
@@ -1719,7 +1742,18 @@ pub(crate) fn spawn_tanker_children(
 ) {
     spawn_contact_shadow(parent, palette, 1.30);
 
-    if try_attach_blender_override(parent, overrides, ModelSlot::Tanker) {
+    let scale = if overrides.is_original(ModelSlot::Tanker) {
+        TANKER_SCALE
+    } else {
+        1.0
+    };
+    if attach_model(
+        parent,
+        overrides,
+        ModelSlot::Tanker,
+        Vec3::splat(scale),
+        None,
+    ) {
         return;
     }
     parent.spawn((
@@ -1842,7 +1876,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 20] = [
+        let models: [(&[u8], usize); 23] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1863,6 +1897,9 @@ mod tests {
             (include_bytes!("../assets/models/cruise_ship.glb"), 0),
             (include_bytes!("../assets/models/soldier.glb"), 0),
             (include_bytes!("../assets/models/cargo_ship.glb"), 0),
+            (include_bytes!("../assets/models/tanker.glb"), 0),
+            (include_bytes!("../assets/models/tank_enemy.glb"), 0),
+            (include_bytes!("../assets/models/fighter_enemy.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {
@@ -1880,6 +1917,18 @@ mod tests {
                 assert!(materials
                     .iter()
                     .any(|m| m["name"].as_str().is_some_and(is_light_material)));
+            }
+            // Friend and foe are told apart by the colour of this material.
+            if matches!(
+                slot,
+                ModelSlot::Tank
+                    | ModelSlot::TankEnemy
+                    | ModelSlot::Fighter
+                    | ModelSlot::FighterEnemy
+                    | ModelSlot::Soldier
+            ) {
+                let materials = doc["materials"].as_array().unwrap();
+                assert!(materials.iter().any(|m| m["name"] == "IdPanel"), "{slot:?}");
             }
             for key in ["buffers", "images"] {
                 for item in doc[key].as_array().into_iter().flatten() {
