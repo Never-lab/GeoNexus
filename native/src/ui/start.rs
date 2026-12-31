@@ -1267,6 +1267,7 @@ pub(crate) fn draw_start_new_game(
                                         time_speed,
                                     );
                                     overlay.close_all_overlays();
+                                    overlay.own_slots.clear();
                                     // Start with unobstructed 2.5D strategic map view.
                                     overlay.drawer_open = false;
                                     overlay.pause_last_running_speed = GameSpeed::X1;

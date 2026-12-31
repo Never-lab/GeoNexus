@@ -7,8 +7,8 @@ use crate::audio::{SfxKind, SfxRequests};
 use crate::game::{ClockSpeed, GameSpeed};
 use crate::picking::NationFocus;
 use crate::save::{
-    backup_dir, list_backup_files, save_dir, scan_save_slots, sort_save_slots, SaveSlotDiagnostic,
-    SaveSlotMeta,
+    backup_dir, free_slot_name, list_backup_files, same_slot, sanitize_slot, save_dir,
+    scan_save_slots, sort_save_slots, SaveSlotDiagnostic, SaveSlotMeta,
 };
 use crate::settings::DisplayMode;
 
@@ -77,6 +77,11 @@ pub struct UiOverlayState {
     /// `UiTab` drawer visibility (web `activeTab !== null`).
     pub drawer_open: bool,
     pub save_slot_name: String,
+    /// Slots that hold the game being played, the last one used at the end:
+    /// saving there again needs no confirmation.
+    pub own_slots: Vec<String>,
+    /// Name typed for a save that would replace another game (two-step confirm).
+    pub save_overwrite_confirm: Option<String>,
     pub save_slots: Vec<SaveSlotMeta>,
     /// Corrupted or incompatible `.json` files discovered in `saves/` (#61).
     pub invalid_save_slots: Vec<SaveSlotDiagnostic>,
@@ -109,7 +114,9 @@ impl Default for UiOverlayState {
             saved_clock: None,
             pause_last_running_speed: GameSpeed::X1,
             drawer_open: false,
-            save_slot_name: "partita_1".into(),
+            save_slot_name: String::new(),
+            own_slots: Vec::new(),
+            save_overwrite_confirm: None,
             save_slots: Vec::new(),
             invalid_save_slots: Vec::new(),
             backup_files: Vec::new(),
@@ -197,12 +204,68 @@ impl UiOverlayState {
         self.save_notice.clear();
         self.save_notice_is_error = false;
         self.save_delete_confirm = None;
+        self.save_overwrite_confirm = None;
         self.refresh_saves();
+    }
+
+    /// Same window during a game: proposes the slot of this game or, before its
+    /// first save, a free name with nation and date.
+    pub fn open_save_load_in_game(&mut self, nation_name: &str, day: u32) {
+        self.open_save_load();
+        self.propose_slot_name(nation_name, day);
+    }
+
+    fn propose_slot_name(&mut self, nation_name: &str, day: u32) {
+        self.save_slot_name = self.own_slots.last().cloned().unwrap_or_else(|| {
+            free_slot_name(nation_name, day, |name| {
+                self.save_slots.iter().any(|s| same_slot(&s.slot, name))
+                    || (self.invalid_save_slots.iter()).any(|s| same_slot(&s.slot, name))
+            })
+        });
+    }
+
+    /// The game being played was just written to this slot.
+    pub fn claim_slot(&mut self, slot: &str) {
+        self.own_slots.retain(|own| !same_slot(own, slot));
+        self.own_slots.push(slot.to_string());
+    }
+
+    /// The game being played now comes from this slot. The next autosaves would
+    /// overwrite an `autosave_N`, and an Explorer copy (`x - Copia`) is written
+    /// back under another name: those games still need a slot of their own.
+    pub fn slot_loaded(&mut self, slot: &str) {
+        self.own_slots.clear();
+        if !slot.starts_with("autosave") && sanitize_slot(slot) == slot {
+            self.own_slots.push(slot.to_string());
+        }
+    }
+
+    /// What saving under this name would destroy, when it is not this game.
+    pub fn slot_conflict(&self, raw_slot: &str) -> Option<String> {
+        let slot = sanitize_slot(raw_slot.trim());
+        if self.own_slots.iter().any(|own| same_slot(own, &slot)) {
+            return None;
+        }
+        if let Some(entry) = self.save_slots.iter().find(|s| same_slot(&s.slot, &slot)) {
+            let known = |text: &str, fallback: &str| {
+                if text.is_empty() { fallback } else { text }.to_string()
+            };
+            return Some(format!(
+                "{}, {}",
+                known(&entry.meta.nation_name, "nazione sconosciuta"),
+                known(&entry.meta.date_str, "data sconosciuta")
+            ));
+        }
+        self.invalid_save_slots
+            .iter()
+            .any(|s| same_slot(&s.slot, &slot))
+            .then(|| "un salvataggio che questa versione non riesce a leggere".into())
     }
 
     pub fn close_save_load(&mut self) {
         self.save_load_open = false;
         self.save_delete_confirm = None;
+        self.save_overwrite_confirm = None;
     }
 
     pub fn refresh_saves(&mut self) {
@@ -219,18 +282,14 @@ impl UiOverlayState {
         sort_save_slots(&mut self.save_slots);
     }
 
-    /// List update after deleting one slot or corrupted file (#104).
+    /// List update after deleting one slot or corrupted file (#104). Whatever
+    /// is written there later may be another game, e.g. an imported backup.
     pub fn slot_removed(&mut self, slot: &str) {
-        // Windows file names ignore case: `Test` overwrites `test.json`.
-        let same = |other: &str| {
-            if cfg!(windows) {
-                other.eq_ignore_ascii_case(slot)
-            } else {
-                other == slot
-            }
-        };
-        self.save_slots.retain(|entry| !same(&entry.slot));
-        self.invalid_save_slots.retain(|entry| !same(&entry.slot));
+        self.save_slots
+            .retain(|entry| !same_slot(&entry.slot, slot));
+        self.invalid_save_slots
+            .retain(|entry| !same_slot(&entry.slot, slot));
+        self.own_slots.retain(|own| !same_slot(own, slot));
     }
 
     pub fn close_all_overlays(&mut self) {
@@ -238,6 +297,7 @@ impl UiOverlayState {
         self.settings_open = false;
         self.save_load_open = false;
         self.save_delete_confirm = None;
+        self.save_overwrite_confirm = None;
         self.pause_confirm = PauseConfirm::None;
         self.saved_clock = None;
         self.settings_test_notice = None;
@@ -324,6 +384,7 @@ pub fn next_fullscreen_mode(mode: DisplayMode) -> DisplayMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::format_sim_date;
 
     fn running_x4() -> ClockSpeed {
         ClockSpeed {
@@ -357,6 +418,72 @@ mod tests {
         assert!(overlay.invalid_save_slots.is_empty());
         overlay.slot_removed("a");
         assert_eq!(names(&overlay), ["b"]);
+    }
+
+    /// The example of issue #198.
+    #[test]
+    fn new_game_never_replaces_another_one_without_asking() {
+        let write = |nation: &str, day: u32, slot: &str| SaveSlotMeta {
+            slot: slot.into(),
+            saved_at: String::new(),
+            meta: crate::save::SaveMeta {
+                nation_name: nation.into(),
+                date_str: format_sim_date(day),
+                ..Default::default()
+            },
+        };
+        let mut overlay = UiOverlayState::default();
+
+        // Italy, first save: a free name, then one click on the same slot.
+        overlay.propose_slot_name("Italia", 0);
+        assert_eq!(overlay.save_slot_name, "italia_2026-01-01");
+        overlay.slot_written(write("Italia", 786, "partita_1bcd"));
+        overlay.claim_slot("partita_1bcd");
+        overlay.propose_slot_name("Italia", 786);
+        assert_eq!(overlay.save_slot_name, "partita_1bcd");
+        assert_eq!(overlay.slot_conflict("partita_1bcd"), None);
+
+        // New game with Ukraine: free name, and the old one asks first.
+        overlay.own_slots.clear();
+        overlay.propose_slot_name("Ucraina", 182);
+        assert_eq!(overlay.save_slot_name, "ucraina_2026-07-02");
+        assert_eq!(overlay.slot_conflict("ucraina_2026-07-02"), None);
+        assert_eq!(
+            overlay.slot_conflict(" partita_1bcd ").as_deref(),
+            Some("Italia, 26 Feb 2028")
+        );
+
+        // A new game with the same nation on the same day gets a name of its own.
+        overlay.slot_written(write("Ucraina", 182, "ucraina_2026-07-02"));
+        overlay.propose_slot_name("Ucraina", 182);
+        assert_eq!(overlay.save_slot_name, "ucraina_2026-07-02_2");
+
+        // Once confirmed the slot belongs to this game.
+        overlay.slot_written(write("Ucraina", 182, "partita_1bcd"));
+        overlay.claim_slot("partita_1bcd");
+        assert_eq!(overlay.slot_conflict("partita_1bcd"), None);
+        // An import over it, or a deletion, ends that.
+        overlay.slot_written(write("Italia", 786, "partita_1bcd"));
+        assert!(overlay.slot_conflict("partita_1bcd").is_some());
+    }
+
+    #[test]
+    fn a_loaded_game_owns_its_slot_unless_it_is_an_autosave_or_a_copy() {
+        let mut overlay = UiOverlayState::default();
+        overlay.slot_loaded("italia");
+        overlay.propose_slot_name("Italia", 40);
+        assert_eq!(overlay.save_slot_name, "italia");
+        for slot in ["autosave_2", "italia - Copia"] {
+            overlay.slot_loaded(slot);
+            overlay.propose_slot_name("Italia", 40);
+            assert_eq!(overlay.save_slot_name, "italia_2026-02-10", "{slot}");
+        }
+        overlay.invalid_save_slots.push(SaveSlotDiagnostic {
+            file_name: "rotto.json".into(),
+            slot: "rotto".into(),
+            error: "json".into(),
+        });
+        assert!(overlay.slot_conflict("rotto").is_some());
     }
 
     #[test]

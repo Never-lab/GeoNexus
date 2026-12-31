@@ -28,6 +28,78 @@ impl CampaignDirective {
             Self::Offensive => "Offensiva",
         }
     }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Hold => {
+                "Poche truppe ben trincerate, più forti se difendi il tuo territorio. Risparmi uomini e logoramento, ma guadagni terreno a un quarto del ritmo."
+            }
+            Self::Limited => {
+                "Più truppe in avanti, senza trincee: guadagni terreno se sei il più forte."
+            }
+            Self::Offensive => {
+                "Quasi tutte le forze all’attacco. Perdite sei volte più alte, più logoramento, spese e malcontento: la spinta cala di settimana in settimana."
+            }
+        }
+    }
+}
+
+/// What an order changes for the side that gives it, on top of the forces it
+/// deploys. `Limited` with any priority but `High` is the neutral order, the
+/// one every AI nation fights with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrderEffects {
+    /// Multiplier on the deployed power.
+    pub power: f64,
+    /// Share of a favourable front movement that is actually taken.
+    pub advance: f64,
+    /// Multiplier on the daily attrition of the forces.
+    pub losses: f64,
+    /// War exhaustion per day.
+    pub exhaustion: f64,
+    /// Extra spending per month at full deployment, as a share of monthly GDP.
+    pub cost_share: f64,
+    /// Approval lost per day.
+    pub approval: f64,
+}
+
+pub fn order_effects(
+    directive: CampaignDirective,
+    priority: ReinforcementPriority,
+    attacker: bool,
+) -> OrderEffects {
+    let mut effects = match directive {
+        CampaignDirective::Hold => OrderEffects {
+            // Few troops, but dug in: better still on their own ground.
+            power: if attacker { 1.5 } else { 2.2 },
+            advance: 0.25,
+            losses: 1.0,
+            exhaustion: 0.15,
+            cost_share: 0.0,
+            approval: 0.0,
+        },
+        CampaignDirective::Limited => OrderEffects {
+            power: 1.0,
+            advance: 1.0,
+            losses: 1.0,
+            exhaustion: 0.25,
+            cost_share: 0.0,
+            approval: 0.0,
+        },
+        CampaignDirective::Offensive => OrderEffects {
+            power: 1.0,
+            advance: 1.0,
+            losses: 6.0,
+            exhaustion: 0.45,
+            // As much again as the ordinary monthly cost of a front.
+            cost_share: 0.035,
+            approval: 0.03,
+        },
+    };
+    if priority == ReinforcementPriority::High {
+        effects.exhaustion *= 4.0 / 3.0;
+    }
+    effects
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -607,6 +679,43 @@ pub struct FrontBrief {
     pub causes: Vec<String>,
 }
 
+/// What a front would look like under an order not given yet. Changes are per day.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OrderForecast {
+    pub own_power: f64,
+    pub enemy_power: f64,
+    pub front: f64,
+    pub land_losses: f64,
+    pub exhaustion: f64,
+    pub cost_b: f64,
+    pub approval: f64,
+}
+
+impl OrderForecast {
+    /// One line for the war tab: power now, then what a month costs.
+    pub fn summary(&self) -> String {
+        let month = |per_day: f64| per_day * 30.0;
+        let mut text = format!(
+            "Potenza {:.1} contro {:.1}. Al mese: fronte {:+.0}%, esercito -{:.1}, logoramento +{:.1}%",
+            self.own_power,
+            self.enemy_power,
+            month(self.front),
+            month(self.land_losses),
+            month(self.exhaustion),
+        );
+        if self.cost_b > 0.0 {
+            text += &format!(
+                ", cassa {}",
+                crate::economy::format_billions(-month(self.cost_b))
+            );
+        }
+        if self.approval > 0.0 {
+            text += &format!(", consenso -{:.1}%", month(self.approval));
+        }
+        text + "."
+    }
+}
+
 impl Default for ActiveWars {
     fn default() -> Self {
         Self::with_fronts(crate::economy::opening_fronts())
@@ -718,6 +827,113 @@ pub fn side_combat_power(
         mobility: round2(mobility * theater),
         fuel,
     }
+}
+
+/// Power of attacker and defender with orders, alliances and co-belligerents.
+fn front_powers(
+    war: &WarFront,
+    attacker: &NationEconomy,
+    defender: &NationEconomy,
+    nations: &[NationEconomy],
+    wars: &ActiveWars,
+    intel: &IntelState,
+) -> (SideCombatPower, SideCombatPower) {
+    let mut atk = side_combat_power(attacker, defender, war.attacker_commit, true);
+    let mut def = side_combat_power(defender, attacker, war.defender_commit, false);
+    atk.total *= order_effects(war.attacker_directive, war.attacker_priority, true).power;
+    def.total *= (1.0
+        + ally_defense_bonus(defender, nations, wars, intel)
+        + cobelligerent_defense_bonus(war, nations))
+        * order_effects(war.defender_directive, war.defender_priority, false).power;
+    (atk, def)
+}
+
+/// Daily movement of the front, positive when the attacker gains ground.
+fn front_shift(
+    war: &WarFront,
+    attacker: &NationEconomy,
+    defender: &NationEconomy,
+    atk_power: f64,
+    def_power: f64,
+) -> f64 {
+    let pace = (land_mobility(attacker.infrastructure_quality)
+        + land_mobility(defender.infrastructure_quality))
+        / 2.0;
+    let shift = clamp(
+        (atk_power - def_power) * 0.04 * war_front_factor(attacker, defender) * pace,
+        -1.6,
+        1.6,
+    );
+    let winning = if shift > 0.0 {
+        order_effects(war.attacker_directive, war.attacker_priority, true)
+    } else {
+        order_effects(war.defender_directive, war.defender_priority, false)
+    };
+    shift * winning.advance
+}
+
+fn order_cost_b(nation: &NationEconomy, effects: OrderEffects, commit: ForceCommit) -> f64 {
+    if effects.cost_share <= 0.0 {
+        return 0.0;
+    }
+    let monthly = nation.gdp_b / 12.0 * effects.cost_share * (commit.land / 100.0);
+    // The treasury counts in cents of a billion: a small country still pays.
+    round2(monthly / 30.0).max(0.01)
+}
+
+/// Daily price of the war for one side, with the order it is following.
+fn pay_order(nation: &mut NationEconomy, effects: OrderEffects, commit: ForceCommit) {
+    nation.war_exhaustion = round2(clamp(
+        nation.war_exhaustion + effects.exhaustion,
+        0.0,
+        100.0,
+    ));
+    attrit(nation, commit, effects.losses);
+    let cost_b = order_cost_b(nation, effects, commit);
+    if cost_b > 0.0 {
+        nation.move_treasury(-cost_b);
+    }
+    if effects.approval > 0.0 {
+        nation.shift_approval(-effects.approval);
+    }
+}
+
+/// Effect and price of an order, read before giving it.
+pub fn order_forecast(
+    wars: &ActiveWars,
+    nations: &[NationEconomy],
+    intel: &IntelState,
+    player: &str,
+    index: usize,
+    directive: CampaignDirective,
+    priority: ReinforcementPriority,
+) -> Option<OrderForecast> {
+    let mut wars = wars.clone();
+    let war = wars.fronts.get(index)?.clone();
+    wars.fronts[index] = with_order(war, player, directive, priority);
+    allocate_player_fronts(&mut wars, player);
+    let war = &wars.fronts[index];
+    let find = |iso: &str| nations.iter().find(|nation| nation.iso_num == iso);
+    let (attacker, defender) = (find(&war.attacker)?, find(&war.defender)?);
+    let (atk, def) = front_powers(war, attacker, defender, nations, &wars, intel);
+    let shift = front_shift(war, attacker, defender, atk.total, def.total);
+    let attacking = war.attacker == player;
+    let effects = order_effects(directive, priority, attacking);
+    let commit = commit_of(war, player);
+    let (nation, own_power, enemy_power, front) = if attacking {
+        (attacker, atk.total, def.total, shift)
+    } else {
+        (defender, def.total, atk.total, -shift)
+    };
+    Some(OrderForecast {
+        own_power,
+        enemy_power,
+        front,
+        land_losses: LAND_ATTRITION * effects.losses * commit.land / 100.0,
+        exhaustion: effects.exhaustion,
+        cost_b: order_cost_b(nation, effects, commit),
+        approval: effects.approval,
+    })
 }
 
 pub fn capital_distance_km(left: &NationEconomy, right: &NationEconomy) -> f64 {
@@ -949,40 +1165,26 @@ pub fn front_brief(
     };
     let player_nation = nations.iter().find(|nation| nation.iso_num == player)?;
     let enemy_nation = nations.iter().find(|nation| nation.iso_num == enemy_iso)?;
-    let own = side_combat_power(
-        player_nation,
-        enemy_nation,
-        commit_of(&ready, player),
-        player_is_attacker,
-    );
-    let foe = side_combat_power(
-        enemy_nation,
-        player_nation,
-        commit_of(&ready, enemy_iso),
-        !player_is_attacker,
-    );
-    let enemy_power = if player_is_attacker {
-        foe.total
-            * (1.0
-                + ally_defense_bonus(enemy_nation, nations, wars, intel)
-                + cobelligerent_defense_bonus(&ready, nations))
-    } else {
-        foe.total
-    };
-    let own_power = if !player_is_attacker {
-        own.total
-            * (1.0
-                + ally_defense_bonus(player_nation, nations, wars, intel)
-                + cobelligerent_defense_bonus(&ready, nations))
-    } else {
-        own.total
-    };
-    let progress = player_front_progress(&ready, player);
-    let (attacker_nation, defender_nation) = if ready.attacker == player {
+    let (attacker_nation, defender_nation) = if player_is_attacker {
         (player_nation, enemy_nation)
     } else {
         (enemy_nation, player_nation)
     };
+    let (atk, def) = front_powers(
+        &ready,
+        attacker_nation,
+        defender_nation,
+        nations,
+        wars,
+        intel,
+    );
+    let (own, foe) = if player_is_attacker {
+        (atk, def)
+    } else {
+        (def, atk)
+    };
+    let (own_power, enemy_power) = (own.total, foe.total);
+    let progress = player_front_progress(&ready, player);
     let mut causes: Vec<String> = Vec::new();
     if own.mobility < 0.72 {
         causes.push("Le infrastrutture rallentano i mezzi di terra.".into());
@@ -1224,19 +1426,22 @@ fn ai_commit(nation: &NationEconomy, attacker: bool) -> ForceCommit {
     }
 }
 
-fn attrit(nation: &mut NationEconomy, commit: ForceCommit) {
+/// Land forces lost per day by a full deployment under a neutral order.
+const LAND_ATTRITION: f64 = 0.035;
+
+fn attrit(nation: &mut NationEconomy, commit: ForceCommit, losses: f64) {
     nation.forces.land = round2(clamp(
-        nation.forces.land - 0.035 * (commit.land / 100.0),
+        nation.forces.land - LAND_ATTRITION * losses * (commit.land / 100.0),
         4.0,
         100.0,
     ));
     nation.forces.air = round2(clamp(
-        nation.forces.air - 0.03 * (commit.air / 100.0),
+        nation.forces.air - 0.03 * losses * (commit.air / 100.0),
         3.0,
         100.0,
     ));
     nation.forces.sea = round2(clamp(
-        nation.forces.sea - 0.025 * (commit.sea / 100.0),
+        nation.forces.sea - 0.025 * losses * (commit.sea / 100.0),
         3.0,
         100.0,
     ));
@@ -1742,32 +1947,21 @@ pub fn advance_wars(
             let commit = ai_commit(&nations[def_i], false);
             war.defender_commit = commit;
         }
-        let atk_power =
-            side_combat_power(&nations[atk_i], &nations[def_i], war.attacker_commit, true).total;
-        let def_power =
-            side_combat_power(&nations[def_i], &nations[atk_i], war.defender_commit, false).total
-                * (1.0
-                    + ally_defense_bonus(&nations[def_i], nations, &snapshot, intel)
-                    + cobelligerent_defense_bonus(&war, nations));
-        let pace = (land_mobility(nations[atk_i].infrastructure_quality)
-            + land_mobility(nations[def_i].infrastructure_quality))
-            / 2.0;
-        let delta = clamp(
-            (atk_power - def_power)
-                * 0.04
-                * war_front_factor(&nations[atk_i], &nations[def_i])
-                * pace,
-            -1.6,
-            1.6,
+        let (atk, def) = front_powers(
+            &war,
+            &nations[atk_i],
+            &nations[def_i],
+            nations,
+            &snapshot,
+            intel,
         );
+        let delta = front_shift(&war, &nations[atk_i], &nations[def_i], atk.total, def.total);
         war.attacker_progress = round2(clamp(war.attacker_progress + delta, -100.0, 100.0));
         war.intensity = round2(clamp(war.intensity * 0.999 + 0.05, 25.0, 100.0));
-        nations[atk_i].war_exhaustion =
-            round2(clamp(nations[atk_i].war_exhaustion + 0.25, 0.0, 100.0));
-        nations[def_i].war_exhaustion =
-            round2(clamp(nations[def_i].war_exhaustion + 0.25, 0.0, 100.0));
-        attrit(&mut nations[atk_i], war.attacker_commit);
-        attrit(&mut nations[def_i], war.defender_commit);
+        let effects = order_effects(war.attacker_directive, war.attacker_priority, true);
+        pay_order(&mut nations[atk_i], effects, war.attacker_commit);
+        let effects = order_effects(war.defender_directive, war.defender_priority, false);
+        pay_order(&mut nations[def_i], effects, war.defender_commit);
 
         let Some((winner, loser)) = capitulation(&war, &nations[atk_i], &nations[def_i]) else {
             next.push(war);
@@ -3039,5 +3233,197 @@ mod tests {
             .iter_mut()
             .find(|nation| nation.iso_num == iso)
             .expect(iso)
+    }
+
+    /// The war of the playtest in issue #202, with Russia at `russia` of its
+    /// strength and the player's two orders given on the first day.
+    fn ukraine(
+        russia: f64,
+        directive: CampaignDirective,
+        priority: ReinforcementPriority,
+    ) -> crate::sim::harness::Run {
+        use crate::{nexus::ScenarioId, sim::harness::Run};
+        let mut run = Run::new("804", ScenarioId::DebtRescue, 7);
+        let enemy = find_mut(&mut run.nations, "643");
+        enemy.military_strength *= russia;
+        enemy.forces.land *= russia;
+        enemy.forces.air *= russia;
+        enemy.forces.sea *= russia;
+        set_directive(&mut run.wars, "804", true, 0, directive).expect("directive");
+        set_priority(&mut run.wars, "804", true, 0, priority).expect("priority");
+        run
+    }
+
+    fn ukraine_front(run: &crate::sim::harness::Run) -> Option<&WarFront> {
+        run.wars
+            .fronts
+            .iter()
+            .find(|war| war.attacker == "643" && war.defender == "804")
+    }
+
+    #[test]
+    fn holding_defends_better_than_pressure_and_reconquers_less() {
+        for priority in ReinforcementPriority::ALL {
+            let [hold, limited, _] = CampaignDirective::ALL.map(|directive| {
+                let run = ukraine(1.0, directive, priority);
+                let war = ukraine_front(&run).expect("front");
+                front_brief(war, &run.nations, &run.wars, &run.intel, "804")
+                    .expect("brief")
+                    .own_power
+            });
+            assert!(
+                hold > limited * 1.15,
+                "{priority:?}: {hold:.1} vs {limited:.1}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_order_is_the_best_in_every_situation() {
+        #[derive(Debug)]
+        struct End {
+            front: f64,
+            land: f64,
+            exhaustion: f64,
+            cash: f64,
+        }
+        let play = |russia: f64, days: u32| {
+            CampaignDirective::ALL.map(|directive| {
+                let mut run = ukraine(russia, directive, ReinforcementPriority::High);
+                run.advance(days);
+                let ukraine = run.player();
+                End {
+                    // A front closed before the end was lost by Ukraine.
+                    front: ukraine_front(&run)
+                        .map_or(-100.0, |war| player_front_progress(war, "804")),
+                    land: ukraine.forces.land,
+                    exhaustion: ukraine.war_exhaustion,
+                    cash: ukraine.treasury_b,
+                }
+            })
+        };
+        // Against the whole Russian army holding is what saves the country.
+        let [hold, limited, offensive] = play(1.0, 160);
+        eprintln!("full Russia: {hold:?} {limited:?} {offensive:?}");
+        assert!(hold.front > limited.front + 20.0 && hold.front > offensive.front + 20.0);
+        // An offensive still takes ground for a few weeks.
+        let [hold, _, offensive] = play(1.0, 20);
+        assert!(offensive.front > hold.front + 2.0);
+        // Against a worn out one the ground goes to who moves, at a price.
+        let [hold, limited, offensive] = play(0.6, 160);
+        eprintln!("weak Russia: {hold:?} {limited:?} {offensive:?}");
+        assert!(offensive.front > limited.front + 10.0);
+        assert!(limited.front > hold.front + 10.0);
+        assert!(offensive.land < limited.land - 15.0);
+        assert!(offensive.cash < limited.cash - 2.0);
+        assert!(hold.exhaustion < limited.exhaustion - 10.0);
+    }
+
+    #[test]
+    fn two_clicks_on_the_first_day_do_not_beat_russia_in_six_months() {
+        for directive in CampaignDirective::ALL {
+            for priority in ReinforcementPriority::ALL {
+                let mut run = ukraine(1.0, directive, priority);
+                for _ in 0..184 {
+                    run.advance(1);
+                    let won = ukraine_front(&run).is_some_and(|war| war.winner == "804");
+                    assert!(
+                        !won,
+                        "{directive:?} {priority:?} wins on day {}",
+                        run.clock.day
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_order_does_what_its_forecast_says() {
+        for iso in ["804", "643"] {
+            for directive in CampaignDirective::ALL {
+                for priority in ReinforcementPriority::ALL {
+                    let mut nations = sample_nations();
+                    let mut intel = IntelState::default();
+                    let mut wars = ActiveWars::default();
+                    // The first day replaces the opening deployment of the AI.
+                    advance_wars(iso, &mut wars, &mut nations, &mut intel, true, 1);
+                    let forecast =
+                        order_forecast(&wars, &nations, &intel, iso, 0, directive, priority)
+                            .expect("forecast");
+                    let before = find(&nations, iso).clone();
+                    let front = player_front_progress(&wars.fronts[0], iso);
+                    set_directive(&mut wars, iso, true, 0, directive).expect("directive");
+                    set_priority(&mut wars, iso, true, 0, priority).expect("priority");
+                    let brief =
+                        front_brief(&wars.fronts[0], &nations, &wars, &intel, iso).expect("brief");
+                    assert_eq!(round2(forecast.own_power), brief.own_power);
+                    assert_eq!(round2(forecast.enemy_power), brief.enemy_power);
+                    advance_wars(iso, &mut wars, &mut nations, &mut intel, true, 2);
+                    let after = find(&nations, iso);
+                    let moved = player_front_progress(&wars.fronts[0], iso) - front;
+                    for (name, expected, actual) in [
+                        ("front", forecast.front, moved),
+                        (
+                            "land",
+                            forecast.land_losses,
+                            before.forces.land - after.forces.land,
+                        ),
+                        (
+                            "exhaustion",
+                            forecast.exhaustion,
+                            after.war_exhaustion - before.war_exhaustion,
+                        ),
+                        (
+                            "cost",
+                            forecast.cost_b,
+                            before.treasury_b - after.treasury_b,
+                        ),
+                        (
+                            "approval",
+                            forecast.approval,
+                            before.approval_pct - after.approval_pct,
+                        ),
+                    ] {
+                        assert!(
+                            (expected - actual).abs() < 0.0101,
+                            "{iso} {directive:?} {priority:?} {name}: {expected} vs {actual}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// AI nations never pick an order: the one they keep must stay neutral, so
+    /// their wars are not changed by what the orders cost the player.
+    #[test]
+    fn ai_nations_fight_with_the_neutral_order() {
+        for attacker in [true, false] {
+            let effects = order_effects(
+                CampaignDirective::default(),
+                ReinforcementPriority::default(),
+                attacker,
+            );
+            assert_eq!(
+                (
+                    effects.power,
+                    effects.advance,
+                    effects.losses,
+                    effects.exhaustion
+                ),
+                (1.0, 1.0, 1.0, 0.25)
+            );
+            assert_eq!((effects.cost_share, effects.approval), (0.0, 0.0));
+        }
+        let mut run = ukraine(1.0, CampaignDirective::Hold, ReinforcementPriority::High);
+        run.advance(160);
+        for war in &run.wars.fronts {
+            for iso in [&war.attacker, &war.defender] {
+                if iso != "804" {
+                    assert_eq!(directive_of(war, iso), CampaignDirective::Limited);
+                    assert_eq!(priority_of(war, iso), ReinforcementPriority::Auto);
+                }
+            }
+        }
     }
 }

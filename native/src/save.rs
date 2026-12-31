@@ -509,6 +509,39 @@ pub fn sanitize_slot(raw: &str) -> String {
     cleaned
 }
 
+/// Whether two slot names are the same file.
+pub fn same_slot(left: &str, right: &str) -> bool {
+    // Windows file names ignore case: `Test` overwrites `test.json`.
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+/// Free slot name for a new game, e.g. `costa_d_avorio_2026-07-02`, with a
+/// number at the end when nation and date are already taken.
+pub fn free_slot_name(nation_name: &str, day: u32, taken: impl Fn(&str) -> bool) -> String {
+    let plain: String = nation_name
+        .to_lowercase()
+        .chars()
+        .map(|ch| match ch {
+            'à' => 'a',
+            'ù' => 'u',
+            other => other,
+        })
+        .collect();
+    let (year, month, date) = GameClock { day }.date_parts();
+    let base = sanitize_slot(&format!("{plain}_{year}-{month:02}-{date:02}"));
+    let mut name = base.clone();
+    let mut copy = 2;
+    while taken(&name) {
+        name = format!("{base}_{copy}");
+        copy += 1;
+    }
+    name
+}
+
 pub fn save_path_for(dir: &Path, slot: &str) -> PathBuf {
     dir.join(format!("{slot}.json"))
 }

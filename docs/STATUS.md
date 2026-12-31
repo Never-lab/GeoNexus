@@ -205,6 +205,19 @@ Verifica a schermo non eseguita.
 - I salvataggi vecchi si caricano: gli effetti si ricavano dalle dottrine già adottate.
 - Solo test automatici, salvo quanto scritto nella PR: accettazione a schermo di Nicholas.
 
+## Ordini di guerra e salvataggi: `#202`, `#198` (2026-12-31, branch `fix/v1.11.0-war-orders-and-saves`)
+
+Verificati solo con i test automatici: **la prova a schermo non è stata eseguita**.
+
+- **`#202`**: «Tenere» rafforza chi difende (`order_effects`) ma riconquista terreno a un
+  quarto del ritmo. «Offensiva» costa perdite sei volte più alte, logoramento, cassa e
+  consenso; la priorità Alta logora un terzo in più. La scheda Guerra mostra effetto e
+  costo mensile di ogni ordine prima del clic (`order_forecast`). Le nazioni IA combattono
+  con l'ordine neutro, quindi le loro guerre non cambiano.
+- **`#198`**: una partita nuova propone un nome libero (`ucraina_2026-07-02`). Sostituire
+  il salvataggio di un'altra partita chiede conferma con nazione e data; risalvare la
+  propria resta un clic.
+
 ## Default e cadute di governo: `#209`, `#210`, `#217` (2026-12-31, branch `fix/v1.11.0-defaults-and-falls`)
 
 Verificati solo con i test automatici: **la prova a schermo non è stata eseguita**.

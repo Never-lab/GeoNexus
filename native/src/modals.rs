@@ -1126,8 +1126,10 @@ pub fn draw_save_load_modal(
     // Backdrop does not close Save/Load (web parity).
     let _ = backdrop(ctx, "saveload-backdrop", 176);
     let width = 560.0_f32.min(ctx.viewport_rect().width() - 32.0).max(320.0);
+    let conflict = overlay.slot_conflict(&overlay.save_slot_name);
     let UiOverlayState {
         save_slot_name,
+        save_overwrite_confirm,
         save_slots,
         invalid_save_slots,
         backup_files,
@@ -1184,9 +1186,57 @@ pub fn draw_save_load_modal(
                             .clicked()
                                 && can_save
                             {
-                                outcome = SaveOutcome::Save(save_slot_name.trim().to_string());
+                                if conflict.is_some() {
+                                    *save_overwrite_confirm = Some(save_slot_name.clone());
+                                } else {
+                                    outcome =
+                                        SaveOutcome::Save(save_slot_name.trim().to_string());
+                                }
                             }
                         });
+                        // Typing another name withdraws the request.
+                        let armed = save_overwrite_confirm.as_ref() == Some(&*save_slot_name);
+                        if let Some(lost) = conflict.as_ref().filter(|_| armed) {
+                            ui.add_space(8.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!(
+                                        "Questo nome è già di un’altra partita: {lost}. Se la sostituisci, va persa."
+                                    ))
+                                    .size(13.0)
+                                    .color(theme::ACCENT_AMBER),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if theme::button_enabled(
+                                    ui,
+                                    "Sostituisci",
+                                    ButtonVariant::Danger,
+                                    ButtonSize::Small,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    outcome =
+                                        SaveOutcome::Save(save_slot_name.trim().to_string());
+                                    *save_overwrite_confirm = None;
+                                }
+                                if theme::button_enabled(
+                                    ui,
+                                    "Annulla",
+                                    ButtonVariant::Ghost,
+                                    ButtonSize::Small,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    *save_overwrite_confirm = None;
+                                }
+                            });
+                        }
                         ui.add_space(14.0);
                     }
                     theme::section_title(ui, format!("Partite salvate ({})", save_slots.len()));
@@ -1650,6 +1700,87 @@ mod tests {
                 "armed {armed}: {date:?} vs {load:?}"
             );
         }
+    }
+
+    #[test]
+    fn saving_over_another_game_takes_a_second_click() {
+        let ctx = egui::Context::default();
+        crate::theme::apply_theme(&ctx);
+        let mut overlay = UiOverlayState {
+            save_slot_name: "partita_1bcd".into(),
+            save_slots: vec![crate::save::SaveSlotMeta {
+                slot: "partita_1bcd".into(),
+                saved_at: String::new(),
+                meta: crate::save::SaveMeta {
+                    nation_name: "Italia".into(),
+                    date_str: "25 febbraio 2028".into(),
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        };
+        // One frame with these events: outcome and centre of each text drawn.
+        let frame = |overlay: &mut UiOverlayState, events: Vec<egui::Event>| {
+            let mut outcome = SaveOutcome::None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| outcome = draw_save_load_modal(ui.ctx(), overlay, true, "saves"),
+            );
+            output.textures_delta.clear();
+            let texts: Vec<(String, egui::Pos2)> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_string(),
+                        text.galley.rect.translate(text.pos.to_vec2()).center(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            (outcome, texts)
+        };
+        let click = |overlay: &mut UiOverlayState, label: &str| {
+            frame(overlay, vec![]);
+            let (_, texts) = frame(overlay, vec![]);
+            let pos = texts
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap_or_else(|| panic!("missing {label}: {texts:?}"))
+                .1;
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(overlay, vec![egui::Event::PointerMoved(pos)]);
+            frame(overlay, vec![button(true)]);
+            frame(overlay, vec![button(false)]).0
+        };
+        let save = SaveOutcome::Save("partita_1bcd".into());
+
+        assert_eq!(click(&mut overlay, "Salva"), SaveOutcome::None);
+        frame(&mut overlay, vec![]);
+        let (_, texts) = frame(&mut overlay, vec![]);
+        assert!(
+            texts
+                .iter()
+                .any(|(text, _)| text.contains("Italia, 25 febbraio 2028")),
+            "{texts:?}"
+        );
+        assert_eq!(click(&mut overlay, "Sostituisci"), save);
+
+        // The same game goes back to its own slot with one click.
+        overlay.claim_slot("partita_1bcd");
+        assert_eq!(click(&mut overlay, "Salva"), save);
     }
 
     #[test]

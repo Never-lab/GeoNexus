@@ -510,7 +510,10 @@ pub(crate) fn draw_nation_panel(
                     .clicked()
                     {
                         sfx.play(SfxKind::UiClick);
-                        overlay.open_save_load();
+                        overlay.open_save_load_in_game(
+                            crate::economy::nation_name(player_iso).unwrap_or(player_iso),
+                            clock.day,
+                        );
                     }
                     let muted = settings.audio.muted;
                     let mute_icon = if muted { Icon::Mute } else { Icon::Volume };
@@ -1805,7 +1808,10 @@ pub(crate) fn draw_nation_panel(
         match outcome {
             PauseOutcome::None => {}
             PauseOutcome::Resume => overlay.close_pause(&mut time_speed, sfx),
-            PauseOutcome::OpenSaveLoad => overlay.open_save_load(),
+            PauseOutcome::OpenSaveLoad => overlay.open_save_load_in_game(
+                crate::economy::nation_name(player_iso).unwrap_or(player_iso),
+                clock.day,
+            ),
             PauseOutcome::OpenSettings => overlay.open_settings(SettingsTab::Audio),
             PauseOutcome::OpenControls => overlay.open_settings(SettingsTab::Controls),
             PauseOutcome::ReturnToMenu => return_to_main_menu(

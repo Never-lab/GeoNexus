@@ -571,6 +571,40 @@ pub(crate) fn draw_tab_war(
                         }
                     }
                 });
+                let forecast = |directive, priority| {
+                    crate::war::order_forecast(
+                        &wars_snapshot,
+                        &war_nations,
+                        &world.intel,
+                        player,
+                        index,
+                        directive,
+                        priority,
+                    )
+                    .map(|forecast| forecast.summary())
+                    .unwrap_or_default()
+                };
+                for item in CampaignDirective::ALL {
+                    let color = if item == directive {
+                        crate::theme::TEXT_PRIMARY
+                    } else {
+                        crate::theme::TEXT_SECONDARY
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "{}: {} {}",
+                                item.label(),
+                                item.hint(),
+                                forecast(item, priority)
+                            ))
+                            .size(12.0)
+                            .color(color),
+                        )
+                        .wrap(),
+                    );
+                }
+                ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new("Priorità rinforzi")
                         .size(12.0)
@@ -578,11 +612,31 @@ pub(crate) fn draw_tab_war(
                 );
                 ui.horizontal_wrapped(|ui| {
                     for item in ReinforcementPriority::ALL {
-                        if war_choice_button(ui, item.label(), item == priority, government) {
+                        let button = theme::segmented_button(
+                            ui,
+                            item.label(),
+                            item == priority,
+                            government,
+                        )
+                        .on_hover_ui(|ui| {
+                            ui.set_max_width(320.0);
+                            ui.label(forecast(directive, item));
+                        });
+                        if button.clicked() {
                             action = Some(WarUiAction::Priority(index, item));
                         }
                     }
                 });
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(
+                            "Più priorità schiera più forze: cresce la potenza, ma anche le perdite. Con Alta il logoramento sale di un terzo. Passa sopra un pulsante per i numeri.",
+                        )
+                        .size(12.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                    )
+                    .wrap(),
+                );
                 ui.label(
                     egui::RichText::new(format!(
                         "Schierati: terra {:.0}, aria {:.0}, mare {:.0}.",
