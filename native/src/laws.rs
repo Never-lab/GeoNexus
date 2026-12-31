@@ -834,6 +834,57 @@ pub struct ActiveBill {
     pub seed: u64,
     #[serde(default)]
     pub deposit_cp: f64,
+    /// Price agreed when the bill started, fatigue included (0 in older saves).
+    #[serde(default)]
+    pub full_cp: f64,
+}
+
+impl ActiveBill {
+    fn full_cost(&self, law: &Law) -> f64 {
+        if self.full_cp > 0.0 {
+            self.full_cp
+        } else {
+            law.political_cost + if self.concessions { 10.0 } else { 0.0 }
+        }
+    }
+}
+
+/// Days a reform keeps the president tired (#240).
+pub const REFORM_FATIGUE_DAYS: u32 = 30;
+
+impl NationEconomy {
+    /// Reforms started in the last `REFORM_FATIGUE_DAYS` days.
+    pub fn recent_reforms(&self, day: u32) -> usize {
+        self.reform_days
+            .iter()
+            .filter(|past| day < **past + REFORM_FATIGUE_DAYS)
+            .count()
+    }
+
+    /// Each close reform costs half the base price more, up to two and a half times.
+    pub fn fatigue_multiplier(&self, day: u32) -> f64 {
+        1.0 + 0.5 * self.recent_reforms(day).min(3) as f64
+    }
+
+    pub fn reform_cost(&self, base: f64, day: u32) -> f64 {
+        (base * self.fatigue_multiplier(day)).round()
+    }
+
+    /// Days until the oldest recent reform stops weighing.
+    pub fn fatigue_days_left(&self, day: u32) -> u32 {
+        self.reform_days
+            .iter()
+            .filter(|past| day < **past + REFORM_FATIGUE_DAYS)
+            .map(|past| past + REFORM_FATIGUE_DAYS - day)
+            .min()
+            .unwrap_or(0)
+    }
+
+    fn note_reform(&mut self, day: u32) {
+        self.reform_days
+            .retain(|past| day < *past + REFORM_FATIGUE_DAYS);
+        self.reform_days.push(day);
+    }
 }
 
 /// Concrete counter-demand offered by an individual party during parliamentary debate (Issue #37).
@@ -872,8 +923,7 @@ pub fn committed_bill_cp(nation: &NationEconomy) -> f64 {
     let Some(law) = LAWS.iter().find(|l| l.id == bill.law_id) else {
         return 0.0;
     };
-    let full_cost = law.political_cost + if bill.concessions { 10.0 } else { 0.0 };
-    (full_cost - bill.deposit_cp).max(0.0)
+    (bill.full_cost(law) - bill.deposit_cp).max(0.0)
 }
 
 #[cfg(test)]
@@ -1375,7 +1425,8 @@ pub fn introduce_bill(
             ));
         }
     }
-    let full_cost = law.political_cost + if concessions { 10.0 } else { 0.0 };
+    let base = law.political_cost + if concessions { 10.0 } else { 0.0 };
+    let full_cost = nation.reform_cost(base, day);
     if nation.political_capital < full_cost {
         return Err(format!(
             "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
@@ -1401,7 +1452,9 @@ pub fn introduce_bill(
         negotiated_parties: Vec::new(),
         seed,
         deposit_cp: deposit,
+        full_cp: full_cost,
     });
+    nation.note_reform(day);
     let news = NewsDraft {
         day,
         category: "politics",
@@ -1531,7 +1584,7 @@ fn resolve_bill(
         nations[index].coalition_cohesion,
         bill.seed,
     );
-    let full_cost = law.political_cost + if bill.concessions { 10.0 } else { 0.0 };
+    let full_cost = bill.full_cost(law);
     let remaining_cp = (full_cost - bill.deposit_cp).max(0.0);
     // Issue #130: enforce the remaining CP balance at the final vote instead of
     // clamping silently to zero and passing the law for free.
@@ -1836,7 +1889,7 @@ pub fn repeal_law(
             law.title
         ));
     }
-    let cost = repeal_cost(law);
+    let cost = nation.reform_cost(repeal_cost(law), day);
     if nation.political_capital < cost {
         return Err(format!(
             "Capitale Politico insufficiente per l'abrogazione: servono {} CP.",
@@ -1844,6 +1897,7 @@ pub fn repeal_law(
         ));
     }
     nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
+    nation.note_reform(day);
     nation.law_ids.retain(|id| id != law_id);
     if law_id == "nuclear_revival" {
         nation.nuclear_law = false;
@@ -2465,6 +2519,7 @@ mod b3_laws_tests {
             .filter(|p| p.ministry.is_some())
             .count();
         nations[idx].active_bill = Some(ActiveBill {
+            full_cp: 0.0,
             law_id: "nationalize_grid".into(),
             started_day: 1,
             days_left: 1,

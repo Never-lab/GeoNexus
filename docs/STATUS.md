@@ -627,6 +627,27 @@ criteri sul codice aveva trovato effetti solo dichiarati.
   mai); lo scandalo suona quando scoppia, non all'apertura del pannello Governo; la firma
   vale anche per i trattati proposti da altri e per la pace.
 
+## Economia v1.12.0: `#240`, `#241`, `#243` (2026-12-31, branch `feat/v1.12.0-economy-sectors`)
+
+Verificato con i test automatici: **la prova a schermo non è stata eseguita**.
+
+- **CP (`#240`)**: le manovre di bilancio non costano più Capitale Politico. Restano cassa e
+  conseguenze (stangata, proteste). Leggi e abrogazioni ravvicinate costano sempre di più
+  (×1,5, ×2, ×2,5 entro 30 giorni), poi il prezzo torna normale; la scheda Politica lo scrive.
+  Il bonus di governo alla rigenerazione ora si ferma a +1,8 (prima +2,5): così il Brasile
+  recupera quanto l’Italia a parità di stabilità.
+- **Voci di bilancio (`#241`)**: pensioni, welfare famiglie, sussidi alle imprese e welfare
+  dipendenti sono quote del vecchio `welfare`: il totale iniziale non cambia e i vecchi
+  salvataggi caricano la ripartizione standard (60/15/10/15).
+- **Energia venduta**: il surplus si vende ogni mese al prezzo di mercato (circa 0,058 mld $ per
+  GW al mese, surplus vendibile fino al 100% della domanda), con voce nelle entrate.
+- **Chiarezza**: ogni leva spostata dice l'effetto atteso in parole semplici, calcolato sulle
+  formule del tick; dopo la chiusura del mese «Cosa ha pesato» elenca le cause di saldo,
+  inflazione, crescita e consenso, in ordine di peso.
+- **Settori (`#243`)**: agricoltura, manifattura ed energia con piani di 12 mesi (0,6% del PIL,
+  a rate), annullabili. `NationEconomy::sector_growth` espone la crescita per nazione (servirà
+  a `#242` e `#244`).
+
 ## Build, release e dipendenze
 
 - Dipendenze Cargo dirette: tutte già alla latest stable al 2026-12-24

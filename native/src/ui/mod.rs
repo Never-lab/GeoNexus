@@ -15,10 +15,10 @@ use crate::{
         TreatyKind, TREATY_ORDER,
     },
     economy::{
-        confirm_tax_maneuver, estimated_tax_revenue_b, format_billions, format_signed_billions,
-        laffer_rate, maneuver_cp_cost, preview_tax_change, world_isos, ClimateState, GlobalMarket,
-        IsoCode, KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns, PlayerNation,
-        TaxManeuverDraft, LAFFER_PEAKS,
+        budget_bounds_of, budget_rate_of, confirm_tax_maneuver, format_billions,
+        format_signed_billions, laffer_rate, world_isos, ClimateState, GlobalMarket, IsoCode,
+        KpiBreakdown, KpiTone, NationEconomy, NationKpiBreakdowns, PlayerNation, TaxManeuverDraft,
+        LAFFER_PEAKS,
     },
     events::{resolve_choice, EventState},
     game::{
@@ -594,6 +594,8 @@ pub enum EconomySubTab {
     #[default]
     Taxes,
     Spend,
+    Sectors,
+    Packages,
     Chains,
 }
 
@@ -601,8 +603,64 @@ pub enum EconomySubTab {
 pub struct EconomyUiState {
     pub sub_tab: EconomySubTab,
     pub draft: TaxManeuverDraft,
-    /// Issue #133: show fiscal/spending levers directly without requiring an extra click.
-    pub show_advanced_sliders: bool,
+    /// Expected effects of the draft: one sentence per lever and one overall.
+    effects: Option<EffectsCache>,
+}
+
+struct EffectsCache {
+    day: u32,
+    draft: TaxManeuverDraft,
+    levers: Vec<(&'static str, String)>,
+    total: String,
+}
+
+impl EconomyUiState {
+    /// Recomputes the sentences only when the draft or the day changes.
+    fn refresh_effects(
+        &mut self,
+        nation: &NationEconomy,
+        market: &GlobalMarket,
+        clock: &GameClock,
+    ) {
+        let changes = self.draft.changes(nation);
+        if changes.is_empty() {
+            self.effects = None;
+            return;
+        }
+        if self
+            .effects
+            .as_ref()
+            .is_some_and(|c| c.day == clock.day && c.draft == self.draft)
+        {
+            return;
+        }
+        let month = clock.month_index();
+        let run = |list: &[crate::economy::TaxManeuverChange]| {
+            crate::economy::expected_effects(nation, market, clock.day, month, list).sentence()
+        };
+        self.effects = Some(EffectsCache {
+            day: clock.day,
+            draft: self.draft.clone(),
+            levers: changes
+                .iter()
+                .map(|change| (change.field, run(std::slice::from_ref(change))))
+                .collect(),
+            total: run(&changes),
+        });
+    }
+
+    fn hint(&self, field: &str) -> Option<&str> {
+        self.effects
+            .as_ref()?
+            .levers
+            .iter()
+            .find(|(key, _)| *key == field)
+            .map(|(_, text)| text.as_str())
+    }
+
+    fn total_effects(&self) -> Option<&str> {
+        self.effects.as_ref().map(|cache| cache.total.as_str())
+    }
 }
 
 impl Default for EconomyUiState {
@@ -610,7 +668,7 @@ impl Default for EconomyUiState {
         Self {
             sub_tab: EconomySubTab::Taxes,
             draft: TaxManeuverDraft::default(),
-            show_advanced_sliders: true,
+            effects: None,
         }
     }
 }

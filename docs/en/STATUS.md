@@ -485,6 +485,27 @@ Fixed 13 issues (`#119`, `#120`, `#124`, `#125`, `#127`, `#130`, `#131`, `#132`,
 - Images the CPU never reads back stay in video memory only. Meshes and picking unchanged.
 - Textures generated at startup and those inside the GLBs still have no mipmaps or compression.
 
+## Economy v1.12.0: `#240`, `#241`, `#243` (2026-12-31, branch `feat/v1.12.0-economy-sectors`)
+
+Checked with automated tests only: **no on-screen test was run**.
+
+- **Political capital (`#240`)**: budget maneuvers no longer cost CP. Cash and consequences
+  remain (tax shock, protests). Laws and repeals made close together cost more (×1.5, ×2, ×2.5
+  within 30 days), then the price goes back to normal; the Politics tab says so.
+  The cabinet bonus to regeneration now stops at +1.8 (was +2.5), so Brazil recovers as much
+  as Italy at equal stability.
+- **Budget items (`#241`)**: pensions, family welfare, business aid and employee welfare are
+  shares of the old `welfare` item: opening totals do not change and older saves load the
+  standard split (60/15/10/15).
+- **Energy sales**: the surplus is sold every month at market price (about $0.058B per GW per
+  month, sellable surplus capped at 100% of demand) and shows up in revenue.
+- **Clarity**: every moved lever states its expected effect in plain words, computed with the
+  tick formulas; after the month close a summary lists what moved balance, inflation, growth and
+  approval, heaviest first.
+- **Sectors (`#243`)**: agriculture, manufacturing and energy with 12-month plans (0.6% of GDP,
+  paid monthly), cancellable. `NationEconomy::sector_growth` exposes the growth per nation (for
+  `#242` and `#244`).
+
 ## Awaiting checks
 
 Green Rust gates do not replace manual checks. Still open:

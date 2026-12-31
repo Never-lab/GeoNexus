@@ -619,6 +619,10 @@ impl WebCalendar {
         WEB_CALENDAR.set(true);
         Self
     }
+
+    pub(crate) fn active() -> bool {
+        WEB_CALENDAR.get()
+    }
 }
 
 #[cfg(test)]

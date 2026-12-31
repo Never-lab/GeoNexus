@@ -14,6 +14,17 @@ use crate::{
     },
 };
 
+mod report;
+mod sectors;
+mod welfare;
+
+use report::GroupContext;
+pub use report::{expected_effects, MetricReport, MonthTerms};
+pub(crate) use sectors::SECTOR_RESOURCES;
+pub use sectors::{set_sector_plan, SectorPlan, MAX_BOOST, PLAN_MONTHS, SECTOR_NAMES};
+#[cfg(test)]
+use welfare::WELFARE_FIELDS;
+
 pub struct EconomyPlugin;
 
 impl Plugin for EconomyPlugin {
@@ -116,6 +127,9 @@ pub struct NationEconomy {
     budget_infrastructure: f64,
     budget_defense: f64,
     budget_welfare: f64,
+    /// Shares of `budget_welfare`: see `welfare.rs` (#241).
+    #[serde(default = "welfare::default_welfare_mix")]
+    welfare_mix: [f64; 4],
     budget_research: f64,
     pub(crate) budget_security: f64,
     pub(crate) budget_pct: f64,
@@ -252,9 +266,25 @@ pub struct NationEconomy {
     /// Points added to each tax and not yet absorbed by the country (#189).
     #[serde(default)]
     recent_tax_hikes: [f64; 6],
-    /// Days of the maneuvers that still make the next one dearer (#189).
+    /// Days of the latest reforms: they make the next one dearer (#240).
     #[serde(default)]
-    maneuver_days: Vec<u32>,
+    pub(crate) reform_days: Vec<u32>,
+    /// Income from the surplus energy sold this month (#241).
+    #[serde(default)]
+    pub monthly_energy_sales_b: f64,
+    /// Extra production of agriculture, industry and energy from investments (#243).
+    #[serde(default)]
+    pub sector_boost: [f64; 3],
+    #[serde(default)]
+    pub sector_plans: Vec<SectorPlan>,
+    /// Terms of the last month close and what changed against the one before.
+    #[serde(default)]
+    month_terms: Option<MonthTerms>,
+    #[serde(default)]
+    pub month_report: Vec<MetricReport>,
+    /// Share of non-tax revenue of the last recalculation, for the report.
+    #[serde(default)]
+    non_tax_share: f64,
 }
 
 pub(crate) fn default_coalition_cohesion() -> f64 {
@@ -633,7 +663,8 @@ pub(crate) const DEFAULT_MEMORY_DAYS: u32 = 3653;
 /// saved, so running games pick it up as well.
 fn off_model_revenue_share(iso_num: &str) -> f64 {
     match iso_num {
-        "840" => 0.054,
+        // Less the energy the grid sells at the opening (#241): 0.12% of GDP.
+        "840" => 0.0528,
         "392" => 0.085,
         "643" => 0.085,
         "410" => 0.075,
@@ -1170,6 +1201,7 @@ impl NationEconomy {
         let (intermittency_derate, balancing_surcharge) =
             intermittent_grid_penalty(intermittent_share, has_storage_tech);
         supply_raw *= intermittency_derate;
+        supply_raw *= self.sector_factor(ENERGY);
         if self.intel_grid_sabotage_days > 0 {
             supply_raw *= 0.84;
         }
@@ -1305,6 +1337,7 @@ impl NationEconomy {
                     * sector_war
                     * crop
                     * cyber
+                    * self.sector_factor(res)
                     * clamp(
                         1.0 + infra_bonus + edu_bonus + corp_tax_mod + law_bonus,
                         0.65,
@@ -1405,7 +1438,8 @@ impl NationEconomy {
             } else {
                 0.0
             };
-        let revenue = round2(
+        self.non_tax_share = financial_hub_share + non_tax_share;
+        let tax_revenue = round2(
             (monthly_gdp
                 * (base_tax_share + financial_hub_share + non_tax_share)
                 * compliance
@@ -1418,9 +1452,14 @@ impl NationEconomy {
                 * (1.0 - (strike * 0.07).min(0.12)))
             .max(0.01),
         );
+        self.monthly_energy_sales_b = self.energy_sales(market, demand, ratio);
+        let revenue = round2(tax_revenue + self.monthly_energy_sales_b);
         let war_expense = self.war_count * monthly_gdp * 0.035;
         let expense = round2(
-            monthly_gdp * ((self.budget_pct + 8.95) / 100.0) + self.plant_maint_b + war_expense,
+            monthly_gdp * ((self.budget_pct + 8.95) / 100.0)
+                + self.plant_maint_b
+                + war_expense
+                + self.investment_cost_b(),
         );
         let primary_deficit = if monthly_gdp > 0.0 {
             ((expense - revenue) / monthly_gdp) * 100.0
@@ -1497,77 +1536,19 @@ impl NationEconomy {
         rng: &mut impl FnMut() -> f64,
     ) {
         self.recalculate(market, day, month, treaty);
-        let strike = self.strike_intensity();
+        let paid_plans = self.running_sector_plans();
         let deficit = (1.0 - self.energy_reserve_ratio).max(0.0);
-        let gdp_per_capita_k = self.gdp_b / self.population_m.max(0.2);
-        let convergence_base = 0.72 + clamp(2.1 - gdp_per_capita_k / 20.0, 0.0, 2.5);
-        let energy_growth_impact = if deficit > 0.0 {
-            -(deficit * 14.5 + ((self.electricity_price_idx - 110.0).max(0.0) / 100.0) * 1.2)
-        } else if self.energy_reserve_ratio >= 1.07 {
-            0.18
-        } else {
-            -(self.electricity_price_idx - 108.0).max(0.0) * 0.011
-        };
-        let avg_shortage = (self.resources[MANUFACTURING].shortage_pct
-            + self.resources[TECH].shortage_pct
-            + self.resources[MINERALS].shortage_pct
-            + self.resources[SERVICES].shortage_pct)
-            / 4.0;
-        let supply_chain_drag = -avg_shortage * 0.055;
-        let extreme_tax_drag = self.extreme_tax_growth_drag();
-        let fiscal_stimulus = (24.0 - self.corporate_tax) * 0.045
-            + (30.0 - self.income_tax) * 0.025
-            + extreme_tax_drag
-            + (self.budget_infrastructure - 3.0) * 0.14
-            + (self.budget_education - 4.5) * 0.09
-            + (self.budget_research - 1.8) * 0.18
-            + if self.research_done[2] { 0.12 } else { 0.0 }
-            + ((self.infrastructure_quality - 55.0) + (self.education_quality - 55.0)) * 0.0065;
-        let debt_overhang_drag = -((self.debt_to_gdp_pct - 95.0).max(0.0)) * 0.0085;
-        let spread_drag = -((self.spread_bps - 115.0).max(0.0)) * 0.005;
-        let geo_mod = (self.trade_partners * 0.045).min(0.42)
-            - self.sanction_trade * 0.55
-            - self.war_count * 1.65
-            - strike * 1.45
-            + if eu_dividend { 0.85 } else { 0.0 };
-        let target_growth = clamp(
-            convergence_base
-                + energy_growth_impact
-                + supply_chain_drag
-                + fiscal_stimulus
-                + debt_overhang_drag
-                + spread_drag
-                + geo_mod
-                + self.cab_growth
-                + self.tax_shock_growth()
-                + treaty.gdp_growth
-                + self.law_effects().gdp_growth
-                + self.doctrine.growth,
-            -9.5,
-            11.0,
-        );
+        let balance_terms = self.balance_terms();
+        let growth_terms = self.growth_terms(treaty, eu_dividend);
+        let target_growth = clamp(report::total(&growth_terms), -9.5, 11.0);
         let balance = self.monthly_balance_b;
         let next_growth = round2(self.gdp_growth_pct * 0.55 + target_growth * 0.45);
         let prev_gdp = self.gdp_b;
         let next_gdp = round2((prev_gdp * (1.0 + next_growth / 1200.0)).max(0.5));
         let monthly_gdp = (next_gdp / 12.0).max(0.1);
         let fiscal_deficit = ((-balance / monthly_gdp) * 100.0).max(0.0);
-        let target_inflation = clamp(
-            2.0 + (self.electricity_price_idx - 100.0).max(0.0) * 0.038
-                + (self.resources[AGRICULTURE].local_price_idx - 100.0).max(0.0) * 0.022
-                + (self.resources[OIL].local_price_idx - 100.0).max(0.0) * 0.018
-                + (self.vat_tax - 18.0) * 0.07
-                + (self.energy_excise - 15.0) * 0.03
-                + self.tariffs * 0.05
-                + (next_growth - 2.8).max(0.0) * 0.25
-                + (fiscal_deficit - 4.0).max(0.0) * 0.12
-                + self.war_count * 1.4
-                + self.sanction_finance * 0.6
-                + self.law_effects().inflation
-                + self.doctrine.inflation,
-            -1.0,
-            35.0,
-        );
+        let inflation_terms = self.inflation_terms(next_growth, fiscal_deficit);
+        let target_inflation = clamp(report::total(&inflation_terms), -1.0, 35.0);
         let next_inflation = round2(self.inflation_pct * 0.62 + target_inflation * 0.38);
         let raw_treasury = self.treasury_b + balance;
         // Scale treasury floor/cap with `next_gdp` (Bug #1) and clamp after rounding so
@@ -1620,6 +1601,8 @@ impl NationEconomy {
             + (self.corporate_tax - 24.0) * 0.015
             + income_excess * 0.035
             + corp_excess * 0.04
+            - self.welfare_tilt(2) * 0.02
+            - self.sector_growth(1) * 0.15
             - (self.education_quality - 55.0) * 0.004
             + self.law_effects().unemployment * 0.12
             + labor_recovery;
@@ -1659,29 +1642,7 @@ impl NationEconomy {
         );
         self.political_capital = round2(clamp(self.political_capital + pol_gain, 0.0, 100.0));
 
-        let mut renew_gw = 0.0;
-        let mut coal_plants = 0.0;
-        let mut total_gw = 0.0;
-        for plant in &self.plants {
-            if plant.build_days_left > 0 {
-                continue;
-            }
-            total_gw += plant.capacity_gw;
-            if matches!(
-                plant.kind,
-                PlantKind::Solar | PlantKind::Wind | PlantKind::Hydro
-            ) {
-                renew_gw += plant.capacity_gw;
-            }
-            if plant.kind == PlantKind::Coal {
-                coal_plants += 1.0;
-            }
-        }
-        let renewable_share = if total_gw > 0.0 {
-            renew_gw / total_gw
-        } else {
-            0.3
-        };
+        let (renewable_share, coal_plants) = self.plant_mix();
         let mut triggered = None;
         let base_disposable = clamp(
             100.0 + (next_growth - 1.2) * 1.4
@@ -1692,7 +1653,7 @@ impl NationEconomy {
                 - (self.vat_tax - 19.0) * 0.45
                 - vat_excess * 0.7
                 - (next_unemployment - 6.5).max(0.0) * 0.8
-                + (self.budget_welfare - 12.0) * 0.4,
+                + (self.welfare_felt(None) - 12.0) * 0.4,
             55.0,
             130.0,
         );
@@ -1708,90 +1669,53 @@ impl NationEconomy {
         } else {
             0.0
         };
-        let tax_shock_approval = self.tax_shock_approval();
+        let context = GroupContext {
+            growth: next_growth,
+            inflation: next_inflation,
+            unemployment: next_unemployment,
+            fiscal_anxiety,
+            stagnation,
+            renewable_share,
+            coal_plants,
+        };
+        let group_terms: Vec<report::Terms> = self
+            .social_groups
+            .iter()
+            .map(|group| self.group_terms(group.id, &context))
+            .collect();
+        let group_weight: f64 = self
+            .social_groups
+            .iter()
+            .map(|group| group.share_pct.max(0.1))
+            .sum();
+        let approval_terms: report::Terms = self
+            .social_groups
+            .iter()
+            .zip(&group_terms)
+            .flat_map(|(group, terms)| {
+                let weight = group.share_pct.max(0.1) / group_weight.max(0.1);
+                terms
+                    .iter()
+                    .map(move |(label, value)| (*label, value * weight))
+            })
+            .collect();
         let approval_blend = 0.18 + (over_laffer_stress * 0.012).min(0.22);
-        for group in &mut self.social_groups {
+        let welfare_felt_retirees = self.welfare_felt(Some(SocialGroupId::Retirees));
+        for (group, terms) in self.social_groups.iter_mut().zip(&group_terms) {
             let mut disposable = base_disposable;
-            let mut target;
             match group.id {
                 SocialGroupId::Workers => {
                     disposable -= (next_unemployment - 6.0).max(0.0) * 0.6;
-                    target = 51.0
-                        - (next_unemployment - 6.0).max(0.0) * 2.4
-                        - (next_inflation - 2.3).max(0.0) * 2.6
-                        - (self.electricity_price_idx - 103.0).max(0.0) * 0.24
-                        + (self.budget_welfare - 12.0) * 0.95
-                        - (self.vat_tax - 19.0) * 0.8
-                        - (self.income_tax - 28.0) * 0.45
-                        - income_excess * 1.15
-                        - stagnation;
-                }
-                SocialGroupId::MiddleClass => {
-                    target = 51.0
-                        - (self.income_tax - 28.0) * 0.9
-                        - income_excess * 1.55
-                        - (self.vat_tax - 19.0) * 1.0
-                        - (next_inflation - 2.3).max(0.0) * 2.5
-                        - (self.electricity_price_idx - 103.0).max(0.0) * 0.22
-                        + (self.healthcare_quality - 60.0) * 0.25
-                        + next_growth * 2.1
-                        - fiscal_anxiety * 0.7
-                        - stagnation;
                 }
                 SocialGroupId::Business => {
                     disposable += (24.0 - self.corporate_tax) * 0.4;
-                    target = 53.0 + (24.0 - self.corporate_tax) * 1.25
-                        - corp_excess * 1.2
-                        - income_excess * 0.85
-                        - self.wealth_tax * 1.4
-                        - (self.spread_bps - 125.0).max(0.0) * 0.09
-                        - deficit * 95.0
-                        + next_growth * 3.4
-                        - fiscal_anxiety * 0.9
-                        - strike * 14.0;
                 }
                 SocialGroupId::Retirees => {
-                    disposable += (self.budget_welfare - 12.0) * 0.6;
-                    target = 51.0
-                        + (self.budget_welfare - 12.0) * 1.45
-                        + (self.healthcare_quality - 60.0) * 0.42
-                        - (self.income_tax - 36.0).max(0.0) * 0.45
-                        - income_excess * 0.95
-                        - (next_inflation - 2.3).max(0.0) * 2.8
-                        - (self.electricity_price_idx - 103.0).max(0.0) * 0.18;
+                    disposable += (welfare_felt_retirees - 12.0) * 0.6;
                 }
-                SocialGroupId::Youth => {
-                    target = 50.0 - (next_unemployment - 6.0).max(0.0) * 2.3
-                        + (self.education_quality - 60.0) * 0.36
-                        + (self.budget_research - 1.8) * 2.6
-                        + (renewable_share - 0.35) * 14.0
-                        - (self.income_tax - 36.0).max(0.0) * 0.45
-                        - income_excess * 1.1
-                        + next_growth * 2.0
-                        - stagnation;
-                }
-                SocialGroupId::Farmers => {
-                    target = 50.0 - (self.energy_excise - 15.0) * 0.85
-                        + clamp(self.tariffs - 5.0, -5.0, 14.0) * 0.65
-                        - income_excess * 0.65
-                        - (next_inflation - 2.6).max(0.0) * 1.7
-                        - self.resources[AGRICULTURE].shortage_pct * 0.35;
-                }
-                SocialGroupId::Greens => {
-                    target =
-                        49.0 + (self.budget_research - 1.8) * 3.8 + (renewable_share - 0.35) * 32.0
-                            - coal_plants * 4.5
-                            - (self.co2_emissions_mt / self.gdp_b.max(20.0) - 0.18).max(0.0) * 45.0;
-                }
+                _ => {}
             }
-            target = clamp(
-                target - self.war_count * 5.0
-                    + self.cab_approval * 0.45
-                    + tax_shock_approval
-                    + self.doctrine.approval_of(group.id),
-                5.0,
-                96.0,
-            );
+            let target = clamp(report::total(terms), 5.0, 96.0);
             group.approval = round2(clamp(
                 group.approval * (1.0 - approval_blend) + target * approval_blend,
                 5.0,
@@ -1845,7 +1769,7 @@ impl NationEconomy {
                 + over_laffer_stress * 0.9
                 + self.strikes.len() as f64 * 10.0
                 - self.budget_security * 2.8
-                - self.budget_welfare * 0.65
+                - self.welfare_calm() * 0.65
                 + self.cab_unrest * 0.55,
             0.0,
             100.0,
@@ -1898,8 +1822,24 @@ impl NationEconomy {
         self.default_spread_bps =
             (self.default_spread_bps - DEFAULT_SPREAD_FADE_BPS_PER_MONTH).max(0.0);
         self.refresh_default_memory(day);
+        self.advance_sector_plans();
         self.recalculate(market, day, month, treaty);
+        self.log_sector_plans(&paid_plans);
         if detailed {
+            // The balance just booked, not the forecast for next month.
+            let terms = MonthTerms::new(
+                [balance, next_inflation, next_growth, next_approval],
+                &inflation_terms,
+                &growth_terms,
+                &approval_terms,
+                &balance_terms,
+            );
+            self.month_report = self
+                .month_terms
+                .as_ref()
+                .map(|before| report::month_report(before, &terms, approval_blend))
+                .unwrap_or_default();
+            self.month_terms = Some(terms);
             let year = crate::game::GameClock { day }.date_parts().0;
             let point = HistoryPoint {
                 day: day as i32,
@@ -2671,14 +2611,6 @@ impl NationEconomy {
         tax_shock_approval(&self.recent_tax_hikes)
     }
 
-    /// Maneuvers of the last `MANEUVER_WINDOW_DAYS` days.
-    pub fn recent_maneuvers(&self, day: u32) -> usize {
-        self.maneuver_days
-            .iter()
-            .filter(|past| day < **past + MANEUVER_WINDOW_DAYS)
-            .count()
-    }
-
     /// Shifts coalition party polling toward opposition parties, keeping total = 100%.
     pub(crate) fn shift_polls_against_coalition(&mut self, swing_pct: f64) {
         if swing_pct <= 0.0 || self.parties.len() < 2 {
@@ -3318,8 +3250,9 @@ pub fn compute_nation_breakdowns(
             false,
         ));
     }
-    let welfare_approval =
-        round2((nation.budget_welfare - 12.0) * 0.8 + (nation.healthcare_quality - 60.0) * 0.16);
+    let welfare_approval = round2(
+        (nation.welfare_felt(None) - 12.0) * 0.8 + (nation.healthcare_quality - 60.0) * 0.16,
+    );
     if welfare_approval.abs() >= 0.5 {
         approval_factors.push(make_factor(
             "Welfare & qualità sanità",
@@ -3745,7 +3678,14 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         active_bill: None,
         evasion_months_left: 0,
         recent_tax_hikes: [0.0; 6],
-        maneuver_days: Vec::new(),
+        reform_days: Vec::new(),
+        welfare_mix: welfare::WELFARE_SHARES,
+        monthly_energy_sales_b: 0.0,
+        sector_boost: [0.0; 3],
+        sector_plans: Vec::new(),
+        month_terms: None,
+        month_report: Vec::new(),
+        non_tax_share: 0.0,
         bloc: None,
     };
     // Ensure seeded party support always sums cleanly to 100.0% (Bug #4: Italy seed summed to 96.0%).
@@ -4465,6 +4405,7 @@ impl NationEconomy {
         self.wealth_tax
     }
 
+    #[cfg(test)]
     pub(crate) fn budget_education(&self) -> f64 {
         self.budget_education
     }
@@ -4485,6 +4426,7 @@ impl NationEconomy {
         self.budget_research
     }
 
+    #[cfg(test)]
     pub(crate) fn budget_security_value(&self) -> f64 {
         self.budget_security
     }
@@ -5042,7 +4984,7 @@ struct WorldFile {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct TreatyMods {
+pub(crate) struct TreatyMods {
     trade_bonus: f64,
     energy_bonus_gw: f64,
     spread_reduction_bps: f64,
@@ -6934,7 +6876,7 @@ pub fn monthly_political_capital_gain(
     round2(
         2.2 + (stability_pct / 100.0) * 1.6
             + if has_electoral_stability { 1.0 } else { 0.0 }
-            + (cab_political_capital * 0.45).clamp(-1.5, 2.5),
+            + (cab_political_capital * 0.45).clamp(-1.5, 1.8),
     )
 }
 
@@ -6954,9 +6896,12 @@ pub fn intermittent_grid_penalty(intermittent_share: f64, has_storage_tech: bool
 }
 
 pub const TAX_FIELDS: [&str; 6] = ["income", "corporate", "vat", "excise", "tariffs", "wealth"];
-pub const BUDGET_FIELDS: [&str; 7] = [
+pub const BUDGET_FIELDS: [&str; 10] = [
     "healthcare",
-    "welfare",
+    "pensions",
+    "family_welfare",
+    "business_aid",
+    "worker_welfare",
     "education",
     "infrastructure",
     "defense",
@@ -6975,13 +6920,17 @@ fn budget_field_index(field: &str) -> Option<usize> {
 pub fn tax_field_label(field: &str) -> &'static str {
     match field {
         "income" => "IRPEF / Redditi",
-        "corporate" => "Imposte Imprese",
+        "corporate" => "Imposte sugli utili d’impresa",
         "vat" => "IVA / Consumi",
-        "excise" => "Accise Energia",
+        "excise" => "Accise su carburanti ed elettricità",
         "tariffs" => "Dazi Doganali",
         "wealth" => "Patrimoniale Grandi Capitali",
         "healthcare" => "Sanità Pubblica",
-        "welfare" => "Pensioni & Welfare",
+        "welfare" => "Welfare e pensioni",
+        "pensions" => "Pensioni (anziani)",
+        "family_welfare" => "Welfare famiglie",
+        "business_aid" => "Sussidi alle imprese",
+        "worker_welfare" => "Welfare dipendenti",
         "education" => "Istruzione & Università",
         "infrastructure" => "Infrastrutture & Trasporti",
         "defense" => "Difesa & Sicurezza Nazionale",
@@ -7000,7 +6949,7 @@ pub fn budget_rate_of(nation: &NationEconomy, field: &str) -> Option<f64> {
         "defense" => Some(nation.budget_defense),
         "research" => Some(nation.budget_research),
         "security" => Some(nation.budget_security),
-        _ => None,
+        _ => nation.welfare_item(field),
     }
 }
 
@@ -7008,6 +6957,10 @@ pub fn budget_bounds_of(field: &str) -> Option<(f64, f64)> {
     match field {
         "healthcare" => Some((2.0, 13.0)),
         "welfare" => Some((3.0, 19.0)),
+        "pensions" => Some((1.0, 16.0)),
+        "family_welfare" => Some((0.2, 8.0)),
+        "business_aid" => Some((0.0, 6.0)),
+        "worker_welfare" => Some((0.2, 6.0)),
         "education" => Some((1.5, 9.0)),
         "infrastructure" => Some((1.0, 9.0)),
         "defense" => Some((0.5, 10.0)),
@@ -7021,6 +6974,10 @@ fn budget_approval_per_pp(field: &str) -> f64 {
     match field {
         "healthcare" => 0.75,
         "welfare" => 0.85,
+        "pensions" => 0.9,
+        "family_welfare" => 0.8,
+        "business_aid" => 0.4,
+        "worker_welfare" => 0.8,
         "education" => 0.45,
         "infrastructure" => 0.25,
         "defense" => 0.10,
@@ -7111,6 +7068,7 @@ fn tax_revenue_at(nation: &NationEconomy, field: &str, rate: f64) -> f64 {
 }
 
 /// Estimated monthly revenue of a single tax instrument at its current rate.
+#[cfg(test)]
 pub fn estimated_tax_revenue_b(nation: &NationEconomy, field: &str) -> Option<f64> {
     let rate = tax_rate_of(nation, field)?;
     Some(tax_revenue_at(nation, field, rate))
@@ -7175,7 +7133,7 @@ pub fn preview_tax_change(
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TaxManeuverDraft {
     targets: [Option<f64>; 6],
-    budget_targets: [Option<f64>; 7],
+    budget_targets: [Option<f64>; 10],
 }
 
 impl TaxManeuverDraft {
@@ -7189,7 +7147,7 @@ impl TaxManeuverDraft {
 
     pub fn clear(&mut self) {
         self.targets = [None; 6];
-        self.budget_targets = [None; 7];
+        self.budget_targets = [None; 10];
     }
 
     pub fn is_empty(&self) -> bool {
@@ -7269,20 +7227,6 @@ pub struct TaxManeuverChange {
     pub from: f64,
     pub to: f64,
     pub preview: TaxChangePreview,
-}
-
-/// Days a maneuver keeps the following ones dearer.
-pub const MANEUVER_WINDOW_DAYS: u32 = 90;
-
-/// CP cost of a confirmed maneuver: 4 CP for one measure, +2 for each
-/// additional measure, capped at 14 CP. Each maneuver of the last
-/// `MANEUVER_WINDOW_DAYS` days adds the same amount again (#189).
-pub fn maneuver_cp_cost(change_count: usize, recent: usize) -> f64 {
-    if change_count == 0 {
-        0.0
-    } else {
-        (4.0 + 2.0 * (change_count - 1) as f64).min(14.0) * (1 + recent) as f64
-    }
 }
 
 /// Points of recent tax rises the country takes in its stride.
@@ -7381,7 +7325,10 @@ pub fn forecast_maneuver(
                 steep_tax_hike += hike;
             }
         }
-        if matches!(change.field, "healthcare" | "welfare" | "education") && change.to < change.from
+        if matches!(
+            change.field,
+            "healthcare" | "pensions" | "family_welfare" | "worker_welfare" | "education"
+        ) && change.to < change.from
         {
             social_spend_cut += change.from - change.to;
         }
@@ -7444,7 +7391,6 @@ pub fn forecast_maneuver(
 pub struct ManeuverOutcome {
     pub message: String,
     pub news: crate::news::NewsDraft,
-    pub cp_cost: f64,
     pub changes: Vec<TaxManeuverChange>,
     pub balance_delta_b: f64,
     pub approval_delta_pt: f64,
@@ -7475,7 +7421,11 @@ fn apply_fiscal_rate(nation: &mut NationEconomy, field: &str, rate: f64) -> bool
             "defense" => nation.budget_defense = next,
             "research" => nation.budget_research = next,
             "security" => nation.budget_security = next,
-            _ => return false,
+            _ => {
+                if !nation.set_welfare_item(field, next) {
+                    return false;
+                }
+            }
         }
         nation.budget_pct = round2(
             nation.budget_healthcare
@@ -7491,8 +7441,8 @@ fn apply_fiscal_rate(nation: &mut NationEconomy, field: &str, rate: f64) -> bool
     false
 }
 
-/// Confirm a drafted economic maneuver (taxes + public spending): charges CP,
-/// applies all changes, persists approval through `social_groups` (so month-end
+/// Confirm a drafted economic maneuver (taxes + public spending): it costs no
+/// political capital (#240), applies all changes, persists approval through `social_groups` (so month-end
 /// recalculation never wipes it out), and enforces immediate `#42`/austerity
 /// backlash when pushing taxes past Laffer peaks or slashing social spending.
 #[allow(clippy::too_many_arguments)]
@@ -7516,12 +7466,6 @@ pub fn confirm_tax_maneuver(
     if changes.is_empty() {
         return Err("Nessuna modifica fiscale in bozza.".into());
     }
-    let cp_cost = maneuver_cp_cost(changes.len(), nations[index].recent_maneuvers(day));
-    if nations[index].political_capital < cp_cost {
-        return Err(format!(
-            "Capitale Politico insufficiente: la Manovra costa {cp_cost:.0} CP."
-        ));
-    }
     let forecast = forecast_maneuver(&nations[index], &changes);
     let ManeuverForecast {
         balance_delta_b,
@@ -7529,16 +7473,10 @@ pub fn confirm_tax_maneuver(
         ..
     } = forecast;
     nations[index].recent_tax_hikes = hikes_after(&nations[index], &changes);
-    nations[index]
-        .maneuver_days
-        .retain(|past| day < *past + MANEUVER_WINDOW_DAYS);
-    nations[index].maneuver_days.push(day);
     for change in &changes {
         apply_fiscal_rate(&mut nations[index], change.field, change.to);
     }
     let approval_before = nations[index].approval_pct;
-    nations[index].political_capital =
-        round2((nations[index].political_capital - cp_cost).max(0.0));
     // Persist approval change through social_groups so settle_month keeps it.
     nations[index].shift_all_groups(forecast.approval_delta_pt, &[]);
     if forecast.is_shock() {
@@ -7571,7 +7509,7 @@ pub fn confirm_tax_maneuver(
         format!("Reazione ostile: consenso {actual_approval_delta:+.1} pt.")
     };
     let message = format!(
-        "Manovra economica varata ({cp_cost:.0} CP): {summary}. Saldo atteso {:+.2} mld $/mese, inflazione {:+.2} pt. {reaction}",
+        "Manovra economica varata: {summary}. Saldo atteso {:+.2} mld $/mese, inflazione {:+.2} pt. {reaction}",
         balance_delta_b, inflation_delta_pt
     );
     let news = crate::news::NewsDraft {
@@ -7590,7 +7528,6 @@ pub fn confirm_tax_maneuver(
     Ok(ManeuverOutcome {
         message,
         news,
-        cp_cost,
         changes,
         balance_delta_b,
         approval_delta_pt: actual_approval_delta,
@@ -7644,6 +7581,10 @@ fn round2(value: f64) -> f64 {
 fn js_round(value: f64) -> f64 {
     (value + 0.5).floor()
 }
+
+#[cfg(test)]
+#[path = "economy/tests.rs"]
+mod v1120_tests;
 
 #[cfg(test)]
 mod tests {
@@ -9878,7 +9819,7 @@ mod issue32_economy_tests {
         .expect_err("opposition blocked");
         assert!(blocked.contains("Governo"));
 
-        // Confirm as Government: CP cost, tax rates, approval, balance and news.
+        // Confirm as Government: no CP, tax rates, approval, balance and news.
         let outcome = confirm_tax_maneuver(
             "380",
             &mut nations,
@@ -9890,7 +9831,6 @@ mod issue32_economy_tests {
             true,
         )
         .expect("maneuver confirmed");
-        assert_eq!(outcome.cp_cost, 6.0);
         assert_eq!(outcome.changes.len(), 2);
         assert!(outcome.balance_delta_b > 0.0);
         assert!(outcome.approval_delta_pt < 0.0);
@@ -9905,7 +9845,7 @@ mod issue32_economy_tests {
         assert_eq!(italy_after.vat_tax, round2(vat_target));
         assert_eq!(
             italy_after.political_capital,
-            round2(italy_before.political_capital - 6.0)
+            italy_before.political_capital
         );
         assert_eq!(
             italy_after.approval_pct,
@@ -9915,12 +9855,6 @@ mod issue32_economy_tests {
             italy_after.monthly_balance_b,
             italy_before.monthly_balance_b
         );
-        assert_eq!(maneuver_cp_cost(0, 0), 0.0);
-        assert_eq!(maneuver_cp_cost(1, 0), 4.0);
-        assert_eq!(maneuver_cp_cost(2, 0), 6.0);
-        assert_eq!(maneuver_cp_cost(6, 0), 14.0);
-        assert_eq!(maneuver_cp_cost(2, 1), 12.0);
-        assert_eq!(maneuver_cp_cost(2, 2), 18.0);
     }
 
     /// What the dock promises is what the confirmation does, shock included.
@@ -9941,7 +9875,7 @@ mod issue32_economy_tests {
             &[("wealth", 1.0)],
             &[("healthcare", 1.0), ("defense", -0.5)],
             &[("income", 20.0)],
-            &[("welfare", -5.0), ("healthcare", -3.0)],
+            &[("pensions", -5.0), ("healthcare", -3.0)],
         ];
         for steps in drafts {
             let mut nations = opening.clone();
@@ -9999,10 +9933,7 @@ mod issue32_economy_tests {
                 forecast.balance_delta_b,
                 if forecast.is_shock() { 0.2 } else { 0.02 },
             );
-            assert_eq!(
-                after.political_capital,
-                round2(before.political_capital - maneuver_cp_cost(steps.len(), 0))
-            );
+            assert_eq!(after.political_capital, before.political_capital);
         }
     }
 
@@ -10014,7 +9945,6 @@ mod issue32_economy_tests {
             let mut nations = world.clone();
             for step in steps {
                 let index = nations.iter().position(|n| n.iso_num == "380").unwrap();
-                nations[index].political_capital = 100.0;
                 let mut draft = TaxManeuverDraft::default();
                 draft.set("income", nations[index].income_tax + step);
                 confirm_tax_maneuver(
@@ -10037,9 +9967,6 @@ mod issue32_economy_tests {
         assert!(whole.tax_shock_growth() < -0.4 && whole.tax_shock_approval() < -4.0);
         assert!((whole.tax_shock_growth() - split.tax_shock_growth()).abs() < 1e-9);
         assert_eq!(raise(&[12.0, -12.0]).tax_shock_growth(), 0.0);
-        assert_eq!(split.recent_maneuvers(89), 4);
-        assert_eq!(split.recent_maneuvers(90), 0);
-
         let breakdowns = compute_nation_breakdowns(
             &whole,
             std::slice::from_ref(&whole),
@@ -10061,15 +9988,17 @@ mod issue32_economy_tests {
 
         // Saves written before the two fields still load.
         let mut value = serde_json::to_value(&whole).unwrap();
-        for field in ["recent_tax_hikes", "maneuver_days"] {
-            value.as_object_mut().unwrap().remove(field).expect(field);
-        }
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("recent_tax_hikes")
+            .expect("recent_tax_hikes");
         let old: NationEconomy = serde_json::from_value(value).unwrap();
         assert_eq!(old.tax_shock_growth(), 0.0);
     }
 
     #[test]
-    fn maneuver_requires_changes_and_capital() {
+    fn maneuver_requires_changes_but_no_capital() {
         let mut nations = vec![economy_for("380").expect("Italy")];
         let market = GlobalMarket::default();
         let wars = ActiveWars::default();
@@ -10087,11 +10016,11 @@ mod issue32_economy_tests {
         )
         .is_err());
 
-        nations[0].political_capital = 2.0;
+        nations[0].political_capital = 0.0;
         let before_income = nations[0].income_tax;
         let mut draft = TaxManeuverDraft::default();
         draft.set("income", before_income + 1.0);
-        let err = confirm_tax_maneuver(
+        confirm_tax_maneuver(
             "380",
             &mut nations,
             &market,
@@ -10101,9 +10030,9 @@ mod issue32_economy_tests {
             &draft,
             true,
         )
-        .expect_err("insufficient CP");
-        assert!(err.contains("Capitale Politico"));
-        assert_eq!(nations[0].income_tax, before_income);
+        .expect("no CP needed");
+        assert_eq!(nations[0].income_tax, round2(before_income + 1.0));
+        assert_eq!(nations[0].political_capital, 0.0);
     }
 }
 
@@ -10419,7 +10348,7 @@ mod issue_42_laffer_tests {
 
     #[test]
     fn unified_maneuver_handles_spend_cuts_over_laffer_shock_and_baseload_penalty() {
-        // 1. Slashing healthcare/welfare via maneuver costs CP, drops social_groups approval,
+        // 1. Slashing healthcare/pensions via maneuver drops social_groups approval,
         //    raises unrest, and persists after recomputing weighted approval.
         let mut nations: Vec<NationEconomy> = world_isos()
             .map(|iso| economy_for(iso).expect(iso))
@@ -10430,8 +10359,8 @@ mod issue_42_laffer_tests {
         let before = nations.iter().find(|n| n.iso_num == "380").unwrap().clone();
         let mut draft = TaxManeuverDraft::default();
         draft.set("healthcare", 2.0);
-        draft.set("welfare", 5.0);
-        let outcome = confirm_tax_maneuver(
+        draft.set("pensions", 3.0);
+        confirm_tax_maneuver(
             "380",
             &mut nations,
             &market,
@@ -10443,7 +10372,6 @@ mod issue_42_laffer_tests {
         )
         .expect("austerity maneuver");
         let after = nations.iter().find(|n| n.iso_num == "380").unwrap();
-        assert!(outcome.cp_cost >= 6.0);
         assert!(after.unrest_pct > before.unrest_pct + 5.0);
         assert!(after.stability_pct < before.stability_pct - 2.0);
         assert!(after.approval_pct < before.approval_pct - 5.0);
