@@ -588,12 +588,21 @@ pub(crate) fn draw_nation_panel(
                         .max_rect(kpi_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::TOP)),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 20.0;
+                        // The treaty comes first and stays when something nearer expires.
+                        let deadlines: Vec<&HudDeadline> = treaty.iter().chain(&deadline).collect();
+                        let fit = hud_fit(ui, economy, &deadlines);
+                        ui.spacing_mut().item_spacing.x = fit.gap;
                         for kpi in HudKpi::ALL {
                             let inspected = world_ui.hovered_hud_kpi == Some(kpi);
                             let guide_open = world_ui.hud_guide_kpi == Some(kpi);
-                            let (response, help_clicked) =
-                                draw_hud_kpi_chip(ui, kpi, economy, inspected, guide_open);
+                            let (response, help_clicked) = draw_hud_kpi_chip(
+                                ui,
+                                kpi,
+                                economy,
+                                inspected,
+                                guide_open,
+                                fit.shows_extra(kpi),
+                            );
                             if help_clicked {
                                 toggled_guide = Some((kpi, response.rect));
                             } else {
@@ -606,23 +615,7 @@ pub(crate) fn draw_nation_panel(
                                 }
                             }
                         }
-                        // The treaty keeps its place even when something nearer expires.
-                        // Without room for both, the other one is read on hover.
-                        let crowded = treaty.is_some() && ui.available_width() < HUD_DEADLINE_ROOM;
-                        let hidden = deadline.as_ref().filter(|_| crowded);
-                        for next_dl in treaty.iter().chain(&deadline) {
-                            if hidden == Some(next_dl) {
-                                continue;
-                            }
-                            let mut chip = draw_hud_deadline_chip(ui, next_dl);
-                            if let Some(other) = hidden {
-                                chip = chip
-                                    .on_hover_text(format!("{}: {}", other.label, other.detail));
-                            }
-                            if chip.clicked() {
-                                clicked_deadline = Some(next_dl.clone());
-                            }
-                        }
+                        clicked_deadline = draw_hud_deadlines(ui, &deadlines, fit);
                     },
                 );
 

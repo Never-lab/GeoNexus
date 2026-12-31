@@ -2648,3 +2648,79 @@ fn the_treaty_deadline_stays_beside_a_nearer_one() {
     assert_eq!(treaty.tab, UiTab::War);
     assert!(treaty.days_left > near.days_left);
 }
+
+/// The figures and both deadlines end before the date, for every nation.
+#[test]
+fn the_top_bar_never_runs_over_the_date() {
+    // From the right edge: margin, buttons, speeds and date, plus the gap before it.
+    const RIGHT_SIDE: f32 = 658.0;
+    let deadline = |label, detail: &str, days_left| HudDeadline {
+        label,
+        detail: detail.into(),
+        days_left,
+        tab: UiTab::War,
+        politics_sub_tab: None,
+        urgent: true,
+    };
+    let treaty = deadline("Trattato", "30 giorni", 30);
+    let alert = deadline("Allerta crisi", "Scatta tra 12g", 12);
+    let election = deadline("Prossima scadenza", "Elezioni · 628g", 628);
+    let cases = [
+        vec![&election],
+        vec![&treaty, &election],
+        vec![&treaty, &alert],
+    ];
+    let nations: Vec<NationEconomy> = world_isos()
+        .map(|iso| crate::economy::economy_for(iso).unwrap())
+        .collect();
+    let ctx = egui::Context::default();
+    theme::apply_theme(&ctx);
+    let mut over = Vec::new();
+    for _ in 0..2 {
+        over.clear();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for screen in [1600.0, 1920.0] {
+                for nation in &nations {
+                    let start = draw_hud_nation_chip(ui, nation, &CampaignState::default())
+                        .rect
+                        .width()
+                        + 20.0
+                        + 32.0;
+                    let room = screen - RIGHT_SIDE - start;
+                    for deadlines in &cases {
+                        let rect =
+                            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(room, 48.0));
+                        let layout = egui::Layout::left_to_right(egui::Align::TOP);
+                        ui.scope_builder(
+                            egui::UiBuilder::new().max_rect(rect).layout(layout),
+                            |ui| {
+                                let fit = hud_fit(ui, nation, deadlines);
+                                ui.spacing_mut().item_spacing.x = fit.gap;
+                                for kpi in HudKpi::ALL {
+                                    draw_hud_kpi_chip(
+                                        ui,
+                                        kpi,
+                                        nation,
+                                        false,
+                                        false,
+                                        fit.shows_extra(kpi),
+                                    );
+                                }
+                                draw_hud_deadlines(ui, deadlines, fit);
+                                let end = ui.min_rect().right();
+                                if end > room + 0.5 {
+                                    over.push((screen, nation.name.clone(), end - room, fit));
+                                }
+                                if screen > 1900.0 && nation.iso_num == "380" {
+                                    assert_eq!(fit.dropped, 0, "Italy hides figures at 1920");
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+        });
+        output.textures_delta.clear();
+    }
+    assert!(over.is_empty(), "{} over: {over:#?}", over.len());
+}

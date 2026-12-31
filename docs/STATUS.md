@@ -279,7 +279,8 @@ Verifica a schermo non eseguita.
   condizioni e chiede conferma, anche nella scheda del Paese. Alla fine esce un bilancio.
 - **Capitolazione (`#201`):** il tempo si ferma e una finestra dice cosa cambia per noi e per lo
   sconfitto con ogni trattato. Occupazione e Annessione chiedono conferma. Con «Decidi dopo» la
-  scadenza resta nella barra, accanto a quella più vicina.
+  scadenza resta nella barra, accanto a quella più vicina. Le voci della barra non coprono più la
+  data: se manca spazio si stringono e tolgono, una alla volta, le cifre secondarie.
 - **Riparazioni e occupazione (`#213`):** le riparazioni valgono il 9% del PIL dello sconfitto in 36
   rate, pagate anche a debito. L'occupazione rende un tributo, costa un presidio e ha una resistenza
   che al 100% libera il Paese. Si può rinforzare il presidio o ritirarsi.

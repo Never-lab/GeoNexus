@@ -255,7 +255,8 @@ Not checked on screen.
   for confirmation, in the country panel too. A summary closes the war.
 - **Capitulation (`#201`):** time stops and a window tells what each treaty changes for us and for
   the loser. Occupation and Annexation ask for confirmation. After "Decidi dopo" the deadline stays
-  in the bar, beside the nearest one.
+  in the bar, beside the nearest one. The bar no longer runs over the date: when room is short its
+  items move closer and drop their secondary figures one at a time.
 - **Reparations and occupation (`#213`):** reparations are 9% of the loser's GDP in 36 instalments,
   paid even on credit. An occupation yields a levy, costs a garrison and has a resistance that frees
   the country at 100%. The garrison can be reinforced or withdrawn.
