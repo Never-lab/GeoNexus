@@ -613,6 +613,18 @@ pub fn act_detailed(
                 (SocialGroupId::Business, 4.0 * relief),
             ]);
             intel.set_relation_pair(player, target_iso, -35.0);
+            let closed = wars.fronts.iter().find(|war| {
+                (war.attacker == player && war.defender == target_iso)
+                    || (war.attacker == target_iso && war.defender == player)
+            });
+            if let Some(war) = closed {
+                let outcome = format!(
+                    "Cessate il fuoco con {}: nessuna cessione e nessuna riparazione.",
+                    nations[target_index].name
+                );
+                wars.aftermath.recap =
+                    Some(crate::peace::recap(war, nations, player, day, outcome));
+            }
             wars.fronts.retain(|war| {
                 !((war.attacker == player && war.defender == target_iso)
                     || (war.attacker == target_iso && war.defender == player))
@@ -1021,6 +1033,7 @@ pub(crate) fn open_front(
         loser: String::new(),
         allies: joined_allies.clone(),
         capitulated_day: None,
+        log: Default::default(),
     });
     for treaty in &mut diplomacy.treaties {
         if treaty.active
@@ -2122,6 +2135,7 @@ mod b3_tests {
             loser: String::new(),
             allies: Vec::new(),
             capitulated_day: None,
+            log: Default::default(),
         });
         let err = act_detailed(
             "380",

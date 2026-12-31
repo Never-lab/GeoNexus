@@ -165,11 +165,12 @@ impl NationEconomy {
             terms.push((tax_field_label(field), -cost));
         }
         let investments = self.investment_cost_b();
-        let war = self.war_count * monthly_gdp * 0.035;
+        let war = self.war_count * monthly_gdp * WAR_MONTHLY_GDP_SHARE;
         terms.push(("Piani di investimento", -investments));
         terms.push(("Manutenzione centrali", -self.plant_maint_b));
         terms.push(("Costi di guerra", -war));
         let other = self.monthly_expense_b - listed - investments - war - self.plant_maint_b;
+        terms.push(("Trattati di guerra e presìdi", self.treaty_flow_b));
         terms.push(("Spese fisse dello Stato", -other));
         terms.push(("Interessi sul debito", -self.monthly_interest_b));
         terms

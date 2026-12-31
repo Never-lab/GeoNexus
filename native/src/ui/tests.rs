@@ -425,17 +425,19 @@ fn every_window_blocks_the_game_through_one_condition() {
         events: EventState,
         mandate: MandateState,
         nexus: crate::nexus::NexusState,
+        wars: ActiveWars,
     }
     let blocked = |open: fn(&mut Open)| {
         let mut state = Open::default();
         open(&mut state);
-        let decision = decision_pending(&state.events, &state.mandate, &state.nexus);
+        let decision = decision_pending(&state.events, &state.mandate, &state.nexus, &state.wars);
         let game = game_blocked_by_window(
             &state.overlay,
             &state.gov_ui,
             &state.events,
             &state.mandate,
             &state.nexus,
+            &state.wars,
         );
         (decision, game)
     };
@@ -453,7 +455,19 @@ fn every_window_blocks_the_game_through_one_condition() {
         assert_eq!(blocked(open), (false, true));
     }
     // Windows that wait for an answer.
-    let decisions: [fn(&mut Open); 3] = [
+    let decisions: [fn(&mut Open); 5] = [
+        |s| s.wars.fronts[0].log.prompt = true,
+        |s| {
+            s.wars.aftermath.recap = Some(crate::peace::WarRecap {
+                enemy: "434".into(),
+                days: 40,
+                cost_b: 1.0,
+                forces_lost: 2.0,
+                front: 10.0,
+                approval_change: None,
+                outcome: String::new(),
+            });
+        },
         |s| {
             s.events.pending = Some(crate::events::PendingEvent {
                 template_id: "test".into(),
@@ -1792,7 +1806,7 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
     let wars = ActiveWars::default();
     italy.next_election_day = 180;
     let dl_election =
-        next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("election deadline");
+        next_hud_deadline(10, &italy, &events, &mandate, &wars).expect("election deadline");
     assert_eq!(dl_election.days_left, 170);
     assert_eq!(dl_election.tab, UiTab::Politics);
     assert_eq!(
@@ -1815,8 +1829,7 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
         seed: 42,
         deposit_cp,
     });
-    let dl_bill =
-        next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("bill deadline");
+    let dl_bill = next_hud_deadline(10, &italy, &events, &mandate, &wars).expect("bill deadline");
     assert_eq!(dl_bill.days_left, 5);
     assert!(dl_bill.urgent);
     assert_eq!(dl_bill.politics_sub_tab, Some(PoliticsSubTab::Laws));
@@ -2307,7 +2320,7 @@ fn energy_tab_tells_one_story_with_and_without_bonus() {
 }
 
 /// Text painted by a frame, with the centre of each piece.
-fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Pos2)> {
+pub(super) fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Pos2)> {
     fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
         match shape {
             egui::Shape::Text(text) => out.push((
@@ -2608,4 +2621,106 @@ fn maneuver_draft_lines_add_up_to_the_total() {
         seen[2] |= text.contains("(al tetto)");
     }
     assert_eq!(seen, [true; 3]);
+}
+
+/// #201: a nearer deadline does not hide the treaty to sign.
+#[test]
+fn the_treaty_deadline_stays_beside_a_nearer_one() {
+    let mut italy = crate::economy::economy_for("380").unwrap();
+    italy.next_election_day = 12;
+    let mut wars = ActiveWars::default();
+    assert!(treaty_hud_deadline(10, "380", &wars, true).is_none());
+    let war = &mut wars.fronts[0];
+    war.attacker = "380".into();
+    war.capitulated = true;
+    war.winner = "380".into();
+    war.capitulated_day = Some(8);
+    let near = next_hud_deadline(
+        10,
+        &italy,
+        &EventState::default(),
+        &MandateState::default(),
+        &wars,
+    )
+    .expect("election");
+    assert_eq!(near.tab, UiTab::Politics);
+    let treaty = treaty_hud_deadline(10, "380", &wars, true).expect("treaty");
+    assert_eq!(treaty.tab, UiTab::War);
+    assert!(treaty.days_left > near.days_left);
+}
+
+/// The figures and both deadlines end before the date, for every nation.
+#[test]
+fn the_top_bar_never_runs_over_the_date() {
+    // From the right edge: margin, buttons, speeds and date, plus the gap before it.
+    const RIGHT_SIDE: f32 = 658.0;
+    let deadline = |label, detail: &str, days_left| HudDeadline {
+        label,
+        detail: detail.into(),
+        days_left,
+        tab: UiTab::War,
+        politics_sub_tab: None,
+        urgent: true,
+    };
+    let treaty = deadline("Trattato", "30 giorni", 30);
+    let alert = deadline("Allerta crisi", "Scatta tra 12g", 12);
+    let election = deadline("Prossima scadenza", "Elezioni · 628g", 628);
+    let cases = [
+        vec![&election],
+        vec![&treaty, &election],
+        vec![&treaty, &alert],
+    ];
+    let nations: Vec<NationEconomy> = world_isos()
+        .map(|iso| crate::economy::economy_for(iso).unwrap())
+        .collect();
+    let ctx = egui::Context::default();
+    theme::apply_theme(&ctx);
+    let mut over = Vec::new();
+    for _ in 0..2 {
+        over.clear();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for screen in [1600.0, 1920.0] {
+                for nation in &nations {
+                    let start = draw_hud_nation_chip(ui, nation, &CampaignState::default())
+                        .rect
+                        .width()
+                        + 20.0
+                        + 32.0;
+                    let room = screen - RIGHT_SIDE - start;
+                    for deadlines in &cases {
+                        let rect =
+                            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(room, 48.0));
+                        let layout = egui::Layout::left_to_right(egui::Align::TOP);
+                        ui.scope_builder(
+                            egui::UiBuilder::new().max_rect(rect).layout(layout),
+                            |ui| {
+                                let fit = hud_fit(ui, nation, deadlines);
+                                ui.spacing_mut().item_spacing.x = fit.gap;
+                                for kpi in HudKpi::ALL {
+                                    draw_hud_kpi_chip(
+                                        ui,
+                                        kpi,
+                                        nation,
+                                        false,
+                                        false,
+                                        fit.shows_extra(kpi),
+                                    );
+                                }
+                                draw_hud_deadlines(ui, deadlines, fit);
+                                let end = ui.min_rect().right();
+                                if end > room + 0.5 {
+                                    over.push((screen, nation.name.clone(), end - room, fit));
+                                }
+                                if screen > 1900.0 && nation.iso_num == "380" {
+                                    assert_eq!(fit.dropped, 0, "Italy hides figures at 1920");
+                                }
+                            },
+                        );
+                    }
+                }
+            }
+        });
+        output.textures_delta.clear();
+    }
+    assert!(over.is_empty(), "{} over: {over:#?}", over.len());
 }

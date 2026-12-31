@@ -2467,6 +2467,7 @@ mod tests {
             loser: String::new(),
             allies: Vec::new(),
             capitulated_day: None,
+            log: Default::default(),
         }
     }
 

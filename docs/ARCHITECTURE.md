@@ -57,6 +57,7 @@ testati restano raggiungibili da `crate::ui`.
 | `diplomacy.rs` | Trattati e proposte, negoziazione (`evaluate_treaty_acceptance`, `propose_detailed_treaty`, `renew_treaty`, `revoke_treaty`), vertici a 6 track (`SummitTrack`, `hold_summit`/`hold_summit_roll`), storico (`ExchangeRecord`/`exchange_log`), Federazione Europea, azioni diplomatiche |
 | `foreign.rs` | Azioni verso nazioni estere (alleanza con news #5, guerra con ingresso deterministico co-belligeranti #8, pace, accordi, sanzioni) |
 | `intel.rs` | Agenzie (`Agency::dossier`), budget, posture, operazioni, sanzioni a strumenti (`SanctionInstrument`: commercio, finanza, energia) e coda rappresaglia IA (`pending_sanction_retaliation`, #6), relazioni |
+| `peace.rs` | Dopoguerra: anteprima dei trattati, riparazioni a rate, resistenza e presìdi, integrazione dei territori annessi, reazioni degli altri Paesi, bilancio finale |
 | `war.rs` | Fronti (`WarFront.allies` co-belligeranti #8), difesa in pace, forze, direttive/priorità, briefing, trattati, occupazione/annessione |
 | `news.rs` | `NewsDraft`/`NewsItem` strutturati e `NewsLog` in memoria (categoria, gravità, titolo, corpo, nazione; max 100 voci) |
 | `save.rs` | `NativeSave`, salvataggi multi-slot JSON (`SaveFile`/`SaveMeta`/`SAVE_VERSION`), diagnostica file danneggiati/incompatibili (`scan_save_slots`/`SaveSlotDiagnostic`), export/import backup (`export_save_backup`/`import_save_backup`), migrazione single-slot, reset apertura |

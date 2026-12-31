@@ -266,6 +266,32 @@ Verifica a schermo non eseguita.
 - I salvataggi vecchi si caricano: gli effetti si ricavano dalle dottrine già adottate.
 - Solo test automatici, salvo quanto scritto nella PR: accettazione a schermo di Nicholas.
 
+## Esiti della guerra e trattati: `#193`, `#200`, `#201`, `#213`, ritmo di `#181` (2026-12-31, branch `fix/v1.12.0-war-outcomes`)
+
+- **Causa del fronte fermo (`#193`):** con l'Italia contro la Libia la scheda mostrava 79 contro 48,
+  ma dal giorno dopo la Libia schierava 78. Mancavano la sua mobilitazione, che parte il giorno
+  dopo, e gli alleati passivi. Il sabotaggio non c'entrava: nella simulazione non c'è stato alcun
+  salto del fronte. Ora la scheda usa le stesse forze della battaglia.
+- **Ritmo (`#181`):** un fronte si trincera tra 90 e 365 giorni di guerra; poi chi avanza prende il
+  30% del terreno, il 65% con un'Offensiva. Russia-Ucraina in 63 giorni passa da circa +36 a meno di +15 punti.
+- **Scheda Guerra:** variazione a 7 e 30 giorni, ritmo previsto, cause che frenano (alleati,
+  logoramento, trincee, sabotaggi), spesa e forze perse. Il cessate il fuoco mostra costo e
+  condizioni e chiede conferma, anche nella scheda del Paese. Alla fine esce un bilancio.
+- **Capitolazione (`#201`):** il tempo si ferma e una finestra dice cosa cambia per noi e per lo
+  sconfitto con ogni trattato. Occupazione e Annessione chiedono conferma. Con «Decidi dopo» la
+  scadenza resta nella barra, accanto a quella più vicina. Le voci della barra non coprono più la
+  data: se manca spazio si stringono e tolgono, una alla volta, le cifre secondarie.
+- **Riparazioni e occupazione (`#213`):** le riparazioni valgono il 9% del PIL dello sconfitto in 36
+  rate, pagate anche a debito. L'occupazione rende un tributo, costa un presidio e ha una resistenza
+  che al 100% libera il Paese. Si può rinforzare il presidio o ritirarsi.
+- **Annessione (`#200`):** alleati e vicini dell'annesso peggiorano le relazioni, di più se la guerra
+  l'abbiamo iniziata noi, e fino a sei grandi Paesi mettono sanzioni. PIL, popolazione e centrali
+  arrivano a rate in 24-48 mesi; il presidio resta finché c'è resistenza. Non si annette un Paese
+  oltre due volte più grande per PIL o popolazione.
+- I salvataggi precedenti si caricano. Nuovo modulo `peace.rs`.
+- Finestre, scheda Guerra e barra osservate a 1600x900 in una partita preparata, senza mouse. Restano
+  da provare a mano una guerra intera e i clic; l'approvazione è di Nicholas.
+
 ## Ordini di guerra e salvataggi: `#202`, `#198` (2026-12-31, branch `fix/v1.11.0-war-orders-and-saves`)
 
 Verificati solo con i test automatici: **la prova a schermo non è stata eseguita**.

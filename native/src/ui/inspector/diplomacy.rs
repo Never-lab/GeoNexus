@@ -561,7 +561,13 @@ pub(crate) fn draw_inspector_diplomacy(
                 enabled,
             );
             let response = themed_tooltip(response, enabled, &tooltip);
-            if response.clicked() && enabled {
+            if response.clicked()
+                && enabled
+                && matches!(action, crate::foreign::ForeignAction::ProposePeace)
+            {
+                sfx.play(SfxKind::UiClick);
+                world_ui.peace_confirm = Some(target.clone());
+            } else if response.clicked() && enabled {
                 sfx.play(SfxKind::UiClick);
                 notice.message = run_foreign_action(player_iso,
                     &mut world.intel,
@@ -579,6 +585,32 @@ pub(crate) fn draw_inspector_diplomacy(
             }
         }
     });
+    if at_war
+        && draw_ceasefire_confirm(
+            ui,
+            &world.wars,
+            player_iso,
+            &target,
+            clock.day,
+            world_ui,
+            sfx,
+        )
+    {
+        notice.message = run_foreign_action(
+            player_iso,
+            &mut world.intel,
+            &mut world.wars,
+            &mut world.diplomacy,
+            &world.campaign,
+            economies,
+            &target,
+            crate::foreign::ForeignAction::ProposePeace,
+            clock.day,
+            news,
+            None,
+            sfx,
+        );
+    }
     if !at_war && !target_annexed {
         ui.add_space(8.0);
         let confirming_war = world_ui.war_declare_confirm.as_deref() == Some(target.as_str());

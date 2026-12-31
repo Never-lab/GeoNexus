@@ -242,6 +242,32 @@ Not checked on screen.
 - Old saves load: the effects are derived from the doctrines already adopted.
 - Automated tests only, except what the PR says: on-screen acceptance is Nicholas's.
 
+## War outcomes and treaties: `#193`, `#200`, `#201`, `#213`, pace of `#181` (2026-12-31, branch `fix/v1.12.0-war-outcomes`)
+
+- **Why the front stood still (`#193`):** with Italy against Libya the panel showed 79 against 48,
+  but Libya deployed 78 from the next day on. Its mobilization, which starts the day after, and its
+  passive allies were missing. Sabotage had no part: the simulation showed no jump of the front.
+  The panel now uses the forces that actually fight.
+- **Pace (`#181`):** a front digs in between 90 and 365 days of war; after that an advance takes 30%
+  of the ground, 65% with an offensive. Russia-Ukraine over 63 days goes from about +36 to less than +15 points.
+- **War tab:** change over 7 and 30 days, expected pace, what slows the advance (allies, exhaustion,
+  trenches, sabotage), money spent and forces lost. The ceasefire shows cost and conditions and asks
+  for confirmation, in the country panel too. A summary closes the war.
+- **Capitulation (`#201`):** time stops and a window tells what each treaty changes for us and for
+  the loser. Occupation and Annexation ask for confirmation. After "Decidi dopo" the deadline stays
+  in the bar, beside the nearest one. The bar no longer runs over the date: when room is short its
+  items move closer and drop their secondary figures one at a time.
+- **Reparations and occupation (`#213`):** reparations are 9% of the loser's GDP in 36 instalments,
+  paid even on credit. An occupation yields a levy, costs a garrison and has a resistance that frees
+  the country at 100%. The garrison can be reinforced or withdrawn.
+- **Annexation (`#200`):** allies and neighbours of the annexed state worsen relations, more so if we
+  started the war, and up to six major countries impose sanctions. GDP, population and plants arrive
+  in instalments over 24-48 months; the garrison stays while there is resistance. A country more than
+  twice as large by GDP or population cannot be annexed.
+- Earlier saves still load. New module `peace.rs`.
+- Windows, War tab and top bar were observed at 1600x900 in a staged game, without a mouse. A whole
+  war and the clicks still need a manual check; approval is up to Nicholas.
+
 ## War orders and saves: `#202`, `#198` (2026-12-31, branch `fix/v1.11.0-war-orders-and-saves`)
 
 Verified with automated tests only: **no on-screen check was done**.
