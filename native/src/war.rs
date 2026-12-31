@@ -873,12 +873,7 @@ fn front_shift(
 }
 
 fn order_cost_b(nation: &NationEconomy, effects: OrderEffects, commit: ForceCommit) -> f64 {
-    if effects.cost_share <= 0.0 {
-        return 0.0;
-    }
-    let monthly = nation.gdp_b / 12.0 * effects.cost_share * (commit.land / 100.0);
-    // The treasury counts in cents of a billion: a small country still pays.
-    round2(monthly / 30.0).max(0.01)
+    nation.gdp_b / 12.0 * effects.cost_share * (commit.land / 100.0) / 30.0
 }
 
 /// Daily price of the war for one side, with the order it is following.
@@ -889,10 +884,9 @@ fn pay_order(nation: &mut NationEconomy, effects: OrderEffects, commit: ForceCom
         100.0,
     ));
     attrit(nation, commit, effects.losses);
-    let cost_b = order_cost_b(nation, effects, commit);
-    if cost_b > 0.0 {
-        nation.move_treasury(-cost_b);
-    }
+    // Not `move_treasury`: a small country pays a few millions a day, and rounding
+    // them every day would add up to another price than the one shown.
+    nation.treasury_b -= order_cost_b(nation, effects, commit);
     if effects.approval > 0.0 {
         nation.shift_approval(-effects.approval);
     }
@@ -3391,6 +3385,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Four weeks of the whole game, before the monthly accounts close.
+    #[test]
+    fn an_offensive_costs_every_economy_the_same_share_of_gdp() {
+        use crate::{nexus::ScenarioId, sim::harness::Run};
+        const DAYS: u32 = 28;
+        for iso in ["233", "380", "840"] {
+            let play = |directive| {
+                let mut run = Run::new(iso, ScenarioId::Sandbox2026, 7);
+                run.wars.fronts = vec![front(iso, "040", 0)];
+                set_directive(&mut run.wars, iso, true, 0, directive).expect("directive");
+                set_priority(&mut run.wars, iso, true, 0, ReinforcementPriority::High)
+                    .expect("priority");
+                run.advance(DAYS);
+                run
+            };
+            let (limited, offensive) = (
+                play(CampaignDirective::Limited),
+                play(CampaignDirective::Offensive),
+            );
+            let paid = limited.player().treasury_b - offensive.player().treasury_b;
+            let shown = order_forecast(
+                &offensive.wars,
+                &offensive.nations,
+                &offensive.intel,
+                iso,
+                0,
+                CampaignDirective::Offensive,
+                ReinforcementPriority::High,
+            )
+            .expect("forecast")
+            .cost_b
+                * f64::from(DAYS);
+            let due = offensive.player().gdp_b / 12.0 * 0.035 * f64::from(DAYS) / 30.0;
+            eprintln!("{iso}: paid {paid:.4}, shown {shown:.4}, due {due:.4}");
+            assert!((paid / due - 1.0).abs() < 0.02, "{iso}: {paid} vs {due}");
+            assert!(
+                (paid / shown - 1.0).abs() < 0.02,
+                "{iso}: {paid} vs {shown}"
+            );
         }
     }
 
