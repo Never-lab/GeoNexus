@@ -9,7 +9,7 @@ python tools/asset_tank.py plan | geometry | texture | import
 """
 
 from asset_kit import Model, chaikin, rect, run_pipeline, site
-from vehicle_kit import block, extrude_side, levels, prism, z_of
+from vehicle_kit import block, extrude_side, levels, prism, running_gear, z_of
 
 BUDGET = 2000
 MATERIALS = {
@@ -45,16 +45,7 @@ def build(plan):
     side_view = lambda layer: [(x - 110, y) for x, y in plan[layer][0]["points"]]
 
     # --- running gear
-    loop = chaikin(side_view("SIDE_TRACK"), 1, closed=True)
-    for side in (-1, 1):
-        extrude_side(m, "Track", loop, side * (tx - tw / 2), side * (tx + tw / 2))
-        for item in plan["WHEEL"]:
-            y, r = item["center"][1], item["radius"] / 100
-            m.lathe("Wheel", (side * (tx + tw / 2 - 0.004), r + 0.006, z_of(y)), (side, 0, 0), [(0, r), (0.010, r * 0.94)], 10)
-            m.lathe("Wheel", (side * (tx + tw / 2 + 0.006), r + 0.006, z_of(y)), (side, 0, 0), [(0, r * 0.94), (-0.004, r * 0.45)], 10)
-            m.lathe("Dark", (side * (tx + tw / 2 + 0.001), r + 0.006, z_of(y)), (side, 0, 0), [(0, r * 0.45), (0.006, r * 0.30)], 8, cap_end=True)
-        for y, h in ((71, 7.6), (6, 7.4)):  # idler and sprocket
-            m.lathe("Wheel", (side * (tx + tw / 2 - 0.002), h / 100, z_of(y)), (side, 0, 0), [(0, 0.033), (0.008, 0.026)], 10, cap_end=True)
+    running_gear(m, chaikin(side_view("SIDE_TRACK"), 1, closed=True), tx, tw, plan["WHEEL"], ((71, 7.6), (6, 7.4)))
 
     # --- hull: tub between the tracks, sponsons above them
     profile = side_view("SIDE_HULL")

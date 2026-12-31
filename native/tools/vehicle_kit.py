@@ -147,3 +147,45 @@ def mast(m, mat, x, z, y0, y1, arms=((0.55, 0.05), (0.8, 0.032)), radius=0.006):
     m.hard_lathe(mat, (x, 0, z), [(y0, radius), (y1, radius * 0.45)], 6, cap_end=True)
     for f, w in arms:
         m.box(mat, (x, y0 + (y1 - y0) * f, z), (w, 0.005, 0.006), bottom=True)
+
+
+def running_gear(m, loop, tx, tw, wheels, ends):
+    """Tracks at x = +-tx, road wheels from the plan, idler and sprocket at `ends` (y, height)."""
+    for side in (-1, 1):
+        extrude_side(m, "Track", loop, side * (tx - tw / 2), side * (tx + tw / 2))
+        for item in wheels:
+            y, r = item["center"][1], item["radius"] / 100
+            m.lathe("Wheel", (side * (tx + tw / 2 - 0.004), r + 0.006, z_of(y)), (side, 0, 0), [(0, r), (0.010, r * 0.94)], 10)
+            m.lathe("Wheel", (side * (tx + tw / 2 + 0.006), r + 0.006, z_of(y)), (side, 0, 0), [(0, r * 0.94), (-0.004, r * 0.45)], 10)
+            m.lathe("Dark", (side * (tx + tw / 2 + 0.001), r + 0.006, z_of(y)), (side, 0, 0), [(0, r * 0.45), (0.006, r * 0.30)], 8, cap_end=True)
+        for y, h in ends:
+            m.lathe("Wheel", (side * (tx + tw / 2 - 0.002), h / 100, z_of(y)), (side, 0, 0), [(0, 0.033), (0.008, 0.026)], 10, cap_end=True)
+
+
+def blended_body(m, width, above, below, axis, stations):
+    """Aircraft body from tail to nose: `width`, `above` and `below` are functions of plan y."""
+    upper = ((0.0, 1.0), (0.32, 0.94), (0.62, 0.66), (1.0, 0.0))
+    lower = ((1.0, 0.0), (0.72, 0.74), (0.40, 1.0), (0.0, 1.0))
+    for shape, high, sign in ((upper, above, 1), (lower, below, -1)):
+        for side in (-1, 1):
+            rows = [[(side * width(y) * a, axis + sign * high(y) * b, z_of(y)) for a, b in shape] for y in stations]
+            normals = []
+            for r, y in enumerate(stations):
+                y0, y1 = stations[max(r - 1, 0)], stations[min(r + 1, len(stations) - 1)]
+                slope = ((width(y1) + high(y1)) - (width(y0) + high(y0))) / 2 / ((y1 - y0) / 100)
+                line = []
+                for c in range(len(shape)):
+                    (a0, b0), (a1, b1) = shape[max(c - 1, 0)], shape[min(c + 1, len(shape) - 1)]
+                    dx, dy = (a1 - a0) * width(min(y, 96)), (b1 - b0) * high(min(y, 96))
+                    nx, ny = abs(dy), abs(dx)
+                    if shape[c][0] == 0.0:
+                        nx = 0.0
+                    k = math.hypot(nx, ny) or 1.0
+                    line.append((side * nx / k, sign * ny / k, slope))
+                normals.append(line)
+            m.grid("Body", rows[:-2], normals[:-2])
+            m.grid("Wing", rows[-3:], normals[-3:])  # radome
+    tail = stations[0]
+    ring = [(width(tail) * a, above(tail) * b) for a, b in upper] + [(width(tail) * a, -below(tail) * b) for a, b in lower[1:]]
+    ring += [(-x, y) for x, y in reversed(ring) if x > 1e-6]
+    m.face("Dark", [(x, axis + y, z_of(tail)) for x, y in ring], (0, 0, 1))

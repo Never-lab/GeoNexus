@@ -10,7 +10,7 @@ python tools/asset_fighter.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, lerp, polyline_at, run_pipeline
-from vehicle_kit import contour, flat, levels, z_of
+from vehicle_kit import blended_body, contour, flat, levels, z_of
 
 BUDGET = 1500
 MATERIALS = {
@@ -48,31 +48,7 @@ def build(plan):
     below = lambda y: polyline_at(belly, y) / 100
 
     # --- blended body: soft back and belly meeting at a sharp chine
-    stations = [5, 9, 14, 22, 32, 44, 54, 62, 67, 72, 78, 85, 91, 95.5, 99]
-    upper = ((0.0, 1.0), (0.32, 0.94), (0.62, 0.66), (1.0, 0.0))
-    lower = ((1.0, 0.0), (0.72, 0.74), (0.40, 1.0), (0.0, 1.0))
-    for shape, high, sign in ((upper, above, 1), (lower, below, -1)):
-        for side in (-1, 1):
-            rows = [[(side * width(y) * a, axis + sign * high(y) * b, z_of(y)) for a, b in shape] for y in stations]
-            normals = []
-            for r, y in enumerate(stations):
-                y0, y1 = stations[max(r - 1, 0)], stations[min(r + 1, len(stations) - 1)]
-                slope = ((width(y1) + high(y1)) - (width(y0) + high(y0))) / 2 / ((y1 - y0) / 100)
-                line = []
-                for c in range(len(shape)):
-                    (a0, b0), (a1, b1) = shape[max(c - 1, 0)], shape[min(c + 1, len(shape) - 1)]
-                    dx, dy = (a1 - a0) * width(min(y, 96)), (b1 - b0) * high(min(y, 96))
-                    nx, ny = abs(dy), abs(dx)
-                    if shape[c][0] == 0.0:
-                        nx = 0.0
-                    k = math.hypot(nx, ny) or 1.0
-                    line.append((side * nx / k, sign * ny / k, slope))
-                normals.append(line)
-            m.grid("Body", rows[:-2], normals[:-2])
-            m.grid("Wing", rows[-3:], normals[-3:])  # radome
-    ring = [(width(5) * a, above(5) * b) for a, b in upper] + [(width(5) * a, -below(5) * b) for a, b in lower[1:]]
-    ring += [(-x, y) for x, y in reversed(ring) if x > 1e-6]
-    m.face("Dark", [(x, axis + y, z_of(5)) for x, y in ring], (0, 0, 1))
+    blended_body(m, width, above, below, axis, [5, 9, 14, 22, 32, 44, 54, 62, 67, 72, 78, 85, 91, 95.5, 99])
 
     # --- engine nozzle with its glow
     m.lathe("Dark", (0, axis, z_of(7)), (0, 0, 1), [(0, 0.041), (0.030, 0.038), (0.056, 0.030)], 12)

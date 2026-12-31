@@ -110,6 +110,11 @@ script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
 | `frigate` | 871 | 7 | — |
 | `tank` | 1.916 | 6 | `IdPanel` amico/nemico su tetto e fianchi della torretta |
 | `fighter` | 632 | 6 | `IdPanel` amico/nemico su estremità di ali e derive; ugello acceso (`Burner`) |
+| `tank_enemy` | 1.986 | 5 | `IdPanel` su freccia del tetto, «occhi» e fari |
+| `fighter_enemy` | 942 | 6 | `IdPanel` su ali, derive, «occhi» e testate; due ugelli accesi (`Burner`) |
+
+`tank_enemy` e `fighter_enemy` sono i modelli del nemico, più aggressivi: slot nuovi, da collegare
+in fase 5. `tank` e `fighter` restano quelli del giocatore e degli alleati.
 
 ### Restano procedurali
 
