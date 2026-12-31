@@ -82,20 +82,20 @@ passare il nucleare per le stesse fasi `texture` e `import`.
 | `wind` | 2.842 | 3 rotori animati | approvazione visiva |
 | `gas` | 3.604 | — | ventole del condensatore ferme |
 | `coal` | 3.018 | fumo dal camino | approvazione visiva |
-| `solar` | 1.718 | — | approvazione visiva |
-| `city_skyline` | 2.262 | blackout (materiale `Light`), altezza per PIL | approvazione visiva |
+| `solar` | 2.418 | — | approvazione visiva |
+| `city_skyline` | 2.352 | blackout (materiale `Light`), altezza per PIL | approvazione visiva |
 | `ai_datacenter` | 3.828 | attivo/standby (`LightCyan`, `LightViolet`), anello pulsante | approvazione visiva; provare standby e Globo |
 | `carrier` | 702 | anello d'allerta e radar aggiunti dal motore | approvazione visiva |
 | `airliner` | 700 | slot nuovo | guardarlo da vicino in gioco |
 | `drone` | 966 | slot nuovo, elica `rotor_0`; usato nei raid di droni | prova in gioco |
-| `construction` | 1.890 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
+| `construction` | 2.290 | slot nuovo; sostituisce ogni centrale o data center in costruzione | approvazione visiva |
 | `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
 | `globe` | 1.280 | UV equirettangolari; oceano WGSL e Blue Marble restano nel motore | approvazione visiva in gioco |
 
 ### In revisione: fasi 1–4 fatte, non ancora nel gioco (v1.12.0, #242 e #244)
 
-I GLB texturizzati sono locali: si rigenerano con `texture`. Mancano il giudizio di
-Nicholas sulle anteprime e la fase 5.
+I GLB texturizzati sono locali: si rigenerano con `texture`. Nicholas ha approvato le
+anteprime il 2026-12-31. Manca la fase 5: questi slot non esistono ancora nel motore.
 
 | Slot | Triangoli | Stati di gioco | Note |
 |---|---:|---|---|
@@ -104,7 +104,6 @@ Nicholas sulle anteprime e la fase 5.
 | `town` | 2.322 | blackout, come sopra più `GlassTeal` | livello intermedio |
 | `airport` | 1.860 | blackout (`Light`, `Window`, `GlassBlue`) | aerei fermi, parte della mesh; pista verso +Z |
 | `fishing_boat` | 740 | — | prua verso −Z, base dello scafo a Y=0 |
-| `city_skyline` | 2.352 | blackout come oggi | nuova versione con superfici e tetti piani in bitume; in gioco c'è ancora quella da 2.262 |
 | `mountain_peak` | 2.878 | — | massiccio, texture 1024; ruotabile |
 | `mountain_ridge` | 2.878 | — | tratto di cresta, da ripetere lungo la catena; texture 1024; ruotabile |
 | `mountain_hills` | 2.660 | — | colline boscose; texture 1024; ruotabile |
@@ -112,14 +111,15 @@ Nicholas sulle anteprime e la fase 5.
 | `river_bank` | 820 | — | tratto di riva, da ripetere lungo il fiume; ruotabile |
 | `river_rocks` | 522 | — | isolotto e scogli in mezzo al fiume; ruotabile |
 
-I nove siti già in gioco (`nuclear`, `coal`, `gas`, `hydro`, `solar`, `wind`, `port`,
-`construction`, `ai_datacenter`) hanno le stesse superfici, con la geometria di prima:
-solo `solar` (2.418 triangoli) e `construction` (2.290) aggiungono ciuffi d'erba. Anche
-qui il GLB in gioco resta il precedente fino alla fase 5. Nicholas ha approvato
-le anteprime dei nove siti il 2026-12-31; manca la prova in partita. `dressed(…, Nome=(ricetta,
-ripetizioni, tinta))` cambia una superficie su un solo modello.
+`city_skyline` e i nove siti (`nuclear`, `coal`, `gas`, `hydro`, `solar`, `wind`, `port`,
+`construction`, `ai_datacenter`) hanno le stesse superfici e sono **già in gioco**, approvati da
+Nicholas sulle anteprime. La geometria dei siti è quella di prima: solo `solar` e `construction`
+aggiungono ciuffi d'erba. `dressed(…, Nome=(ricetta, ripetizioni, tinta))` cambia una superficie
+su un solo modello. Le versioni in gioco fino alla v1.11.0 si recuperano dalla storia:
+`git show 5264241:native/src/assets/models/<slot>.glb`.
 
-I GLB texturizzati pesano da 1,1 a 4,3 MB l'uno: il peso va valutato prima della fase 5.
+Per i modelli con queste superfici `import` usa `slim_glb.slim(…, small=0)`: colore a grandezza
+piena (mattoni e giunti si perderebbero), rilievo e rugosità dimezzati.
 
 `village`, `town` e `city_skyline` usano lo stesso incrocio di strade e le stesse
 vernici: i pezzi comuni sono in `tools/settlement_kit.py`. L'ombra di `village`, `town`

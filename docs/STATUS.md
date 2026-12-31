@@ -195,6 +195,19 @@ Gate Rust eseguiti (613 test). Nel gioco reale (Russia, fronte ucraino) carri e 
 con mimetica, orientamento e colori giusti; navi, caccia e drone con le texture nuove sono stati
 guardati solo nei render. Nicholas ha approvato i modelli sulle preview, con i soldati a 0,16.
 
+## Superfici dei siti e modelli della mappa viva: `#242`, `#244` (2026-12-31, branch `feat/v1.12.0-map-life-models`)
+
+- Le sei centrali, `port`, `construction`, `ai_datacenter` e `city_skyline` hanno in gioco superfici
+  dettagliate (cemento gettato, mattoni, lamiera, asfalto, roccia). Nessuna modifica al codice Rust:
+  pale, vapore, fumo e blackout sono quelli di prima. Il peso dei dieci file scende da 17,5 a 14,5 MB.
+- Modelli pronti ma **non ancora nel motore**: `village`, `town`, `airport`, `pylon`, `fishing_boat`,
+  tre pezzi di montagna, `bridge`, `river_bank`, `river_rocks`.
+- Le superfici sono generate da `tools/surface_kit.py`; servono Pillow e numpy, solo per rifare i modelli.
+
+Nel gioco reale (Italia, mappa piatta) i dieci modelli sono stati guardati da vicino con vapore, fumo,
+pale, cantiere, data center acceso e fermo, blackout su Roma. Non provati: Globo e prestazioni.
+Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
+
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Ogni obiettivo parte dalle cifre del primo giorno (`GoalStart`) e ha una durata: 90 giorni per
