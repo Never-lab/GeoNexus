@@ -96,6 +96,21 @@ raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 (fronte, misura, colori, pannelli amico/nemico) senza toccare la geometria. Prima
 stavano in `native/models/`, che la release non distribuisce.
 
+### Rifatti per la v1.12.0 (issue #246): fase 4, non ancora importati
+
+`cargo_ship`, `tanker`, `cruise_ship`, `frigate`, `tank` e `fighter` hanno ora planimetria,
+script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
+`tools/vehicle_kit.py`. In gioco restano i modelli precedenti fino alla fase 5.
+
+| Slot | Triangoli | Materiali | Stati di gioco |
+|---|---:|---:|---|
+| `cargo_ship` | 1.749 | 8 | — |
+| `tanker` | 1.783 | 7 | — |
+| `cruise_ship` | 1.826 | 8 | — |
+| `frigate` | 871 | 7 | — |
+| `tank` | 1.916 | 6 | `IdPanel` amico/nemico su tetto e fianchi della torretta |
+| `fighter` | 632 | 6 | `IdPanel` amico/nemico su estremità di ali e derive; ugello acceso (`Burner`) |
+
 ### Restano procedurali
 
 | Asset | Perché |
