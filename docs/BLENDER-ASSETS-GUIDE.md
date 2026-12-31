@@ -33,9 +33,12 @@ Al riavvio del gioco, il motore rileva i file presenti e sostituisce **1-a-1** i
 | `city_skyline.glb` | Skyline Urbano / Capitale |
 | `carrier.glb` | Portaerei (Task Force sugli Stretti strategici) |
 | `frigate.glb` | Fregata di Pattugliamento |
-| `fighter.glb` | Caccia |
-| `tank.glb` | Divisione Corazzata / Carro sui fronti di guerra |
-| `soldier.glb` | Squadra di Fanteria Tattica accanto ai carri sui fronti di guerra |
+| `fighter.glb` | Caccia del giocatore e degli alleati |
+| `fighter_enemy.glb` | Caccia nemico |
+| `tank.glb` | Divisione Corazzata / Carro del giocatore e degli alleati |
+| `tank_enemy.glb` | Carro nemico |
+| `soldier.glb` | Fanteria del giocatore e degli alleati accanto ai carri |
+| `soldier_enemy.glb` | Fanteria nemica |
 | `cargo_ship.glb` | Nave Cargo / Portacontainer sulle rotte marittime |
 | `missile.glb` | Missile Tattico Aria-Terra lanciato dai caccia sui fronti |
 | `cruise_ship.glb` | Nave da Crociera oceanica |
@@ -60,11 +63,11 @@ Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione
 3. **Orientamento in Blender:**
    - **Alto:** asse `+Z` di Blender (l'esportatore glTF con `+Y Up` attivo lo converte automaticamente in `+Y` per Bevy).
    - **Prua / Fronte** (per navi, aerei, carri armati): punta verso **`+Y` di Blender**. L'esportatore glTF `+Y Up` mappa `(x, y, z) → (x, z, -y)`: `+Y` in Blender diventa **`-Z`** in glTF/Bevy, cioè il fronte di marcia del gioco (stessa convenzione dei modelli procedurali). Verificato su Blender 5.3.1 con export di prova (`-Y` finisce su `+Z`, quindi sarebbe invertito).
-   - **Eccezione:** `tank`, `fighter`, `frigate`, `cruise_ship` e `soldier` sono esportati con il fronte su `+Z`. Un file con questi nomi in `models/` viene girato dal motore; per la versione nell'eseguibile ci pensa `native/tools/standardize_models.py`, che uniforma anche misura e colori (e include `cargo_ship`, già su `-Z`). Dopo un nuovo export, sostituisci `native/assets/authoring/<slot>/<slot>_before.glb` e rilancia lo script.
+   - **Eccezione:** `tank`, `tank_enemy`, `fighter`, `fighter_enemy`, `frigate`, `cruise_ship`, `soldier` e `soldier_enemy` sono attesi con il fronte su `+Z`: un file con questi nomi in `models/` viene girato dal motore.
    - Le dimensioni sulla mappa stanno tutte in `map_size` (`native/src/world3d/mod.rs`).
-   - Il materiale `IdPanel` prende il colore amico/nemico (carri, caccia, fanteria).
+   - Il materiale `IdPanel` prende il colore amico/nemico (carri, caccia, fanteria). Se ha una texture, il colore la moltiplica: falla quasi bianca.
 4. **Budget poligoni (per restare a 100+ FPS):**
-   - Stile consigliato: miniature di sfondo **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello. I modelli "hero" smooth fatti in Blender (`tank`, `cargo_ship`, `cruise_ship`, `fighter`) usano invece loft a spline, bevel multi-segmento e shading liscio con ~**8.500–15.600 triangoli**, restando in budget per il rendering real-time.
+   - Stile consigliato: miniature di sfondo **Low-Poly PBR tattico** (*War Room / Civilization / Victoria 3*), **`300 – 2.000` triangoli** per modello.
    - Usa materiali **Principled BSDF** (colore base, roughness, metallic, eventuale emissione per luci finestre/neon AI). Evita texture 4K su miniature piccole (`512×512` o solo colori PBR bastano e pesano pochi KB).
 5. **Esportazione da Blender (`File → Export → glTF 2.0 (.glb/.gltf)`):**
    - Format: **`glTF Binary (.glb)`**

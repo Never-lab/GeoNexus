@@ -44,4 +44,5 @@ native/assets/authoring/**/*.tcraft
 native/assets/authoring/**/*_texturecraft.glb
 native/assets/authoring/**/*_pass*.png
 native/assets/authoring/**/*_textured_*.png
+native/assets/authoring/_surfaces/war_*.png
 native/tools/__pycache__/

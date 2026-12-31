@@ -210,7 +210,7 @@ Embedded in the binary, so no external folder is needed at runtime:
   `native/tools/build_blue_marble_ktx2.py`. The source `world.topo.bathy.200401.3x5400x2700.png`
   stays in the same folder but is not embedded. NASA Blue Marble: Next
   Generation, January 2004, public domain; credit Reto Stöckli / NASA Earth Observatory;
-- `native/src/assets/models/*.glb`: 20 3D models (census in
+- `native/src/assets/models/*.glb`: 24 3D models (census in
   `native/assets/authoring/README.md`, credits in the folder's `CREDITS.md`);
 - the WGSL shaders in `native/src/shaders/`.
 

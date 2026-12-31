@@ -89,18 +89,44 @@ coordinate geografiche e normali piatte; paesi, picking, etichette, acqua animat
 e nuvole restano sistemi del motore. Il generatore `tools/asset_globe.py` legge il
 raggio dal DXF e verifica anche winding e cucitura dell'antimeridiano.
 
-### Fatti in Blender dal collaboratore: non rifare
+### Rifatti per la v1.12.0 (issue #246): importati e approvati da Nicholas sulle preview
 
-`tank`, `frigate`, `fighter`, `cruise_ship`, `cargo_ship` e `soldier`: il file del collaboratore è
-`<slot>/<slot>_before.glb`, quello in gioco lo genera `tools/standardize_models.py`
-(fronte, misura, colori, pannelli amico/nemico) senza toccare la geometria. Prima
-stavano in `native/models/`, che la release non distribuisce.
+Planimetria, script e texture del processo comune; gli scafi e i blocchi inclinati stanno in
+`tools/vehicle_kit.py`. I modelli Blender precedenti restano in `<slot>/<slot>_before.glb`.
+
+| Slot | Triangoli | Materiali | Stati di gioco |
+|---|---:|---:|---|
+| `cargo_ship` | 1.749 | 8 | — |
+| `tanker` | 1.783 | 7 | slot nuovo al posto della mesh procedurale; il motore lo ingrandisce di 1,32 (`TANKER_SCALE`) per tenere la misura di prima |
+| `cruise_ship` | 1.826 | 8 | — |
+| `frigate` | 871 | 7 | — |
+| `tank` | 1.916 | 6 | `IdPanel` amico/nemico su tetto e fianchi della torretta |
+| `fighter` | 632 | 6 | `IdPanel` amico/nemico su estremità di ali e derive; ugello acceso (`Burner`) |
+| `tank_enemy` | 1.986 | 5 | `IdPanel` su freccia del tetto, «occhi» e fari |
+| `fighter_enemy` | 942 | 6 | `IdPanel` su ali, derive, «occhi» e testate; due ugelli accesi (`Burner`) |
+| `soldier` | 985 | 5 | `IdPanel` su elmo e spalle; prima 9.104 triangoli |
+| `soldier_enemy` | 1.110 | 4 | come `soldier`, di cui riusa il corpo |
+
+`tank_enemy`, `fighter_enemy` e `soldier_enemy` sono i modelli del nemico, più aggressivi; `tank`,
+`fighter` e `soldier` quelli del giocatore e degli alleati. Nelle guerre fra altri Paesi il motore
+considera nemico l'attaccante.
+
+### Vernici di guerra (issue #246)
+
+`tools/war_paint.py` dà a carri, caccia, drone, fregata, portaerei e soldati superfici dipinte
+(mimetica a chiazze per il giocatore, a schegge per il nemico; lamiere rivettate, ruggine, scrostature,
+fango dal suolo). Le immagini `_surfaces/war_*` si rigenerano da sole: cancellarle dopo aver cambiato
+una ricetta. Il motore cambia solo la tinta di `IdPanel`: l'usura è nella sua texture, che per questo
+deve essere quasi bianca.
+
+Navi e mezzi militari si importano con `python tools/slim_glb.py <slot>…` al posto di
+`asset_<slot>.py import`: dimezza le mappe che in miniatura non si distinguono (circa metà del peso).
 
 ### Restano procedurali
 
 | Asset | Perché |
 |---|---|
-| `missile`, `tanker` | mesh scolpite recenti, leggibili alla scala della mappa |
+| `missile` | mesh scolpita recente, leggibile alla scala della mappa |
 | Rilievi, costa, scie, fumo, archi | terreno ed effetti del motore: fuori da questo processo |
 
 ### Stati di gioco sui GLB

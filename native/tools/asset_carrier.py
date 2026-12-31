@@ -11,9 +11,10 @@ python tools/asset_carrier.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, polyline_at, rect, run_pipeline, site
+from war_paint import war_painted
 
 BUDGET = 3000
-MATERIALS = {
+MATERIALS = war_painted({
     "Hull": {"color": "#7C8993", "roughness": 0.50, "metallic": 0.40, "variation": ("#66727C", 0.45, 6)},
     "Boot": {"color": "#8E2F2A", "roughness": 0.65, "metallic": 0.10},
     "Deck": {"color": "#40474D", "roughness": 0.88, "metallic": 0.10, "variation": ("#33393E", 0.5, 8)},
@@ -23,7 +24,7 @@ MATERIALS = {
     "Glass": {"color": "#1C3348", "roughness": 0.10, "metallic": 0.60},
     "Jet": {"color": "#C5CCD2", "roughness": 0.40, "metallic": 0.45},
     "Dark": {"color": "#23292E", "roughness": 0.80, "metallic": 0.20},
-}
+})
 
 RECT = "rectang"
 PLAN = {

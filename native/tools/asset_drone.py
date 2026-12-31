@@ -8,16 +8,17 @@ python tools/asset_drone.py plan | geometry | texture | import
 import math
 
 from asset_kit import Model, chaikin, run_pipeline, site
+from war_paint import war_painted
 
 BUDGET = 1200
-MATERIALS = {
+MATERIALS = war_painted({
     "Body": {"color": "#AEB8BF", "roughness": 0.48, "metallic": 0.25, "variation": ("#98A3AB", 0.4, 5)},
     "Wing": {"color": "#97A3AC", "roughness": 0.48, "metallic": 0.25, "variation": ("#83909A", 0.4, 5)},
     "Dark": {"color": "#252C32", "roughness": 0.45, "metallic": 0.35},
     "Red": {"color": "#C23A2C", "roughness": 0.50, "metallic": 0.05},
     "Missile": {"color": "#59643F", "roughness": 0.60, "metallic": 0.15},
     "Propeller": {"color": "#30373D", "roughness": 0.40, "metallic": 0.30},
-}
+})
 ROTOR = ("Propeller",)
 
 PLAN = {

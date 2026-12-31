@@ -2461,7 +2461,7 @@ pub(crate) fn animate_battle_combat(
                         let ridge_clearance = (ridge_peak + 0.12 - mid_z).max(0.0);
 
                         if let Some(vfx) = volumetric.as_deref() {
-                            let flash_s = map_unit_scale(map_h, 0.28);
+                            let flash_s = s_scale * 0.93;
                             commands.queue(emit_puff(
                                 vfx,
                                 vfx.fireball_for_age(0.05),
