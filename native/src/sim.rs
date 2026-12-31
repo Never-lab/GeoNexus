@@ -617,7 +617,12 @@ mod tests {
     }
 
     fn progress(run: &Run) -> crate::nexus::ScenarioProgress {
-        crate::nexus::evaluate_scenario_progress(&run.nexus, run.player(), run.clock.day)
+        crate::nexus::evaluate_scenario_progress(
+            &run.nexus,
+            &run.mandate.council,
+            run.player(),
+            run.clock.day,
+        )
     }
 
     /// A player who works for the goal every ten days, with the same actions the
@@ -766,6 +771,133 @@ mod tests {
             }
         }
         assert!(stuck.is_empty(), "cannot be won: {stuck:?}");
+    }
+
+    fn set_player(run: &mut Run, act: impl FnOnce(&mut crate::economy::NationEconomy)) {
+        let iso = run.iso.clone();
+        act(run
+            .nations
+            .iter_mut()
+            .find(|nation| nation.iso_num == iso)
+            .expect("player"));
+    }
+
+    #[test]
+    fn issue188_three_doctrines_on_the_first_day_and_waiting_never_win() {
+        for iso in ["380", "840", "818", "566"] {
+            for path in ["nuc", "fis"] {
+                let mut run = Run::new(iso, ScenarioId::Sandbox2026, 5);
+                set_player(&mut run, |player| {
+                    player.political_capital = 100.0;
+                    player.treasury_b = 1000.0;
+                });
+                let index = run.nations.iter().position(|n| n.iso_num == iso).unwrap();
+                for tier in 1..=3 {
+                    crate::nexus::unlock_doctrine(
+                        &mut run.nexus,
+                        &mut run.nations[index],
+                        true,
+                        0,
+                        &format!("{path}_t{tier}"),
+                    )
+                    .expect("doctrine");
+                }
+                run.advance(crate::council::scenario_days(ScenarioId::Sandbox2026));
+                assert_eq!(
+                    run.mandate.council.scenario_won,
+                    Some(false),
+                    "{iso} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn issue189_three_maneuvers_on_the_first_day_do_not_save_egypt_by_day_70() {
+        use crate::economy::{confirm_tax_maneuver, TaxManeuverDraft};
+        let mut run = Run::new("818", ScenarioId::DebtRescue, 5);
+        for (field, rate) in [("income", 40.1), ("vat", 17.0), ("welfare", 5.0)] {
+            let mut draft = TaxManeuverDraft::default();
+            draft.set(field, rate);
+            confirm_tax_maneuver(
+                "818",
+                &mut run.nations,
+                &run.market,
+                &run.wars,
+                &run.diplomacy,
+                0,
+                &draft,
+                true,
+            )
+            .expect("maneuver");
+        }
+        // The rally, the debate and the end of the strike of the issue.
+        run.advance(60);
+        set_player(&mut run, |player| player.shift_approval(20.0));
+        run.advance(10);
+        assert_eq!(run.mandate.council.scenario_won, None);
+        // Even with the figures of the goal in hand it has to last.
+        for day in 70..170 {
+            set_player(&mut run, |player| {
+                player.spread_bps = 100.0;
+                player.monthly_balance_b = 1.0;
+            });
+            run.advance(1);
+            assert_eq!(run.mandate.council.scenario_won, None, "day {day}");
+        }
+    }
+
+    #[test]
+    fn issue218_nobody_weathers_the_storm_on_the_first_day() {
+        use crate::nexus::{escort_chokepoint, unlock_doctrine, ChokepointId, ChokepointStatus};
+        // A superpower, an average nation and a small one.
+        for iso in ["840", "380", "233"] {
+            let mut run = Run::new(iso, ScenarioId::GlobalStorm, 5);
+            let opening = run.player().military_strength;
+            set_player(&mut run, |player| {
+                player.political_capital = 100.0;
+                player.treasury_b = 1000.0;
+                player.stability_pct = 90.0;
+            });
+            let index = run.nations.iter().position(|n| n.iso_num == iso).unwrap();
+            for tier in 1..=3 {
+                let id = format!("mil_t{tier}");
+                unlock_doctrine(&mut run.nexus, &mut run.nations[index], true, 0, &id)
+                    .expect("doctrine");
+            }
+            run.nations[index].political_capital = 100.0;
+            let escort = |run: &mut Run| {
+                let day = run.clock.day;
+                escort_chokepoint(
+                    &mut run.nexus,
+                    &mut run.nations[index],
+                    true,
+                    day,
+                    ChokepointId::TaiwanStrait,
+                )
+            };
+            escort(&mut run).expect("escort");
+            assert!(escort(&mut run).is_err(), "{iso}: one convoy at a time");
+            assert!(!progress(&run).completed, "{iso} day 0");
+            let goal = (opening + 10.0).clamp(55.0, 95.0);
+            assert!(
+                progress(&run).goal_text.contains(&format!("/{goal:.0} ")),
+                "{iso}: {}",
+                progress(&run).goal_text
+            );
+            let taiwan = |run: &Run| {
+                run.nexus
+                    .chokepoints
+                    .iter()
+                    .find(|cp| cp.id == ChokepointId::TaiwanStrait)
+                    .map(|cp| cp.status)
+            };
+            run.advance(89);
+            assert_eq!(taiwan(&run), Some(ChokepointStatus::Tension), "{iso}");
+            run.advance(1);
+            assert_eq!(taiwan(&run), Some(ChokepointStatus::Open), "{iso}");
+            assert_eq!(run.mandate.council.scenario_won, None, "{iso}");
+        }
     }
 
     /// Every scenario against the same nation in the sandbox.

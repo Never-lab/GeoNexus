@@ -1028,7 +1028,16 @@ fn draw_nexus_overview_strip(
     state_ui: &mut StateUiState,
     sfx: &mut SfxRequests,
 ) {
-    let progress = crate::nexus::evaluate_scenario_progress(&world.nexus, economy, clock.day);
+    let progress = crate::nexus::evaluate_scenario_progress(
+        &world.nexus,
+        &world.mandate.council,
+        economy,
+        clock.day,
+    );
+    let hold = world
+        .mandate
+        .council
+        .hold_days_left(world.nexus.scenario, clock.day);
     let active_alerts = world.nexus.active_chokepoint_alerts();
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -1042,9 +1051,12 @@ fn draw_nexus_overview_strip(
                     );
                     if progress.completed {
                         ui.label(
-                            egui::RichText::new("Obiettivo completato")
-                                .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
-                                .color(crate::theme::ACCENT_EMERALD),
+                            egui::RichText::new(match hold {
+                                Some(days) => format!("Raggiunto: tienilo per {days} giorni"),
+                                None => "Obiettivo raggiunto".to_string(),
+                            })
+                            .font(crate::theme::font_ui_regular(ui.ctx(), 12.0))
+                            .color(crate::theme::ACCENT_EMERALD),
                         );
                     }
                 });
@@ -1363,14 +1375,27 @@ fn draw_chokepoints_and_memory(
         return;
     };
     let government = world.campaign.player_government;
-    let progress = crate::nexus::evaluate_scenario_progress(&world.nexus, &player, clock.day);
+    let progress = crate::nexus::evaluate_scenario_progress(
+        &world.nexus,
+        &world.mandate.council,
+        &player,
+        clock.day,
+    );
 
     crate::theme::section().show(ui, |ui| {
         ui.set_width(ui.available_width());
+        let next_goal = world.mandate.council.scenario_won == Some(true);
         crate::theme::section_title(ui, format!("Scenario: {}", progress.title));
         ui.add(
             egui::Label::new(
-                egui::RichText::new(world.nexus.scenario.summary())
+                egui::RichText::new(if next_goal {
+                    format!(
+                        "Scenario vinto. Raggiungi il nuovo traguardo e tienilo per {} giorni: poi ne arriva un altro.",
+                        crate::council::NEXT_GOAL_HOLD_DAYS
+                    )
+                } else {
+                    world.nexus.scenario.summary().to_string()
+                })
                     .size(13.0)
                     .color(crate::theme::TEXT_SECONDARY),
             )
@@ -1433,6 +1458,7 @@ fn draw_chokepoints_and_memory(
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if cp.status != crate::nexus::ChokepointStatus::Open
+                            && !cp.convoys
                             && theme::button_enabled(
                                 ui,
                                 "Invia scorta navale",

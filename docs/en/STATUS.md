@@ -151,6 +151,20 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
+
+- Every goal starts from the figures of the first day (`GoalStart`) and has a duration: 90 days
+  for Sandbox and "Tempesta Globale", 180 for "Salva dal Default", 30 for the other two.
+- **`#188`**: Sandbox asks for 3 doctrine tiers, decisions in 6 monthly councils and 50%
+  approval. Each victory brings a new goal: GDP +3%, 6 more councils, 50% approval.
+- **`#189`**: each maneuver of the last 90 days adds a full cost in political capital. Beyond 4
+  points of recent rises, growth and approval suffer for months (`Stangata fiscale recente`).
+- **`#218`**: the defence asked for is 10 points above the start (between 55 and 95). The escort
+  to Taiwan starts 90 days of convoys before the strait reopens.
+- Games started earlier keep the goal and the duration they had.
+
+Verified with automated tests only: **no on-screen check was run**.
+
 ## Scaled amounts: `#214`, `#206`, `#219` (2026-12-31, branch `fix/v1.11.0-scaled-amounts`)
 
 - **Doctrines and AI data centres** show the price that is charged (`doctrine_cost_b`,

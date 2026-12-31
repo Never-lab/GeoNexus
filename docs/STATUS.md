@@ -175,6 +175,21 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
+
+- Ogni obiettivo parte dalle cifre del primo giorno (`GoalStart`) e ha una durata: 90 giorni per
+  Sandbox e «Tempesta Globale», 180 per «Salva dal Default», 30 per gli altri due.
+- **`#188`**: la Sandbox chiede 3 livelli di dottrina, decisioni in 6 sedute del Consiglio e
+  consenso al 50%. Dopo ogni vittoria arriva un nuovo traguardo: PIL +3%, altre 6 sedute,
+  consenso al 50%.
+- **`#189`**: ogni manovra degli ultimi 90 giorni aggiunge un costo pieno in CP. Oltre 4 punti di
+  aumenti recenti, crescita e consenso calano per mesi (`Stangata fiscale recente`).
+- **`#218`**: la difesa richiesta è 10 punti sopra la partenza (tra 55 e 95). La scorta a Taiwan
+  apre 90 giorni di convogli prima della riapertura.
+- Le partite iniziate prima tengono obiettivo e durata che avevano.
+
+Verificato solo con i test automatici: **la prova a schermo non è stata eseguita**.
+
 ## Importi in scala: `#214`, `#206`, `#219` (2026-12-31, branch `fix/v1.11.0-scaled-amounts`)
 
 - **Dottrine e data center AI** mostrano il prezzo che verrà addebitato (`doctrine_cost_b`,
