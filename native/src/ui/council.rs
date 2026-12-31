@@ -312,7 +312,11 @@ pub(crate) fn draw_finale_modal(ctx: &egui::Context, world: &mut WorldResources)
         closed = footer_button(
             ui,
             width,
-            "La partita prosegue in modalità libera",
+            if world.mandate.council.scenario_won == Some(true) {
+                "La partita prosegue: il nuovo traguardo è nella scheda Stato"
+            } else {
+                "La partita prosegue in modalità libera"
+            },
             "Continua",
         );
     });
@@ -323,12 +327,16 @@ pub(crate) fn draw_finale_modal(ctx: &egui::Context, world: &mut WorldResources)
 
 /// Council and deadline summary at the top of the State overview.
 pub(crate) fn draw_council_strip(ui: &mut egui::Ui, world: &mut WorldResources, day: u32) {
+    let scenario = world.nexus.scenario;
     let council = &mut world.mandate.council;
     let deadline = match council.scenario_won {
-        Some(true) => "Scenario vinto · modalità libera".to_string(),
+        Some(true) => match council.hold_days_left(scenario, day) {
+            Some(days) => format!("Nuovo traguardo raggiunto: tienilo per {days} giorni"),
+            None => "Scenario vinto · nuovo traguardo in corso".to_string(),
+        },
         Some(false) => "Scenario perso · modalità libera".to_string(),
         None if council.scenario_deadline == 0 => String::new(),
-        None => match council.hold_days_left(day) {
+        None => match council.hold_days_left(scenario, day) {
             Some(days) => format!("Obiettivo raggiunto: tienilo per {days} giorni"),
             None => format!(
                 "Scenario: {} giorni alla scadenza",

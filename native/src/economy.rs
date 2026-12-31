@@ -246,6 +246,12 @@ pub struct NationEconomy {
     /// Monthly instalments of recovered tax evasion still to come (#206).
     #[serde(default)]
     pub evasion_months_left: u32,
+    /// Points added to each tax and not yet absorbed by the country (#189).
+    #[serde(default)]
+    recent_tax_hikes: [f64; 6],
+    /// Days of the maneuvers that still make the next one dearer (#189).
+    #[serde(default)]
+    maneuver_days: Vec<u32>,
 }
 
 pub(crate) fn default_coalition_cohesion() -> f64 {
@@ -1536,6 +1542,7 @@ impl NationEconomy {
                 + spread_drag
                 + geo_mod
                 + self.cab_growth
+                + self.tax_shock_growth()
                 + treaty.gdp_growth
                 + self.law_effects().gdp_growth
                 + self.doctrine.growth,
@@ -1704,6 +1711,7 @@ impl NationEconomy {
         } else {
             0.0
         };
+        let tax_shock_approval = self.tax_shock_approval();
         let approval_blend = 0.18 + (over_laffer_stress * 0.012).min(0.22);
         for group in &mut self.social_groups {
             let mut disposable = base_disposable;
@@ -1782,6 +1790,7 @@ impl NationEconomy {
             target = clamp(
                 target - self.war_count * 5.0
                     + self.cab_approval * 0.45
+                    + tax_shock_approval
                     + self.doctrine.approval_of(group.id),
                 5.0,
                 96.0,
@@ -1888,6 +1897,7 @@ impl NationEconomy {
         self.approval_pct = next_approval;
         self.unrest_pct = next_unrest;
         self.stability_pct = next_stability;
+        self.recent_tax_hikes = absorb_tax_hikes(self.recent_tax_hikes);
         self.default_spread_bps =
             (self.default_spread_bps - DEFAULT_SPREAD_FADE_BPS_PER_MONTH).max(0.0);
         self.refresh_default_memory(day);
@@ -2653,6 +2663,23 @@ impl NationEconomy {
             + wealth_ex * 0.12)
     }
 
+    /// Growth lost while the country absorbs a very large tax rise (#189).
+    fn tax_shock_growth(&self) -> f64 {
+        tax_shock_growth(&self.recent_tax_hikes)
+    }
+
+    fn tax_shock_approval(&self) -> f64 {
+        tax_shock_approval(&self.recent_tax_hikes)
+    }
+
+    /// Maneuvers of the last `MANEUVER_WINDOW_DAYS` days.
+    pub fn recent_maneuvers(&self, day: u32) -> usize {
+        self.maneuver_days
+            .iter()
+            .filter(|past| day < **past + MANEUVER_WINDOW_DAYS)
+            .count()
+    }
+
     /// Shifts coalition party polling toward opposition parties, keeping total = 100%.
     pub(crate) fn shift_polls_against_coalition(&mut self, swing_pct: f64) {
         if swing_pct <= 0.0 || self.parties.len() < 2 {
@@ -2881,6 +2908,15 @@ pub fn compute_nation_breakdowns(
             false,
         ));
     }
+    let tax_shock_growth = round2(nation.tax_shock_growth());
+    if tax_shock_growth <= -0.03 {
+        gdp_factors.push(make_factor(
+            "Stangata fiscale recente",
+            tax_shock_growth,
+            format!("{tax_shock_growth:.2}%"),
+            false,
+        ));
+    }
     if nation.doctrine.growth.abs() >= 0.03 {
         gdp_factors.push(make_factor(
             "Dottrina Nazionale",
@@ -2911,6 +2947,7 @@ pub fn compute_nation_breakdowns(
             + geo_shock_drag
             + law_effects.gdp_growth
             + nation.doctrine.growth
+            + tax_shock_growth
             + cab.map_or(0.0, |cabinet| cabinet.gdp_growth_delta),
         -9.5,
         11.0,
@@ -3270,6 +3307,15 @@ pub fn compute_nation_breakdowns(
             },
             tax_approval,
             format!("{:+.1} pt", tax_approval),
+            false,
+        ));
+    }
+    let tax_shock = round2(nation.tax_shock_approval());
+    if tax_shock <= -0.4 {
+        approval_factors.push(make_factor(
+            "Stangata fiscale recente",
+            tax_shock,
+            format!("{tax_shock:.1} pt"),
             false,
         ));
     }
@@ -3698,6 +3744,8 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         coalition_cohesion: default_coalition_cohesion(),
         active_bill: None,
         evasion_months_left: 0,
+        recent_tax_hikes: [0.0; 6],
+        maneuver_days: Vec::new(),
         bloc: None,
     };
     // Ensure seeded party support always sums cleanly to 100.0% (Bug #4: Italy seed summed to 96.0%).
@@ -7144,14 +7192,51 @@ pub struct TaxManeuverChange {
     pub preview: TaxChangePreview,
 }
 
+/// Days a maneuver keeps the following ones dearer.
+pub const MANEUVER_WINDOW_DAYS: u32 = 90;
+
 /// CP cost of a confirmed maneuver: 4 CP for one measure, +2 for each
-/// additional measure, capped at 14 CP.
-pub fn maneuver_cp_cost(change_count: usize) -> f64 {
+/// additional measure, capped at 14 CP. Each maneuver of the last
+/// `MANEUVER_WINDOW_DAYS` days adds the same amount again (#189).
+pub fn maneuver_cp_cost(change_count: usize, recent: usize) -> f64 {
     if change_count == 0 {
         0.0
     } else {
-        (4.0 + 2.0 * (change_count - 1) as f64).min(14.0)
+        (4.0 + 2.0 * (change_count - 1) as f64).min(14.0) * (1 + recent) as f64
     }
+}
+
+/// Points of recent tax rises the country takes in its stride.
+const TAX_SHOCK_FREE_PP: f64 = 4.0;
+
+/// Recent rises beyond the free points, all taxes together: splitting a rise
+/// over more maneuvers changes nothing.
+fn tax_shock_pp(hikes: &[f64; 6]) -> f64 {
+    (hikes.iter().sum::<f64>() - TAX_SHOCK_FREE_PP).max(0.0)
+}
+
+fn tax_shock_growth(hikes: &[f64; 6]) -> f64 {
+    -(tax_shock_pp(hikes) * 0.06).min(2.5)
+}
+
+fn tax_shock_approval(hikes: &[f64; 6]) -> f64 {
+    -(tax_shock_pp(hikes) * 0.6).min(12.0)
+}
+
+/// Each month the country gets used to a fifth of the recent rises.
+fn absorb_tax_hikes(hikes: [f64; 6]) -> [f64; 6] {
+    hikes.map(|points| if points < 0.1 { 0.0 } else { points * 0.8 })
+}
+
+/// Recent rises once `changes` are confirmed: lowering a tax undoes its own.
+fn hikes_after(nation: &NationEconomy, changes: &[TaxManeuverChange]) -> [f64; 6] {
+    let mut hikes = nation.recent_tax_hikes;
+    for change in changes {
+        if let Some(index) = tax_field_index(change.field) {
+            hikes[index] = (hikes[index] + change.to - change.from).max(0.0);
+        }
+    }
+    hikes
 }
 
 fn tax_compliance(stability_pct: f64) -> f64 {
@@ -7173,6 +7258,10 @@ pub struct ManeuverForecast {
     pub approval_delta_pt: f64,
     pub unrest_delta_pt: f64,
     pub stability_delta_pt: f64,
+    /// Drag of large tax rises on the monthly targets, fading in `shock_months`.
+    pub lasting_growth_pt: f64,
+    pub lasting_approval_pt: f64,
+    pub shock_months: u32,
     polls_hit_pt: f64,
 }
 
@@ -7221,6 +7310,13 @@ pub fn forecast_maneuver(
         approval_delta_pt: round2(total(|preview| preview.approval_delta_pt).clamp(-5.0, 5.0)),
         ..Default::default()
     };
+    let mut hikes = hikes_after(nation, changes);
+    forecast.lasting_growth_pt = round2(tax_shock_growth(&hikes));
+    forecast.lasting_approval_pt = round2(tax_shock_approval(&hikes));
+    while tax_shock_pp(&hikes) > 0.0 {
+        hikes = absorb_tax_hikes(hikes);
+        forecast.shock_months += 1;
+    }
     if shock > 0.0 {
         forecast.approval_delta_pt =
             round2(forecast.approval_delta_pt - round2(clamp(shock, 0.5, 7.5)));
@@ -7326,7 +7422,7 @@ pub fn confirm_tax_maneuver(
     if changes.is_empty() {
         return Err("Nessuna modifica fiscale in bozza.".into());
     }
-    let cp_cost = maneuver_cp_cost(changes.len());
+    let cp_cost = maneuver_cp_cost(changes.len(), nations[index].recent_maneuvers(day));
     if nations[index].political_capital < cp_cost {
         return Err(format!(
             "Capitale Politico insufficiente: la Manovra costa {cp_cost:.0} CP."
@@ -7338,6 +7434,11 @@ pub fn confirm_tax_maneuver(
         inflation_delta_pt,
         ..
     } = forecast;
+    nations[index].recent_tax_hikes = hikes_after(&nations[index], &changes);
+    nations[index]
+        .maneuver_days
+        .retain(|past| day < *past + MANEUVER_WINDOW_DAYS);
+    nations[index].maneuver_days.push(day);
     for change in &changes {
         apply_fiscal_rate(&mut nations[index], change.field, change.to);
     }
@@ -7387,7 +7488,8 @@ pub fn confirm_tax_maneuver(
         } else {
             "info"
         },
-        title: "Manovra Economica varata in Parlamento".into(),
+        // Nobody votes on a maneuver: it is an act of the government (#189).
+        title: "Manovra economica varata dal Governo".into(),
         body: message.clone(),
         nation_iso: player.to_string(),
     };
@@ -9700,7 +9802,7 @@ mod issue32_economy_tests {
         assert!(outcome.approval_delta_pt < 0.0);
         assert!(outcome.inflation_delta_pt > 0.0);
         assert!(outcome.message.contains("Manovra"));
-        assert_eq!(outcome.news.title, "Manovra Economica varata in Parlamento");
+        assert_eq!(outcome.news.title, "Manovra economica varata dal Governo");
         let italy_after = nations
             .iter()
             .find(|nation| nation.iso_num == "380")
@@ -9719,10 +9821,12 @@ mod issue32_economy_tests {
             italy_after.monthly_balance_b,
             italy_before.monthly_balance_b
         );
-        assert_eq!(maneuver_cp_cost(0), 0.0);
-        assert_eq!(maneuver_cp_cost(1), 4.0);
-        assert_eq!(maneuver_cp_cost(2), 6.0);
-        assert_eq!(maneuver_cp_cost(6), 14.0);
+        assert_eq!(maneuver_cp_cost(0, 0), 0.0);
+        assert_eq!(maneuver_cp_cost(1, 0), 4.0);
+        assert_eq!(maneuver_cp_cost(2, 0), 6.0);
+        assert_eq!(maneuver_cp_cost(6, 0), 14.0);
+        assert_eq!(maneuver_cp_cost(2, 1), 12.0);
+        assert_eq!(maneuver_cp_cost(2, 2), 18.0);
     }
 
     /// What the dock promises is what the confirmation does, shock included.
@@ -9803,9 +9907,71 @@ mod issue32_economy_tests {
             );
             assert_eq!(
                 after.political_capital,
-                round2(before.political_capital - maneuver_cp_cost(steps.len()))
+                round2(before.political_capital - maneuver_cp_cost(steps.len(), 0))
             );
         }
+    }
+
+    /// Issue #189: a large rise weighs for months, however it is split.
+    #[test]
+    fn large_tax_rises_last_for_months_and_cannot_be_split() {
+        let world = player_nations();
+        let raise = |steps: &[f64]| {
+            let mut nations = world.clone();
+            for step in steps {
+                let index = nations.iter().position(|n| n.iso_num == "380").unwrap();
+                nations[index].political_capital = 100.0;
+                let mut draft = TaxManeuverDraft::default();
+                draft.set("income", nations[index].income_tax + step);
+                confirm_tax_maneuver(
+                    "380",
+                    &mut nations,
+                    &GlobalMarket::default(),
+                    &ActiveWars::default(),
+                    &DiplomacyState::default(),
+                    0,
+                    &draft,
+                    true,
+                )
+                .expect("maneuver");
+            }
+            nations.into_iter().find(|n| n.iso_num == "380").unwrap()
+        };
+        assert_eq!(raise(&[3.0]).tax_shock_growth(), 0.0);
+        let whole = raise(&[12.0]);
+        let split = raise(&[3.0, 3.0, 3.0, 3.0]);
+        assert!(whole.tax_shock_growth() < -0.4 && whole.tax_shock_approval() < -4.0);
+        assert!((whole.tax_shock_growth() - split.tax_shock_growth()).abs() < 1e-9);
+        assert_eq!(raise(&[12.0, -12.0]).tax_shock_growth(), 0.0);
+        assert_eq!(split.recent_maneuvers(89), 4);
+        assert_eq!(split.recent_maneuvers(90), 0);
+
+        let breakdowns = compute_nation_breakdowns(
+            &whole,
+            std::slice::from_ref(&whole),
+            &ActiveWars::default(),
+            &DiplomacyState::default(),
+            0,
+        );
+        for breakdown in [&breakdowns.gdp, &breakdowns.approval] {
+            assert!(breakdown
+                .factors
+                .iter()
+                .any(|factor| factor.label == "Stangata fiscale recente"));
+        }
+        let mut hikes = whole.recent_tax_hikes;
+        for month in 0..4 {
+            assert!(tax_shock_growth(&hikes) < 0.0, "month {month}");
+            hikes = absorb_tax_hikes(hikes);
+        }
+
+        // Saves written before the two fields still load.
+        let mut value = serde_json::to_value(&whole).unwrap();
+        for field in ["recent_tax_hikes", "maneuver_days"] {
+            value.as_object_mut().unwrap().remove(field).expect(field);
+        }
+        let old: NationEconomy = serde_json::from_value(value).unwrap();
+        assert_eq!(old.tax_shock_growth(), 0.0);
     }
 
     #[test]

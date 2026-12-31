@@ -2683,7 +2683,13 @@ mod b3_laws_tests {
                 let player = run.player();
                 assert!(player.monthly_balance_b < 0.0, "{iso} {}", law.id);
                 assert!(
-                    !crate::nexus::evaluate_scenario_progress(&run.nexus, player, 31).completed,
+                    !crate::nexus::evaluate_scenario_progress(
+                        &run.nexus,
+                        &run.mandate.council,
+                        player,
+                        31
+                    )
+                    .completed,
                     "{iso} {}",
                     law.id
                 );

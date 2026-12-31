@@ -1226,7 +1226,8 @@ pub(crate) fn draw_economy_maneuver_dock(
         return;
     }
     let read_only = !world.campaign.player_government;
-    let cp_cost = maneuver_cp_cost(changes.len());
+    let recent = economy.recent_maneuvers(clock.day);
+    let cp_cost = maneuver_cp_cost(changes.len(), recent);
     let forecast = crate::economy::forecast_maneuver(economy, &changes);
     let committed_cp = crate::laws::committed_bill_cp(economy);
     let free_cp = (economy.political_capital - committed_cp).max(0.0);
@@ -1297,6 +1298,33 @@ pub(crate) fn draw_economy_maneuver_dock(
             } else {
                 crate::theme::TEXT_PRIMARY
             }),
+    );
+    if forecast.shock_months > 0 {
+        ui.label(
+            egui::RichText::new(format!(
+                "Stangata: per circa {} mesi, in calo, crescita fino a {:+.2}% e consenso fino a {:+.1} pt",
+                forecast.shock_months, forecast.lasting_growth_pt, forecast.lasting_approval_pt
+            ))
+            .size(12.0)
+            .color(crate::theme::TEXT_WARN),
+        );
+    }
+    let window = crate::economy::MANEUVER_WINDOW_DAYS;
+    ui.label(
+        egui::RichText::new(if recent > 0 {
+            format!(
+                "Manovre negli ultimi {window} giorni: {recent}. Questa costa {} volte i CP normali.",
+                recent + 1
+            )
+        } else {
+            format!("Un’altra manovra entro {window} giorni costerà il doppio dei CP.")
+        })
+        .size(12.0)
+        .color(if recent > 0 {
+            crate::theme::TEXT_WARN
+        } else {
+            crate::theme::TEXT_MUTED
+        }),
     );
     let can_confirm = !read_only && economy.political_capital >= cp_cost;
     ui.horizontal(|ui| {

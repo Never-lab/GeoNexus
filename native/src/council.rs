@@ -20,7 +20,9 @@ use crate::war::ActiveWars;
 /// Most decisions one council can put on the table.
 pub const MAX_PROPOSALS: usize = 3;
 /// Days a scenario goal has to hold, like the promises of a legislature.
-pub const GOAL_HOLD_DAYS: u32 = crate::mandate::PROMISE_HOLD_DAYS;
+const GOAL_HOLD_DAYS: u32 = crate::mandate::PROMISE_HOLD_DAYS;
+/// Monthly councils with at least one approved decision that a goal asks for.
+pub const GOAL_SESSIONS: usize = 6;
 /// Days before the same decision can come back to the table.
 pub const REPEAT_DAYS: u32 = 90;
 const MAX_RECORDS: usize = 60;
@@ -510,6 +512,9 @@ pub struct Record {
     pub due_day: u32,
     #[serde(default)]
     pub outcome: Option<String>,
+    /// Council that had the decision on the table.
+    #[serde(default)]
+    session: u32,
 }
 
 impl Record {
@@ -567,6 +572,24 @@ pub struct Finale {
     pub story: Vec<String>,
 }
 
+/// Figures a goal is measured against, taken the day it is set.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GoalStart {
+    day: u32,
+    pub gdp_b: f64,
+    pub military_strength: f64,
+}
+
+impl GoalStart {
+    fn new(nation: &NationEconomy, day: u32) -> Self {
+        Self {
+            day,
+            gdp_b: nation.gdp_b,
+            military_strength: nation.military_strength,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CouncilState {
@@ -585,15 +608,39 @@ pub struct CouncilState {
     pub scenario_won: Option<bool>,
     /// Day since which the goal of the scenario holds without a break.
     goal_since: Option<u32>,
+    /// `None` in games older than v1.11: they keep the goal they were given.
+    /// After a victory it is the starting point of the next goal.
+    pub goal_start: Option<GoalStart>,
     /// Balances still to be read, oldest first.
     pub finales: Vec<Finale>,
 }
 
 impl CouncilState {
     /// Days left to hold a goal that has been reached.
-    pub fn hold_days_left(&self, day: u32) -> Option<u32> {
+    pub fn hold_days_left(&self, scenario: ScenarioId, day: u32) -> Option<u32> {
         self.goal_since
-            .map(|since| (since + GOAL_HOLD_DAYS).saturating_sub(day))
+            .map(|since| (since + self.hold_days(scenario)).saturating_sub(day))
+    }
+
+    fn hold_days(&self, scenario: ScenarioId) -> u32 {
+        if self.goal_start.is_none() {
+            GOAL_HOLD_DAYS
+        } else if self.scenario_won == Some(true) {
+            NEXT_GOAL_HOLD_DAYS
+        } else {
+            goal_hold_days(scenario)
+        }
+    }
+
+    /// Councils since the goal was set in which the player approved something.
+    pub fn sessions_with_decisions(&self) -> usize {
+        let since = self.goal_start.map_or(0, |start| start.day);
+        self.records
+            .iter()
+            .filter(|record| record.day >= since && record.session > 0)
+            .map(|record| record.session)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     }
 
     pub fn approved(&self, id: &str) -> bool {
@@ -683,6 +730,7 @@ pub fn approve(
         day,
         due_day: day + decision.delay_days,
         outcome: None,
+        session: council.agenda_day,
     });
     Ok(format!(
         "Approvato «{}»: effetti attesi tra {} giorni.",
@@ -984,6 +1032,18 @@ pub fn scenario_days(scenario: ScenarioId) -> u32 {
     }
 }
 
+/// Days the goal of a scenario has to hold.
+pub fn goal_hold_days(scenario: ScenarioId) -> u32 {
+    match scenario {
+        ScenarioId::DebtRescue => 180,
+        ScenarioId::Sandbox2026 | ScenarioId::GlobalStorm => 90,
+        ScenarioId::EnergyCrisis2026 | ScenarioId::AiSovereigntyRace => GOAL_HOLD_DAYS,
+    }
+}
+
+/// Days the goals that follow a victory have to hold.
+pub const NEXT_GOAL_HOLD_DAYS: u32 = 90;
+
 fn compare_figures(
     opening: Option<&Snapshot>,
     nation: &NationEconomy,
@@ -1100,27 +1160,49 @@ fn close_scenario(
     day: u32,
     won: bool,
 ) {
-    let goal = evaluate_scenario_progress(nexus, nation, day).goal_text;
-    let verdict = if nation.is_annexed() {
+    let goal = evaluate_scenario_progress(nexus, council, nation, day).goal_text;
+    let next = council.scenario_won == Some(true);
+    let mut verdict = if next {
+        format!("Il Paese è cresciuto e ti segue ancora. {goal}.")
+    } else if nation.is_annexed() {
         "La nazione è stata annessa: lo scenario si chiude con la sua scomparsa.".to_string()
     } else {
         format!("{} {goal}.", scenario_verdict(nexus.scenario, won))
     };
+    let story = story(council, council.scenario_opening.as_ref(), choices);
+    let figures = compare_figures(council.scenario_opening.as_ref(), nation);
     council.scenario_won = Some(won);
-    let opening = council.scenario_opening.as_ref();
+    if won {
+        set_next_goal(council, nation, choices, day);
+        let goal = evaluate_scenario_progress(nexus, council, nation, day).goal_text;
+        verdict.push_str(&format!(
+            " Nuovo traguardo, da tenere per {NEXT_GOAL_HOLD_DAYS} giorni: {goal}."
+        ));
+    }
     let finale = Finale {
-        title: format!(
-            "{}: {}",
-            nexus.scenario.title(),
-            if won { "vittoria" } else { "sconfitta" }
-        ),
+        title: if next {
+            "Traguardo raggiunto".into()
+        } else {
+            format!(
+                "{}: {}",
+                nexus.scenario.title(),
+                if won { "vittoria" } else { "sconfitta" }
+            )
+        },
         won,
         day,
         verdict,
-        figures: compare_figures(opening, nation),
-        story: story(council, opening, choices),
+        figures,
+        story,
     };
     council.finales.push(finale);
+}
+
+/// After a victory the next goal starts from today's figures.
+fn set_next_goal(council: &mut CouncilState, nation: &NationEconomy, choices: &[Choice], day: u32) {
+    council.goal_since = None;
+    council.goal_start = Some(GoalStart::new(nation, day));
+    council.scenario_opening = Some(light_snapshot(nation, choices, day));
 }
 
 /// Balance of the mandate that is about to be closed. Call it before the
@@ -1228,6 +1310,7 @@ pub fn open_books(
     }
     let opening = light_snapshot(nation, &all_choices(nation, campaign, strategic), day);
     council.scenario_deadline = day + scenario_days(nexus.scenario);
+    council.goal_start = Some(GoalStart::new(nation, day));
     council.scenario_opening = Some(opening.clone());
     council.legislature_opening = Some(opening);
 }
@@ -1272,14 +1355,20 @@ pub fn tick(
         council.proposals.clear();
         council.open = false;
     }
-    if council.scenario_won.is_none() {
-        let reached =
-            !nation.is_annexed() && evaluate_scenario_progress(around.nexus, nation, day).completed;
+    // A game won before v1.11 has no next goal yet.
+    if council.scenario_won == Some(true) && council.goal_start.is_none() {
+        let choices = all_choices(nation, campaign, around.strategic);
+        set_next_goal(council, nation, &choices, day);
+    }
+    let first = council.scenario_won.is_none();
+    if first || (council.scenario_won == Some(true) && !nation.is_annexed()) {
+        let reached = !nation.is_annexed()
+            && evaluate_scenario_progress(around.nexus, council, nation, day).completed;
         council.goal_since = reached.then(|| council.goal_since.unwrap_or(day));
         let held = council
             .goal_since
-            .is_some_and(|since| day >= since + GOAL_HOLD_DAYS);
-        if held || nation.is_annexed() || day >= council.scenario_deadline {
+            .is_some_and(|since| day >= since + council.hold_days(around.nexus.scenario));
+        if held || (first && (nation.is_annexed() || day >= council.scenario_deadline)) {
             let won = reached;
             let choices = all_choices(nation, campaign, around.strategic);
             close_scenario(council, around.nexus, nation, &choices, day, won);
@@ -1544,6 +1633,67 @@ mod tests {
             assert_eq!(run.mandate.council.finales.len(), balances);
             assert!(run.mandate.council.agenda_day >= scenario_days(scenario));
         }
+    }
+
+    /// Approve whatever is on the table for `months`, with means to spare.
+    fn govern(run: &mut Run, months: u32) {
+        for _ in 0..months * 3 {
+            run.advance(10);
+            act(run, |council, nation, campaign, day| {
+                nation.political_capital = 100.0;
+                nation.treasury_b = nation.treasury_b.max(50.0);
+                nation.shift_approval(3.0);
+                for id in council.proposals.clone() {
+                    let _ = approve(council, nation, campaign, day, &id);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn issue188_a_victory_opens_a_new_measurable_goal() {
+        let mut run = Run::new("578", ScenarioId::Sandbox2026, 5);
+        run.nexus.unlocked_doctrines = vec!["nuc_t1".into(), "nuc_t2".into(), "nuc_t3".into()];
+        govern(&mut run, 11);
+        let council = &run.mandate.council;
+        assert_eq!(council.scenario_won, Some(true));
+        let finale = council.finales.last().expect("balance");
+        assert!(finale.verdict.contains("Nuovo traguardo"), "{finale:?}");
+        let goal = evaluate_scenario_progress(&run.nexus, council, run.player(), run.clock.day);
+        assert_eq!(goal.title, "Nuovo traguardo");
+        assert!(!goal.completed && goal.goal_text.contains("PIL"));
+
+        act(&mut run, |_, nation, _, _| nation.gdp_b *= 1.05);
+        govern(&mut run, 11);
+        let council = &run.mandate.council;
+        let reached = council
+            .finales
+            .iter()
+            .filter(|finale| finale.title == "Traguardo raggiunto")
+            .count();
+        assert_eq!(reached, 1);
+        assert_eq!(council.scenario_won, Some(true));
+    }
+
+    #[test]
+    fn games_older_than_the_new_goals_keep_theirs() {
+        let mut run = Run::new("578", ScenarioId::Sandbox2026, 5);
+        let mut value = serde_json::to_value(&run.mandate).unwrap();
+        value["council"]
+            .as_object_mut()
+            .unwrap()
+            .remove("goal_start");
+        run.mandate = serde_json::from_value(value).unwrap();
+        run.nexus.unlocked_doctrines = vec!["nuc_t1".into(), "nuc_t2".into(), "nuc_t3".into()];
+        run.advance(30);
+        assert_eq!(run.mandate.council.scenario_won, None);
+        run.advance(2);
+        assert_eq!(run.mandate.council.scenario_won, Some(true));
+
+        // A game already won gets the next goal at the first day played.
+        run.mandate.council.goal_start = None;
+        run.advance(1);
+        assert!(run.mandate.council.goal_start.is_some());
     }
 
     #[test]

@@ -13,8 +13,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::cabinet::Ministry;
+use crate::council::{CouncilState, GoalStart, GOAL_SESSIONS};
 use crate::countries::CountryLandIndex;
-use crate::economy::{DoctrineEffects, GlobalMarket, NationEconomy, OIL_SHOCK_MAX};
+use crate::economy::{
+    format_billions, DoctrineEffects, GlobalMarket, NationEconomy, OIL_SHOCK_MAX,
+};
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
@@ -74,7 +77,7 @@ impl ScenarioId {
     pub fn summary(self) -> &'static str {
         match self {
             Self::Sandbox2026 => {
-                "Scenario aperto: guida la tua nazione nel mondo 2026 scegliendo liberamente dottrina, energia, AI e alleanze."
+                "Scenario aperto: scegli liberamente dottrina, energia, AI e alleanze. Per vincere: 3 livelli di dottrina, decisioni approvate in 6 sedute mensili del Consiglio e consenso >= 50%, da tenere per 90 giorni."
             }
             Self::EnergyCrisis2026 => {
                 "Blocco parziale a Hormuz e tensioni a Suez: bollette in fiamme e rete sotto stress. Raggiungi >= 104% di riserva elettrica e stabilizza gli stretti."
@@ -83,10 +86,10 @@ impl ScenarioId {
                 "La corsa globale al calcolo sovrano è iniziata: costruisci almeno 3 Data Center AI, tienili accesi e porta l'Indice AI >= 70 senza far collassare la rete elettrica."
             }
             Self::DebtRescue => {
-                "Mercati in allarme (+110 bps di spread e cassa ridotta): riporta lo Spread <= 135 bps e il bilancio mensile in attivo senza perdere la maggioranza."
+                "Mercati in allarme (+110 bps di spread e cassa ridotta): riporta lo Spread <= 135 bps e il bilancio mensile in attivo, e tienili così per 180 giorni senza perdere la maggioranza."
             }
             Self::GlobalStorm => {
-                "Tensioni su Stretto di Taiwan e Mar Baltico con rischio escalation: proteggi le rotte strategiche, rafforza la difesa (>= 75) e mantieni stabilità >= 60%."
+                "Tensioni su Stretto di Taiwan e Mar Baltico con rischio escalation: riapri lo Stretto (90 giorni di convogli), porta la difesa 10 punti sopra la partenza (tra 55 e 95) e la stabilità >= 60%, senza altri blocchi. Da tenere per 90 giorni."
             }
         }
     }
@@ -456,6 +459,9 @@ pub struct ChokepointState {
     /// deals with this strait.
     #[serde(default)]
     pub persistent: bool,
+    /// Escorted convoys are reopening the strait: it opens when the days run out.
+    #[serde(default)]
+    pub convoys: bool,
 }
 
 pub fn default_chokepoints() -> Vec<ChokepointState> {
@@ -467,6 +473,7 @@ pub fn default_chokepoints() -> Vec<ChokepointState> {
             days_left: 0,
             cause: "Transito marittimo ed energetico regolare".into(),
             persistent: false,
+            convoys: false,
         })
         .collect()
 }
@@ -682,6 +689,7 @@ impl NexusState {
                             days_left: 0,
                             cause: "Transito marittimo ed energetico regolare".into(),
                             persistent: false,
+                            convoys: false,
                         })
                 })
                 .collect();
@@ -858,7 +866,18 @@ impl NexusState {
             cp.days_left = days;
             cp.cause = cause.into();
             cp.persistent = false;
+            cp.convoys = false;
         }
+    }
+
+    /// In «Tempesta Globale» the escort only starts the reopening of Taiwan.
+    fn reopens_with_convoys(&self, id: ChokepointId) -> bool {
+        self.scenario == ScenarioId::GlobalStorm
+            && self.chokepoints.iter().any(|cp| {
+                cp.id == id
+                    && id == ChokepointId::TaiwanStrait
+                    && cp.status == ChokepointStatus::Blockaded
+            })
     }
 
     /// Scenario crises wait for the player instead of expiring.
@@ -1040,25 +1059,78 @@ pub fn initialize_for_scenario(
     (nexus, drafts)
 }
 
+/// Defence asked by «Tempesta Globale»: an improvement for everybody, within
+/// reach of the weakest and of who already sits at the top (#218).
+fn storm_defence_goal(start: Option<GoalStart>) -> f64 {
+    start.map_or(75.0, |start| {
+        (start.military_strength + 10.0).clamp(55.0, 95.0)
+    })
+}
+
+/// Growth of GDP asked by the goals that follow a victory.
+const NEXT_GOAL_GDP: f64 = 1.03;
+
+fn next_goal_progress(
+    council: &CouncilState,
+    start: GoalStart,
+    player: &NationEconomy,
+) -> ScenarioProgress {
+    let sessions = council.sessions_with_decisions();
+    let target_b = start.gdp_b * NEXT_GOAL_GDP;
+    let growth = (player.gdp_b - start.gdp_b) / (target_b - start.gdp_b).max(0.001);
+    ScenarioProgress {
+        title: "Nuovo traguardo",
+        goal_text: format!(
+            "PIL {}/{} · Sedute con decisioni {}/{GOAL_SESSIONS} · Consenso {:.0}%/50%",
+            format_billions(player.gdp_b),
+            format_billions(target_b),
+            sessions.min(GOAL_SESSIONS),
+            player.approval_pct
+        ),
+        progress_pct: (growth.clamp(0.0, 1.0) as f32 * 0.4
+            + (sessions as f32 / GOAL_SESSIONS as f32).min(1.0) * 0.4
+            + (player.approval_pct / 50.0).clamp(0.0, 1.0) as f32 * 0.2)
+            .clamp(0.0, 1.0),
+        completed: player.gdp_b >= target_b
+            && sessions >= GOAL_SESSIONS
+            && player.approval_pct >= 50.0,
+    }
+}
+
 pub fn evaluate_scenario_progress(
     nexus: &NexusState,
+    council: &CouncilState,
     player: &NationEconomy,
     day: u32,
 ) -> ScenarioProgress {
+    let start = council.goal_start;
+    if let Some(start) = start.filter(|_| council.scenario_won == Some(true)) {
+        return next_goal_progress(council, start, player);
+    }
     match nexus.scenario {
         ScenarioId::Sandbox2026 => {
             let unlocked = nexus.unlocked_doctrines.len();
-            let pct = ((unlocked as f32 / 3.0) * 0.5
-                + ((player.approval_pct / 50.0).clamp(0.0, 1.0) as f32) * 0.5)
+            // Games older than v1.11 were not asked for council decisions.
+            let sessions = start.map_or(GOAL_SESSIONS, |_| {
+                council.sessions_with_decisions().min(GOAL_SESSIONS)
+            });
+            let pct = ((unlocked as f32 / 3.0).min(1.0) * 0.35
+                + sessions as f32 / GOAL_SESSIONS as f32 * 0.35
+                + ((player.approval_pct / 50.0).clamp(0.0, 1.0) as f32) * 0.3)
                 .clamp(0.0, 1.0);
+            let council_text = start.map_or(String::new(), |_| {
+                format!(" · Sedute con decisioni {sessions}/{GOAL_SESSIONS}")
+            });
             ScenarioProgress {
                 title: nexus.scenario.title(),
                 goal_text: format!(
-                    "Dottrina {unlocked}/3 · Consenso {:.0}%/50% · Indice AI {:.0}/100 · Giorno {day}",
+                    "Dottrina {unlocked}/3{council_text} · Consenso {:.0}%/50% · Indice AI {:.0}/100 · Giorno {day}",
                     player.approval_pct, nexus.ai_compute_index
                 ),
                 progress_pct: pct,
-                completed: unlocked >= 3 && player.approval_pct >= 50.0,
+                completed: unlocked >= 3
+                    && sessions >= GOAL_SESSIONS
+                    && player.approval_pct >= 50.0,
             }
         }
         ScenarioId::EnergyCrisis2026 => {
@@ -1124,16 +1196,28 @@ pub fn evaluate_scenario_progress(
                 .iter()
                 .filter(|c| c.status == ChokepointStatus::Blockaded)
                 .count();
-            let p1 = (mil as f32 / 75.0).min(1.0);
+            let taiwan = nexus
+                .chokepoints
+                .iter()
+                .find(|c| c.id == ChokepointId::TaiwanStrait)
+                .map_or(ChokepointStatus::Open, |c| c.status);
+            let mil_goal = storm_defence_goal(start);
+            let safe = taiwan == ChokepointStatus::Open && blockades == 0;
+            let p1 = (mil / mil_goal).min(1.0) as f32;
             let p2 = (stab as f32 / 60.0).min(1.0);
-            let p3 = if blockades == 0 { 1.0 } else { 0.0 };
+            let p3 = match (safe, blockades) {
+                (true, _) => 1.0,
+                (false, 0) => 0.5,
+                _ => 0.0,
+            };
             ScenarioProgress {
                 title: nexus.scenario.title(),
                 goal_text: format!(
-                    "Difesa {mil:.0}/75 · Stabilità {stab:.0}%/60% · Blocchi attivi: {blockades}"
+                    "Difesa {mil:.0}/{mil_goal:.0} · Stabilità {stab:.0}%/60% · Taiwan: {} · Blocchi attivi: {blockades}",
+                    taiwan.label_it()
                 ),
                 progress_pct: (p1 * 0.4 + p2 * 0.3 + p3 * 0.3).clamp(0.0, 1.0),
-                completed: mil >= 75.0 && stab >= 60.0 && blockades == 0,
+                completed: mil >= mil_goal && stab >= 60.0 && safe,
             }
         }
     }
@@ -1428,6 +1512,9 @@ fn escort_cost(nexus: &NexusState, player: &NationEconomy) -> (f64, f64) {
     )
 }
 
+/// Days of escorted convoys before Taiwan is open again (#218).
+const CONVOY_DAYS: u32 = 90;
+
 pub fn escort_chokepoint(
     nexus: &mut NexusState,
     player: &mut NationEconomy,
@@ -1448,6 +1535,14 @@ pub fn escort_chokepoint(
     if current == ChokepointStatus::Open {
         return Err(format!("{} è già aperto e sicuro.", id.name()));
     }
+    if let Some(cp) = nexus.chokepoints.iter().find(|c| c.id == id && c.convoys) {
+        return Err(format!(
+            "I convogli sono già in mare: {} riapre tra {} giorni.",
+            id.name(),
+            cp.days_left
+        ));
+    }
+    let convoys = nexus.reopens_with_convoys(id);
     let (cp_cost, cash_cost) = escort_cost(nexus, player);
     if player.political_capital < cp_cost {
         return Err(format!(
@@ -1464,11 +1559,12 @@ pub fn escort_chokepoint(
     player.political_capital -= cp_cost;
     charge_nexus_investment(player, cash_cost);
 
-    let new_status = if current == ChokepointStatus::Blockaded && player.military_strength < 58.0 {
-        ChokepointStatus::Tension
-    } else {
-        ChokepointStatus::Open
-    };
+    let new_status =
+        if convoys || (current == ChokepointStatus::Blockaded && player.military_strength < 58.0) {
+            ChokepointStatus::Tension
+        } else {
+            ChokepointStatus::Open
+        };
     let (days, cause, outcome) = match new_status {
         ChokepointStatus::Open => (
             0,
@@ -1478,6 +1574,14 @@ pub fn escort_chokepoint(
             ),
             format!(
                 "Missione riuscita! {} riaperto (-${cash_cost:.1}B, -{cp_cost:.0} CP).",
+                id.name()
+            ),
+        ),
+        _ if convoys => (
+            CONVOY_DAYS,
+            format!("Convogli scortati da {}: il transito riprende a tappe", player.name),
+            format!(
+                "Blocco spezzato a {}: i convogli lo riaprono del tutto in {CONVOY_DAYS} giorni (-${cash_cost:.1}B, -{cp_cost:.0} CP).",
                 id.name()
             ),
         ),
@@ -1494,6 +1598,9 @@ pub fn escort_chokepoint(
         ),
     };
     nexus.set_chokepoint(id, new_status, days, cause);
+    if let Some(cp) = nexus.chokepoints.iter_mut().find(|c| c.id == id) {
+        cp.convoys = convoys;
+    }
     nexus.sync_player_factors(player);
     let (to_lat, to_lon) = id.lat_lon();
     nexus.pending_vfx.push(TacticalVfxEvent::NavalEscort {
@@ -1713,6 +1820,7 @@ pub fn tick_nexus_daily(
             cp.days_left -= 1;
             if cp.days_left == 0 && cp.status != ChokepointStatus::Open {
                 cp.status = ChokepointStatus::Open;
+                cp.convoys = false;
                 cp.cause = "Transito marittimo ed energetico ripristinato".into();
                 drafts.push(make_news(
                     day,
@@ -1996,6 +2104,17 @@ pub fn build_chokepoint_call(
 ) -> RedPhoneCall {
     let (escort_cp, escort_b) = red_phone_cost(nexus, player, "escort");
     let (_, stock_b) = red_phone_cost(nexus, player, "reserves");
+    let (escort_text, escort_result) = if nexus.reopens_with_convoys(id) {
+        (
+            "Dispiega fregate nazionali con gli alleati: il blocco cade subito, poi i convogli riaprono il corridoio a tappe.",
+            format!("Riapertura completa in {CONVOY_DAYS} giorni"),
+        )
+    } else {
+        (
+            "Dispiega fregate nazionali con gli alleati per riaprire subito il corridoio marittimo.",
+            "Riapre/allenta lo stretto".to_string(),
+        )
+    };
     RedPhoneCall {
         id: format!("call_chokepoint_{:?}", id),
         kicker: "Telefono rosso · Rotte strategiche".into(),
@@ -2013,8 +2132,8 @@ pub fn build_chokepoint_call(
             RedPhoneChoice {
                 id: "escort".into(),
                 label: "Invia Scorta Navale Immediata".into(),
-                description: "Dispiega fregate nazionali con gli alleati per riaprire subito il corridoio marittimo.".into(),
-                preview: format!("-${escort_b:.1}B · -{escort_cp:.0} CP · Riapre/allenta lo stretto · +1.5% Consenso"),
+                description: escort_text.into(),
+                preview: format!("-${escort_b:.1}B · -{escort_cp:.0} CP · {escort_result} · +1.5% Consenso"),
             },
             RedPhoneChoice {
                 id: "reserves".into(),
@@ -2619,7 +2738,7 @@ mod tests {
         assert!(nexus.pending_call.is_some());
         assert_eq!(nexus.active_chokepoint_alerts(), 2);
 
-        let before = evaluate_scenario_progress(&nexus, &nations[0], 0);
+        let before = evaluate_scenario_progress(&nexus, &CouncilState::default(), &nations[0], 0);
         assert!(!before.completed);
 
         // Escorting Hormuz and Suez clears alerts.
@@ -2630,7 +2749,7 @@ mod tests {
             .expect("hormuz");
         escort_chokepoint(&mut nexus, &mut nations[0], true, 2, ChokepointId::Suez).expect("suez");
         nations[0].energy_reserve_ratio = 1.06;
-        let after = evaluate_scenario_progress(&nexus, &nations[0], 2);
+        let after = evaluate_scenario_progress(&nexus, &CouncilState::default(), &nations[0], 2);
         assert!(after.completed);
     }
 
@@ -2983,7 +3102,12 @@ mod tests {
                         true,
                     );
                 }
-                let prog = evaluate_scenario_progress(&nexus, &nations[0], clock.day);
+                let prog = evaluate_scenario_progress(
+                    &nexus,
+                    &CouncilState::default(),
+                    &nations[0],
+                    clock.day,
+                );
                 if target_day == 1 {
                     assert!(
                         !prog.completed,
@@ -3238,7 +3362,13 @@ mod tests {
     fn issue150_standby_undoes_the_ai_scenario_and_the_index_falls_slowly() {
         let mut run = ai_race_with_three_centers();
         let done = |run: &Run| {
-            evaluate_scenario_progress(&run.nexus, run.player(), run.clock.day).completed
+            evaluate_scenario_progress(
+                &run.nexus,
+                &run.mandate.council,
+                run.player(),
+                run.clock.day,
+            )
+            .completed
         };
         assert!(
             done(&run),
