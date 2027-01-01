@@ -20,7 +20,7 @@ use crate::{
     terrain::flat_surface_z_xy,
     world3d::{
         fingerprint,
-        infra::separate_sites,
+        infra::{map_land, separate_sites},
         map_building_transform,
         models::{try_attach_blender_override, BlenderModelOverrides, ModelSlot},
     },
@@ -383,6 +383,23 @@ fn pylon_places(plant: Vec2, node: Vec2) -> Vec<Vec2> {
         .collect()
 }
 
+/// Where a power line leaves the land: an island sends its energy on from the
+/// shore with a cable under the sea. Narrow waters are passed over.
+fn overland_end(plant: Vec2, node: Vec2, is_land: impl Fn(Vec2) -> bool) -> Vec2 {
+    const STEP: f32 = 0.05;
+    const OPEN_SEA: usize = 8;
+    let steps = (plant.distance(node) / STEP) as usize;
+    let at = |i: usize| plant.lerp(node, i as f32 / steps as f32);
+    let mut wet = 0;
+    for i in 1..steps {
+        wet = if is_land(at(i)) { 0 } else { wet + 1 };
+        if wet == OPEN_SEA {
+            return at(i - OPEN_SEA);
+        }
+    }
+    node
+}
+
 /// Every working plant is tied to the nearest city by pylons and cables.
 #[allow(clippy::too_many_arguments)]
 fn sync_power_lines(
@@ -456,6 +473,10 @@ fn sync_power_lines(
             .iter()
             .min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
         let Some(&node) = nearest else { continue };
+        let node = match land.as_deref() {
+            Some(land) => overland_end(from, node, |p| map_land(land, p)),
+            None => node,
+        };
         // The line runs along local Z of the model, the arms along X.
         let along = (node - from).normalize_or(Vec2::X);
         let turn =
@@ -617,6 +638,16 @@ mod tests {
             .collect();
         times.sort_by(|a, b| b.cmp(a));
         println!("{:?}", &times[..8]);
+    }
+
+    #[test]
+    fn power_lines_stop_at_the_open_sea() {
+        let (plant, node) = (Vec2::ZERO, Vec2::X * 4.0);
+        let strait = |p: Vec2| !(1.0..1.2).contains(&p.x);
+        assert_eq!(overland_end(plant, node, strait), node);
+        let island = |p: Vec2| !(1.0..3.0).contains(&p.x);
+        let end = overland_end(plant, node, island);
+        assert!(end.x > 0.85 && end.x < 1.0, "{end}");
     }
 
     #[test]

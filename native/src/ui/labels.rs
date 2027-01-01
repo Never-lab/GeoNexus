@@ -1752,7 +1752,9 @@ pub(crate) fn draw_map_labels(
             continue;
         }
         let projected = crate::map::flat_project(city.lon as f64, city.lat as f64);
-        let world = Vec3::new(projected.x, projected.y, MAP_LABEL_Z);
+        // On the ground, where the model of the city stands.
+        let ground = crate::terrain::flat_surface_z_xy(projected.x, projected.y);
+        let world = projected.extend(ground);
         let Ok(viewport) = camera.world_to_viewport(cam_transform, world) else {
             continue;
         };

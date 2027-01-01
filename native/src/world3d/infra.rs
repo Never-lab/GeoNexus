@@ -579,7 +579,7 @@ pub(crate) fn sync_city_skylines(
 const PORT_SCALE: f32 = 0.62;
 
 /// Land under a point of the flat map.
-fn map_land(land: &CountryLandIndex, point: Vec2) -> bool {
+pub(crate) fn map_land(land: &CountryLandIndex, point: Vec2) -> bool {
     let lat = crate::map::inverse_miller_y(f64::from(point.y));
     land.is_any_land(f64::from(point.x), lat)
 }
