@@ -86,7 +86,8 @@ helpers stay reachable from `crate::ui`.
 | `world3d/mod.rs` | 3D world plugin and `map_size`, the single place for model sizes |
 | `world3d/models.rs` | `ModelSlot` (22 slots), embedded models, overrides from `models/`, game states (lights, rotors, smoke) |
 | `world3d/infra.rs` | Plants, data centres, cities, port, sea and air traffic |
-| `world3d/military.rs` | Task forces in the straits, fronts, tanks, fighters, missiles, occupied areas |
+| `world3d/front.rs` | War fronts: single contour, occupied ground and line on map and globe |
+| `world3d/military.rs` | Task forces in the straits, tanks, ships and fighters at the front, missiles |
 | `world3d/particles.rs` | Reused trails and puffs: capped pools, no entity spawned and despawned at steady state |
 | `world3d/weather.rs` | Seasonal mist and clouds |
 | `world3d/sculpt.rs`, `world3d/textures.rs` | Sculpted meshes and procedural PBR textures |

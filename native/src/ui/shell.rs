@@ -16,7 +16,7 @@ pub(crate) struct ShellState<'w> {
     pub(crate) land_index: Option<Res<'w, crate::countries::CountryLandIndex>>,
     pub(crate) province_index: Option<Res<'w, crate::map::ProvinceIndex>>,
     pub(crate) province_labels: Option<Res<'w, crate::map::ProvinceLabels>>,
-    pub(crate) land_borders: Option<Res<'w, crate::map::MapLandBorders>>,
+    pub(crate) fronts: Res<'w, crate::world3d::front::WarFronts>,
     pub(crate) player_plants: Res<'w, crate::globe::PlayerPlants>,
     pub(crate) placement: ResMut<'w, PlantPlacementState>,
     pub(crate) start_menu: ResMut<'w, StartMenuState>,
@@ -1659,7 +1659,7 @@ pub(crate) fn draw_nation_panel(
             shell.cities.as_deref(),
             shell.land_index.as_deref(),
             shell.province_index.as_deref(),
-            shell.land_borders.as_deref(),
+            &shell.fronts,
             &shell.player_plants,
             &block,
         ) {
@@ -1688,12 +1688,20 @@ pub(crate) fn draw_nation_panel(
         ctx.set_cursor_icon(icon);
     }
     if shell.placement.pending_kind.is_none() {
+        // Who holds the ground under the pointer, in a country that is losing some.
+        let control = hovered.and_then(|nation| {
+            let pointer = ctx.input(|input| input.pointer.latest_pos())?;
+            let (camera, transform) = cameras.iter().next()?;
+            let at = pointer_to_lat_lon(view, camera, transform, pointer)?;
+            shell.fronts.controller(&nation.iso_num, at)
+        });
         draw_hover_tooltip(
             player_iso,
             ctx,
             hovered,
             hovered_economy.as_ref(),
             hovered_province.as_deref(),
+            control,
             effective_hovered_plant,
             &world.intel,
             &world.wars,

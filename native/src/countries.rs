@@ -1188,7 +1188,7 @@ fn unwrapped_ring(ring: &[geojson::Position], seed_lon: f64) -> LineString<f64> 
 /// point so antimeridian crossings stay contiguous, then the result lon is
 /// renormalized to [-180, 180]. Degenerate/empty input falls back to the
 /// first exterior point, then (0, 0).
-fn largest_exterior_centroid(polygons: &[Polygon<f64>]) -> (f32, f32) {
+pub(crate) fn largest_exterior_centroid(polygons: &[Polygon<f64>]) -> (f32, f32) {
     let normalize_lon = |lon: f64| (lon + 180.0).rem_euclid(360.0) - 180.0;
     let mut best: Option<(f64, (f64, f64))> = None;
     for polygon in polygons {

@@ -265,9 +265,8 @@ fn move_planes(
 }
 
 /// Pure pose on the long arc: slerp direction plus a `sin(pi t)` lift whose
-/// peak magnitude is the web `buildArcCurve` apex bonus,
-/// `min(1.15, 0.14 + chord * 0.26)` (no extra altitude bonus), so the
-/// mid-arc height is `radius + lift` and grows with the chord.
+/// peak is `routes::arc_lift` (no extra altitude bonus), so the mid-arc
+/// height is `radius + lift` and grows with the chord.
 /// `from`/`to` are unit directions; `t` in `0..=1` is clamped.
 pub(crate) fn plane_pose(from: Vec3, to: Vec3, t: f32, radius: f32) -> Vec3 {
     let t = t.clamp(0.0, 1.0);
@@ -277,7 +276,7 @@ pub(crate) fn plane_pose(from: Vec3, to: Vec3, t: f32, radius: f32) -> Vec3 {
         return Vec3::Y * radius;
     }
     let chord = from_dir.distance(to_dir) * radius;
-    let lift = (0.14 + chord * 0.26).min(1.15);
+    let lift = crate::routes::arc_lift(chord);
     arc_dir(from_dir, to_dir, t) * (radius + lift * (PI * t).sin())
 }
 

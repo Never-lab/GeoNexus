@@ -167,6 +167,7 @@ per 30 ed esce scrivendo il JSON su stdout. Una scena sconosciuta esce con codic
 | `globe-political` | Giro completo del globo politico | 1x |
 | `globe-satellite` | Stesso percorso in vista satellite | 1x |
 | `map-war` | Mappa sul fronte ucraino | 1x |
+| `map-front`, `globe-front` | Fronte ucraino che si sposta di 2 punti al secondo fino a 90 | 1x |
 | `map-8x` | Mappa su Europa e Medio Oriente, con una chiusura mensile | 8x |
 
 - Fissi: Russia al governo, seme 2026, percorso della camera, qualità alta, audio muto,
