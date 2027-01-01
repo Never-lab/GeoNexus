@@ -36,8 +36,8 @@ const MOUNTAIN_COST: f32 = 4.0;
 const BRIDGE_SPACING_DEG: f32 = 0.9;
 const MAX_BRIDGES: usize = 14;
 /// Heights of the view, in degrees, from which main and local roads show.
-const MAIN_ROADS_FROM: f32 = 66.0;
-const LOCAL_ROADS_FROM: f32 = 30.0;
+const MAIN_ROADS_FROM: f32 = 45.0;
+const LOCAL_ROADS_FROM: f32 = 24.0;
 
 /// Path between two points (longitude, latitude) that stays where `cost` is
 /// some, on a grid whose step follows the distance. Smoothed at the corners.
@@ -179,6 +179,10 @@ pub(crate) struct NetworkPart {
     from: f32,
 }
 
+/// Courses of the roads on the plane of the map.
+#[derive(Resource, Default)]
+pub(crate) struct RoadPaths(pub(crate) Vec<Vec<Vec2>>);
+
 /// Roads and their bridges; the power lines are rebuilt on their own.
 #[derive(Component)]
 struct RoadPart;
@@ -190,25 +194,26 @@ pub struct RoadsPlugin;
 
 impl Plugin for RoadsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (sync_roads, sync_power_lines, show_network)
-                .chain()
-                .in_set(GameSet::SyncWorld)
-                .run_if(in_state(PlayPhase::Running)),
-        )
-        .add_systems(OnExit(PlayPhase::Running), despawn_all::<With<NetworkPart>>);
+        app.init_resource::<RoadPaths>()
+            .add_systems(
+                Update,
+                (sync_roads, sync_power_lines, show_network)
+                    .chain()
+                    .in_set(GameSet::SyncWorld)
+                    .run_if(in_state(PlayPhase::Running)),
+            )
+            .add_systems(OnExit(PlayPhase::Running), despawn_all::<With<NetworkPart>>);
     }
 }
 
 const ROAD: Color = Color::srgb(0.96, 0.88, 0.70);
 /// Half widths of main and local roads, in degrees.
-const MAIN_HALF: f32 = 0.012;
-const LOCAL_HALF: f32 = 0.008;
-const ROAD_RIM: f32 = 0.004;
+const MAIN_HALF: f32 = 0.008;
+const LOCAL_HALF: f32 = 0.006;
+const ROAD_RIM: f32 = 0.003;
 /// Roads pass over rivers and region borders.
-const ROAD_LIFT: f32 = 0.006;
-const BRIDGE_SCALE: f32 = 0.13;
+const ROAD_LIFT: f32 = 0.010;
+const BRIDGE_SCALE: f32 = 0.085;
 
 type RoadKey = [u32; 4];
 
@@ -241,6 +246,7 @@ fn sync_roads(
     existing: Query<Entity, With<RoadPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut paths: ResMut<RoadPaths>,
     mut known: Local<HashMap<RoadKey, Option<Vec<Vec2>>>>,
     mut last: Local<Option<u64>>,
 ) {
@@ -283,6 +289,14 @@ fn sync_roads(
             .clone()
     };
     let roads = connect(&places, |a, b| path(places[a], places[b]));
+
+    paths.0 = roads
+        .iter()
+        .map(|(_, _, path)| {
+            let on_map = rivers::map_path(path, inland);
+            on_map.iter().map(|(point, _)| point.truncate()).collect()
+        })
+        .collect();
 
     let material = materials.add(StandardMaterial {
         base_color: ROAD,
@@ -360,10 +374,10 @@ fn sync_roads(
 }
 
 /// Pylons keep one size at every zoom, so that the cables stay hooked.
-const PYLON_SCALE: f32 = 0.15;
-const PYLON_SPACING: f32 = 0.40;
-const MAX_PYLONS: usize = 8;
-const POWER_FROM: f32 = 42.0;
+const PYLON_SCALE: f32 = 0.09;
+const PYLON_SPACING: f32 = 0.30;
+const MAX_PYLONS: usize = 6;
+const POWER_FROM: f32 = 24.0;
 /// Hooks of the cables (x, y) in the model: `tools/asset_pylon.py hooks`.
 const HOOKS: [(f32, f32); 7] = [
     (-0.250, 0.470),
@@ -375,12 +389,35 @@ const HOOKS: [(f32, f32); 7] = [
     (0.0, 0.995),
 ];
 
-/// Pylons between a plant and its node on the plane of the map: at least two.
-fn pylon_places(plant: Vec2, node: Vec2) -> Vec<Vec2> {
-    let count = ((plant.distance(node) / PYLON_SPACING) as usize).clamp(2, MAX_PYLONS);
-    (1..=count)
-        .map(|i| plant.lerp(node, i as f32 / (count + 1) as f32))
-        .collect()
+/// Pylons between a plant and its node on the plane of the map. The line bows
+/// to the side that keeps it clear of the roads.
+fn pylon_places(plant: Vec2, node: Vec2, roads: &[Vec<Vec2>]) -> Vec<Vec2> {
+    const BOW: f32 = 0.16;
+    let length = plant.distance(node);
+    let count = ((length / PYLON_SPACING) as usize).clamp(1, MAX_PYLONS);
+    let side = (node - plant).normalize_or(Vec2::X).perp() * BOW * length.min(1.0);
+    let line = |bow: f32| -> Vec<Vec2> {
+        (1..=count)
+            .map(|i| {
+                let t = i as f32 / (count + 1) as f32;
+                plant.lerp(node, t) + side * (bow * 4.0 * t * (1.0 - t))
+            })
+            .collect()
+    };
+    let clearance = |line: &[Vec2]| {
+        line.iter()
+            .flat_map(|pylon| roads.iter().flatten().map(|p| p.distance(*pylon)))
+            .fold(BOW, f32::min)
+    };
+    // The straight line wins when it is as clear as the others.
+    let mut best = line(0.0);
+    for bow in [1.0, -1.0] {
+        let other = line(bow);
+        if clearance(&other) > clearance(&best) {
+            best = other;
+        }
+    }
+    best
 }
 
 /// Where a power line leaves the land: an island sends its energy on from the
@@ -407,6 +444,7 @@ fn sync_power_lines(
     player: Res<PlayerNation>,
     plants: Res<PlayerPlants>,
     nexus: Res<NexusState>,
+    paths: Res<RoadPaths>,
     cities: Option<Res<WorldCities>>,
     land: Option<Res<CountryLandIndex>>,
     overrides: Res<BlenderModelOverrides>,
@@ -437,7 +475,7 @@ fn sync_power_lines(
         sum.wrapping_add(fingerprint(&(town.lat.to_bits(), town.lon.to_bits())))
     });
     let key = Some(fingerprint(&(iso, sites, built, towns)));
-    if *last == key && (built == 0 || !existing.is_empty()) {
+    if *last == key && !paths.is_changed() && (built == 0 || !existing.is_empty()) {
         return;
     }
     *last = key;
@@ -481,7 +519,7 @@ fn sync_power_lines(
         let along = (node - from).normalize_or(Vec2::X);
         let turn =
             Quat::from_rotation_z(along.to_angle() - FRAC_PI_2) * Quat::from_rotation_x(FRAC_PI_2);
-        let pylons: Vec<Transform> = pylon_places(from, node)
+        let pylons: Vec<Transform> = pylon_places(from, node, &paths.0)
             .into_iter()
             .map(|p| {
                 Transform::from_translation(p.extend(flat_surface_z_xy(p.x, p.y) + 0.02))
@@ -489,7 +527,7 @@ fn sync_power_lines(
                     .with_scale(Vec3::splat(PYLON_SCALE))
             })
             .collect();
-        let ends = |p: Vec2| p.extend(flat_surface_z_xy(p.x, p.y) + 0.05);
+        let ends = |p: Vec2| p.extend(flat_surface_z_xy(p.x, p.y) + 0.04);
         for (x, y) in HOOKS {
             let hook = |pylon: &Transform| pylon.transform_point(Vec3::new(x, y, 0.0));
             let mut line = vec![ends(from)];
@@ -651,11 +689,15 @@ mod tests {
     }
 
     #[test]
-    fn a_plant_gets_at_least_two_pylons() {
-        for distance in [0.3, 1.0, 3.0, 20.0] {
-            let pylons = pylon_places(Vec2::ZERO, Vec2::X * distance);
-            assert!((2..=MAX_PYLONS).contains(&pylons.len()));
-            assert!(pylons.iter().all(|p| p.x > 0.0 && p.x < distance));
+    fn short_lines_have_few_pylons_and_keep_off_the_road() {
+        for (distance, count) in [(0.4, 1), (0.95, 3), (20.0, MAX_PYLONS)] {
+            let node = Vec2::X * distance;
+            let free = pylon_places(Vec2::ZERO, node, &[]);
+            assert_eq!(free.len(), count);
+            assert!(free.iter().all(|p| p.y == 0.0), "no reason to bow");
+            let road = vec![(0..=400).map(|i| node * (i as f32 / 400.0)).collect()];
+            let beside = pylon_places(Vec2::ZERO, node, &road);
+            assert!(beside.iter().all(|p| p.y.abs() > 0.03), "{beside:?}");
         }
     }
 }

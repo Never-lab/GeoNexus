@@ -5,7 +5,7 @@ use bevy::prelude::*;
 
 use super::infra::{separate_plant_from_cities, CitySkylineRoot, MapInfraRoot};
 use super::models::{spawn_settlement_children, BlenderModelOverrides, ModelSlot, World3dPalette};
-use super::{map_building_transform, map_size, map_unit_scale};
+use super::{infra::HiddenAbove, map_building_transform, map_size, near_scale};
 use crate::cities::{CityAnchor, TownLevel, WorldCities};
 use crate::countries::{CountryLandIndex, MapSurface};
 use crate::economy::{HubKind, NationEconomy};
@@ -58,6 +58,15 @@ pub(crate) fn settlements(
     hubs.chain(towns).collect()
 }
 
+/// Degrees in the window above which a kind is less than about ten pixels wide.
+fn drawn_up_to(slot: ModelSlot) -> f32 {
+    match slot {
+        ModelSlot::Village => 30.0,
+        ModelSlot::Town => 42.0,
+        _ => 56.0,
+    }
+}
+
 fn base_scale(slot: ModelSlot) -> f32 {
     match slot {
         ModelSlot::Village => map_size::VILLAGE,
@@ -96,13 +105,15 @@ pub(crate) fn spawn_settlements(
         }
         taken.push((lat, lon));
         let base_scale = base_scale(item.slot);
-        let scale = map_unit_scale(map_height, base_scale);
-        let foot = (scale * 0.52).clamp(0.10, 0.70);
+        let above = drawn_up_to(item.slot);
+        let scale = near_scale(map_height, base_scale, above);
+        let foot = (scale * 0.52).clamp(0.08, 0.70);
         commands
             .spawn((
                 Name::new(format!("Settlement3D {:?}", item.slot)),
                 MapSurface,
                 MapInfraRoot { base_scale },
+                HiddenAbove(above),
                 CitySkylineRoot,
                 visibility,
                 // The shadow is painted on the ground of the models: no turn.
