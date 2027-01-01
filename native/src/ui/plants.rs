@@ -1163,6 +1163,13 @@ pub(crate) fn draw_plant_placement_overlay(
     }
 }
 
+/// From afar the badge of a front would cover whole countries around it: past
+/// this many degrees of ground only a mark is drawn (#181).
+pub(crate) fn front_badge_fits(width: f32, px_per_deg: f32) -> bool {
+    const WIDEST_DEG: f32 = 10.0;
+    width <= px_per_deg * WIDEST_DEG
+}
+
 /// Badge of a front: next to `anchor`, entirely on the side `lean` points to.
 pub(crate) fn front_badge_rect(
     anchor: egui::Pos2,
@@ -1447,9 +1454,17 @@ pub(crate) fn draw_nexus_map_overlay(
             // A degree and a half towards the middle of the larger country.
             let lon = (live.home.1 - mid_lon + 540.0).rem_euclid(360.0) - 180.0;
             let lean = Vec2::new(lon, live.home.0 - mid_lat).normalize_or(Vec2::Y) * 1.5;
-            let lean = project_geo(mid_lat + lean.y, mid_lon + lean.x, 0.018)
-                .map_or(egui::vec2(0.0, -1.0), |p| (p - fpos).normalized());
-            let pill_rect = front_badge_rect(fpos, lean, galley.size() + egui::vec2(12.0, 5.0));
+            let aside = project_geo(mid_lat + lean.y, mid_lon + lean.x, 0.018);
+            let size = galley.size() + egui::vec2(12.0, 5.0);
+            // Hidden behind the edge of the globe: no room either.
+            let px_per_deg = aside.map_or(0.0, |p| p.distance(fpos) / 1.5);
+            let small = !front_badge_fits(size.x, px_per_deg);
+            let pill_rect = if small {
+                egui::Rect::from_center_size(fpos, egui::Vec2::splat(11.0))
+            } else {
+                let lean = aside.map_or(egui::vec2(0.0, -1.0), |p| (p - fpos).normalized());
+                front_badge_rect(fpos, lean, size)
+            };
             let badge_pos = pill_rect.center();
             // `project_geo` only clears the anchor: the pill sits beside it.
             if overlaps_shell(block, &pill_rect) {
@@ -1464,16 +1479,20 @@ pub(crate) fn draw_nexus_map_overlay(
             );
             painter.rect(
                 pill_rect,
-                egui::CornerRadius::same(4),
+                egui::CornerRadius::same(if small { 5 } else { 4 }),
                 egui::Color32::from_rgba_unmultiplied(32, 14, 16, 236),
                 egui::Stroke::new(if hovered { 1.8 } else { 1.2 }, theme::ACCENT_CRIMSON),
                 egui::StrokeKind::Inside,
             );
-            painter.galley(
-                pill_rect.center() - galley.size() * 0.5,
-                galley,
-                theme::TEXT_PRIMARY,
-            );
+            if small {
+                painter.circle_filled(fpos, 2.5, theme::ACCENT_CRIMSON);
+            } else {
+                painter.galley(
+                    pill_rect.center() - galley.size() * 0.5,
+                    galley,
+                    theme::TEXT_PRIMARY,
+                );
+            }
             if hovered {
                 tooltip = Some((
                     badge_pos,

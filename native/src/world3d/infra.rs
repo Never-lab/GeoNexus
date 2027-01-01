@@ -211,7 +211,7 @@ fn dam_site(
 ) -> Option<(f32, f32)> {
     const ON_RIVER_KM: f32 = 3.0;
     const ALONG_KM: f32 = 120.0;
-    const CLEAR_DEG: f32 = 0.35;
+    const CLEAR_DEG: f32 = 0.5;
     let on_river = crate::rivers::nearest_river(lat, lon, ON_RIVER_KM, |_, _| true)?;
     let clear = |la: f32, lo: f32| {
         let far = |lat: f32, lon: f32| (lat - la).hypot(lon - lo) >= CLEAR_DEG;
@@ -248,7 +248,7 @@ pub(crate) fn separate_plant_from_cities(
     let Some(cities) = cities else {
         return (lat, lon);
     };
-    const MIN_SEP_DEG: f32 = 0.50;
+    const MIN_SEP_DEG: f32 = 0.80;
     let too_close = |la: f32, lo: f32| {
         let near = |lat: f32, lon: f32| (lat - la).hypot(lon - lo) < MIN_SEP_DEG;
         cities
@@ -260,7 +260,7 @@ pub(crate) fn separate_plant_from_cities(
     // Models are rigid 1x1 pads: on a slope the mountain would bury half of
     // them, on the coast they would hang over the sea.
     let ground_step = |la: f32, lo: f32| {
-        const HALF_PAD_DEG: f32 = 0.20;
+        const HALF_PAD_DEG: f32 = 0.35;
         let center = crate::terrain::flat_surface_z(la, lo);
         let p = flat_project(f64::from(lo), f64::from(la));
         let peak = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, HALF_PAD_DEG);
@@ -284,7 +284,7 @@ pub(crate) fn separate_plant_from_cities(
     const OVER_SEA: f32 = 10.0;
     // (step, site): the flattest one seen so far.
     let mut best = (!too_close(lat, lon)).then(|| (ground_step(lat, lon), (lat, lon)));
-    for radius in [0.55_f32, 0.85, 1.15, 1.50, 2.0] {
+    for radius in [0.85_f32, 1.15, 1.50, 2.0] {
         for step in 0..16 {
             if let Some((flatness, site)) = best {
                 if flatness <= MAX_STEP {

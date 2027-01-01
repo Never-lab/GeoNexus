@@ -3,7 +3,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 
 use crate::{
-    countries::{GlobeSurface, Nation},
+    countries::Nation,
     economy::NationEconomy,
     game::{
         despawn_all, reset_resource, sim_days, ClockSpeed, GameClock, GameSet, IconTempo, MapView,
@@ -13,7 +13,7 @@ use crate::{
     routes::{trade_key, trade_routes},
     sea::SeaPath,
     world3d::{
-        globe_scale, globe_view_visible, map_size,
+        behind_globe, globe_scale, globe_view_visible, map_size,
         models::{spawn_flat_cargo_children, BlenderModelOverrides, World3dPalette},
     },
 };
@@ -127,7 +127,6 @@ pub(crate) fn sync_trade_ships(
                     reversed: index % 2 == 1,
                     phase: (index as f32 * 0.23) % 1.0,
                 },
-                GlobeSurface,
                 globe_view_visible(**view),
                 // Posed and scaled by `move_ships`.
                 Transform::from_scale(Vec3::ZERO),
@@ -143,7 +142,7 @@ fn move_ships(
     mut tempo: Local<IconTempo>,
     view: Res<State<MapView>>,
     camera: Query<&Transform, (With<Camera3d>, Without<TradeShip>)>,
-    mut ships: Query<(&TradeShip, &mut Transform)>,
+    mut ships: Query<(&TradeShip, &mut Transform, &mut Visibility)>,
 ) {
     // Simulation-driven icon time (frozen in pause/gates, capped at 8x):
     // paused world = still ships, see `vehicle_days_delta` in game.rs.
@@ -157,14 +156,26 @@ fn move_ships(
         tempo.advance(now_sim, time_speed.speed)
     } as f32;
     if *view != MapView::Globe {
+        if view.is_changed() {
+            for (.., mut visibility) in &mut ships {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
         return;
     }
     let scale = globe_scale(&camera, map_size::CIVIL_SHIP);
-    for (ship, mut transform) in &mut ships {
+    let eye = camera.iter().next().map(|t| t.translation);
+    for (ship, mut transform, mut visibility) in &mut ships {
         let raw_t = (now * ship.speed + ship.phase).fract();
         // Keep ships strictly offshore in open sea (never beaching onto coastal capitals).
         let t = 0.07 + raw_t * 0.86;
         let (pos, ahead, up) = pose_on_path(&ship.path, ship.reversed, t * ship.path.total_angle());
+        // Nothing to draw or to turn on the far side.
+        if eye.is_some_and(|eye| behind_globe(pos, eye)) {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        visibility.set_if_neq(Visibility::Visible);
         transform.translation = pos;
         if ahead.length_squared() > 1e-8 {
             transform.look_to(ahead, up);

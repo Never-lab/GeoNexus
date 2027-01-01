@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use bevy::prelude::*;
 
 use crate::{
-    countries::{GlobeSurface, Nation},
+    countries::Nation,
     economy::NationEconomy,
     game::{
         despawn_all, reset_resource, sim_days, ClockSpeed, GameClock, GameSet, IconTempo, MapView,
@@ -12,7 +12,7 @@ use crate::{
     globe::GLOBE_RADIUS,
     routes::{trade_key, trade_routes, AIR_CORRIDORS},
     world3d::{
-        globe_scale, globe_view_visible, map_size,
+        behind_globe, globe_scale, globe_view_visible, map_size,
         models::{spawn_airliner_children, BlenderModelOverrides, World3dPalette},
     },
 };
@@ -112,7 +112,6 @@ pub(crate) fn sync_trade_planes(
                     phase: (index as f32 * 0.19) % 1.0,
                     speed,
                 },
-                GlobeSurface,
                 globe_view_visible(**view),
                 // Posed and scaled by `move_planes`.
                 Transform::from_scale(Vec3::ZERO),
@@ -128,7 +127,7 @@ fn move_planes(
     mut tempo: Local<IconTempo>,
     view: Res<State<MapView>>,
     camera: Query<&Transform, (With<Camera3d>, Without<TradePlane>)>,
-    mut planes: Query<(&TradePlane, &mut Transform)>,
+    mut planes: Query<(&TradePlane, &mut Transform, &mut Visibility)>,
 ) {
     let now_sim = sim_days(&clock, &time_speed);
     let reduced = settings
@@ -140,12 +139,24 @@ fn move_planes(
         tempo.advance(now_sim, time_speed.speed)
     } as f32;
     if *view != MapView::Globe {
+        if view.is_changed() {
+            for (.., mut visibility) in &mut planes {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
         return;
     }
     let scale = globe_scale(&camera, map_size::AIRLINER);
-    for (plane, mut transform) in &mut planes {
+    let eye = camera.iter().next().map(|t| t.translation);
+    for (plane, mut transform, mut visibility) in &mut planes {
         let t = (now * plane.speed + plane.phase).fract();
         let pos = plane_pose(plane.from, plane.to, t, GLOBE_RADIUS);
+        // Nothing to draw or to turn on the far side.
+        if eye.is_some_and(|eye| behind_globe(pos, eye)) {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        visibility.set_if_neq(Visibility::Visible);
         transform.translation = pos;
         let radial = pos.normalize_or_zero();
         if radial == Vec3::ZERO {
