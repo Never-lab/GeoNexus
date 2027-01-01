@@ -300,6 +300,8 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   civile 0,96; mezzi di guerra più grandi del resto (carro 1,08, caccia 1,47), tralicci piccoli (0,11).
 - **Confini sottili** (stesso branch): una sola linea scura fra i Paesi, senza filetto chiaro, che si
   allarga un poco da lontano per restare leggibile; più fini anche coste, regioni e linea del fronte.
+- **Regole per i modelli 3D** in `docs/rules/asset-e-motore.md`: misure, limiti di peso e distanze. Un
+  test fallisce se un modello supera i limiti della sua categoria.
 - **Montagne:** i rilievi restano quelli di prima. La prova con i modelli 3D è sospesa nel branch
   `feat/v1.12.0-mountain-models`, fuori da questa versione (`#242`, `#244`).
 - Strade, ponti e tralicci si disegnano solo sotto una certa altezza della visuale; sul globo ci

@@ -46,6 +46,8 @@ una build verde o uno screenshot non bastano a dimostrare una migliore performan
     misurabili (post-processing, LOD, ombre, particelle, texture o aggiornamenti), non
     solo etichette di impostazione. Il comportamento della simulazione non cambia.
 
+Per i modelli 3D (limiti, condivisione, distanze) vale anche [`asset-e-motore.md`](asset-e-motore.md).
+
 ## Budget iniziali di accettazione
 
 Sono obiettivi di progetto, **non misure dello stato attuale**. I confronti usano le
