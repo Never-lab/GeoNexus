@@ -378,16 +378,10 @@ const PYLON_SCALE: f32 = 0.09;
 const PYLON_SPACING: f32 = 0.30;
 const MAX_PYLONS: usize = 6;
 const POWER_FROM: f32 = 24.0;
-/// Hooks of the cables (x, y) in the model: `tools/asset_pylon.py hooks`.
-const HOOKS: [(f32, f32); 7] = [
-    (-0.250, 0.470),
-    (0.250, 0.470),
-    (-0.330, 0.620),
-    (0.330, 0.620),
-    (-0.220, 0.770),
-    (0.220, 0.770),
-    (0.0, 0.995),
-];
+/// Hooks of the cables (x, y) in the model: `tools/asset_pylon.py hooks`. Only
+/// the widest arms carry one: a pylon is a few pixels wide and all seven hooks
+/// would make a black knot.
+const HOOKS: [(f32, f32); 2] = [(-0.330, 0.620), (0.330, 0.620)];
 
 /// Pylons between a plant and its node on the plane of the map. The line bows
 /// to the side that keeps it clear of the roads.
