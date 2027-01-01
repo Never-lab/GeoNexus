@@ -187,7 +187,8 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - **Units (`#181`, `#246`):** every tank stands on its own side's ground, away from the raised borders.
   Without a land border the war stays at sea until 10%, either way; then comes the landing, and tanks appear
   only ashore.
-- **Limit:** on the globe seen from afar the badge still covers the small countries nearby.
+- **Badge from afar (`#181`):** when it would cover more than 10 degrees of ground, on map and globe, only a
+  red mark stays on the front; name and progress show on hover, and a click opens the War Command.
 - Nicholas's aesthetic approval is still pending.
 
 ## Ship, tank and fighter models: `#246` (2026-12-31, branch `feat/v1.12.0-unified-vehicle-models`)
@@ -292,6 +293,14 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
 - Landlocked partners no longer have an arc on the globe: the plane stays and, if any, the energy
   line.
 - A port has no model on the globe: only its route shows. The same goes for an airport.
+
+## Less work per frame: `#242`, `#244`, `#246` (2027-01-01, branch `feat/v1.12.0-living-map-finish`)
+
+- **Roads and pylons:** `show_network` goes through the objects only when the view, the zoom step or the
+  network changes. `sync_roads` and `sync_power_lines` also leave at once when nothing changed.
+- **Planes and ships on the globe:** those over the horizon are hidden and no longer turned. The airlines
+  are still 30, the same as on the map; meshes and materials are shared.
+- `skipped: measurements, add when the final performance gate runs`.
 
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

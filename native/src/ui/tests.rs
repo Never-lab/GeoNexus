@@ -1,5 +1,15 @@
 use super::*;
 
+/// From afar the badge shrinks to a mark instead of covering Belarus (#181).
+#[test]
+fn front_badge_shrinks_when_it_would_cover_a_country() {
+    let width = 125.0;
+    // 900 px of window: 45 and then 120 degrees of ground.
+    assert!(front_badge_fits(width, 900.0 / 45.0));
+    assert!(!front_badge_fits(width, 900.0 / 120.0));
+    assert!(!front_badge_fits(width, 0.0));
+}
+
 /// The badge of a front stays next to it, on the given side only (#181).
 #[test]
 fn front_badge_stays_beside_the_line_without_covering_the_other_side() {
