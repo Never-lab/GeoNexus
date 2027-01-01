@@ -250,32 +250,32 @@ pub(crate) fn globe_surface_transform(
 /// size here and nowhere else.
 pub(crate) mod map_size {
     // Sites, from the largest.
-    pub const CAPITAL: f32 = 0.74;
-    pub const CITY: f32 = 0.58;
-    pub const PLANT: f32 = 0.50;
-    pub const AIRPORT: f32 = 0.45;
-    pub const NEW_CITY: f32 = 0.42;
-    pub const TOWN: f32 = 0.34;
-    pub const VILLAGE: f32 = 0.28;
+    pub const CAPITAL: f32 = 1.48;
+    pub const CITY: f32 = 1.16;
+    pub const PLANT: f32 = 1.0;
+    pub const AIRPORT: f32 = 0.9;
+    pub const NEW_CITY: f32 = 0.84;
+    pub const TOWN: f32 = 0.68;
+    pub const VILLAGE: f32 = 0.56;
 
     // Civil traffic: one size for the ships, one for the planes.
-    pub const CIVIL_SHIP: f32 = 0.48;
-    pub const FISHING_BOAT: f32 = 0.26;
-    pub const AIRLINER: f32 = 0.30;
+    pub const CIVIL_SHIP: f32 = 0.96;
+    pub const FISHING_BOAT: f32 = 0.52;
+    pub const AIRLINER: f32 = 0.6;
 
     // Military units, the same for friend and foe.
-    pub const CARRIER: f32 = 0.70;
-    pub const WARSHIP: f32 = 0.45;
-    pub const FIGHTER: f32 = 0.49;
-    pub const DRONE: f32 = 0.60;
-    pub const MISSILE: f32 = 0.24;
-    pub const TANK: f32 = 0.36;
-    pub const SOLDIER: f32 = 0.115;
+    pub const CARRIER: f32 = 2.1;
+    pub const WARSHIP: f32 = 1.35;
+    pub const FIGHTER: f32 = 1.47;
+    pub const DRONE: f32 = 1.8;
+    pub const MISSILE: f32 = 0.72;
+    pub const TANK: f32 = 1.08;
+    pub const SOLDIER: f32 = 0.345;
 
     // Tied to the coast, to a river or to cables: no zoom factor.
     pub const PORT: f32 = 0.55;
-    pub const PYLON: f32 = 0.09;
-    pub const BRIDGE: f32 = 0.085;
+    pub const PYLON: f32 = 0.11;
+    pub const BRIDGE: f32 = 0.17;
 }
 
 /// Scale of the kinds that would be specks from afar: gone above `above`.
