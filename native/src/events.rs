@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::campaign::CampaignState;
 use crate::diplomacy::DiplomacyState;
-use crate::economy::{refresh_nation, NationEconomy, SocialGroupId};
+use crate::economy::{
+    format_billions, format_signed_billions, refresh_nation, NationEconomy, SocialGroupId,
+};
 use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::war::ActiveWars;
@@ -350,7 +352,10 @@ pub fn update_crisis_alerts(
                         category: alert_category(template.id),
                         severity: "info",
                         title: format!("Allerta rientrata — {}", (template.title)(player)),
-                        body: "La condizione che generava il rischio è stata risolta: la crisi è evitata.".to_string(),
+                        body: format!(
+                            "I valori sono rientrati e la crisi è evitata: {}.",
+                            readings_text(crisis_readings(template.id, player).iter())
+                        ),
                         nation_iso: player.iso_num.clone(),
                     });
                     return drafts;
@@ -368,7 +373,10 @@ pub fn update_crisis_alerts(
                         category: alert_category(template.id),
                         severity: "critical",
                         title: format!("Crisi — {}", (template.title)(player)),
-                        body: "L'allerta è scaduta senza interventi: la crisi è scattata. Gestiscila dalla finestra di crisi.".to_string(),
+                        body: format!(
+                            "L’allerta è scaduta e la crisi è scattata: {}. Gestiscila dalla finestra di crisi.",
+                            breached_text(&crisis_readings(template.id, player))
+                        ),
                         nation_iso: player.iso_num.clone(),
                     });
                 }
@@ -400,10 +408,7 @@ pub fn update_crisis_alerts(
                 category: alert_category(template.id),
                 severity: "warning",
                 title: format!("Allerta — {}", (template.title)(player)),
-                body: format!(
-                    "Gli indicatori segnalano un rischio concreto: se la condizione persiste per altri {} giorni la crisi scatterà. Intervieni per evitarla.",
-                    CRISIS_ALERT_WINDOW_DAYS
-                ),
+                body: alert_text(template.id, player, day, day + CRISIS_ALERT_WINDOW_DAYS),
                 nation_iso: player.iso_num.clone(),
             });
         }
@@ -420,14 +425,198 @@ fn push_recent_id(events: &mut EventState, template_id: &str) {
     }
 }
 
-/// News category for a crisis template id (drives the News tab filter).
+/// One figure behind a crisis alert, with the limit it is checked against (#195).
+struct CrisisReading {
+    what: &'static str,
+    value: String,
+    limit: String,
+    breached: bool,
+}
+
+/// Figures and limits of every crisis that can raise an alert. The condition of
+/// the crisis and the text of the alert both read them here.
+fn crisis_readings(template_id: &str, player: &NationEconomy) -> Vec<CrisisReading> {
+    let percent = |value: f64| format!("{value:.1}%");
+    let index = |value: f64| format!("{value:.1}");
+    let points = |value: f64| format!("{value:.0} pb");
+    let above = |what, value: f64, limit: f64, show: fn(f64) -> String| CrisisReading {
+        what,
+        value: show(value),
+        limit: format!("massimo {}", show(limit)),
+        breached: value > limit,
+    };
+    let below = |what, value: f64, limit: f64, show: fn(f64) -> String| CrisisReading {
+        what,
+        value: show(value),
+        limit: format!("minimo {}", show(limit)),
+        breached: value < limit,
+    };
+    let coverage = |limit: f64| {
+        below(
+            "copertura elettrica",
+            player.energy_reserve_ratio * 100.0,
+            limit,
+            percent,
+        )
+    };
+    let balance = |gdp_share: f64| {
+        below(
+            "saldo mensile",
+            player.monthly_balance_b,
+            -player.gdp_b * gdp_share,
+            format_signed_billions,
+        )
+    };
+    let electricity = |limit: f64| {
+        above(
+            "indice prezzo elettricità",
+            player.electricity_price_idx,
+            limit,
+            index,
+        )
+    };
+    let unrest = |limit: f64| above("proteste", player.unrest_pct, limit, percent);
+    let inflation = |limit: f64| above("inflazione", player.inflation_pct, limit, percent);
+    match template_id {
+        "gov_blackout_risk" => vec![coverage(97.0)],
+        "gov_gas_corridor_shock" => vec![electricity(108.0), coverage(102.0)],
+        "gov_summer_drought" => vec![above("siccità", player.drought() * 100.0, 24.0, percent)],
+        // Reaching the limit is already a breach.
+        "gov_spread_storm" => vec![above(
+            "spread",
+            player.spread_bps,
+            165.0_f64.next_down(),
+            points,
+        )],
+        "gov_excessive_deficit" => vec![
+            balance(0.0018),
+            below(
+                "cassa",
+                player.treasury_b,
+                (player.gdp_b * 0.005).max(0.05),
+                format_billions,
+            ),
+        ],
+        "gov_rating_agency_warning" => vec![
+            above("debito/PIL", player.debt_to_gdp_pct, 110.0, percent),
+            balance(0.0005),
+            below("crescita del PIL", player.gdp_growth_pct, 1.2, percent),
+        ],
+        "gov_inflation_cart" => vec![inflation(2.8)],
+        "gov_general_strike" => vec![
+            unrest(36.0),
+            below("consenso", player.approval_pct, 45.0, percent),
+        ],
+        "opp_gov_scandal_leak" => vec![above(
+            "consenso del governo",
+            player.approval_pct,
+            35.0,
+            percent,
+        )],
+        "opp_union_piazza" => vec![unrest(24.0), inflation(2.3), coverage(100.0)],
+        "opp_shadow_budget" => vec![
+            balance(0.0005),
+            above("spread", player.spread_bps, 140.0, points),
+        ],
+        "opp_energy_crisis_attack" => vec![coverage(101.0), electricity(106.0)],
+        _ => Vec::new(),
+    }
+}
+
+fn crisis_condition(template_id: &str, player: &NationEconomy) -> bool {
+    let readings = crisis_readings(template_id, player);
+    let any = |readings: &[CrisisReading]| readings.iter().any(|reading| reading.breached);
+    match template_id {
+        // Only importers feel the corridor.
+        "gov_gas_corridor_shock" => player.oil_net_export() < 0.0 && any(&readings),
+        // High debt alone is not enough.
+        "gov_rating_agency_warning" => readings[0].breached && any(&readings[1..]),
+        _ => any(&readings),
+    }
+}
+
+fn readings_text<'a>(readings: impl Iterator<Item = &'a CrisisReading>) -> String {
+    readings
+        .map(|reading| format!("{} {} ({})", reading.what, reading.value, reading.limit))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn breached_text(readings: &[CrisisReading]) -> String {
+    readings_text(readings.iter().filter(|reading| reading.breached))
+}
+
+/// What the player can do about it, in the tab of `alert_category`.
+fn alert_advice(template_id: &str) -> &'static str {
+    match template_id {
+        "gov_blackout_risk" => "costruisci centrali o importa elettricità dalla scheda Energia",
+        "gov_gas_corridor_shock" => {
+            "aumenta la produzione elettrica o firma forniture dalla scheda Energia"
+        }
+        "gov_summer_drought" => {
+            "la siccità passa da sola; intanto copri l’idroelettrico con altre centrali dalla scheda Energia"
+        }
+        "gov_spread_storm" | "gov_rating_agency_warning" => {
+            "riduci deficit e debito con una manovra dalla scheda Economia"
+        }
+        "gov_excessive_deficit" => {
+            "alza le entrate o taglia la spesa con una manovra dalla scheda Economia"
+        }
+        "gov_inflation_cart" => {
+            "abbassa IVA, accise o dazi con una manovra dalla scheda Economia"
+        }
+        "gov_general_strike" => {
+            "aumenta welfare e sicurezza o riduci le tasse con una manovra dalla scheda Economia"
+        }
+        _ => "prepara fondi e credibilità del partito dalla scheda Politica",
+    }
+}
+
+/// Current figures, limits, days left and remedy of an alert (#195).
+fn alert_text(template_id: &str, player: &NationEconomy, day: u32, deadline: u32) -> String {
+    let days = match deadline.saturating_sub(day) {
+        1 => "1 giorno".to_string(),
+        days => format!("{days} giorni"),
+    };
+    format!(
+        "Fuori soglia: {}. Se non rientra entro {days} ({}) scatta la crisi. Cosa puoi fare: {}.",
+        breached_text(&crisis_readings(template_id, player)),
+        crate::diplomacy::format_italian_date(deadline),
+        alert_advice(template_id)
+    )
+}
+
+impl CrisisAlert {
+    /// Title and live text of the alert, for the panels outside the news.
+    pub fn brief(&self, player: &NationEconomy, day: u32) -> Option<(String, String)> {
+        let template = TEMPLATES
+            .iter()
+            .find(|template| template.id == self.template_id)?;
+        // The daily pass withdraws it: until then there is nothing to warn about.
+        crisis_condition(template.id, player).then(|| {
+            (
+                (template.title)(player),
+                alert_text(template.id, player, day, self.deadline),
+            )
+        })
+    }
+
+    /// Category of its news, which is also the tab where the player can act.
+    pub fn category(&self) -> &'static str {
+        alert_category(&self.template_id)
+    }
+}
+
+/// News category for a crisis template id (drives the News tab filter and the
+/// tab the alert links to).
 fn alert_category(template_id: &str) -> &'static str {
     match template_id {
         "gov_blackout_risk" | "gov_gas_corridor_shock" | "gov_summer_drought" => "energy",
         "gov_spread_storm"
         | "gov_excessive_deficit"
         | "gov_rating_agency_warning"
-        | "gov_inflation_cart" => "economy",
+        | "gov_inflation_cart"
+        | "gov_general_strike" => "economy",
         _ => "politics",
     }
 }
@@ -788,7 +977,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_blackout_risk",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| player.energy_reserve_ratio < 0.97),
+        condition: Some(|player| crisis_condition("gov_blackout_risk", player)),
         title: |_| "Emergenza Rete Elettrica: Rischio Blackout Programmati".into(),
         description: |player| {
             format!(
@@ -847,10 +1036,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_gas_corridor_shock",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| {
-            player.oil_net_export() < 0.0
-                && (player.electricity_price_idx > 108.0 || player.energy_reserve_ratio < 1.02)
-        }),
+        condition: Some(|player| crisis_condition("gov_gas_corridor_shock", player)),
         title: |_| "Tensione sui Gasdotti: Prezzo Spot del Gas +28%".into(),
         description: |player| {
             format!(
@@ -910,7 +1096,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_summer_drought",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| player.drought() > 0.24),
+        condition: Some(|player| crisis_condition("gov_summer_drought", player)),
         title: |_| "Emergenza Siccità: Bacini Idrici ai Minimi Storici".into(),
         description: |player| {
             format!(
@@ -1034,7 +1220,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_spread_storm",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| player.spread_bps >= 165.0),
+        condition: Some(|player| crisis_condition("gov_spread_storm", player)),
         title: |player| {
             format!(
                 "Tempesta sui Mercati: Lo Spread tocca {} punti",
@@ -1101,12 +1287,13 @@ const TEMPLATES: &[Template] = &[
         id: "gov_excessive_deficit",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| {
-            player.monthly_balance_b < -player.gdp_b * 0.0018
-                || player.treasury_b < (player.gdp_b * 0.005).max(0.05)
-        }),
+        condition: Some(|player| crisis_condition("gov_excessive_deficit", player)),
         title: |player| {
-            if player.in_eu() {
+            let readings = crisis_readings("gov_excessive_deficit", player);
+            if !readings[0].breached {
+                // Only the treasury is short: the balance may even be positive (#195).
+                "Allarme Cassa: Riserve dello Stato sotto il Minimo".into()
+            } else if player.in_eu() {
                 "Procedura per Deficit Eccessivo: Ultimatum di Bruxelles".into()
             } else {
                 "Allarme Fondo Monetario: Deficit Strutturale Fuori Controllo".into()
@@ -1114,8 +1301,8 @@ const TEMPLATES: &[Template] = &[
         },
         description: |player| {
             format!(
-                "Il disavanzo mensile ({:.1}B) e la cassa ridotta ({:.1}B) attirano il richiamo formale dei creditori internazionali. Viene chiesto un piano credibile di rientro.",
-                player.monthly_balance_b, player.treasury_b
+                "I creditori internazionali richiamano lo Stato per {}. Chiedono un piano credibile di rientro sul debito.",
+                breached_text(&crisis_readings("gov_excessive_deficit", player))
             )
         },
         choices: &[
@@ -1171,10 +1358,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_rating_agency_warning",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| {
-            player.debt_to_gdp_pct > 110.0
-                && (player.monthly_balance_b < -player.gdp_b * 0.0005 || player.gdp_growth_pct < 1.2)
-        }),
+        condition: Some(|player| crisis_condition("gov_rating_agency_warning", player)),
         title: |_| "Agenzie di Rating: Outlook Negativo sul Debito Sovrano".into(),
         description: |player| {
             format!(
@@ -1230,7 +1414,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_inflation_cart",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| player.inflation_pct > 2.8),
+        condition: Some(|player| crisis_condition("gov_inflation_cart", player)),
         title: |_| "Caro-Spesa: Fiammata sui Beni Alimentari e Carburanti".into(),
         description: |player| {
             format!(
@@ -1681,7 +1865,7 @@ const TEMPLATES: &[Template] = &[
         id: "gov_general_strike",
         role: Role::Government,
         priority: Priority::Crisis,
-        condition: Some(|player| player.unrest_pct > 36.0 || player.approval_pct < 45.0),
+        condition: Some(|player| crisis_condition("gov_general_strike", player)),
         title: |_| "Sciopero Generale: Piazze piene contro il Governo".into(),
         description: |_| {
             "I sindacati e diverse categorie sociali hanno bloccato trasporti, porti e scuole chiedendo misure immediate sul potere d’acquisto, salari e servizi pubblici.".into()
@@ -2206,7 +2390,7 @@ const TEMPLATES: &[Template] = &[
         id: "opp_gov_scandal_leak",
         role: Role::Opposition,
         priority: Priority::Crisis,
-        condition: Some(|player| player.approval_pct > 35.0),
+        condition: Some(|player| crisis_condition("opp_gov_scandal_leak", player)),
         title: |_| "Dossier Esplosivo su un Ministro del Governo".into(),
         description: |player| {
             format!(
@@ -2359,9 +2543,7 @@ const TEMPLATES: &[Template] = &[
         id: "opp_union_piazza",
         role: Role::Opposition,
         priority: Priority::Crisis,
-        condition: Some(|player| {
-            player.unrest_pct > 24.0 || player.inflation_pct > 2.3 || player.energy_reserve_ratio < 1.0
-        }),
+        condition: Some(|player| crisis_condition("opp_union_piazza", player)),
         title: |_| "I Sindacati ti invitano sul Palco dello Sciopero Nazionale".into(),
         description: |player| {
             format!(
@@ -2462,9 +2644,7 @@ const TEMPLATES: &[Template] = &[
         id: "opp_shadow_budget",
         role: Role::Opposition,
         priority: Priority::Crisis,
-        condition: Some(|player| {
-            player.monthly_balance_b < -player.gdp_b * 0.0005 || player.spread_bps > 140.0
-        }),
+        condition: Some(|player| crisis_condition("opp_shadow_budget", player)),
         title: |_| "La Stampa Economica sfida la Tua Manovra Ombra".into(),
         description: |player| {
             format!(
@@ -2561,9 +2741,7 @@ const TEMPLATES: &[Template] = &[
         id: "opp_energy_crisis_attack",
         role: Role::Opposition,
         priority: Priority::Crisis,
-        condition: Some(|player| {
-            player.energy_reserve_ratio < 1.01 || player.electricity_price_idx > 106.0
-        }),
+        condition: Some(|player| crisis_condition("opp_energy_crisis_attack", player)),
         title: |_| "Caro-Bollette: L’Opposizione lancia l’Offensiva sull’Energia".into(),
         description: |player| {
             format!(
@@ -2731,6 +2909,70 @@ mod crisis_alert_tests {
         assert_eq!(drafts[0].category, "economy");
         assert!(drafts[0].title.starts_with("Allerta"));
         assert!(events.pending.is_none());
+    }
+
+    /// Every alert shows figure, limit, days left and a remedy (#195).
+    #[test]
+    fn issue195_every_alert_explains_itself() {
+        let mut nation = italy_spread_crisis();
+        nation.energy_reserve_ratio = 0.9;
+        nation.electricity_price_idx = 120.0;
+        nation.drought_severity = 0.5;
+        nation.monthly_balance_b = -20.0;
+        nation.treasury_b = -5.0;
+        nation.debt_to_gdp_pct = 140.0;
+        nation.gdp_growth_pct = 0.1;
+        nation.inflation_pct = 6.0;
+        nation.unrest_pct = 60.0;
+        nation.approval_pct = 40.0;
+        for template in TEMPLATES
+            .iter()
+            .filter(|template| matches!(template.priority, Priority::Crisis))
+        {
+            assert!(crisis_condition(template.id, &nation), "{}", template.id);
+            let readings = crisis_readings(template.id, &nation);
+            let alert = CrisisAlert {
+                template_id: template.id.into(),
+                since_day: 10,
+                deadline: 40,
+            };
+            let (_, text) = alert.brief(&nation, 25).expect("active alert");
+            for reading in readings.iter().filter(|reading| reading.breached) {
+                assert!(text.contains(&reading.value), "{text}");
+                assert!(text.contains(&reading.limit), "{text}");
+            }
+            assert!(text.contains("entro 15 giorni"), "{text}");
+            let tab = match alert.category() {
+                "energy" => "scheda Energia",
+                "economy" => "scheda Economia",
+                _ => "scheda Politica",
+            };
+            assert!(text.contains(tab), "{}: {text}", template.id);
+        }
+    }
+
+    /// Egypt, April 2026: a positive balance was reported as an out of control deficit.
+    #[test]
+    fn issue195_a_cash_shortage_is_not_called_a_deficit() {
+        let template = TEMPLATES
+            .iter()
+            .find(|template| template.id == "gov_excessive_deficit")
+            .unwrap();
+        for iso in ["818", "380"] {
+            let mut nation = economy_for(iso).expect(iso);
+            nation.monthly_balance_b = 1.4;
+            nation.treasury_b = 0.0;
+            assert!(crisis_condition(template.id, &nation));
+            let title = (template.title)(&nation);
+            let description = (template.description)(&nation);
+            assert!(title.contains("Cassa"), "{title}");
+            for text in [&title, &description] {
+                let text = text.to_lowercase();
+                assert!(!text.contains("deficit") && !text.contains("disavanzo"));
+            }
+            nation.monthly_balance_b = -nation.gdp_b;
+            assert!((template.title)(&nation).contains("Deficit"));
+        }
     }
 
     #[test]

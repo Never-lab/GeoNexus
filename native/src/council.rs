@@ -165,7 +165,8 @@ impl Uncertainty {
 pub struct Decision {
     pub id: &'static str,
     pub title: &'static str,
-    pub pitch: &'static str,
+    /// `{rete}` stands for the coverage of the grid: see `pitch_text`.
+    pitch: &'static str,
     /// `None` for the shadow cabinet of an opposition party.
     pub ministry: Option<Ministry>,
     cost_cp: f64,
@@ -182,6 +183,11 @@ pub struct Decision {
 impl Decision {
     pub fn cost_cash_b(&self, nation: &NationEconomy) -> f64 {
         scale_treasury_b(self.cost_cash, nation.gdp_b)
+    }
+
+    pub fn pitch_text(&self, nation: &NationEconomy) -> String {
+        let coverage = format!("{:.0}%", (nation.energy_reserve_ratio * 100.0).round());
+        self.pitch.replace("{rete}", &coverage)
     }
 
     pub fn cost_text(&self, nation: &NationEconomy) -> String {
@@ -245,7 +251,7 @@ const GOVERNMENT: &[Decision] = &[
     Decision {
         id: "energy_contract",
         title: "Contratto pluriennale per gas ed elettricità",
-        pitch: "La rete lavora senza margine. Un contratto lungo ci copre per sei mesi, ma si paga subito.",
+        pitch: "La rete copre il {rete} della domanda: il margine è stretto. Un contratto lungo ci copre per sei mesi, ma si paga subito.",
         ministry: Some(Ministry::Energy),
         cost_cp: 4.0,
         cost_cash: 1.2,
@@ -446,7 +452,7 @@ const OPPOSITION: &[Decision] = &[
     Decision {
         id: "opp_energy",
         title: "Campagna sul caro bollette",
-        pitch: "La rete è in affanno e il governo tace. Portiamo il tema in ogni piazza.",
+        pitch: "La rete copre appena il {rete} della domanda e il governo tace. Portiamo il tema in ogni piazza.",
         ministry: None,
         cost_cp: 7.0,
         cost_cash: 0.0,
@@ -653,10 +659,22 @@ impl CouncilState {
         self.proposals.iter().filter_map(|id| decision(id))
     }
 
-    pub fn still_open(&self) -> usize {
-        self.proposals
-            .iter()
-            .filter(|id| !self.approved(id))
+    /// Proposals that still make sense with the figures of today: those already
+    /// approved, and those the country still needs (#183).
+    pub fn live_proposals<'a>(
+        &'a self,
+        nation: &'a NationEconomy,
+        government: bool,
+    ) -> impl Iterator<Item = &'static Decision> + 'a {
+        self.proposals().filter(move |decision| {
+            decision.ministry.is_some() == government
+                && (self.approved(decision.id) || (decision.need)(nation) > 0.0)
+        })
+    }
+
+    pub fn still_open(&self, nation: &NationEconomy, government: bool) -> usize {
+        self.live_proposals(nation, government)
+            .filter(|decision| !self.approved(decision.id))
             .count()
     }
 }
@@ -1547,6 +1565,42 @@ mod tests {
                     decision.id
                 );
             });
+        }
+    }
+
+    /// The grid was short at month end, then a treaty fixed it (#183).
+    #[test]
+    fn issue183_the_council_follows_the_figures_of_today() {
+        let nation = &mut crate::economy::economy_for("380").expect("italy");
+        let mut council = CouncilState {
+            proposals: vec!["energy_contract".into(), "justice_reform".into()],
+            ..Default::default()
+        };
+        nation.energy_reserve_ratio = 1.02;
+        assert_eq!(council.still_open(nation, true), 2);
+        let pitch = decision("energy_contract").unwrap().pitch_text(nation);
+        assert!(pitch.contains("102%"), "{pitch}");
+        nation.energy_reserve_ratio = 1.10;
+        let ids = |council: &CouncilState, nation: &NationEconomy, government| {
+            council
+                .live_proposals(nation, government)
+                .map(|decision| decision.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&council, nation, true), ["justice_reform"]);
+        assert!(ids(&council, nation, false).is_empty());
+        // What has been approved stays on the page.
+        council.records.push(Record {
+            id: "energy_contract".into(),
+            day: 0,
+            due_day: 45,
+            outcome: None,
+            session: 0,
+        });
+        assert_eq!(council.live_proposals(nation, true).count(), 2);
+        assert_eq!(council.still_open(nation, true), 1);
+        for decision in GOVERNMENT.iter().chain(OPPOSITION) {
+            assert!(!decision.pitch_text(nation).contains('{'));
         }
     }
 

@@ -174,7 +174,7 @@ fn hud_kpi_content_and_tabs_match_web() {
         format!("{:.0} pb", italy.spread_bps.round())
     );
     let (cp, cp_sub) = hud_kpi_content(HudKpi::PoliticalCapital, &italy);
-    assert_eq!(cp, format!("{:.0} CP", italy.political_capital.round()));
+    assert_eq!(cp, format!("{:.0} CP", italy.political_capital.floor()));
     assert_eq!(cp_sub.expect("cp sub").0, "/100");
 
     let (energy, gw_margin) = hud_kpi_content(HudKpi::Energy, &italy);
@@ -1856,7 +1856,7 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
     let wars = ActiveWars::default();
     italy.next_election_day = 180;
     let dl_election =
-        next_hud_deadline(10, &italy, &events, &mandate, &wars).expect("election deadline");
+        next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("election deadline");
     assert_eq!(dl_election.days_left, 170);
     assert_eq!(dl_election.tab, UiTab::Politics);
     assert_eq!(
@@ -1879,7 +1879,8 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
         seed: 42,
         deposit_cp,
     });
-    let dl_bill = next_hud_deadline(10, &italy, &events, &mandate, &wars).expect("bill deadline");
+    let dl_bill =
+        next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("bill deadline");
     assert_eq!(dl_bill.days_left, 5);
     assert!(dl_bill.urgent);
     assert_eq!(dl_bill.politics_sub_tab, Some(PoliticsSubTab::Laws));
@@ -2691,6 +2692,7 @@ fn the_treaty_deadline_stays_beside_a_nearer_one() {
         &EventState::default(),
         &MandateState::default(),
         &wars,
+        true,
     )
     .expect("election");
     assert_eq!(near.tab, UiTab::Politics);
@@ -2711,6 +2713,7 @@ fn the_top_bar_never_runs_over_the_date() {
         tab: UiTab::War,
         politics_sub_tab: None,
         urgent: true,
+        hint: None,
     };
     let treaty = deadline("Trattato", "30 giorni", 30);
     let alert = deadline("Allerta crisi", "Scatta tra 12g", 12);
@@ -2773,4 +2776,138 @@ fn the_top_bar_never_runs_over_the_date() {
         output.textures_delta.clear();
     }
     assert!(over.is_empty(), "{} over: {over:#?}", over.len());
+}
+
+/// Issue #192: default, crisis, red phone and report on the same day.
+#[test]
+fn issue192_one_decision_window_at_a_time_and_none_is_lost() {
+    let mut nation = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let mut campaign = CampaignState::default();
+    let mut mandate = MandateState::default();
+    let day = (1..200)
+        .find(|day| GameClock { day: *day }.is_quarter_end())
+        .expect("quarter end");
+    mandate::evaluate(&mut mandate, &nation, &campaign, &[], 0, false);
+    nation.treasury_b = mandate::default_thresholds(nation.gdp_b).0 - 1.0;
+    mandate.last_default_warning_day = 1;
+    let news = NewsLog::default();
+    mandate::evaluate_live(
+        &mut mandate,
+        &mut nation,
+        &mut campaign,
+        &[],
+        &news,
+        day,
+        true,
+        true,
+    );
+    assert_eq!(mandate.outcome.as_deref(), Some("Default sovrano"));
+    mandate.council.open = true;
+    let mut events = EventState {
+        pending: Some(crate::events::PendingEvent {
+            template_id: "test".into(),
+            title: "Crisi".into(),
+            description: String::new(),
+            opposition: false,
+            choices: Vec::new(),
+        }),
+        ..EventState::default()
+    };
+    let mut nexus = crate::nexus::NexusState {
+        pending_call: Some(crate::nexus::build_spread_emergency_call(&nation)),
+        ..Default::default()
+    };
+    let mut shown = Vec::new();
+    while let Some(window) = next_decision(&events, &mandate, &nexus) {
+        shown.push(window);
+        match window {
+            DecisionWindow::Outcome => {
+                let choice = mandate::DebtCrisisChoice::DebtRestructuring;
+                mandate::resolve_debt_crisis(&mut mandate, &mut nation, choice, day);
+            }
+            DecisionWindow::Crisis => events.pending = None,
+            DecisionWindow::RedPhone => nexus.pending_call = None,
+            DecisionWindow::QuarterlyReport => mandate::dismiss_quarterly_report(&mut mandate),
+            DecisionWindow::Finale => {
+                mandate.council.finales.remove(0);
+            }
+            DecisionWindow::Council => mandate.council.open = false,
+        }
+    }
+    assert_eq!(
+        shown,
+        [
+            DecisionWindow::Outcome,
+            DecisionWindow::Crisis,
+            DecisionWindow::RedPhone,
+            DecisionWindow::QuarterlyReport,
+            DecisionWindow::Council,
+        ]
+    );
+}
+
+/// Issue #195: outside the news, for as long as the treasury is in danger.
+#[test]
+fn issue195_default_risk_and_alerts_stay_in_the_hud() {
+    let mut italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let mut events = EventState::default();
+    let mandate = MandateState::default();
+    let wars = ActiveWars::default();
+    let floor = mandate::default_thresholds(italy.gdp_b).0;
+    italy.treasury_b = floor * 0.7;
+    // Two weeks apart, with no month end in between.
+    for day in [40, 54] {
+        let chip = next_hud_deadline(day, &italy, &events, &mandate, &wars, true).unwrap();
+        assert_eq!(chip.label, "Rischio default");
+        assert_eq!(chip.tab, UiTab::Economy);
+        let hint = chip.hint.expect("explanation");
+        for part in [
+            format_billions(italy.treasury_b),
+            format_billions(floor),
+            "Troika".into(),
+            "il governo cade".into(),
+        ] {
+            assert!(hint.contains(&part), "{part} missing in {hint}");
+        }
+    }
+    // The opposition does not answer for the treasury.
+    let other = next_hud_deadline(40, &italy, &events, &mandate, &wars, false).unwrap();
+    assert_ne!(other.label, "Rischio default");
+    italy.treasury_b = 50.0;
+    italy.spread_bps = 200.0;
+    events.alerts.push(crate::events::CrisisAlert {
+        template_id: "gov_spread_storm".into(),
+        since_day: 30,
+        deadline: 60,
+    });
+    let chip = next_hud_deadline(40, &italy, &events, &mandate, &wars, true).unwrap();
+    assert_eq!((chip.label, chip.tab), ("Allerta crisi", UiTab::Economy));
+    assert!(chip
+        .hint
+        .unwrap()
+        .contains("spread 200 pb (massimo 165 pb)"));
+}
+
+/// Issue #183: a law approved at home looked like a Ukrainian one.
+#[test]
+fn issue183_player_messages_stay_out_of_foreign_cards() {
+    assert_eq!(notice_place(true, "380", "380"), NoticePlace::Drawer);
+    assert_eq!(notice_place(true, "804", "380"), NoticePlace::Toast);
+    assert_eq!(notice_place(false, "804", "380"), NoticePlace::Toast);
+}
+
+/// Issue #183: 512 bps in the summary and 508 in the explanation.
+#[test]
+fn issue183_explanation_and_summary_share_the_same_figures() {
+    let mut ukraine = crate::economy::opening_nation_for("804", "380").expect("ukraine opening");
+    let diplomacy = DiplomacyState::default();
+    for spread in [508.0, 512.5] {
+        ukraine.spread_bps = spread;
+        let log = crate::economy::live_causal_log(&ukraine, &diplomacy, 45);
+        let expected = format!("Spread a {:.0} bps", spread.round());
+        assert!(
+            log.iter().any(|item| item.headline.contains(&expected)),
+            "{expected} missing in {log:?}"
+        );
+    }
 }

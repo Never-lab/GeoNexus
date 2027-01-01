@@ -786,47 +786,6 @@ pub(crate) fn draw_inspector(
             if let Some(index) = theme::tab_bar(ui, &labels, active) {
                 *tab = InspectorTab::ALL[index];
             }
-            // Local feedback banner (A05): visible even when the drawer is closed.
-            if !notice.message.is_empty() {
-                ui.add_space(4.0);
-                let mut clear_notice = false;
-                crate::theme::notice(crate::theme::ACCENT_BRASS).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        crate::icons::icon(ui, Icon::AlertTriangle, 14.0, theme::ACCENT_BRASS);
-                        let text_w = (ui.available_width() - 30.0).max(80.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(text_w, 0.0),
-                            egui::Layout::top_down(egui::Align::LEFT),
-                            |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&notice.message)
-                                            .size(12.0)
-                                            .color(theme::TEXT_PRIMARY),
-                                    )
-                                    .wrap(),
-                                );
-                            },
-                        );
-                        if theme::icon_button(
-                            ui,
-                            Icon::Close,
-                            ButtonVariant::Ghost,
-                            ButtonSize::Small,
-                            Some("Chiudi messaggio"),
-                        )
-                        .clicked()
-                        {
-                            clear_notice = true;
-                        }
-                    });
-                });
-                if clear_notice {
-                    notice.message.clear();
-                }
-            }
             ui.add_space(6.0);
             ui.add_space(12.0);
             egui::ScrollArea::vertical().show(ui, |ui| match *tab {
@@ -875,7 +834,7 @@ pub(crate) fn draw_inspector(
                             ),
                             (
                                 "Spread",
-                                format!("{:.0} pb", economy.spread_bps),
+                                format!("{:.0} pb", economy.spread_bps.round()),
                                 spread_color,
                             ),
                             ("Cassa", format_billions(economy.treasury_b), treasury_color),
@@ -899,7 +858,10 @@ pub(crate) fn draw_inspector(
                                 ),
                                 (
                                     "Energia",
-                                    format!("{:.0}%", economy.energy_reserve_ratio * 100.0),
+                                    format!(
+                                        "{:.0}%",
+                                        (economy.energy_reserve_ratio * 100.0).round()
+                                    ),
                                 ),
                                 (
                                     "Ricerca",
@@ -941,7 +903,7 @@ pub(crate) fn draw_inspector(
                         ui.add_space(6.0);
                         draw_services_kpi(ui, economy);
                         ui.add_space(6.0);
-                        draw_butterfly(ui, economy);
+                        draw_butterfly(ui, economy, &world.diplomacy, clock.day);
                         ui.add_space(6.0);
                         draw_history_sparklines(ui, economy);
                     }

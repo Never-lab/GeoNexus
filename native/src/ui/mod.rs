@@ -840,7 +840,13 @@ fn handle_shortcuts(
             placement.pending_kind = None;
             return;
         }
-        match esc_modal_target(&overlay, &gov_ui) {
+        // A dialog hidden by a decision window is not the one Esc should close.
+        let target = if decision_pending(&events, &mandate, &nexus, &wars) {
+            EscModalTarget::None
+        } else {
+            esc_modal_target(&overlay, &gov_ui)
+        };
+        match target {
             EscModalTarget::Negotiator => {
                 sfx.play(SfxKind::UiClick);
                 overlay.close_treaty_negotiator();
