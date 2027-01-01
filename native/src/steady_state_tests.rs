@@ -15,7 +15,7 @@ use crate::game::{GlobePresentation, MapView, PlayPhase};
 use crate::nexus::{ChokepointStatus, NexusState};
 use crate::terrain::InlandMask;
 use crate::war::ActiveWars;
-use crate::world3d::{infra, military, models, particles};
+use crate::world3d::{front, infra, military, models, particles};
 use crate::{globe, planes, routes, ships};
 
 thread_local! {
@@ -87,7 +87,7 @@ fn game_world(view: MapView) -> World {
     world.init_resource::<infra::GlobalOceanSync>();
     world.init_resource::<infra::CitySkylineSync>();
     world.init_resource::<military::Military3dSync>();
-    world.init_resource::<military::WarFrontlineCache>();
+    world.init_resource::<front::WarFronts>();
     world.init_resource::<particles::ParticlePools>();
     for iso in world_isos() {
         let economy = economy_for(iso).expect("economy");
@@ -139,15 +139,74 @@ fn check<M>(view: MapView, name: &str, system: impl IntoSystem<(), (), M>, chang
         system.run((), world).expect("system");
         ALLOCATIONS.get() - before
     };
+    // Units stand on the front line: bring that up to date first.
+    let follow_front = |world: &mut World| {
+        if name == "fronts" {
+            settle_fronts(world);
+        }
+    };
+    follow_front(&mut world);
     assert!(allocations(&mut world) > 0, "{name}: nothing was built");
+    settle_fronts(&mut world);
     allocations(&mut world);
     assert_eq!(allocations(&mut world), 0, "{name}: allocates when idle");
     for (what, change) in changes {
         change(&mut world);
+        follow_front(&mut world);
         assert!(allocations(&mut world) > 0, "{name}: ignored {what}");
+        settle_fronts(&mut world);
         allocations(&mut world);
         assert_eq!(allocations(&mut world), 0, "{name}: not idle after {what}");
     }
+}
+
+/// Waits for the background work and paints until the front is complete.
+fn settle_fronts(world: &mut World) {
+    let view = **world.resource::<State<MapView>>();
+    for _ in 0..4000 {
+        run(world, front::sync_war_occupation_overlays);
+        if world.resource::<front::WarFronts>().settled(view) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the front never settled");
+}
+
+/// The hidden view costs nothing, and a step adds one band and moves the line (#207).
+#[test]
+fn a_front_step_adds_one_band_to_the_view_on_screen() {
+    use crate::countries::{GlobeSurface, MapSurface};
+    use front::WarOccupationEntity;
+
+    fn count<F: bevy::ecs::query::QueryFilter>(world: &mut World) -> usize {
+        let mut query = world.query_filtered::<(), (With<WarOccupationEntity>, F)>();
+        query.iter(world).count()
+    }
+    let mut world = game_world(MapView::Globe);
+    let advance = |world: &mut World, progress: f64| {
+        for war in &mut world.resource_mut::<ActiveWars>().fronts {
+            war.attacker_progress = progress;
+        }
+    };
+    advance(&mut world, 40.0);
+    settle_fronts(&mut world);
+    assert_eq!(count::<With<MapSurface>>(&mut world), 0);
+    assert_eq!(count::<With<GlobeSurface>>(&mut world), 20 + 1);
+
+    let meshes = world.resource::<Assets<Mesh>>().len();
+    advance(&mut world, 42.0);
+    settle_fronts(&mut world);
+    assert_eq!(count::<With<GlobeSurface>>(&mut world), 21 + 1);
+    assert_eq!(world.resource::<Assets<Mesh>>().len(), meshes + 2);
+
+    // Back on the map the front is the same, built only now.
+    world.insert_resource(State::new(MapView::Map));
+    settle_fronts(&mut world);
+    assert_eq!(count::<With<MapSurface>>(&mut world), 21 + 1);
+    advance(&mut world, 30.0);
+    settle_fronts(&mut world);
+    assert_eq!(count::<With<MapSurface>>(&mut world), 15 + 1);
 }
 
 fn blackout_abroad(world: &mut World) {
@@ -271,7 +330,7 @@ fn war_systems_are_idle_until_the_war_changes() {
     check(
         MapView::Map,
         "occupation",
-        military::sync_war_occupation_overlays,
+        front::sync_war_occupation_overlays,
         &[("the front", front_moves)],
     );
     check(
@@ -357,4 +416,46 @@ fn live_trails_are_capped() {
     );
     let mut trails = world.query::<&TrailParticle>();
     assert_eq!(trails.iter(&world).count(), particles::MAX_TRAILS);
+}
+
+/// Worst call while Ukraine takes Russia, every ten points (#207). Run it with
+/// `cargo test --release front_update_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, not a check"]
+fn front_update_cost() {
+    for view in [MapView::Map, MapView::Globe] {
+        let mut world = game_world(view);
+        let mut occupation = IntoSystem::into_system(front::sync_war_occupation_overlays);
+        let mut units = IntoSystem::into_system(military::sync_war_front_units);
+        occupation.initialize(&mut world);
+        units.initialize(&mut world);
+        let mut worst = [0.0f64; 2];
+        for step in 0..=50u32 {
+            for war in &mut world.resource_mut::<ActiveWars>().fronts {
+                war.attacker_progress = -2.0 * f64::from(step);
+            }
+            worst = if step % 5 == 1 { [0.0; 2] } else { worst };
+            // Until the background work is in and every band is painted.
+            loop {
+                let start = std::time::Instant::now();
+                occupation.run((), &mut world).expect("occupation");
+                worst[0] = worst[0].max(start.elapsed().as_secs_f64() * 1e3);
+                let start = std::time::Instant::now();
+                units.run((), &mut world).expect("units");
+                worst[1] = worst[1].max(start.elapsed().as_secs_f64() * 1e3);
+                if world.resource::<front::WarFronts>().settled(view) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if step % 5 == 0 {
+                println!(
+                    "{view:?} {:>3}%: occupation {:.2} ms, units {:.2} ms",
+                    step * 2,
+                    worst[0],
+                    worst[1]
+                );
+            }
+        }
+    }
 }

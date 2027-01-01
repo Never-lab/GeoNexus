@@ -168,6 +168,7 @@ code 2.
 | `globe-political` | Full turn around the political globe | 1x |
 | `globe-satellite` | Same path in the satellite view | 1x |
 | `map-war` | Map on the Ukrainian front | 1x |
+| `map-front`, `globe-front` | Ukrainian front moving 2 points per second up to 90 | 1x |
 | `map-8x` | Map over Europe and the Middle East, with one month end | 8x |
 
 - Fixed: Russia in government, seed 2026, camera path, high quality, muted audio, no FPS

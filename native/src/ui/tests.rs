@@ -1,5 +1,19 @@
 use super::*;
 
+/// The badge of a front stays next to it, on the given side only (#181).
+#[test]
+fn front_badge_stays_beside_the_line_without_covering_the_other_side() {
+    let anchor = egui::pos2(400.0, 300.0);
+    let size = egui::vec2(170.0, 20.0);
+    for step in 0..36 {
+        let lean = egui::Vec2::angled(step as f32 * std::f32::consts::TAU / 36.0);
+        let pill = front_badge_rect(anchor, lean, size);
+        let gap = pill.distance_to_pos(anchor);
+        assert!((13.9..=19.9).contains(&gap), "{lean:?}: {gap}");
+        assert!((pill.center() - anchor).normalized().dot(lean) > 0.999);
+    }
+}
+
 #[test]
 fn start_menu_defaults_to_main_view_and_government_role() {
     let menu = StartMenuState::default();

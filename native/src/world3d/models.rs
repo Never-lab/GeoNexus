@@ -2075,6 +2075,7 @@ mod tests {
     #[test]
     fn a_model_keeps_its_size_whatever_the_units_of_its_file() {
         use crate::world3d::fit::{tests::fitted_bounds, tests::resized, ModelFit};
+        use crate::world3d::map_size;
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets/models");
         for slot in ORIGINAL_MODELS {
             if slot == ModelSlot::Globe {
@@ -2082,16 +2083,46 @@ mod tests {
             }
             let glb = std::fs::read(folder.join(slot.filename())).expect("model");
             let larger = resized(&glb, 3.0, [4.0, -2.0, 7.0]);
+            let wanted = match slot {
+                ModelSlot::CitySkyline => map_size::CAPITAL,
+                ModelSlot::Town => map_size::TOWN,
+                ModelSlot::Village => map_size::VILLAGE,
+                ModelSlot::Airport => map_size::AIRPORT,
+                ModelSlot::Port => map_size::PORT,
+                ModelSlot::Pylon => map_size::PYLON,
+                ModelSlot::Bridge => map_size::BRIDGE,
+                ModelSlot::CargoShip | ModelSlot::CruiseShip | ModelSlot::Tanker => {
+                    map_size::CIVIL_SHIP
+                }
+                ModelSlot::FishingBoat => map_size::FISHING_BOAT,
+                ModelSlot::Airliner => map_size::AIRLINER,
+                ModelSlot::Carrier => map_size::CARRIER,
+                ModelSlot::Frigate => map_size::WARSHIP,
+                ModelSlot::Fighter | ModelSlot::FighterEnemy => map_size::FIGHTER,
+                ModelSlot::Tank | ModelSlot::TankEnemy => map_size::TANK,
+                ModelSlot::Soldier | ModelSlot::SoldierEnemy => map_size::SOLDIER,
+                ModelSlot::Drone => map_size::DRONE,
+                ModelSlot::Missile => map_size::MISSILE,
+                ModelSlot::Globe => unreachable!(),
+                ModelSlot::Nuclear
+                | ModelSlot::Wind
+                | ModelSlot::Solar
+                | ModelSlot::Gas
+                | ModelSlot::Hydro
+                | ModelSlot::Coal
+                | ModelSlot::AiDatacenter
+                | ModelSlot::Construction => map_size::PLANT,
+            };
             for file in [glb, larger] {
                 let fit = ModelFit::measure(&file, slot.is_upright()).expect("measured");
                 let (min, max) = fitted_bounds(&file, fit);
-                let (size, middle) = (max - min, min.midpoint(max));
+                let (size, middle) = ((max - min) * wanted, min.midpoint(max));
                 let side = if slot.is_upright() {
                     size.y
                 } else {
                     size.x.max(size.z)
                 };
-                assert!((side - 1.0).abs() < 1e-3, "{slot:?}: {size}");
+                assert!((side - wanted).abs() < 1e-3, "{slot:?}: {size}");
                 assert!(min.y.abs() < 1e-3, "{slot:?} floats at {}", min.y);
                 assert!(middle.x.abs() < 1e-3 && middle.z.abs() < 1e-3, "{slot:?}");
             }

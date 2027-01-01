@@ -3,6 +3,7 @@
 //! traffic, naval chokepoint task forces, war front miniatures, and tactical VFX.
 
 mod fit;
+pub(crate) mod front;
 pub mod infra;
 pub mod military;
 pub mod models;
@@ -35,7 +36,7 @@ type GameEntity = Or<(
         With<weather::ColdWeatherCloud>,
     )>,
     Or<(
-        With<military::WarOccupationEntity>,
+        With<front::WarOccupationEntity>,
         With<military::ChokepointFleet>,
         With<military::WarFrontEntity>,
         With<military::TacticalArcProjectile>,
@@ -57,7 +58,7 @@ impl Plugin for World3dPlugin {
             .init_resource::<infra::GlobalOceanSync>()
             .init_resource::<infra::CitySkylineSync>()
             .init_resource::<military::Military3dSync>()
-            .init_resource::<military::WarFrontlineCache>()
+            .init_resource::<front::WarFronts>()
             .init_resource::<particles::ParticlePools>()
             .init_resource::<PlayerPlants>()
             .init_resource::<weather::WeatherCloudSync>()
@@ -79,8 +80,7 @@ impl Plugin for World3dPlugin {
                         infra::sync_global_ocean_ships,
                         weather::sync_cold_weather_clouds,
                         military::sync_chokepoint_fleets,
-                        military::sync_war_occupation_overlays
-                            .before(military::sync_war_front_units),
+                        front::sync_war_occupation_overlays.before(military::sync_war_front_units),
                         military::sync_war_front_units,
                         military::drain_tactical_vfx,
                     )
@@ -92,6 +92,7 @@ impl Plugin for World3dPlugin {
                         weather::animate_cold_weather_clouds,
                         military::animate_military_and_vfx,
                         military::animate_battle_combat,
+                        military::scale_globe_tanks,
                         military::animate_trail_particles,
                     )
                         .in_set(GameSet::Animate),
@@ -107,7 +108,7 @@ impl Plugin for World3dPlugin {
                     reset_resource::<infra::GlobalOceanSync>,
                     reset_resource::<infra::CitySkylineSync>,
                     reset_resource::<military::Military3dSync>,
-                    reset_resource::<military::WarFrontlineCache>,
+                    reset_resource::<front::WarFronts>,
                     reset_resource::<particles::ParticlePools>,
                     reset_resource::<weather::WeatherCloudSync>,
                 ),
@@ -242,32 +243,39 @@ pub(crate) fn globe_surface_transform(
     }
 }
 
-/// Standard size of every miniature on the 2.5D map, before the zoom factor of
-/// [`map_unit_scale`]. All models are about 1 unit long, so these numbers
-/// compare directly: change a size here and nowhere else.
+/// Size on the map of every kind of model, in degrees before the zoom factor of
+/// [`map_unit_scale`]. The game decides it: each file is measured and brought to
+/// 1 unit when it loads (`fit.rs`), so a new model or texture never changes it.
+/// Sizes are lengths on the ground, heights for soldiers and pylons. Change a
+/// size here and nowhere else.
 pub(crate) mod map_size {
-    // Civil kinds from the largest: capital, city, plant and airport, new
-    // city, town, village; then ships, and airliners below the ships.
-    pub const PLANT: f32 = 0.50;
+    // Sites, from the largest.
     pub const CAPITAL: f32 = 0.74;
     pub const CITY: f32 = 0.58;
+    pub const PLANT: f32 = 0.50;
+    pub const AIRPORT: f32 = 0.45;
     pub const NEW_CITY: f32 = 0.42;
     pub const TOWN: f32 = 0.34;
     pub const VILLAGE: f32 = 0.28;
-    pub const AIRPORT: f32 = 0.45;
-    pub const CARRIER: f32 = 1.0;
-    pub const WARSHIP: f32 = 0.90;
-    pub const TANKER: f32 = 0.52;
-    pub const CRUISE_SHIP: f32 = 0.50;
-    pub const CARGO_SHIP: f32 = 0.45;
-    pub const TRADE_SHIP: f32 = 0.43;
+
+    // Civil traffic: one size for the ships, one for the planes.
+    pub const CIVIL_SHIP: f32 = 0.48;
     pub const FISHING_BOAT: f32 = 0.26;
-    pub const YACHT: f32 = 0.30;
-    pub const FIGHTER: f32 = 0.98;
-    pub const DRONE: f32 = 1.2;
     pub const AIRLINER: f32 = 0.30;
-    pub const TANK: f32 = 0.50;
-    pub const SOLDIER: f32 = 0.16;
+
+    // Military units, the same for friend and foe.
+    pub const CARRIER: f32 = 0.70;
+    pub const WARSHIP: f32 = 0.45;
+    pub const FIGHTER: f32 = 0.49;
+    pub const DRONE: f32 = 0.60;
+    pub const MISSILE: f32 = 0.24;
+    pub const TANK: f32 = 0.25;
+    pub const SOLDIER: f32 = 0.08;
+
+    // Tied to the coast, to a river or to cables: no zoom factor.
+    pub const PORT: f32 = 0.55;
+    pub const PYLON: f32 = 0.09;
+    pub const BRIDGE: f32 = 0.085;
 }
 
 /// Scale of the kinds that would be specks from afar: gone above `above`.
@@ -324,6 +332,7 @@ mod tests {
         .init_resource::<crate::war::ActiveWars>()
         .init_resource::<NexusState>()
         .insert_resource(crate::map::build_map_land_borders_for_test(&shapes))
+        .insert_resource(crate::countries::CountryLandIndex::from_shapes(&shapes))
         .insert_resource(crate::map::MapTerrainPbrAssets {
             land_relief_tex: Handle::default(),
             land_normal_tex: Handle::default(),
@@ -382,6 +391,14 @@ mod tests {
                 .resource_mut::<NextState<MapView>>()
                 .set_if_different(view);
             enter(&mut app, PlayPhase::Running);
+            // The front is measured in the background and painted band by band.
+            for _ in 0..2000 {
+                if app.world().resource::<front::WarFronts>().settled(view) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
             games.push([
                 count::<With<crate::ships::TradeShip>>(&mut app),
                 count::<With<crate::planes::TradePlane>>(&mut app),
@@ -391,7 +408,7 @@ mod tests {
                 count::<With<infra::WorldOceanShip>>(&mut app),
                 count::<With<weather::ColdWeatherCloud>>(&mut app),
                 count::<With<military::ChokepointFleet>>(&mut app),
-                count::<With<military::WarOccupationEntity>>(&mut app),
+                count::<With<front::WarOccupationEntity>>(&mut app),
                 count::<With<military::WarFrontEntity>>(&mut app),
             ]);
             // Leave in the middle of the action, with effects still in flight.

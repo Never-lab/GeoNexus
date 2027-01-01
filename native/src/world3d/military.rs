@@ -4,7 +4,6 @@
 //! Missiles, Real-Time 3D Draped Territorial Conquest Overlays, and Real
 //! Volumetric WGSL Smoke & Fireball VFX (zero spheres, zero red circles!).
 
-use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -15,11 +14,12 @@ use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurfa
 use crate::economy::NationEconomy;
 use crate::game::{GlobePresentation, MapView};
 use crate::globe::GLOBE_RADIUS;
-use crate::map::{flat_project, MapLandBorders, MapTerrainPbrAssets};
+use crate::map::{flat_project, MapLandBorders};
 use crate::nexus::{ChokepointId, ChokepointStatus, NexusState, TacticalVfxEvent};
 use crate::settings::GameSettings;
 use crate::vfx_smoke::{BillboardVfx, VolumetricSmokeMaterial, VolumetricVfxAssets};
 use crate::war::{ActiveWars, WarPhase};
+use crate::world3d::front::{to_flat, LatLon, LiveFront, WarFronts};
 use crate::world3d::infra::MapInfraRoot;
 use crate::world3d::models::{
     spawn_drone_children, spawn_fighter_children, spawn_missile_children, spawn_soldier_children,
@@ -35,16 +35,7 @@ use crate::world3d::{
 #[derive(Resource, Default)]
 pub(crate) struct Military3dSync {
     chokepoint_key: Option<u64>,
-    occupation_key: Option<u64>,
     war_key: Option<u64>,
-}
-
-/// Caches the live curved frontline points computed for each active war's 3D
-/// territorial occupation overlay so tank platoons and frontline fighters stay
-/// locked to the exact advancing edge of the conqueror's color!
-#[derive(Resource, Default)]
-pub(crate) struct WarFrontlineCache {
-    pub frontline_points: HashMap<(String, String), Vec<(f32, f32)>>,
 }
 
 /// Strictly over-water sea-channel patrol corridors for the 6 strategic
@@ -76,9 +67,6 @@ pub(crate) struct ChokepointFleet {
 
 #[derive(Component)]
 pub(crate) struct WarFrontEntity;
-
-#[derive(Component)]
-pub(crate) struct WarOccupationEntity;
 
 /// Tight close-air-support fighter sortie orbiting right around the active
 /// battlefront (never flying cross-continent from Moscow to Kyiv) and firing
@@ -187,24 +175,11 @@ pub(crate) struct VolumetricBattleParticle {
     pub last_stage: usize,
 }
 
-/// Opposing tank platoon pair anchored cleanly across the real frontier.
+/// Two opposing units (tanks on land, warships at sea) facing each other.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrontlineTankPair {
-    pub att_pos: (f32, f32),
-    pub def_pos: (f32, f32),
-}
-
-/// Computed real-time geographic battlefront between two warring countries:
-/// anchors right on their true shared border (or curved advancing conquest
-/// line) with compact frontline close-air-support flight corridors!
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FrontlineGeometry {
-    /// Current active contact line center `(lat, lon)`.
-    pub contact: (f32, f32),
-    /// Unit vector in `(lon, lat)` space pointing from attacker -> defender.
-    pub attack_dir: Vec2,
-    /// Unit tangent along the frontline (perpendicular to `attack_dir`).
-    pub tangent: Vec2,
+    pub att_pos: LatLon,
+    pub def_pos: LatLon,
 }
 
 /// Computes a compact Close-Air-Support (CAS) fighter corridor tightly centered
@@ -218,21 +193,24 @@ pub(crate) fn compute_cas_corridor(
     let dir = Vec2::new(target.1 - from_side.1, target.0 - from_side.0).normalize_or(Vec2::X);
     let tan = Vec2::new(-dir.y, dir.x);
     let origin = (
-        (from_side.0 - dir.y * 1.15 + tan.y * 0.45 * curve_sign).clamp(-80.0, 80.0),
-        from_side.1 - dir.x * 1.35 + tan.x * 0.55 * curve_sign,
+        (from_side.0 - dir.y * 0.60 + tan.y * 0.30 * curve_sign).clamp(-80.0, 80.0),
+        from_side.1 - dir.x * 0.70 + tan.x * 0.36 * curve_sign,
     );
     let exit = (
-        (target.0 + dir.y * 1.05 - tan.y * 0.40 * curve_sign).clamp(-80.0, 80.0),
-        target.1 + dir.x * 1.25 - tan.x * 0.48 * curve_sign,
+        (target.0 + dir.y * 0.55 - tan.y * 0.27 * curve_sign).clamp(-80.0, 80.0),
+        target.1 + dir.x * 0.65 - tan.x * 0.32 * curve_sign,
     );
-    (origin, exit, tan * (0.42 * curve_sign))
+    (origin, exit, tan * (0.28 * curve_sign))
 }
 
 /// Picks up to `max_slots` evenly spaced points along a geographic polyline
 /// (sorted along its principal variance axis so concave borders like Russia–
 /// Ukraine are traversed cleanly from north to south instead of averaging into
 /// the interior of Ukraine!).
-fn sample_ordered_chain_points(points: &[(f32, f32)], max_slots: usize) -> Vec<(f32, f32)> {
+pub(crate) fn sample_ordered_chain_points(
+    points: &[(f32, f32)],
+    max_slots: usize,
+) -> Vec<(f32, f32)> {
     if points.is_empty() || max_slots == 0 {
         return Vec::new();
     }
@@ -277,306 +255,160 @@ fn sample_ordered_chain_points(points: &[(f32, f32)], max_slots: usize) -> Vec<(
     chosen
 }
 
-/// Resolves the live frontline anchor, orientation, and compact close-air-
-/// support flight corridor for ANY active war (Ukraine, Austria, France,
-/// Switzerland, Germany, Slovenia, or global).
-pub(crate) fn compute_war_frontline(
-    att_iso: &str,
-    def_iso: &str,
-    att_cap: (f32, f32),
-    def_cap: (f32, f32),
-    attacker_progress: f64,
-    borders: Option<&MapLandBorders>,
-) -> FrontlineGeometry {
-    let p_norm = (attacker_progress / 100.0).clamp(-1.0, 1.0) as f32;
-    let shared = borders
-        .map(|b| b.shared_border_points(att_iso, def_iso))
-        .unwrap_or_default();
+/// Distance between units and the raised border ribbons of the map (half width
+/// 0.056): half a tank at the usual zoom, less only where the country is tiny.
+const BORDER_CLEARANCE: [f32; 2] = [0.34, 0.20];
 
-    // Pick the median point RIGHT ON the true shared border chain (not the raw
-    // centroid, which falls deep inside concave countries like Ukraine!).
-    let (border_lat, border_lon) = if !shared.is_empty() {
-        let mids = sample_ordered_chain_points(&shared, 1);
-        mids[0]
-    } else {
-        ((att_cap.0 + def_cap.0) * 0.5, (att_cap.1 + def_cap.1) * 0.5)
-    };
-
-    // March smoothly from the true geographic border into the defender when
-    // attacker advances (`p_norm > 0`), or back into the attacker on counter-attack!
-    let (contact_lat, contact_lon) = if p_norm >= 0.0 {
-        let k = p_norm * 0.78;
-        (
-            border_lat + (def_cap.0 - border_lat) * k,
-            border_lon + (def_cap.1 - border_lon) * k,
-        )
-    } else {
-        let k = (-p_norm) * 0.78;
-        (
-            border_lat + (att_cap.0 - border_lat) * k,
-            border_lon + (att_cap.1 - border_lon) * k,
-        )
-    };
-
-    // Attack direction in `(lon, lat)` space (points toward defender's heartland)
-    let raw_dir = Vec2::new(def_cap.1 - border_lon, def_cap.0 - border_lat);
-    let fallback_dir = Vec2::new(def_cap.1 - att_cap.1, def_cap.0 - att_cap.0);
-    let attack_dir = if raw_dir.length_squared() > 0.04 {
-        raw_dir.normalize()
-    } else {
-        fallback_dir.normalize_or(Vec2::X)
-    };
-    let tangent = Vec2::new(-attack_dir.y, attack_dir.x);
-
-    FrontlineGeometry {
-        contact: (contact_lat, contact_lon),
-        attack_dir,
-        tangent,
-    }
-}
-
-/// Probes around a border point `(b_lat, b_lon)` using `CountryLandIndex` to
-/// find exact cross-border positions so attacker tanks start STRICTLY on
-/// `att_iso`'s side (e.g. Russia / Italy) and defender tanks STRICTLY on
-/// `def_iso`'s side (e.g. Ukraine / Austria / France / Switzerland)!
-fn probe_cross_border_pair(
-    b_lat: f32,
-    b_lon: f32,
-    pref_dir: Vec2,
-    att_iso: &str,
-    def_iso: &str,
-    land_index: Option<&CountryLandIndex>,
-) -> Option<FrontlineTankPair> {
-    let Some(land) = land_index else {
-        let a = (
-            (b_lat - pref_dir.y * 0.56).clamp(-82.0, 82.0),
-            b_lon - pref_dir.x * 0.68,
-        );
-        let d = (
-            (b_lat + pref_dir.y * 0.56).clamp(-82.0, 82.0),
-            b_lon + pref_dir.x * 0.68,
-        );
-        return Some(FrontlineTankPair {
-            att_pos: a,
-            def_pos: d,
-        });
-    };
-
-    let cos_lat = b_lat.to_radians().cos().abs().max(0.32);
-    // Try comfortable combat gaps first (larger gap = clear direct-fire visual),
-    // falling back to tighter gap for compact Alpine nations (Switzerland/Slovenia).
-    for &radius_lat in &[0.58f32, 0.44, 0.34] {
-        let radius_lon = radius_lat / cos_lat;
-        let mut best: Option<(f32, FrontlineTankPair)> = None;
-        for step in 0..24 {
-            let theta = (step as f32 / 24.0) * TAU;
-            let dir = Vec2::new(theta.cos(), theta.sin());
-            let d_lat = (b_lat + dir.y * radius_lat).clamp(-82.0, 82.0);
-            let d_lon = b_lon + dir.x * radius_lon;
-            let a_lat = (b_lat - dir.y * radius_lat).clamp(-82.0, 82.0);
-            let a_lon = b_lon - dir.x * radius_lon;
-
-            let a_ok = land.contains_point(att_iso, f64::from(a_lon), f64::from(a_lat));
-            let d_ok = land.contains_point(def_iso, f64::from(d_lon), f64::from(d_lat));
-            if a_ok && d_ok {
-                let score = dir.dot(pref_dir);
-                if best.is_none_or(|(s, _)| score > s) {
-                    best = Some((
-                        score,
-                        FrontlineTankPair {
-                            att_pos: (a_lat, a_lon),
-                            def_pos: (d_lat, d_lon),
-                        },
-                    ));
-                }
+/// Looks around `anchor` for two opposing positions that both `stand` (the flag is
+/// true for the side the pair advances from), as close as possible to `towards`.
+fn face_off(
+    anchor: LatLon,
+    towards: Vec2,
+    stands: impl Fn(bool, LatLon) -> bool,
+) -> Option<(LatLon, LatLon)> {
+    let cos_lat = anchor.0.to_radians().cos().abs().max(0.32);
+    for radius in [0.58f32, 0.44, 0.34] {
+        // 0, then 15 degrees to either side, and so on up to the opposite direction.
+        for turn in 0..24i32 {
+            let side = if turn % 2 == 0 { 1.0 } else { -1.0 };
+            let angle = side * ((turn + 1) / 2) as f32 * TAU / 24.0;
+            let dir = Vec2::from_angle(angle).rotate(towards);
+            let (lat, lon) = (dir.y * radius, dir.x * radius / cos_lat);
+            let from = ((anchor.0 - lat).clamp(-82.0, 82.0), anchor.1 - lon);
+            let to = ((anchor.0 + lat).clamp(-82.0, 82.0), anchor.1 + lon);
+            if stands(true, from) && stands(false, to) {
+                return Some((from, to));
             }
-        }
-        if let Some((_, pair)) = best {
-            return Some(pair);
         }
     }
     None
 }
 
-/// Resolves up to 3 well-spaced, strictly non-overlapping opposing tank pairs
-/// along the REAL border or live curved conquest frontline:
-/// - Opening/border stage (`|progress| < 18%`, including Russia-Ukraine Day-0
-///   at `12%` and newly declared Italy-France/Austria/Switzerland/Germany wars):
-///   attacker tanks sit strictly on the attacker's home border side (e.g. Russia
-///   or Italy) firing straight across into the defender's side (e.g. Ukraine or
-///   France/Austria/Switzerland), NEVER both crammed inside the same country!
-/// - Deep advance stage (`|progress| >= 18%`): tanks ride right along the live
-///   3D-colored conquest frontier edge — advancing tanks inside the newly
-///   captured colored zone, defending tanks inside the remaining territory!
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_frontline_tank_pairs(
-    att_iso: &str,
-    def_iso: &str,
-    att_cap: (f32, f32),
-    def_cap: (f32, f32),
-    attacker_progress: f64,
-    borders: Option<&MapLandBorders>,
-    land_index: Option<&CountryLandIndex>,
-    occupation_front_pts: &[(f32, f32)],
-) -> Vec<FrontlineTankPair> {
-    let geo = compute_war_frontline(
-        att_iso,
-        def_iso,
-        att_cap,
-        def_cap,
-        attacker_progress,
-        borders,
-    );
-    let shared = borders
-        .map(|b| b.shared_border_points(att_iso, def_iso))
-        .unwrap_or_default();
+/// Adds a pair unless it would overlap the ones already placed.
+fn push_pair(pairs: &mut Vec<FrontlineTankPair>, new: FrontlineTankPair) {
+    const MIN_SAME_SIDE_DIST: f32 = 0.92;
+    const MIN_OPPOSING_DIST: f32 = 0.62;
+    let far = |a: LatLon, b: LatLon, gap: f32| to_flat(a).distance(to_flat(b)) >= gap;
+    if far(new.att_pos, new.def_pos, MIN_OPPOSING_DIST)
+        && pairs.iter().all(|p| {
+            far(new.att_pos, p.att_pos, MIN_SAME_SIDE_DIST)
+                && far(new.def_pos, p.def_pos, MIN_SAME_SIDE_DIST)
+                && far(new.att_pos, p.def_pos, MIN_OPPOSING_DIST)
+                && far(new.def_pos, p.att_pos, MIN_OPPOSING_DIST)
+        })
+    {
+        pairs.push(new);
+    }
+}
 
-    let mut pairs: Vec<FrontlineTankPair> = Vec::new();
-    let push_pair = |pairs: &mut Vec<FrontlineTankPair>, cand: FrontlineTankPair| {
-        const MIN_SAME_SIDE_DIST: f32 = 0.92;
-        const MIN_OPPOSING_DIST: f32 = 0.62;
-        let a_xy = flat_project(f64::from(cand.att_pos.1), f64::from(cand.att_pos.0));
-        let d_xy = flat_project(f64::from(cand.def_pos.1), f64::from(cand.def_pos.0));
-        if a_xy.distance(d_xy) < MIN_OPPOSING_DIST {
-            return;
-        }
-        let overlaps_existing = pairs.iter().any(|p| {
-            let pa = flat_project(f64::from(p.att_pos.1), f64::from(p.att_pos.0));
-            let pd = flat_project(f64::from(p.def_pos.1), f64::from(p.def_pos.0));
-            a_xy.distance(pa) < MIN_SAME_SIDE_DIST
-                || d_xy.distance(pd) < MIN_SAME_SIDE_DIST
-                || a_xy.distance(pd) < MIN_OPPOSING_DIST
-                || d_xy.distance(pa) < MIN_OPPOSING_DIST
+/// Raised borders close enough to `anchor` to matter for the units around it.
+fn borders_near(anchor: LatLon, borders: Option<&MapLandBorders>) -> Vec<(Vec2, Vec2)> {
+    let at = to_flat(anchor);
+    borders
+        .iter()
+        .flat_map(|b| &b.raw)
+        .filter(|edge| segment_distance(at, edge.a, edge.b) < 1.8)
+        .map(|edge| (edge.a, edge.b))
+        .collect()
+}
+
+fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+/// Whether `at` is ground of the winning (or losing) side of the front.
+fn holds_ground(front: &LiveFront, land: &CountryLandIndex, winning: bool, at: LatLon) -> bool {
+    let (winner, loser) = front.sides();
+    let inside = |iso| land.contains_point(iso, f64::from(at.1), f64::from(at.0));
+    if inside(loser) {
+        front.occupied(at) == winning
+    } else {
+        winning && inside(winner)
+    }
+}
+
+/// Up to three pairs of tanks along the real front line: whoever advances stands on
+/// its own or conquered ground, the other on what it still holds. Nobody stands at
+/// sea or on a raised border (#181, #246).
+pub(crate) fn resolve_frontline_tank_pairs(
+    front: &LiveFront,
+    borders: Option<&MapLandBorders>,
+    land: &CountryLandIndex,
+) -> Vec<FrontlineTankPair> {
+    let mut pairs = Vec::new();
+    if front.battle.is_some() || front.overrun() {
+        return pairs;
+    }
+    let attacker_wins = front.sides().0 == front.attacker;
+    let place = |pairs: &mut Vec<FrontlineTankPair>, anchor: LatLon| {
+        let near = borders_near(anchor, borders);
+        let towards = front.push_direction(anchor).unwrap_or(Vec2::X);
+        let pair = BORDER_CLEARANCE.iter().find_map(|&clearance| {
+            face_off(anchor, towards, |winning, at| {
+                let p = to_flat(at);
+                near.iter()
+                    .all(|&(a, b)| segment_distance(p, a, b) >= clearance)
+                    && holds_ground(front, land, winning, at)
+            })
         });
-        if !overlaps_existing {
-            pairs.push(cand);
+        if let Some((from, to)) = pair {
+            let (att_pos, def_pos) = if attacker_wins {
+                (from, to)
+            } else {
+                (to, from)
+            };
+            push_pair(pairs, FrontlineTankPair { att_pos, def_pos });
         }
     };
-
-    // Case 1: Deep advance (> 18% penetration) with live curved 3D conquest edge!
-    // Tanks fight directly across the advancing color boundary.
-    if attacker_progress.abs() >= 18.0 && !occupation_front_pts.is_empty() {
-        let advancing_attacker = attacker_progress > 0.0;
-        let losing_iso = if advancing_attacker { def_iso } else { att_iso };
-        let anchors = sample_ordered_chain_points(occupation_front_pts, 3);
-        let shared_flat: Vec<Vec2> = shared
-            .iter()
-            .map(|&(la, lo)| flat_project(f64::from(lo), f64::from(la)))
-            .collect();
-        let fallback_back = if advancing_attacker { att_cap } else { def_cap };
-        let fallback_back_xy = flat_project(f64::from(fallback_back.1), f64::from(fallback_back.0));
-
-        for (b_lat, b_lon) in anchors {
-            let p_xy = flat_project(f64::from(b_lon), f64::from(b_lat));
-            let nearest_border_xy = shared_flat
-                .iter()
-                .copied()
-                .min_by(|a, b| a.distance(p_xy).total_cmp(&b.distance(p_xy)))
-                .unwrap_or(fallback_back_xy);
-            // Direction pointing FROM conquered border INTO remaining defender heartland
-            let push_xy = (p_xy - nearest_border_xy).normalize_or(Vec2::new(
-                if advancing_attacker {
-                    geo.attack_dir.x
-                } else {
-                    -geo.attack_dir.x
-                },
-                if advancing_attacker {
-                    geo.attack_dir.y
-                } else {
-                    -geo.attack_dir.y
-                },
-            ));
-            let cos_lat = b_lat.to_radians().cos().abs().max(0.32);
-            let step_lat = 0.48f32;
-            let step_lon = step_lat / cos_lat;
-            let adv_pos = (
-                (b_lat - push_xy.y * step_lat).clamp(-82.0, 82.0),
-                b_lon - push_xy.x * step_lon,
-            );
-            let lose_pos = (
-                (b_lat + push_xy.y * step_lat).clamp(-82.0, 82.0),
-                b_lon + push_xy.x * step_lon,
-            );
-            // Ensure defender side stays on land of the losing nation when possible
-            let lose_ok = land_index.is_none_or(|idx| {
-                idx.contains_point(losing_iso, f64::from(lose_pos.1), f64::from(lose_pos.0))
-            });
-            if lose_ok {
-                let pair = if advancing_attacker {
-                    FrontlineTankPair {
-                        att_pos: adv_pos,
-                        def_pos: lose_pos,
-                    }
-                } else {
-                    FrontlineTankPair {
-                        att_pos: lose_pos,
-                        def_pos: adv_pos,
-                    }
-                };
-                push_pair(&mut pairs, pair);
-            }
-        }
+    for anchor in sample_ordered_chain_points(&front.line, 3) {
+        place(&mut pairs, anchor);
     }
-
-    // Case 2: Opening / cross-border war (including Russia-Ukraine Day-0 at 12%
-    // and Italy attacking Austria/France/Switzerland/Germany at 0%..18%)!
-    // Attacker tanks strictly inside attacker territory (e.g. Russia / Italy),
-    // Defender tanks strictly inside defender territory (e.g. Ukraine / France / Alps)!
-    if pairs.is_empty() && !shared.is_empty() {
-        let anchors = sample_ordered_chain_points(&shared, 3);
-        for (b_lat, b_lon) in anchors {
-            if let Some(pair) =
-                probe_cross_border_pair(b_lat, b_lon, geo.attack_dir, att_iso, def_iso, land_index)
-            {
-                push_pair(&mut pairs, pair);
-            }
-        }
-        // Fallback: if border sampling yielded fewer than 1 pair (e.g. tiny exclave),
-        // scan more border points to guarantee at least 1 clean cross-border duel.
-        if pairs.is_empty() {
-            let step = (shared.len() / 12).max(1);
-            for &(b_lat, b_lon) in shared.iter().step_by(step) {
-                if let Some(pair) = probe_cross_border_pair(
-                    b_lat,
-                    b_lon,
-                    geo.attack_dir,
-                    att_iso,
-                    def_iso,
-                    land_index,
-                ) {
-                    push_pair(&mut pairs, pair);
-                    if pairs.len() >= 2 {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    // Case 3: Non-neighboring / overseas theater fallback
+    // A corner of the front may have no room: look along the rest of it.
     if pairs.is_empty() {
-        let (mid_lat, mid_lon) = geo.contact;
-        let dir = geo.attack_dir;
-        let tan = geo.tangent;
-        for &lat_off in &[-0.85f32, 0.0, 0.85] {
-            let a_pos = (
-                (mid_lat - dir.y * 0.65 + tan.y * lat_off).clamp(-82.0, 82.0),
-                mid_lon - dir.x * 0.78 + tan.x * lat_off,
-            );
-            let d_pos = (
-                (mid_lat + dir.y * 0.65 + tan.y * lat_off).clamp(-82.0, 82.0),
-                mid_lon + dir.x * 0.78 + tan.x * lat_off,
-            );
-            push_pair(
-                &mut pairs,
-                FrontlineTankPair {
-                    att_pos: a_pos,
-                    def_pos: d_pos,
-                },
-            );
+        let every = (front.line.len() / 12).max(1);
+        for &anchor in front.line.iter().step_by(every) {
+            place(&mut pairs, anchor);
+            if pairs.len() >= 2 {
+                break;
+            }
         }
     }
+    pairs
+}
 
+/// Up to two pairs of warships around the point where the fleets meet.
+pub(crate) fn resolve_naval_pairs(
+    front: &LiveFront,
+    land: &CountryLandIndex,
+) -> Vec<FrontlineTankPair> {
+    let mut pairs = Vec::new();
+    let Some(battle) = front.battle else {
+        return pairs;
+    };
+    let towards = front.sea_direction();
+    let at_sea = |_: bool, at: LatLon| {
+        [
+            (0.0, 0.0),
+            (0.18, 0.0),
+            (-0.18, 0.0),
+            (0.0, 0.18),
+            (0.0, -0.18),
+        ]
+        .iter()
+        .all(|(lat, lon)| !land.is_any_land(f64::from(at.1 + lon), f64::from(at.0 + lat)))
+    };
+    let flank = towards.perp() * 0.95;
+    for shift in [Vec2::ZERO, flank, -flank] {
+        let anchor = (battle.0 + shift.y, battle.1 + shift.x);
+        if let Some((att_pos, def_pos)) = face_off(anchor, towards, at_sea) {
+            push_pair(&mut pairs, FrontlineTankPair { att_pos, def_pos });
+        }
+        if pairs.len() == 2 {
+            break;
+        }
+    }
     pairs
 }
 
@@ -627,6 +459,112 @@ pub(crate) struct ExpandingShockwave {
     end_scale: f32,
 }
 
+/// Degrees of ground from top to bottom of the given view.
+fn zoom_height(view: MapView, cameras: &Query<(&MapCamera, &GlobalTransform)>) -> Option<f32> {
+    let (map, transform) = cameras.iter().next()?;
+    Some(match view {
+        MapView::Map => map.height,
+        MapView::Globe => crate::camera::globe_visible_height(transform.translation().length()),
+    })
+}
+
+/// Map size of a unit, in degrees, turned into globe units: at the same zoom it
+/// covers the same ground on both views (#182).
+fn globe_unit_scale(visible_height: f32, base: f32) -> f32 {
+    map_unit_scale(visible_height, base).to_radians() * GLOBE_RADIUS
+}
+
+/// Seats a unit on the globe with its nose towards `target`.
+fn globe_unit_transform(at: LatLon, target: LatLon, scale: f32) -> Transform {
+    let up = lat_lon_to_vec3(at.0, at.1, 1.0);
+    let ahead = lat_lon_to_vec3(target.0, target.1, 1.0) - up;
+    Transform::from_translation(up * (GLOBE_RADIUS + 0.0145))
+        .looking_to(ahead.normalize_or(Vec3::X), up)
+        .with_scale(Vec3::splat(scale))
+}
+
+/// Keeps the tanks on the globe in proportion while the player zooms.
+pub(crate) fn scale_globe_tanks(
+    view: Res<State<MapView>>,
+    cameras: Query<(&MapCamera, &GlobalTransform)>,
+    mut tanks: Query<(&BattleTankUnit, &mut Transform)>,
+) {
+    if *view != MapView::Globe {
+        return;
+    }
+    let Some(height) = zoom_height(MapView::Globe, &cameras) else {
+        return;
+    };
+    for (tank, mut transform) in &mut tanks {
+        let scale = Vec3::splat(globe_unit_scale(height, tank.base_scale));
+        if tank.on_globe && transform.scale != scale {
+            transform.scale = scale;
+        }
+    }
+}
+
+/// One warship of a naval battle on both views, cruising a short way across the
+/// line of fire. The larger ship leads; a red ring marks the enemy.
+#[allow(clippy::too_many_arguments)]
+fn spawn_battle_ship(
+    commands: &mut Commands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+    (m_vis, g_vis): (Visibility, Visibility),
+    (map_h, sea_z): (f32, f32),
+    at: LatLon,
+    target: LatLon,
+    leader: bool,
+    friendly: bool,
+) {
+    let across = Vec2::new(target.1 - at.1, target.0 - at.0)
+        .normalize_or(Vec2::X)
+        .perp()
+        * 0.12;
+    let ring = (!friendly).then(|| palette.neon_crimson.clone());
+    for on_globe in [false, true] {
+        let base_scale = match (on_globe, leader) {
+            (false, true) => map_size::CARRIER,
+            (false, false) => map_size::WARSHIP,
+            (true, true) => 0.022,
+            (true, false) => 0.017,
+        };
+        let mut ship = commands.spawn((
+            Name::new("NavalBattleShip"),
+            WarFrontEntity,
+            ChokepointFleet {
+                from_lat: at.0 - across.y,
+                from_lon: at.1 - across.x,
+                to_lat: at.0 + across.y,
+                to_lon: at.1 + across.x,
+                speed: 0.12,
+                phase: if friendly { 0.3 } else { 1.1 },
+                wake_timer: 0.0,
+                on_globe,
+                base_scale,
+            },
+            Pickable::IGNORE,
+        ));
+        if on_globe {
+            ship.insert((
+                GlobeSurface,
+                g_vis,
+                globe_surface_transform(at.0, at.1, 0.018, base_scale, 0.0),
+            ));
+        } else {
+            let scale = map_unit_scale(map_h, base_scale);
+            ship.insert((
+                MapSurface,
+                m_vis,
+                map_sea_transform(at.0, at.1, sea_z, 0.022, scale, 0.0),
+            ));
+        }
+        ship.with_children(|parent| {
+            spawn_warship_children(parent, palette, overrides, leader, ring.clone());
+        });
+    }
+}
+
 fn flat_vis(view: MapView) -> Visibility {
     if view == MapView::Map {
         Visibility::Visible
@@ -643,153 +581,6 @@ fn globe_vis(view: MapView) -> Visibility {
     }
 }
 
-/// Builds and synchronizes real-time 3D terrain-draped territorial conquest
-/// overlays (`MapWarOccupationFill` + `MapWarFrontlineRibbon`) so as Russia
-/// advances in Ukraine (or Italy advances in France/Switzerland/Austria/Germany),
-/// the captured terrain smoothly turns the conqueror's exact political color
-/// right over the 3D hills and mountains!
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn sync_war_occupation_overlays(
-    mut commands: Commands,
-    view: Res<State<MapView>>,
-    presentation: Res<GlobePresentation>,
-    wars: Res<ActiveWars>,
-    terrain_assets: Option<Res<MapTerrainPbrAssets>>,
-    borders: Option<Res<MapLandBorders>>,
-    nations: Query<(&Nation, &NationEconomy)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    existing: Query<Entity, With<WarOccupationEntity>>,
-    mut cache: ResMut<WarFrontlineCache>,
-    mut sync: ResMut<Military3dSync>,
-) {
-    let Some(terrain_assets) = terrain_assets else {
-        return;
-    };
-
-    let mut hasher = DefaultHasher::new();
-    for f in &wars.fronts {
-        if f.phase == WarPhase::Fighting {
-            let bucket = (f.attacker_progress / 2.0).round() as i32;
-            (&f.attacker, &f.defender, bucket).hash(&mut hasher);
-        }
-    }
-    let key = Some(hasher.finish());
-    if key == sync.occupation_key {
-        return;
-    }
-    sync.occupation_key = key;
-    cache.frontline_points.clear();
-
-    for e in &existing {
-        commands.entity(e).despawn();
-    }
-
-    let vis = if *view == MapView::Map && *presentation == GlobePresentation::Political {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-
-    for front in wars.fronts.iter().filter(|w| w.phase == WarPhase::Fighting) {
-        let p_norm = (front.attacker_progress / 100.0).clamp(-1.0, 1.0) as f32;
-        if p_norm.abs() < 0.015 {
-            continue;
-        }
-        let Some((_, att)) = nations.iter().find(|(n, _)| n.iso_num == front.attacker) else {
-            continue;
-        };
-        let Some((_, def)) = nations.iter().find(|(n, _)| n.iso_num == front.defender) else {
-            continue;
-        };
-
-        let (adv_iso, lose_iso, adv_anchor, fraction) = if p_norm > 0.0 {
-            (
-                front.attacker.as_str(),
-                front.defender.as_str(),
-                (att.lat as f32, att.lon as f32),
-                p_norm,
-            )
-        } else {
-            (
-                front.defender.as_str(),
-                front.attacker.as_str(),
-                (def.lat as f32, def.lon as f32),
-                -p_norm,
-            )
-        };
-
-        let Some(polygons) = terrain_assets.country_polygons.get(lose_iso) else {
-            continue;
-        };
-        let shared = borders
-            .as_deref()
-            .map(|b| b.shared_border_points(adv_iso, lose_iso))
-            .unwrap_or_default();
-
-        let Some(bundle) = crate::map::build_war_occupation_meshes(
-            polygons,
-            Some(terrain_assets.inland.as_ref()),
-            &shared,
-            adv_anchor,
-            fraction,
-        ) else {
-            continue;
-        };
-
-        cache.frontline_points.insert(
-            (front.attacker.clone(), front.defender.clone()),
-            bundle.frontline_points,
-        );
-
-        let adv_color = crate::countries::with_paint_alpha(
-            crate::countries::nation_color(adv_iso),
-            crate::game::MapMode::Politica,
-            true,
-        );
-        commands.spawn((
-            Name::new(format!("MapWarOccupationFill {adv_iso}_in_{lose_iso}")),
-            MapSurface,
-            crate::terrain::PoliticalReliefSurface,
-            WarOccupationEntity,
-            Pickable::IGNORE,
-            Mesh3d(meshes.add(bundle.fill_mesh)),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: adv_color,
-                base_color_texture: Some(terrain_assets.land_relief_tex.clone()),
-                normal_map_texture: Some(terrain_assets.land_normal_tex.clone()),
-                flip_normal_map_y: true,
-                occlusion_texture: Some(terrain_assets.land_orm_tex.clone()),
-                metallic_roughness_texture: Some(terrain_assets.land_orm_tex.clone()),
-                alpha_mode: AlphaMode::Opaque,
-                perceptual_roughness: 1.0,
-                metallic: 1.0,
-                ..default()
-            })),
-            vis,
-        ));
-
-        if let Some(front_mesh) = bundle.frontline_mesh {
-            commands.spawn((
-                Name::new(format!("MapWarFrontlineRibbon {adv_iso}_in_{lose_iso}")),
-                MapSurface,
-                crate::terrain::PoliticalReliefSurface,
-                WarOccupationEntity,
-                Pickable::IGNORE,
-                Mesh3d(meshes.add(front_mesh)),
-                MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color: Color::srgba(0.92, 0.24, 0.18, 0.90),
-                    emissive: LinearRgba::rgb(0.45, 0.08, 0.04),
-                    unlit: true,
-                    alpha_mode: AlphaMode::Blend,
-                    ..default()
-                })),
-                vis,
-            ));
-        }
-    }
-}
-
 /// Spawns orbiting 3D Naval Task Forces (Frigate when Open; Aircraft Carrier +
 /// Escorts + Pulsing Radar Ring when Tension/Blockaded) at all 6 global
 /// strategic chokepoints on BOTH the 2.5D flat map and the 3D globe.
@@ -802,7 +593,7 @@ pub(crate) fn sync_chokepoint_fleets(
     overrides: Res<BlenderModelOverrides>,
     nexus: Res<NexusState>,
     cameras: Query<&MapCamera>,
-    existing: Query<Entity, With<ChokepointFleet>>,
+    existing: Query<Entity, (With<ChokepointFleet>, Without<WarFrontEntity>)>,
     mut sync: ResMut<Military3dSync>,
 ) {
     let mut hasher = DefaultHasher::new();
@@ -875,7 +666,7 @@ pub(crate) fn sync_chokepoint_fleets(
                 });
 
             // 3D Globe warship
-            let g_scale = if carrier_here { 0.022 } else { 0.017 };
+            let g_scale = if carrier_here { 0.031 } else { 0.017 };
             commands
                 .spawn((
                     Name::new(format!("GlobeChokepointFleet {}", cp.id.short_label())),
@@ -916,9 +707,10 @@ pub(crate) fn sync_war_front_units(
     wars: Res<ActiveWars>,
     borders: Option<Res<MapLandBorders>>,
     land_index: Option<Res<CountryLandIndex>>,
-    front_cache: Res<WarFrontlineCache>,
+    fronts: Res<WarFronts>,
     nations: Query<(&Nation, &NationEconomy)>,
-    cameras: Query<&MapCamera>,
+    cameras: Query<(&MapCamera, &GlobalTransform)>,
+    presentation: Res<GlobePresentation>,
     existing: Query<Entity, With<WarFrontEntity>>,
     mut sync: ResMut<Military3dSync>,
     player: Res<crate::economy::PlayerNation>,
@@ -935,18 +727,7 @@ pub(crate) fn sync_war_front_units(
     // friend/foe liveries and moves the domestic unrest markers.
     let mut hasher = DefaultHasher::new();
     (p_iso, player_unrest, player_grid_stress).hash(&mut hasher);
-    for f in &wars.fronts {
-        if f.phase == WarPhase::Fighting {
-            let bucket = (f.attacker_progress / 2.0).round() as i32;
-            // Not `get`: its key would need two new strings per front.
-            let cache_len = front_cache
-                .frontline_points
-                .iter()
-                .find(|((att, def), _)| *att == f.attacker && *def == f.defender)
-                .map_or(0, |(_, points)| points.len());
-            (&f.attacker, &f.defender, bucket, cache_len).hash(&mut hasher);
-        }
-    }
+    fronts.revision.hash(&mut hasher);
     let key = Some(hasher.finish());
     if key == sync.war_key {
         return;
@@ -957,12 +738,14 @@ pub(crate) fn sync_war_front_units(
         commands.entity(e).despawn();
     }
 
-    let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
+    let map_h = cameras.iter().next().map_or(24.0, |(c, _)| c.height);
+    let globe_h = zoom_height(MapView::Globe, &cameras).unwrap_or(60.0);
+    let sea_z = crate::terrain::map_sea_z(*presentation);
     let m_vis = flat_vis(**view);
     let g_vis = globe_vis(**view);
     let tank_base_scale = map_size::TANK;
     let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
-    let tank_footprint = (tank_map_scale * 0.55).clamp(0.18, 0.42);
+    let tank_footprint = (tank_map_scale * 0.55).clamp(0.09, 0.42);
     let soldier_base_scale = map_size::SOLDIER;
     let soldier_map_scale = map_unit_scale(map_h, soldier_base_scale);
 
@@ -974,28 +757,15 @@ pub(crate) fn sync_war_front_units(
         .filter(|w| w.phase == WarPhase::Fighting)
         .enumerate()
     {
-        let Some((_, att)) = nations.iter().find(|(n, _)| n.iso_num == front.attacker) else {
-            continue;
-        };
-        let Some((_, def)) = nations.iter().find(|(n, _)| n.iso_num == front.defender) else {
-            continue;
-        };
-        let cached_pts = front_cache
-            .frontline_points
-            .get(&(front.attacker.clone(), front.defender.clone()))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-
-        let tank_pairs = resolve_frontline_tank_pairs(
-            &front.attacker,
-            &front.defender,
-            (att.lat as f32, att.lon as f32),
-            (def.lat as f32, def.lon as f32),
-            front.attacker_progress,
-            borders.as_deref(),
+        let (Some(live), Some(land)) = (
+            fronts.get(&front.attacker, &front.defender),
             land_index.as_deref(),
-            cached_pts,
-        );
+        ) else {
+            continue;
+        };
+        let tank_pairs = resolve_frontline_tank_pairs(live, borders.as_deref(), land);
+        let naval_pairs = resolve_naval_pairs(live, land);
+        let attacker_wins = live.sides().0 == front.attacker;
         let att_friendly = front.attacker == p_iso;
         let def_friendly = front.defender == p_iso || !att_friendly;
 
@@ -1085,11 +855,23 @@ pub(crate) fn sync_war_front_units(
             // tank platoon on the 2.5D strategic map (loads `models/soldier.glb`!).
             let front_dir = Vec2::new(d_pos.1 - a_pos.1, d_pos.0 - a_pos.0).normalize_or(Vec2::X);
             let flank_tan = Vec2::new(-front_dir.y, front_dir.x);
+            let near = borders_near(a_pos, borders.as_deref());
             for (f_idx, &side_sign) in [-1.0f32, 1.0].iter().enumerate() {
                 let lat_off = flank_tan.y * 0.24 * side_sign - front_dir.y * 0.08;
                 let lon_off = flank_tan.x * 0.28 * side_sign - front_dir.x * 0.08;
                 let s_att = (a_pos.0 + lat_off, a_pos.1 + lon_off);
                 let s_def = (d_pos.0 - lat_off, d_pos.1 - lon_off);
+                let clear = |at: LatLon| {
+                    let p = to_flat(at);
+                    near.iter().all(|&(a, b)| segment_distance(p, a, b) >= 0.10)
+                };
+                if !(clear(s_att)
+                    && clear(s_def)
+                    && holds_ground(live, land, attacker_wins, s_att)
+                    && holds_ground(live, land, !attacker_wins, s_def))
+                {
+                    continue;
+                }
 
                 let s_att_heading = (flat_project(f64::from(s_def.1), f64::from(s_def.0)).y
                     - flat_project(f64::from(s_att.1), f64::from(s_att.0)).y)
@@ -1187,14 +969,18 @@ pub(crate) fn sync_war_front_units(
                             lon: a_pos.1,
                             target_lat: d_pos.0,
                             target_lon: d_pos.1,
-                            base_scale: 0.022,
+                            base_scale: tank_base_scale,
                             fire_timer: (slot as f32) * 0.48,
                             fire_period: period_a,
                             shot_count: slot as u32,
                             on_globe: true,
                         },
                         g_vis,
-                        globe_surface_transform(a_pos.0, a_pos.1, 0.018, 0.022, 0.0),
+                        globe_unit_transform(
+                            a_pos,
+                            d_pos,
+                            globe_unit_scale(globe_h, tank_base_scale),
+                        ),
                         Pickable::IGNORE,
                     ))
                     .with_children(|parent| {
@@ -1210,14 +996,18 @@ pub(crate) fn sync_war_front_units(
                             lon: d_pos.1,
                             target_lat: a_pos.0,
                             target_lon: a_pos.1,
-                            base_scale: 0.022,
+                            base_scale: tank_base_scale,
                             fire_timer: 0.72 + (slot as f32) * 0.48,
                             fire_period: period_d,
                             shot_count: (slot + 5) as u32,
                             on_globe: true,
                         },
                         g_vis,
-                        globe_surface_transform(d_pos.0, d_pos.1, 0.018, 0.022, PI),
+                        globe_unit_transform(
+                            d_pos,
+                            a_pos,
+                            globe_unit_scale(globe_h, tank_base_scale),
+                        ),
                         Pickable::IGNORE,
                     ))
                     .with_children(|parent| {
@@ -1225,6 +1015,31 @@ pub(crate) fn sync_war_front_units(
                     });
             }
         }
+
+        // Before a landing the war is fought between fleets (#246).
+        for (slot, pair) in naval_pairs.iter().enumerate() {
+            for (from, to, friendly) in [
+                (pair.att_pos, pair.def_pos, att_friendly),
+                (pair.def_pos, pair.att_pos, def_friendly),
+            ] {
+                spawn_battle_ship(
+                    &mut commands,
+                    &palette,
+                    &overrides,
+                    (m_vis, g_vis),
+                    (map_h, sea_z),
+                    from,
+                    to,
+                    slot == 0,
+                    friendly,
+                );
+            }
+        }
+        let tank_pairs = if naval_pairs.is_empty() {
+            tank_pairs
+        } else {
+            naval_pairs
+        };
 
         // Slightly larger Close-Air-Support fighters flying COMPACT tactical
         // runs RIGHT AROUND the active tank battlefront (never Moscow->Kyiv or
@@ -1297,7 +1112,7 @@ pub(crate) fn sync_war_front_units(
                         },
                         // Slightly larger, unmistakable 5th-gen fighter silhouette!
                         Transform::from_scale(Vec3::splat(if on_globe {
-                            0.036
+                            globe_unit_scale(globe_h, map_size::FIGHTER)
                         } else {
                             map_unit_scale(map_h, map_size::FIGHTER)
                         })),
@@ -1603,7 +1418,7 @@ fn spawn_battle_missile(
     let scale = if on_globe {
         0.016
     } else {
-        map_unit_scale(map_h, 0.44)
+        map_unit_scale(map_h, map_size::MISSILE)
     };
     let fwd = (to_3d - from_3d).normalize_or(Vec3::NEG_Z);
     let up = if on_globe {
@@ -1655,7 +1470,7 @@ pub(crate) fn animate_military_and_vfx(
     volumetric: Option<Res<VolumetricVfxAssets>>,
     overrides: Res<BlenderModelOverrides>,
     settings: Option<Res<GameSettings>>,
-    cameras: Query<&MapCamera>,
+    cameras: Query<(&MapCamera, &GlobalTransform)>,
     mut fleets: Query<
         (&mut ChokepointFleet, &mut Transform),
         (
@@ -1693,7 +1508,8 @@ pub(crate) fn animate_military_and_vfx(
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let dt = if reduced { 0.0 } else { time.delta_secs() };
-    let map_h = cameras.iter().next().map_or(48.0, |c| c.height);
+    // Zoom of the view on screen: only that one is animated.
+    let map_h = zoom_height(**view, &cameras).unwrap_or(48.0);
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     let m_vis = flat_vis(**view);
     let g_vis = globe_vis(**view);
@@ -1804,16 +1620,18 @@ pub(crate) fn animate_military_and_vfx(
             sortie.from_lon + (sortie.to_lon - sortie.from_lon) * u + sortie.curve_offset.x * curve;
 
         if sortie.on_globe {
-            let a = lat_lon_to_vec3(sortie.from_lat, sortie.from_lon, 1.0).normalize_or(Vec3::Y);
-            let b = lat_lon_to_vec3(sortie.to_lat, sortie.to_lon, 1.0).normalize_or(Vec3::X);
-            let dir = a.lerp(b, u).normalize_or(Vec3::Y);
-            let next_dir = a.lerp(b, (u + 0.025).min(1.0)).normalize_or(Vec3::Y);
-            let lift = 0.048 + (u * PI).sin() * 0.075;
+            // Same run as on the map, low over the front instead of in orbit (#182).
+            let a = lat_lon_to_vec3(sortie.from_lat, sortie.from_lon, 1.0);
+            let b = lat_lon_to_vec3(sortie.to_lat, sortie.to_lon, 1.0);
+            let scale = globe_unit_scale(map_h, map_size::FIGHTER);
+            let dir = lat_lon_to_vec3(cur_lat, cur_lon, 1.0);
+            let next_dir = (dir + (b - a) * 0.025).normalize_or(Vec3::Y);
+            let lift = 0.020 + (u * PI).sin() * 0.014;
             let pos = dir * (GLOBE_RADIUS + lift);
             let fwd = (next_dir - dir).normalize_or(Vec3::X);
             tf.translation = pos;
             tf.look_to(fwd, dir);
-            tf.scale = Vec3::splat((0.036 * edge_fade).max(1e-4));
+            tf.scale = Vec3::splat((scale * edge_fade).max(1e-4));
 
             if dt > 0.0 && *view == MapView::Globe {
                 if !sortie.fired_missile && u >= 0.36 {
@@ -1839,20 +1657,20 @@ pub(crate) fn animate_military_and_vfx(
                 sortie.wake_timer += dt;
                 if sortie.wake_timer >= 0.11 && edge_fade > 0.4 {
                     sortie.wake_timer = 0.0;
-                    let tail = pos - fwd * 0.018;
+                    let tail = pos - fwd * scale * 0.5;
                     let up = tail.normalize_or(Vec3::Y);
                     commands.queue(emit_trail(
                         &palette,
                         Transform::from_translation(tail)
                             .with_rotation(Quat::from_rotation_arc(Vec3::Y, up))
-                            .with_scale(Vec3::splat(0.008)),
+                            .with_scale(Vec3::splat(scale * 0.22)),
                         TrailParticle {
                             kind: TrailKind::Contrail,
                             view: MapView::Globe,
                             elapsed: 0.0,
                             duration: 1.05,
-                            start_scale: 0.007,
-                            peak_scale: 0.020,
+                            start_scale: scale * 0.20,
+                            peak_scale: scale * 0.55,
                         },
                     ));
                 }
@@ -2072,11 +1890,11 @@ fn spawn_direct_tank_shell(
     map_h: f32,
 ) {
     let bolt = if on_globe {
-        0.011
+        globe_unit_scale(map_h, 0.21)
     } else if is_bullet {
-        map_unit_scale(map_h, 0.24)
+        map_unit_scale(map_h, 0.12)
     } else {
-        map_unit_scale(map_h, 0.42)
+        map_unit_scale(map_h, 0.21)
     };
     let fwd = (to_3d - from_3d).normalize_or(Vec3::X);
     let up = if on_globe {
@@ -2150,7 +1968,7 @@ fn spawn_volumetric_explosion(
 
     if on_globe {
         let pos = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
-        let base_s = if is_missile { 0.075 } else { 0.048 };
+        let base_s = globe_unit_scale(map_h, if is_missile { 0.88 } else { 0.52 });
         commands.queue(emit_puff(
             vfx,
             vfx.fireball_for_age(0.05),
@@ -2175,7 +1993,7 @@ fn spawn_volumetric_explosion(
         return;
     }
 
-    let scale_ref = map_unit_scale(map_h, if is_missile { 1.75 } else { 1.05 });
+    let scale_ref = map_unit_scale(map_h, if is_missile { 0.88 } else { 0.52 });
     let p = flat_project(f64::from(lon), f64::from(lat));
     let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
 
@@ -2245,7 +2063,7 @@ pub(crate) fn animate_battle_combat(
     palette: Res<World3dPalette>,
     volumetric: Option<Res<VolumetricVfxAssets>>,
     settings: Option<Res<GameSettings>>,
-    cameras: Query<&MapCamera>,
+    cameras: Query<(&MapCamera, &GlobalTransform)>,
     mut tanks: Query<&mut BattleTankUnit>,
     mut soldiers: Query<&mut BattleSoldierUnit>,
     mut tracers: Query<
@@ -2275,7 +2093,8 @@ pub(crate) fn animate_battle_combat(
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let dt = if reduced { 0.0 } else { time.delta_secs() };
-    let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
+    // Zoom of the view on screen: only that one is animated.
+    let map_h = zoom_height(**view, &cameras).unwrap_or(28.0);
     let m_vis = flat_vis(**view);
     let g_vis = globe_vis(**view);
 
@@ -2323,7 +2142,7 @@ pub(crate) fn animate_battle_combat(
                     let p_from_xy = flat_project(f64::from(tank.lon), f64::from(tank.lat));
                     let p_to_xy = flat_project(f64::from(tgt_lon), f64::from(tgt_lat));
                     let fwd_xy = (p_to_xy - p_from_xy).normalize_or(Vec2::X);
-                    let foot_r = (tank_s * 0.55).clamp(0.18, 0.42);
+                    let foot_r = (tank_s * 0.55).clamp(0.09, 0.42);
                     let gz_from = crate::terrain::flat_surface_z_xy(p_from_xy.x, p_from_xy.y).max(
                         crate::terrain::flat_footprint_max_z_xy(
                             p_from_xy.x,
@@ -2353,7 +2172,7 @@ pub(crate) fn animate_battle_combat(
 
                     // Brief volumetric muzzle blast + curling gunsmoke puff at barrel tip!
                     if let Some(vfx) = volumetric.as_deref() {
-                        let flash_s = map_unit_scale(map_h, 0.52);
+                        let flash_s = map_unit_scale(map_h, 0.26);
                         commands.queue(emit_puff(
                             vfx,
                             vfx.fireball_for_age(0.06),
@@ -2549,7 +2368,8 @@ pub(crate) fn animate_battle_combat(
                 next_dir * (GLOBE_RADIUS + 0.022 + (u_next * PI).sin() * tr.ridge_clearance);
             tf.translation = pos;
             tf.look_to((next_pos - pos).normalize_or(Vec3::X), dir);
-            tf.scale = Vec3::new(0.005, 0.005, 0.024);
+            let bolt = globe_unit_scale(map_h, 0.21);
+            tf.scale = Vec3::new(bolt * 0.46, bolt * 0.46, bolt * 2.15);
         } else {
             let eval = |s: f32| {
                 let mut p = tr.from_3d.lerp(tr.to_3d, s);
@@ -2561,7 +2381,7 @@ pub(crate) fn animate_battle_combat(
             let pos = eval(u);
             let next_pos = eval(u_next);
             let vel = (next_pos - pos).normalize_or(Vec3::X);
-            let bolt = map_unit_scale(map_h, if tr.is_bullet { 0.24 } else { 0.42 });
+            let bolt = map_unit_scale(map_h, if tr.is_bullet { 0.12 } else { 0.21 });
             tf.translation = pos;
             tf.look_to(vel, Vec3::Z);
             tf.scale = if tr.is_bullet {
@@ -2575,7 +2395,7 @@ pub(crate) fn animate_battle_combat(
             if tr.is_bullet {
                 // Crisp small-arms spark + dust/smoke puff at bullet impact!
                 if let Some(vfx) = volumetric.as_deref() {
-                    let s = map_unit_scale(map_h, 0.34);
+                    let s = map_unit_scale(map_h, 0.17);
                     commands.queue(emit_puff(
                         vfx,
                         vfx.fireball_for_age(0.08),
@@ -2657,7 +2477,7 @@ pub(crate) fn animate_battle_combat(
             let next_pos = next_dir * (GLOBE_RADIUS + next_lift);
             tf.translation = pos;
             tf.look_to((next_pos - pos).normalize_or(Vec3::X), dir);
-            tf.scale = Vec3::splat(0.016);
+            tf.scale = Vec3::splat(globe_unit_scale(map_h, 0.44));
         } else {
             let eval = |s: f32| {
                 let mut p = msl.from_3d.lerp(msl.to_3d, s);
@@ -2670,7 +2490,7 @@ pub(crate) fn animate_battle_combat(
             let pos = eval(accel_u);
             let next_pos = eval(next_u);
             let vel = (next_pos - pos).normalize_or(Vec3::NEG_Z);
-            let m_scale = map_unit_scale(map_h, 0.44);
+            let m_scale = map_unit_scale(map_h, map_size::MISSILE);
             tf.translation = pos;
             tf.look_to(vel, Vec3::Z);
             tf.scale = Vec3::splat(m_scale);
@@ -2818,170 +2638,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn war_frontline_anchors_on_shared_border_and_advances_smoothly() {
-        let shapes = crate::countries::load_countries().expect("countries");
-        let borders = crate::map::build_map_land_borders_for_test(&shapes);
-        // Italy (380) vs Austria (040) share the Brenner/Alps frontier (~46.5°N, 11-13°E)
-        let f0 = compute_war_frontline(
-            "380",
-            "040",
-            (41.9, 12.5),
-            (48.2, 16.4),
-            0.0,
-            Some(&borders),
-        );
-        let f50 = compute_war_frontline(
-            "380",
-            "040",
-            (41.9, 12.5),
-            (48.2, 16.4),
-            50.0,
-            Some(&borders),
-        );
-        let fm50 = compute_war_frontline(
-            "380",
-            "040",
-            (41.9, 12.5),
-            (48.2, 16.4),
-            -50.0,
-            Some(&borders),
-        );
-        assert!(
-            (45.8..=47.4).contains(&f0.contact.0),
-            "Italy-Austria contact at progress=0 should sit on the Alps border, got {:?}",
-            f0.contact
-        );
-        assert!(
-            f50.contact.0 > f0.contact.0 && fm50.contact.0 < f0.contact.0,
-            "Advancing moves north into Austria ({:?}) while counter-attack moves south into Italy ({:?})",
-            f50.contact,
-            fm50.contact
-        );
-        // Fighters must stay compact around the active front (never flying to Moscow/Kyiv!)
-        let (cas_o, cas_e, _) = compute_cas_corridor((46.0, 12.2), (47.0, 12.8), 1.0);
-        let air_span = ((cas_e.0 - cas_o.0).powi(2) + (cas_e.1 - cas_o.1).powi(2)).sqrt();
-        assert!(
-            air_span < 4.5,
-            "Fighter CAS corridor must stay tight around the frontline, got {air_span:.2}°"
-        );
+    fn fighters_stay_over_the_front() {
+        let (from, to, _) = compute_cas_corridor((46.0, 12.2), (47.0, 12.8), 1.0);
+        let span = (to.0 - from.0).hypot(to.1 - from.1);
+        assert!(span < 3.0, "sortie {span:.2} degrees long");
     }
 
     #[test]
-    fn russia_ukraine_and_italy_neighbors_place_tanks_on_both_sides_without_overlap() {
-        let shapes = crate::countries::load_countries().expect("countries");
-        let borders = crate::map::build_map_land_borders_for_test(&shapes);
-        let land = CountryLandIndex::from_shapes(&shapes);
-
-        // 1. Russia (643) vs Ukraine (804) at Day-0 (12% progress):
-        //    Russian tanks MUST sit inside Russia and Ukrainian tanks MUST sit inside Ukraine!
-        let ru_ua = resolve_frontline_tank_pairs(
-            "643",
-            "804",
-            (55.75, 37.62),
-            (50.45, 30.52),
-            12.0,
-            Some(&borders),
-            Some(&land),
-            &[],
-        );
-        assert!(
-            !ru_ua.is_empty(),
-            "Russia-Ukraine front must produce opposing tank pairs"
-        );
-        for (i, pair) in ru_ua.iter().enumerate() {
-            assert!(
-                land.contains_point("643", f64::from(pair.att_pos.1), f64::from(pair.att_pos.0)),
-                "Russian tank #{i} {:?} must be inside Russia, not inside Ukraine!",
-                pair.att_pos
-            );
-            assert!(
-                land.contains_point("804", f64::from(pair.def_pos.1), f64::from(pair.def_pos.0)),
-                "Ukrainian tank #{i} {:?} must be inside Ukraine!",
-                pair.def_pos
-            );
+    fn a_tank_covers_the_same_ground_on_map_and_globe() {
+        for height in [12.0, 40.0, 90.0] {
+            let globe_degrees =
+                (globe_unit_scale(height, map_size::TANK) / GLOBE_RADIUS).to_degrees();
+            let map_degrees = map_unit_scale(height, map_size::TANK);
+            assert!((globe_degrees - map_degrees).abs() < 1e-4);
         }
+    }
 
-        // 2. Italy (380) attacking France (250), Switzerland (756), Austria (040):
-        //    every pair places Italian tanks inside Italy & defenders inside enemy land,
-        //    and all tanks stay cleanly separated without overlapping!
-        for (def_iso, def_cap) in [
-            ("250", (48.85, 2.35)),
-            ("756", (46.95, 7.45)),
-            ("040", (48.20, 16.37)),
+    /// Every pair faces the line from its own ground, apart from the others and off
+    /// the raised borders (#181).
+    #[test]
+    fn tanks_stand_on_their_own_side_clear_of_borders() {
+        let theatre = crate::world3d::front::tests::Theatre::load();
+        let (borders, land) = (&theatre.borders, &theatre.land);
+        for (attacker, defender) in [
+            ("643", "804"),
+            ("380", "250"),
+            ("380", "756"),
+            ("380", "040"),
         ] {
-            let pairs = resolve_frontline_tank_pairs(
-                "380",
-                def_iso,
-                (41.9, 12.5),
-                def_cap,
-                0.0,
-                Some(&borders),
-                Some(&land),
-                &[],
-            );
-            assert!(
-                !pairs.is_empty(),
-                "Italy vs {def_iso} must spawn opposing tank pairs"
-            );
-            let mut all_xy = Vec::new();
-            for p in &pairs {
-                assert!(
-                    land.contains_point("380", f64::from(p.att_pos.1), f64::from(p.att_pos.0)),
-                    "Italy vs {def_iso}: attacker tank {:?} must sit inside Italy",
-                    p.att_pos
-                );
-                assert!(
-                    land.contains_point(def_iso, f64::from(p.def_pos.1), f64::from(p.def_pos.0)),
-                    "Italy vs {def_iso}: defender tank {:?} must sit inside {def_iso}",
-                    p.def_pos
-                );
-                all_xy.push(flat_project(f64::from(p.att_pos.1), f64::from(p.att_pos.0)));
-                all_xy.push(flat_project(f64::from(p.def_pos.1), f64::from(p.def_pos.0)));
-            }
-            for i in 0..all_xy.len() {
-                for j in (i + 1)..all_xy.len() {
+            let mut front = theatre.open(attacker, defender);
+            for progress in [0.0, 12.0, 30.0, 48.0, -20.0] {
+                theatre.at(&mut front, progress);
+                let what = format!("{attacker} against {defender} at {progress}");
+                let pairs = resolve_frontline_tank_pairs(&front, Some(borders), land);
+                assert!(!pairs.is_empty(), "{what}: no tanks");
+                let attacker_wins = front.sides().0 == attacker;
+                let mut placed: Vec<Vec2> = Vec::new();
+                for pair in &pairs {
                     assert!(
-                        all_xy[i].distance(all_xy[j]) >= 0.60,
-                        "Italy vs {def_iso}: tanks {i} and {j} overlap!"
+                        holds_ground(&front, land, attacker_wins, pair.att_pos),
+                        "{what}"
                     );
+                    assert!(
+                        holds_ground(&front, land, !attacker_wins, pair.def_pos),
+                        "{what}"
+                    );
+                    for at in [pair.att_pos, pair.def_pos] {
+                        let p = to_flat(at);
+                        let gap = borders_near(at, Some(borders))
+                            .iter()
+                            .map(|&(a, b)| segment_distance(p, a, b))
+                            .fold(f32::INFINITY, f32::min);
+                        assert!(gap >= 0.20, "{what}: {gap:.2} from a border");
+                        assert!(
+                            placed.iter().all(|q| q.distance(p) >= 0.60),
+                            "{what}: overlap"
+                        );
+                        placed.push(p);
+                    }
                 }
             }
         }
-    }
-
-    #[test]
-    fn war_occupation_mesh_grows_monotonically_in_ukraine_with_progress() {
-        let shapes = crate::countries::load_countries().expect("countries");
-        let borders = crate::map::build_map_land_borders_for_test(&shapes);
-        let ukraine = shapes
-            .iter()
-            .find(|c| c.iso_num == "804")
-            .expect("Ukraine polygon");
-        let shared = borders.shared_border_points("643", "804");
-        let b12 = crate::map::build_war_occupation_meshes(
-            &ukraine.polygons,
-            None,
-            &shared,
-            (55.75, 37.62),
-            0.12,
-        )
-        .expect("12% Russian occupation mesh in Ukraine");
-        let b50 = crate::map::build_war_occupation_meshes(
-            &ukraine.polygons,
-            None,
-            &shared,
-            (55.75, 37.62),
-            0.50,
-        )
-        .expect("50% Russian occupation mesh in Ukraine");
-        assert!(b12.fill_mesh.count_vertices() > 30);
-        assert!(b12.frontline_mesh.is_some());
-        assert!(
-            b50.fill_mesh.count_vertices() > b12.fill_mesh.count_vertices(),
-            "Conquered 3D territory must expand smoothly as Russia advances: 12%={} vs 50%={}",
-            b12.fill_mesh.count_vertices(),
-            b50.fill_mesh.count_vertices()
-        );
     }
 
     #[test]
