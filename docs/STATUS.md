@@ -234,10 +234,12 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   `globe-political` 9,03 e 9,14 ms, `globe-satellite` 9,32 e 9,34, `map-war` 10,39 e 10,70,
   `map-8x` 11,56 e 11,54. Circa 130 entità in più, 31-34 ms in più all'avvio.
 - **Ritocco del 2027-01-01** (branch `fix/v1.12.0-river-contrast`): acqua più chiara con un bordo
-  scuro sottile, leggibile su ogni colore politico e con le luci nuove (contrasto minimo 2:1,
-  controllato da un test); in montagna i fiumi non si interrompono più sulle creste. In `map-war`,
-  nelle due coppie senza scatti e con una sola altra compilazione attiva, mediana 7,08 e 6,80 ms,
-  poi 6,91 e 6,78.
+  scuro sottile, guardata anche con le luci nuove; un test controlla un contrasto di almeno 2:1 fra
+  il colore del fiume e quello di ogni nazione, senza contare le luci. In montagna i fiumi non si
+  interrompono più sulle creste. Misure `map-war` in otto coppie, in parte con altre compilazioni
+  attive: mediana da 6,59 a 11,78 ms prima e da 6,78 a 9,67 dopo, più bassa dopo in cinque coppie
+  e più alta in tre. Troppo rumore per escludere un piccolo costo. In tre prove su otto dopo il
+  ritocco sono comparse attese di circa 0,5 s, di causa non trovata.
 - Visti nel gioco solo in immagini fisse di mappa e globo: il clic per piazzare la centrale non è
   stato provato a mano, l'approvazione estetica resta a Nicholas.
 
