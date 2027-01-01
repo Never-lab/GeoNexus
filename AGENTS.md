@@ -107,6 +107,28 @@ Tabella delle aree: è la stessa divisione della CI (`TESTS_*` in `.github/workf
   test fallito lancia solo quel nome, per esempio `cargo test -- nome_del_test --exact`.
   Non lanciare la batteria completa in locale per «controllare».
 
+## CI: copertura completa dei test (invalicabile)
+
+Regola invalicabile, uguale per ogni agente e per ogni persona che lavora sul repo.
+Ogni test di `native/` deve essere eseguito su GitHub, in `native.yml` e nella release.
+
+1. **Nessun test fuori dal workflow.** I gruppi `TESTS_*` di `native.yml` coprono le aree
+   note. Il gruppo «Audio and everything else» esegue tutto il resto: ogni test che non
+   matcha un'area gira comunque.
+2. **Test nuovi.** Un test nuovo entra nel workflow senza azioni da parte tua. Se nasce
+   un'area nuova, aggiungila alla tabella in AGENTS e a `TESTS_*` in `native.yml`. Se non
+   lo fai, il gruppo residuo lo esegue comunque.
+3. **Release uguale a main.** Il job `verify` di `native-release.yml` pubblica solo se
+   `native.yml` è verde sullo stesso commit su `main`. Quindi ogni release ha eseguito su
+   GitHub tutti i test che sono in `main`. Con test rossi o non eseguiti la release non esce.
+4. **Nessun test `#[ignore]` senza job.** Un test `#[ignore]` non gira mai: è vietato, a meno
+   che un job CI lo lanci esplicitamente (`cargo test -- --ignored`). Oggi non ce ne sono.
+5. **La copertura non si restringe.** Non si tolgono gruppi, non si aggiungono `--skip` fuori
+   dal residuo, non si cambia il gruppo residuo senza verificare la copertura.
+6. **Verifica prima del merge di modifiche a `native.yml`.** Ogni test di
+   `cargo test -- --list` deve ricadere in almeno un gruppo o nel residuo. Su `main` il
+   controllo ha dato 481 su 481.
+
 ## Processo asset 3D (obbligatorio per ogni asset)
 
 Vale per **qualsiasi** modello 3D/2.5D del progetto, sia nuovo sia da rivedere,
