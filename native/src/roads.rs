@@ -203,12 +203,12 @@ impl Plugin for RoadsPlugin {
 
 const ROAD: Color = Color::srgb(0.96, 0.88, 0.70);
 /// Half widths of main and local roads, in degrees.
-const MAIN_HALF: f32 = 0.030;
-const LOCAL_HALF: f32 = 0.018;
-const ROAD_RIM: f32 = 0.008;
+const MAIN_HALF: f32 = 0.012;
+const LOCAL_HALF: f32 = 0.008;
+const ROAD_RIM: f32 = 0.004;
 /// Roads pass over rivers and region borders.
 const ROAD_LIFT: f32 = 0.006;
-const BRIDGE_SCALE: f32 = 0.30;
+const BRIDGE_SCALE: f32 = 0.13;
 
 type RoadKey = [u32; 4];
 
@@ -360,9 +360,9 @@ fn sync_roads(
 }
 
 /// Pylons keep one size at every zoom, so that the cables stay hooked.
-const PYLON_SCALE: f32 = 0.36;
-const PYLON_SPACING: f32 = 0.75;
-const MAX_PYLONS: usize = 4;
+const PYLON_SCALE: f32 = 0.15;
+const PYLON_SPACING: f32 = 0.40;
+const MAX_PYLONS: usize = 8;
 const POWER_FROM: f32 = 42.0;
 /// Hooks of the cables (x, y) in the model: `tools/asset_pylon.py hooks`.
 const HOOKS: [(f32, f32); 7] = [
@@ -489,7 +489,7 @@ fn sync_power_lines(
                     .with_scale(Vec3::splat(PYLON_SCALE))
             })
             .collect();
-        let ends = |p: Vec2| p.extend(flat_surface_z_xy(p.x, p.y) + 0.10);
+        let ends = |p: Vec2| p.extend(flat_surface_z_xy(p.x, p.y) + 0.05);
         for (x, y) in HOOKS {
             let hook = |pylon: &Transform| pylon.transform_point(Vec3::new(x, y, 0.0));
             let mut line = vec![ends(from)];

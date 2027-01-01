@@ -578,7 +578,7 @@ pub(crate) fn sync_city_skylines(
 }
 
 /// Side of a port, in degrees on the flat map.
-const PORT_SCALE: f32 = 0.62;
+const PORT_SCALE: f32 = 0.30;
 
 /// Land under a point of the flat map.
 pub(crate) fn map_land(land: &CountryLandIndex, point: Vec2) -> bool {
@@ -595,7 +595,7 @@ fn port_site(anchor: Vec2, land: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32)> {
     const RINGS: usize = 40;
     const HALF: f32 = PORT_SCALE * 0.5;
     /// How much of the pad goes under the coast, so that no water shows between.
-    const OVERLAP: f32 = 0.06;
+    const OVERLAP: f32 = 0.03;
     let bearings = || (0..BEARINGS).map(|i| Vec2::from_angle(i as f32 / BEARINGS as f32 * TAU));
     let berth = |water: Vec2| {
         if land(water) {
