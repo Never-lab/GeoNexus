@@ -19,7 +19,6 @@ mod game;
 mod globe;
 mod hdri;
 mod i18n;
-mod icon_mesh;
 mod icons;
 mod initiative;
 mod intel;

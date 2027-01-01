@@ -75,11 +75,10 @@ helpers stay reachable from `crate::ui`.
 | `view.rs` | Visibility of globe, map, atmosphere and stars by view, phase and quality |
 | `sea.rs` | Sea routes: 0.5° land/sea grid, A*, smoothing, cache, straits |
 | `ships.rs`, `planes.rs` | 3D merchant ships and aircraft along the routes |
-| `routes.rs` | Trade, energy and war arcs, and markers |
+| `routes.rs` | One list of routes for map and globe; trade, energy and war lines |
 | `rivers.rs` | Rivers and lakes on map and globe by zoom level, and the search for the nearest river used by hydro plants (`nearest_river`) |
 | `roads.rs` | Roads and bridges between the player's cities, pylons and cables of the plants |
 | `bench.rs` | `--bench` measurement scenes: fixed seed, camera and duration, JSON result |
-| `icon_mesh.rs` | Prism silhouettes for ships and aircraft |
 | `terrain.rs` | Mountain relief sculpted into the country meshes, ambient occlusion, coastal cliffs, ground height used to seat models |
 | `water.rs` | Animated PBR ocean (`OceanWaterMaterial`), shared by map and globe |
 | `hdri.rs` | Procedural HDRI sky and lighting kept in sync between map and globe |

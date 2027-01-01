@@ -19,9 +19,8 @@ mod report;
 mod sectors;
 mod welfare;
 
-#[cfg(test)]
-pub use hubs::build_player_hub;
-pub use hubs::{Hub, HubKind};
+pub(crate) use hubs::partner_name;
+pub use hubs::{build_player_hub, hub_site_problem, port_site_near, Hub, HubKind};
 use report::GroupContext;
 pub use report::{expected_effects, MetricReport, MonthTerms};
 pub(crate) use sectors::SECTOR_RESOURCES;

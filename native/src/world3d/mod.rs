@@ -295,6 +295,25 @@ pub(crate) fn map_unit_scale(map_height: f32, base: f32) -> f32 {
     base * factor
 }
 
+/// Map size in degrees turned into globe units: at the same zoom a model covers
+/// the same ground on both views (#182, #246).
+pub(crate) fn globe_unit_scale(visible_height: f32, base: f32) -> f32 {
+    map_unit_scale(visible_height, base).to_radians() * GLOBE_RADIUS
+}
+
+/// [`globe_unit_scale`] at the distance of the camera.
+pub(crate) fn globe_scale<F: bevy::ecs::query::QueryFilter>(
+    camera: &Query<&Transform, F>,
+    base: f32,
+) -> f32 {
+    let height = camera.iter().next().map_or(56.0, |t| {
+        crate::camera::globe_visible_height(t.translation.length())
+    });
+    globe_unit_scale(height, base)
+}
+
+pub(crate) use infra::globe_view_visible;
+
 #[cfg(test)]
 mod tests {
     use super::*;

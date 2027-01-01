@@ -39,12 +39,17 @@ const MAX_EXPANSIONS: usize = 120_000;
 const LOS_STEP: f32 = 0.0015;
 
 /// (lat, lon) of water passages narrower than one grid cell, carved open
-/// as a plus-shaped corridor: Gibraltar, Suez and Panama canals, Dover,
+/// as a plus-shaped corridor: Gibraltar, Suez with its gulf and the southern
+/// Red Sea, Panama, Dover,
 /// the Danish straits, Bosphorus, Dardanelles, Messina, Kerch, Tsugaru,
 /// Bab el-Mandeb, Magellan.
-const STRAITS: [(f32, f32); 12] = [
+const STRAITS: [(f32, f32); 16] = [
     (35.97, -5.61),
     (31.26, 32.34),
+    (30.3, 32.4),
+    (29.25, 32.75),
+    (28.25, 33.25),
+    (13.25, 42.75),
     (9.08, -79.68),
     (51.0, 1.45),
     (56.0, 11.0),
@@ -56,6 +61,9 @@ const STRAITS: [(f32, f32); 12] = [
     (12.59, 43.35),
     (-53.5, -70.5),
 ];
+
+/// Pack ice: no trade route sails beyond this latitude.
+const ICE_LAT: f32 = 72.0;
 
 pub(crate) struct LandGrid {
     land: Vec<bool>,
@@ -104,6 +112,11 @@ impl LandGrid {
                 for polygon in &country.polygons {
                     fill_polygon(&polygon.exterior().0, &mut land);
                 }
+            }
+        }
+        for iy in 0..NY {
+            if Self::center_latlon(0, iy).0.abs() > ICE_LAT {
+                land[iy * NX..(iy + 1) * NX].fill(true);
             }
         }
         // Carve the hand-picked straits/canals back to ocean.
@@ -553,6 +566,22 @@ mod tests {
         for point in samples(&path) {
             assert!(!is_land_dir(point), "path crosses land at {point:?}");
         }
+    }
+
+    #[test]
+    fn rome_to_shanghai_goes_through_suez_not_over_the_pole() {
+        let path = sea_path(dir(41.9, 12.5), dir(31.2, 121.5)).expect("path");
+        let near = |lat: f32, lon: f32| {
+            let steps = 2000;
+            (0..=steps).any(|i| {
+                let at = path
+                    .point_at(path.total_angle() * i as f32 / steps as f32)
+                    .0;
+                at.angle_between(dir(lat, lon)).to_degrees() < 2.0
+            })
+        };
+        assert!(near(30.3, 32.4), "Suez");
+        assert!(near(12.6, 43.4), "Bab el-Mandeb");
     }
 
     #[test]
