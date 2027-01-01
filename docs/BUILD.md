@@ -23,7 +23,7 @@ cargo run                        # avvio debug
 cargo run --features dev         # avvio debug con dynamic linking (rebuild più rapidi)
 cargo fmt --check                # formattazione
 cargo clippy --all-targets -- -D warnings
-cargo test                       # suite unit test
+cargo test -- <prefissi>          # solo i test impattati; batteria completa su GitHub (vedi AGENTS.md)
 cargo build --release --locked   # EXE standalone: target/release/geonexus-native.exe
 ```
 

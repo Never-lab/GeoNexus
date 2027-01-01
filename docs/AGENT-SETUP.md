@@ -63,7 +63,7 @@ python scripts/validate-agent-assets.py
 cd native
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test
+cargo test -- <prefissi>   # solo i test impattati: vedi AGENTS.md (batteria completa su GitHub)
 ```
 
 Per lo sviluppo quotidiano leggi [STATUS.md](STATUS.md), [ARCHITECTURE.md](ARCHITECTURE.md)

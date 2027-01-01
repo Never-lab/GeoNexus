@@ -16,7 +16,9 @@ agenti sono in [`../AGENTS.md`](../AGENTS.md); le regole con trigger Antigravity
    [track di migrazione](TRACK-MIGRAZIONE-NATIVA.md) (concetto web → comportamento →
    implementazione nativa → test → stato) e coperta da test Rust.
 3. **Gate obbligatori** in `native/`: `cargo fmt --check`,
-   `cargo clippy --all-targets -- -D warnings`, `cargo test`. Se tocchi
+   `cargo clippy --all-targets -- -D warnings` e i **test impattati** dalla modifica.
+   La batteria completa non si lancia in locale: gira su GitHub (regola e tabella in
+   [AGENTS.md](../AGENTS.md#test-locale-e-github-vincolo)). Se tocchi
    dipendenze/config: anche `cargo deny check`. Nessuna PR senza esito riportato.
 4. **Dipendenze**: nessuna nuova crate senza ok esplicito e senza una voce in
    [DEPENDENCIES.md](DEPENDENCIES.md) (scopo, licenza, compatibilità Bevy 0.20,

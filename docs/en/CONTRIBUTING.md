@@ -15,8 +15,10 @@ skills in `docs/skills/` (all in Italian).
    [migration track](../TRACK-MIGRAZIONE-NATIVA.md) (web concept → behaviour → native
    implementation → test → state) and is covered by Rust tests.
 3. **Required gates** in `native/`: `cargo fmt --check`,
-   `cargo clippy --all-targets -- -D warnings`, `cargo test`. If you touch dependencies or
-   configuration, also `cargo deny check`. No PR without reported results.
+   `cargo clippy --all-targets -- -D warnings`, and the **impacted tests** of your change.
+   The full test suite is not run locally: it runs on GitHub (rule and table in
+   [AGENTS.md](../../AGENTS.md#test-locale-e-github-vincolo), Italian original). If you touch
+   dependencies or configuration, also `cargo deny check`. No PR without reported results.
 4. **Dependencies**: no new crate without explicit approval and an entry in
    [DEPENDENCIES.md](DEPENDENCIES.md) (purpose, licence, Bevy 0.20 compatibility,
    maintenance, alternative). `Cargo.lock` stays committed.
@@ -42,8 +44,9 @@ skills in `docs/skills/` (all in Italian).
 2. **Branch**: `feat/<name>`, `fix/<name>`, `docs/<name>` from an up-to-date `main`.
 3. **Development**: small, targeted changes, no refactors outside the scope. Prefer pure
    logic that can be tested outside Bevy.
-4. **Local checks**: run the gates and, if the change is visible, start the game and
-   attach a screenshot or description. Report the real test count.
+4. **Local checks**: run the gates and the impacted tests and, if the change is visible,
+   start the game and attach a screenshot or description. Report the impacted tests you ran
+   and their result; do not claim the full suite passed.
 5. **PR**: English title with a conventional prefix (`feat`, `fix`, `docs`, `chore`); fill
    in the template. The approver decides on merge and push.
 6. **Closing**: update `STATUS.md`, track and ADRs; "done" and the visual check stay with

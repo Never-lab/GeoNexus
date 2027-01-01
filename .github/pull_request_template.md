@@ -18,7 +18,8 @@
 
 - [ ] `cargo fmt --check` (in `native/`)
 - [ ] `cargo clippy --all-targets -- -D warnings` (in `native/`)
-- [ ] `cargo test` (in `native/`) — risultato: `___ passed, ___ failed`
+- [ ] Test impattati lanciati (in `native/`, `cargo test -- <prefissi>`): comandi ed esito
+- [ ] Batteria completa: su GitHub (CI `native.yml`), non in locale
 - [ ] Test/esito runtime allegato se tocca UI, mappa, audio o risparmi (screenshot in `docs/`)
 
 ## Performance (per sistemi per frame, tick, save/load, asset, shader o build)
