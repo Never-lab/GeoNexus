@@ -211,7 +211,8 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - **Unità (`#181`, `#246`):** ogni carro sta sul terreno della sua parte, lontano dai confini rilevati.
   Senza confine terrestre si combatte in mare fino al 10%, da una parte o dall'altra; poi c'è lo sbarco
   e i carri compaiono solo a terra.
-- **Limite:** alle estremità del globo visto da lontano il badge copre comunque i Paesi piccoli vicini.
+- **Badge da lontano (`#181`):** quando coprirebbe più di 10 gradi di terreno, su mappa e globo, resta solo
+  un segno rosso sul fronte; il nome e l'andamento si leggono passando il mouse, il clic apre il Comando Guerra.
 - Approvazione estetica di Nicholas ancora da avere.
 
 ## Modelli di navi, carri e caccia: `#246` (2026-12-31, branch `feat/v1.12.0-unified-vehicle-models`)
@@ -323,6 +324,16 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
 - I partner senza mare non hanno più la linea ad arco sul globo: restano l'aereo e, se c'è, la
   linea dell'energia.
 - Il porto sul globo non ha un modello: si vede solo la rotta. Lo stesso vale per l'aeroporto.
+
+## Meno lavoro per fotogramma: `#242`, `#244`, `#246` (2027-01-01, branch `feat/v1.12.0-living-map-finish`)
+
+- **Strade e tralicci:** `show_network` passa in rassegna gli oggetti solo se cambiano vista, scaglione di
+  zoom o rete. Anche `sync_roads` e `sync_power_lines` escono subito se nulla è cambiato.
+- **Aerei e navi del globo:** quelli dietro l'orizzonte sono nascosti e non si orientano più. Le linee
+  aeree restano 30, le stesse della mappa; mesh e materiali sono condivisi.
+- **Cavi e distanze:** due cavi per linea invece di sette, che da vicino erano un groviglio nero. Con i modelli
+  grandi le centrali cercano un punto ad almeno 0,80 gradi dalle città e fra loro, le dighe ad almeno 0,50.
+- `skipped: misure, add when gate prestazioni finale`.
 
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

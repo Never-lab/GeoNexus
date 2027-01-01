@@ -252,6 +252,9 @@ fn sync_roads(
     let (Some(cities), Some(land), Some(terrain)) = (cities, land, terrain) else {
         return;
     };
+    if last.is_some() && !player.is_changed() && !cities.is_changed() && !existing.is_empty() {
+        return;
+    }
     let iso = player.iso();
     let towns = cities.grown.iter().fold(0u64, |sum, town| {
         sum.wrapping_add(fingerprint(&(town.lat.to_bits(), town.lon.to_bits())))
@@ -375,16 +378,10 @@ fn sync_roads(
 const PYLON_SPACING: f32 = 0.30;
 const MAX_PYLONS: usize = 6;
 const POWER_FROM: f32 = 24.0;
-/// Hooks of the cables (x, y) in the model: `tools/asset_pylon.py hooks`.
-const HOOKS: [(f32, f32); 7] = [
-    (-0.250, 0.470),
-    (0.250, 0.470),
-    (-0.330, 0.620),
-    (0.330, 0.620),
-    (-0.220, 0.770),
-    (0.220, 0.770),
-    (0.0, 0.995),
-];
+/// Hooks of the cables (x, y) in the model: `tools/asset_pylon.py hooks`. Only
+/// the widest arms carry one: a pylon is a few pixels wide and all seven hooks
+/// would make a black knot.
+const HOOKS: [(f32, f32); 2] = [(-0.330, 0.620), (0.330, 0.620)];
 
 /// Pylons between a plant and its node on the plane of the map. The line bows
 /// to the side that keeps it clear of the roads.
@@ -453,6 +450,14 @@ fn sync_power_lines(
     let Some(cities) = cities else {
         return;
     };
+    let touched = player.is_changed()
+        || plants.is_changed()
+        || nexus.is_changed()
+        || cities.is_changed()
+        || paths.is_changed();
+    if last.is_some() && !touched && !existing.is_empty() {
+        return;
+    }
     let iso = player.iso();
     let raw = plants.shown.iter().map(|plant| plant.site()).chain(
         nexus
@@ -577,11 +582,16 @@ fn hang(a: Vec3, b: Vec3, out: &mut Vec<[f32; 3]>) {
     }
 }
 
+/// Goes through the parts only when the view or the zoom step changes, or when
+/// some were just built.
 fn show_network(
     view: Res<State<MapView>>,
     cameras: Query<(&MapCamera, &OrbitCamera)>,
+    built: Query<(), Added<NetworkPart>>,
     mut parts: Query<(&NetworkPart, &mut Visibility)>,
+    mut last: Local<Option<(bool, usize)>>,
 ) {
+    const STEPS: [f32; 3] = [POWER_FROM, LOCAL_ROADS_FROM, MAIN_ROADS_FROM];
     let Ok((map, orbit)) = cameras.single() else {
         return;
     };
@@ -591,6 +601,11 @@ fn show_network(
     } else {
         globe_visible_height(orbit.distance)
     };
+    let now = Some((on_map, STEPS.iter().filter(|from| height <= **from).count()));
+    if *last == now && built.is_empty() {
+        return;
+    }
+    *last = now;
     for (part, mut visibility) in &mut parts {
         visibility.set_if_neq(if part.on_map == on_map && height <= part.from {
             Visibility::Visible

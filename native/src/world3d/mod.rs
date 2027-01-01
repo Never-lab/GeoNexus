@@ -320,11 +320,33 @@ pub(crate) fn globe_scale<F: bevy::ecs::query::QueryFilter>(
     globe_unit_scale(height, base)
 }
 
+/// True when the globe hides a point from a camera at `eye`: both look over the
+/// horizon from their own height.
+pub(crate) fn behind_globe(point: Vec3, eye: Vec3) -> bool {
+    let reach = |at: Vec3| (GLOBE_RADIUS / at.length().max(GLOBE_RADIUS)).acos();
+    point.angle_between(eye) > reach(point) + reach(eye)
+}
+
 pub(crate) use infra::globe_view_visible;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_globe_hides_only_what_is_over_the_horizon() {
+        let eye = Vec3::Z * 5.0;
+        let at = |degrees: f32, radius: f32| {
+            Quat::from_rotation_y(degrees.to_radians()) * Vec3::Z * radius
+        };
+        // The horizon on the ground is at acos(2 / 5), 66.4 degrees.
+        assert!(!behind_globe(at(65.0, GLOBE_RADIUS), eye));
+        assert!(behind_globe(at(68.0, GLOBE_RADIUS), eye));
+        // A plane is seen a little further, never from the other side.
+        assert!(!behind_globe(at(80.0, GLOBE_RADIUS + 0.1), eye));
+        assert!(behind_globe(at(90.0, GLOBE_RADIUS + 0.1), eye));
+        assert!(behind_globe(at(180.0, GLOBE_RADIUS + 0.1), eye));
+    }
     use crate::countries::Nation;
     use crate::game::MapView;
     use crate::nexus::{NexusState, TacticalVfxEvent};
