@@ -75,11 +75,10 @@ testati restano raggiungibili da `crate::ui`.
 | `view.rs` | Visibilità di globo, mappa, atmosfera e stelle in base a vista/fase/qualità |
 | `sea.rs` | Rotte marittime: griglia terra/mare 0.5°, A*, smoothing, cache, stretti |
 | `ships.rs`, `planes.rs` | Entità 3D di navi mercantili e aerei lungo le rotte |
-| `routes.rs` | Archi linea trade/energia/guerra e marker |
+| `routes.rs` | Elenco unico delle rotte per mappa e globo, linee commercio/energia/guerra |
 | `rivers.rs` | Fiumi e laghi su mappa e globo per livelli di zoom, e ricerca del fiume più vicino per le centrali idroelettriche (`nearest_river`) |
 | `roads.rs` | Strade e ponti fra le città del giocatore, tralicci e cavi delle centrali |
 | `bench.rs` | Scene di misura `--bench`: seme, camera e durata fissi, risultato in JSON |
-| `icon_mesh.rs` | Sagome prismatiche per navi/aerei |
 | `terrain.rs` | Rilievi montuosi scolpiti nelle mesh dei paesi, occlusione ambientale, scogliere costiere, altezza del terreno per appoggiare i modelli |
 | `water.rs` | Oceano PBR animato (`OceanWaterMaterial`), condiviso da mappa e globo |
 | `hdri.rs` | Cielo HDRI procedurale e luce sincronizzata tra mappa e globo |

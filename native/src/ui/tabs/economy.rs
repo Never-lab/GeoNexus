@@ -373,6 +373,77 @@ pub(crate) fn economy_slider_row(
     }
 }
 
+/// Ports and airports of the player. Returns the kind to place on the map.
+fn draw_hubs(
+    ui: &mut egui::Ui,
+    economy: &NationEconomy,
+    read_only: bool,
+    placement: &PlantPlacementState,
+) -> Option<HubKind> {
+    let mut chosen = None;
+    crate::theme::section().show(ui, |ui| {
+        crate::theme::section_title(ui, "Porti e aeroporti");
+        ui.add_space(5.0);
+        for kind in [HubKind::Port, HubKind::Airport] {
+            let plan = kind.blueprint();
+            crate::theme::row()
+                .selected(placement.pending_kind == Some(kind.key()))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(kind.label_it())
+                                .size(14.0)
+                                .color(crate::theme::TEXT_PRIMARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let button = theme::button_enabled(
+                                ui,
+                                "Costruisci",
+                                ButtonVariant::Secondary,
+                                ButtonSize::Small,
+                                !read_only && economy.treasury_b > -30.0,
+                            );
+                            if button.clicked() {
+                                chosen = Some(kind);
+                            }
+                        });
+                    });
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · cantiere {}g · fino a +{:.0} mln al mese e +{:.2} punti di crescita",
+                            crate::economy::format_billions(plan.cost_b),
+                            plan.build_days,
+                            plan.income_b * 1000.0,
+                            plan.growth_pt
+                        ))
+                        .size(13.0)
+                        .color(crate::theme::TEXT_SECONDARY),
+                    );
+                    for hub in economy.hubs.iter().filter(|hub| hub.kind == kind) {
+                        let partner = hub
+                            .partner_iso
+                            .as_deref()
+                            .map_or_else(|| "nessun partner".into(), crate::economy::partner_name);
+                        let state = if hub.build_days_left > 0 {
+                            format!("In cantiere: {} giorni · {partner}", hub.build_days_left)
+                        } else if economy.hub_is_open(hub) {
+                            format!("Aperto · rotta verso {partner}")
+                        } else {
+                            "Fermo: nessun partner commerciale".into()
+                        };
+                        ui.label(
+                            egui::RichText::new(state)
+                                .size(13.0)
+                                .color(crate::theme::TEXT_MUTED),
+                        );
+                    }
+                });
+        }
+    });
+    ui.add_space(6.0);
+    chosen
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tab_economy(
     ui: &mut egui::Ui,
@@ -384,6 +455,9 @@ pub(crate) fn draw_tab_economy(
     notice: &mut SaveNotice,
     news: &mut NewsLog,
     economy_ui: &mut EconomyUiState,
+    placement: &mut PlantPlacementState,
+    overlay: &mut UiOverlayState,
+    sfx: &mut SfxRequests,
 ) {
     let player_iso = world.player.iso();
     let is_player = selected.is_some_and(|nation| nation.iso_num == player_iso);
@@ -812,6 +886,12 @@ pub(crate) fn draw_tab_economy(
             });
         }
         EconomySubTab::Sectors => {
+            if let Some(kind) = draw_hubs(ui, economy, read_only, placement) {
+                sfx.play(SfxKind::UiClick);
+                placement.pending_kind = Some(kind.key());
+                overlay.drawer_open = false;
+                notice.message = "Scegli sulla mappa dove costruire.".into();
+            }
             draw_sectors(ui, economy, clock, world, economies, notice);
         }
         EconomySubTab::Packages => {

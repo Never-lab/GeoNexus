@@ -279,7 +279,7 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
 - **Porti e aeroporti** nel motore (`economy/hubs.rs`): costo, giorni di cantiere, canone, al
   massimo quattro per tipo e a 100 km fra loro. Il porto va entro 25 km dal mare e apre una rotta
   navale; l'aeroporto porta turismo e una rotta aerea. I vecchi salvataggi si caricano senza.
-  **Manca la scelta del sito nell'interfaccia**: per ora si aprono solo dal codice.
+  Il sito si sceglie dalla mappa: vedi la sezione seguente.
 - **Porti sulla costa:** il molo si appoggia alla terra più vicina e guarda il mare aperto, anche
   quello della capitale che c'era già. Da ogni porto escono fino a due barche da pesca.
 - **Città:** la crescita dei settori di una nazione fa nascere nuovi centri nelle sue regioni, fino
@@ -305,6 +305,24 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   sono le strade ma non i ponti e i tralicci.
 - Visti nel gioco in immagini fisse, con crescita, porti e aeroporto simulati: una partita vera fino
   al nuovo centro non è stata giocata. L'approvazione estetica resta a Nicholas.
+
+## Scelta del sito e rotte uguali su mappa e globo: `#242`, `#244`, `#246` (2027-01-01, branch `feat/v1.12.0-hub-placement`)
+
+- **Costruire porti e aeroporti:** Economia, scheda Settori, «Porti e aeroporti». Il pulsante apre la
+  mappa (o il globo); il cursore dice se il punto va bene e perché no. Il porto va da solo sulla
+  costa nazionale più vicina, fino a 120 km. La scheda elenca cantieri, rotte aperte e porti fermi.
+- **Un solo elenco di rotte** (`trade_routes` in `routes.rs`) per mappa e globo: stessi partner,
+  stessi punti di partenza e di arrivo, stesso percorso. Prima il globo non mostrava le rotte di
+  porti e aeroporti, e gli aerei della mappa volavano su una linea diversa.
+- **Aerei e navi del globo** usano i modelli e la scala della mappa (`globe_unit_scale`), anche per
+  navi da crociera e petroliere. Le 30 linee aeree mondiali ci sono ora anche sul globo, qualunque
+  sia la nazione giocata.
+- **Rotte navali:** le navi per l'Asia passavano dal Polo Nord, perché Suez e Bab el-Mandeb erano
+  chiusi nella griglia del mare. Ora passano da lì, e oltre i 72° di latitudine non si naviga. Le
+  rotte che attraversano il Pacifico compaiono anche sulla mappa.
+- I partner senza mare non hanno più la linea ad arco sul globo: restano l'aereo e, se c'è, la
+  linea dell'energia.
+- Il porto sul globo non ha un modello: si vede solo la rotta. Lo stesso vale per l'aeroporto.
 
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

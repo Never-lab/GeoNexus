@@ -255,8 +255,8 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
 
 - **Ports and airports** in the engine (`economy/hubs.rs`): cost, building days, upkeep, at most
   four of each kind and 100 km apart. A port must be within 25 km of the sea and opens a sea
-  route; an airport brings tourism and an air route. Older saves load without them. **Choosing the
-  site in the interface is still missing**: for now only the code can open them.
+  route; an airport brings tourism and an air route. Older saves load without them. The site is
+  chosen on the map: see the next section.
 - **Ports on the coast:** the quay leans on the nearest land and looks at the open sea, including
   the one of the capital that was already there. Up to two fishing boats leave each port.
 - **Cities:** the growth of a nation's sectors gives birth to new towns in its regions, up to 12:
@@ -282,6 +282,24 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   not the bridges and pylons.
 - Seen in the game in still pictures, with growth, ports and airport simulated: a real game up to a
   new town was not played. Aesthetic approval is up to Nicholas.
+
+## Site choice and the same routes on map and globe: `#242`, `#244`, `#246` (2027-01-01, branch `feat/v1.12.0-hub-placement`)
+
+- **Building ports and airports:** Economy, Sectors tab, "Porti e aeroporti". The button opens the map
+  (or the globe); the cursor says whether the point is good, and why not. A port goes by itself to
+  the nearest national coast, up to 120 km. The tab lists building sites, open routes and idle ports.
+- **One list of routes** (`trade_routes` in `routes.rs`) for map and globe: same partners, same start
+  and end points, same course. Before, the globe did not show the routes of ports and airports, and
+  planes on the map flew along a different line.
+- **Planes and ships on the globe** use the models and the scale of the map (`globe_unit_scale`),
+  cruise ships and tankers included. The 30 world airlines are now on the globe too, whatever
+  country is played.
+- **Sea routes:** ships to Asia went over the North Pole, because Suez and Bab el-Mandeb were closed
+  in the sea grid. They now pass there, and nobody sails beyond 72° of latitude. Routes across the
+  Pacific now show on the map too.
+- Landlocked partners no longer have an arc on the globe: the plane stays and, if any, the energy
+  line.
+- A port has no model on the globe: only its route shows. The same goes for an airport.
 
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

@@ -28,8 +28,8 @@ use crate::world3d::models::{
 };
 use crate::world3d::particles::{emit_puff, emit_trail, show_particle, ParticlePools};
 use crate::world3d::{
-    globe_surface_transform, map_ground_transform, map_sea_transform, map_size, map_tank_transform,
-    map_unit_scale,
+    globe_surface_transform, globe_unit_scale, map_ground_transform, map_sea_transform, map_size,
+    map_tank_transform, map_unit_scale,
 };
 
 #[derive(Resource, Default)]
@@ -466,12 +466,6 @@ fn zoom_height(view: MapView, cameras: &Query<(&MapCamera, &GlobalTransform)>) -
         MapView::Map => map.height,
         MapView::Globe => crate::camera::globe_visible_height(transform.translation().length()),
     })
-}
-
-/// Map size of a unit, in degrees, turned into globe units: at the same zoom it
-/// covers the same ground on both views (#182).
-fn globe_unit_scale(visible_height: f32, base: f32) -> f32 {
-    map_unit_scale(visible_height, base).to_radians() * GLOBE_RADIUS
 }
 
 /// Seats a unit on the globe with its nose towards `target`.

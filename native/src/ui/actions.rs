@@ -392,6 +392,32 @@ pub(crate) fn run_plant_in_region(
     message
 }
 
+pub(crate) fn run_hub(
+    player_iso: &str,
+    campaign: &CampaignState,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    kind: crate::economy::HubKind,
+    site: (f32, f32),
+    land: &CountryLandIndex,
+) -> String {
+    let mut nations: Vec<NationEconomy> = economies
+        .iter()
+        .map(|(_, economy)| economy.clone())
+        .collect();
+    let message = match crate::economy::build_player_hub(
+        player_iso,
+        &mut nations,
+        kind,
+        site,
+        campaign.player_government,
+        land,
+    ) {
+        Ok(message) | Err(message) => message,
+    };
+    write_back(economies, &nations);
+    message
+}
+
 pub(crate) fn run_expand_region_slot(
     player_iso: &str,
     campaign: &CampaignState,
