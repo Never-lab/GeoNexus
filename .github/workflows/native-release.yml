@@ -118,8 +118,17 @@ jobs:
           tag="$GITHUB_REF_NAME"
           asset="release/GeoNexus-$tag.exe"
           mv release/geonexus-native.exe "$asset"
+          # Release notes: docs/release-notes/<tag>.md, written before tagging.
+          # Without that file the release falls back to GitHub's generated notes.
+          notes="docs/release-notes/${tag}.md"
+          if [ -f "$notes" ]; then
+            notes_args=(--notes-file "$notes")
+          else
+            echo "No release notes at $notes: using generated notes"
+            notes_args=(--generate-notes)
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" --clobber
           else
-            gh release create "$tag" "$asset" --verify-tag --title "GeoNexus $tag" --generate-notes
+            gh release create "$tag" "$asset" --verify-tag --title "GeoNexus $tag" "${notes_args[@]}"
           fi

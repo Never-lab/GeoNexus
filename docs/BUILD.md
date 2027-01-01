@@ -137,6 +137,8 @@ a metà (`concurrency`, `cancel-in-progress: false`). I gate non vengono ripetut
    con `--locked` e lo carica come artefatto `GeoNexus` (conservazione 14 giorni).
 3. `Publish`, solo se entrambi sono verdi: pubblica `GeoNexus-v<versione>.exe` nella
    GitHub Release `GeoNexus v<versione>` (la crea se manca, altrimenti aggiorna l'asset).
+   Le note di release sono in `docs/release-notes/<tag>.md`, da scrivere prima del tag:
+   senza file si usano le note generate da GitHub.
 
 ### Workflow ritirato
 
