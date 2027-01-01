@@ -1673,7 +1673,7 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
         &[],
     );
     assert!(
-        ((lat - 41.90).powi(2) + (lon - 12.50).powi(2)).sqrt() >= 0.50,
+        ((lat - 41.90).powi(2) + (lon - 12.50).powi(2)).sqrt() >= 0.70,
         "Rome plant should separate from Rome skyline: ({lat}, {lon})"
     );
     assert!(
@@ -1686,7 +1686,7 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
     let sites = crate::world3d::infra::separate_sites("380", same, Some(&cities), Some(&land));
     for (i, a) in sites.iter().enumerate() {
         for b in &sites[i + 1..] {
-            assert!((a.0 - b.0).hypot(a.1 - b.1) >= 0.50, "overlap: {sites:?}");
+            assert!((a.0 - b.0).hypot(a.1 - b.1) >= 0.80, "overlap: {sites:?}");
         }
     }
 
@@ -1702,7 +1702,7 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
     let tiber = near(41.9, 12.48, 30.0).expect("Tiber");
     let moved = dam(tiber.0, tiber.1);
     assert!(
-        (moved.0 - 41.9).hypot(moved.1 - 12.5) >= 0.35,
+        (moved.0 - 41.9).hypot(moved.1 - 12.5) >= 0.5,
         "in Rome: {moved:?}"
     );
     assert!(
@@ -1728,7 +1728,7 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
     );
     println!("slope search: {:?} -> ({lat}, {lon})", started.elapsed());
     let base = crate::terrain::flat_surface_z(lat, lon);
-    for (dy, dx) in [(-0.2, -0.2), (-0.2, 0.2), (0.2, -0.2), (0.2, 0.2)] {
+    for (dy, dx) in [(-0.35, -0.35), (-0.35, 0.35), (0.35, -0.35), (0.35, 0.35)] {
         let z = crate::terrain::flat_surface_z(lat + dy, lon + dx);
         assert!(
             (z - base).abs() <= 0.06,
