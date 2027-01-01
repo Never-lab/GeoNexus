@@ -233,6 +233,11 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
 - Misure `--bench` (una coppia per scena, nessuna compilazione attiva), mediana prima e dopo:
   `globe-political` 9,03 e 9,14 ms, `globe-satellite` 9,32 e 9,34, `map-war` 10,39 e 10,70,
   `map-8x` 11,56 e 11,54. Circa 130 entità in più, 31-34 ms in più all'avvio.
+- **Ritocco del 2027-01-01** (branch `fix/v1.12.0-river-contrast`): acqua più chiara con un bordo
+  scuro sottile, leggibile su ogni colore politico e con le luci nuove (contrasto minimo 2:1,
+  controllato da un test); in montagna i fiumi non si interrompono più sulle creste. In `map-war`,
+  nelle due coppie senza scatti e con una sola altra compilazione attiva, mediana 7,08 e 6,80 ms,
+  poi 6,91 e 6,78.
 - Visti nel gioco solo in immagini fisse di mappa e globo: il clic per piazzare la centrale non è
   stato provato a mano, l'approvazione estetica resta a Nicholas.
 

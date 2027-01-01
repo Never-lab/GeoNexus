@@ -210,6 +210,11 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
 - `--bench` measures (one pair per scene, nothing compiling), median before and after:
   `globe-political` 9.03 and 9.14 ms, `globe-satellite` 9.32 and 9.34, `map-war` 10.39 and 10.70,
   `map-8x` 11.56 and 11.54. About 130 more entities, 31-34 ms more at startup.
+- **Touch-up of 2027-01-01** (branch `fix/v1.12.0-river-contrast`): lighter water with a thin dark
+  rim, readable on every political colour and with the new lighting (contrast of at least 2:1,
+  checked by a test); in the mountains rivers no longer break on the ridges. In `map-war`, in the
+  two pairs without stalls and with a single other build running, median 7.08 and 6.80 ms, then
+  6.91 and 6.78.
 - Seen in the game only in still pictures of map and globe: clicking to place the plant was not
   tried by hand, and aesthetic approval is up to Nicholas.
 
