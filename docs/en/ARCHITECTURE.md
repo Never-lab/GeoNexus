@@ -85,6 +85,7 @@ helpers stay reachable from `crate::ui`.
 | `hdri.rs` | Procedural HDRI sky and lighting kept in sync between map and globe |
 | `vfx_smoke.rs` | Volumetric smoke, explosions, trails and mist (`VolumetricSmokeMaterial`) |
 | `world3d/mod.rs` | 3D world plugin and `map_size`, the single place for model sizes |
+| `world3d/fit.rs` | Measures every `.glb` at startup: brings it to 1 unit, on the ground and centred |
 | `world3d/models.rs` | `ModelSlot` (22 slots), embedded models, overrides from `models/`, game states (lights, rotors, smoke) |
 | `world3d/infra.rs` | Plants, data centres, cities, port, sea and air traffic |
 | `world3d/front.rs` | War fronts: single contour, occupied ground and line on map and globe |

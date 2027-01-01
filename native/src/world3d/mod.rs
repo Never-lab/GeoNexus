@@ -269,8 +269,8 @@ pub(crate) mod map_size {
     pub const FIGHTER: f32 = 0.49;
     pub const DRONE: f32 = 0.60;
     pub const MISSILE: f32 = 0.24;
-    pub const TANK: f32 = 0.25;
-    pub const SOLDIER: f32 = 0.08;
+    pub const TANK: f32 = 0.36;
+    pub const SOLDIER: f32 = 0.115;
 
     // Tied to the coast, to a river or to cables: no zoom factor.
     pub const PORT: f32 = 0.55;

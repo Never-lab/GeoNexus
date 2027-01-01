@@ -269,7 +269,13 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   cities the line stops at the shore. The line moves aside when a road runs along it.
 - **Sizes:** cities, plants, airports, civil ships and planes at about half of before (`map_size` in
   `world3d/mod.rs`); ports 10% less, as Nicholas asked. From afar villages, towns and fishing boats
-  are not drawn. Military units still have their previous sizes.
+  are not drawn.
+- **Fixed sizes** (branch `feat/v1.12.0-fixed-sizes`): the game decides the size, not the file. Every
+  `.glb` is measured once at startup (`world3d/fit.rs`) and brought to 1 unit, standing on the
+  ground and centred; then only the size of its kind in `map_size` counts. Civil ships all share one
+  size, so do civil planes, and friend and foe are equal. Carriers, frigates, fighters and drones
+  are half of before; tanks go from 0.50 to 0.36 and soldiers from 0.16 to 0.115, because at half
+  they could not be made out.
 - Roads, bridges and pylons are drawn only below a certain view height; the globe has the roads but
   not the bridges and pylons.
 - Seen in the game in still pictures, with growth, ports and airport simulated: a real game up to a

@@ -292,7 +292,12 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   linea si ferma alla costa. La linea si scosta dalla strada quando le corre accanto.
 - **Dimensioni:** città, centrali, aeroporti, navi e aerei civili a circa metà di prima (`map_size`
   in `world3d/mod.rs`); i porti il 10% in meno, su indicazione di Nicholas. Da lontano villaggi,
-  paesi e pescherecci non si disegnano. I mezzi militari hanno ancora le misure di prima.
+  paesi e pescherecci non si disegnano.
+- **Misure fisse** (branch `feat/v1.12.0-fixed-sizes`): la grandezza la decide il gioco, non il file.
+  Ogni `.glb` si misura una volta all'avvio (`world3d/fit.rs`) e si porta a 1 unità, con la base a
+  terra e centrato; poi vale solo la misura della sua categoria in `map_size`. Navi civili tutte
+  uguali, aerei civili pure, amico e nemico uguali. Portaerei, fregate, caccia e droni a metà di
+  prima; carri da 0,50 a 0,36 e soldati da 0,16 a 0,115, perché a metà non si distinguevano.
 - Strade, ponti e tralicci si disegnano solo sotto una certa altezza della visuale; sul globo ci
   sono le strade ma non i ponti e i tralicci.
 - Visti nel gioco in immagini fisse, con crescita, porti e aeroporto simulati: una partita vera fino

@@ -2172,7 +2172,7 @@ pub(crate) fn animate_battle_combat(
 
                     // Brief volumetric muzzle blast + curling gunsmoke puff at barrel tip!
                     if let Some(vfx) = volumetric.as_deref() {
-                        let flash_s = map_unit_scale(map_h, 0.26);
+                        let flash_s = map_unit_scale(map_h, 0.37);
                         commands.queue(emit_puff(
                             vfx,
                             vfx.fireball_for_age(0.06),
@@ -2395,7 +2395,7 @@ pub(crate) fn animate_battle_combat(
             if tr.is_bullet {
                 // Crisp small-arms spark + dust/smoke puff at bullet impact!
                 if let Some(vfx) = volumetric.as_deref() {
-                    let s = map_unit_scale(map_h, 0.17);
+                    let s = map_unit_scale(map_h, 0.24);
                     commands.queue(emit_puff(
                         vfx,
                         vfx.fireball_for_age(0.08),

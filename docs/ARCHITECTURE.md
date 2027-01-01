@@ -85,6 +85,7 @@ testati restano raggiungibili da `crate::ui`.
 | `hdri.rs` | Cielo HDRI procedurale e luce sincronizzata tra mappa e globo |
 | `vfx_smoke.rs` | Fumo, esplosioni, scie e nebbia volumetrici (`VolumetricSmokeMaterial`) |
 | `world3d/mod.rs` | Plugin del mondo 3D e `map_size`, unico punto per le dimensioni dei modelli |
+| `world3d/fit.rs` | Misura di ogni `.glb` all'avvio: lo porta a 1 unità, a terra e centrato |
 | `world3d/models.rs` | `ModelSlot` (22 slot), modelli embedded, override da `models/`, stati di gioco (luci, rotori, fumo) |
 | `world3d/infra.rs` | Centrali, data center, città, porto, traffico navale e aereo |
 | `world3d/front.rs` | Fronti di guerra: contorno unico, zone occupate e linea su mappa e globo |

@@ -55,10 +55,9 @@ and standby; `rotor_*` nodes spin around their local Z axis.
 
 ## Modelling and export rules
 
-1. **Size:** fit the model in a cube of about **`1.0 × 1.0 × 1.0` metres**. The game scales
-   it with the map and globe zoom.
-2. **Origin:** put `(0, 0, 0)` at the **centre of the base on the ground**, or on the
-   waterline for ships, so the model neither sinks nor floats.
+1. **Size:** any. The game measures the file at startup and brings it to the size of its kind.
+2. **Origin:** anywhere. The game centres the model and puts its lowest point on the ground: cut
+   the hull of a ship at the waterline.
 3. **Orientation in Blender:**
    - **Up:** Blender `+Z`. The glTF exporter with `+Y Up` converts it to Bevy's `+Y`.
    - **Front** of ships, aircraft and tanks: Blender **`+Y`**. The exporter maps
