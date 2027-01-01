@@ -297,6 +297,10 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   terra e centrato; poi vale solo la misura della sua categoria in `map_size`. Navi civili tutte
   uguali, aerei civili pure, amico e nemico uguali. Capitale 1,48, città 1,16, centrale 1,00, nave
   civile 0,96; mezzi di guerra più grandi del resto (carro 1,08, caccia 1,47), tralicci piccoli (0,11).
+- **Confini sottili** (stesso branch): una sola linea scura fra i Paesi, senza filetto chiaro, che si
+  allarga un poco da lontano per restare leggibile; più fini anche coste, regioni e linea del fronte.
+- **Montagne:** i rilievi restano quelli di prima. La prova con i modelli 3D è sospesa nel branch
+  `feat/v1.12.0-mountain-models`, fuori da questa versione (`#242`, `#244`).
 - Strade, ponti e tralicci si disegnano solo sotto una certa altezza della visuale; sul globo ci
   sono le strade ma non i ponti e i tralicci.
 - Visti nel gioco in immagini fisse, con crescita, porti e aeroporto simulati: una partita vera fino

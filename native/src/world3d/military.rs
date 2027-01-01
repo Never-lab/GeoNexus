@@ -255,8 +255,8 @@ pub(crate) fn sample_ordered_chain_points(
     chosen
 }
 
-/// Distance between units and the raised border ribbons of the map (half width
-/// 0.056): half a tank at the usual zoom, less only where the country is tiny.
+/// Distance between units and the borders of the map: half a tank at the usual zoom,
+/// less only where the country is tiny.
 const BORDER_CLEARANCE: [f32; 2] = [0.34, 0.20];
 
 /// Looks around `anchor` for two opposing positions that both `stand` (the flag is

@@ -274,6 +274,10 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   ground and centred; then only the size of its kind in `map_size` counts. Civil ships all share one
   size, so do civil planes, and friend and foe are equal. Capital 1.48, city 1.16, plant 1.00, civil
   ship 0.96; war units larger than the rest (tank 1.08, fighter 1.47), small pylons (0.11).
+- **Thin borders** (same branch): a single dark line between countries, without the light inner line,
+  a little wider from afar to stay readable; coasts, regions and the front line are thinner too.
+- **Mountains:** the relief is the same as before. The trial with 3D models is parked in the branch
+  `feat/v1.12.0-mountain-models`, out of this version (`#242`, `#244`).
 - Roads, bridges and pylons are drawn only below a certain view height; the globe has the roads but
   not the bridges and pylons.
 - Seen in the game in still pictures, with growth, ports and airport simulated: a real game up to a
