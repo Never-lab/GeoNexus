@@ -236,8 +236,6 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   mark shows where the plant will stand.
 - The dam model stays on the river: near a city or another site it slides along the water.
   Plants in older saves stay valid where they are.
-- Still missing from `#244`: pylons, buildable ports and airports, city growth, roads and
-  bridges.
 - `--bench` measures (one pair per scene, nothing compiling), median before and after:
   `globe-political` 9.03 and 9.14 ms, `globe-satellite` 9.32 and 9.34, `map-war` 10.39 and 10.70,
   `map-8x` 11.56 and 11.54. About 130 more entities, 31-34 ms more at startup.
@@ -247,9 +245,35 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   break on the ridges. `map-war` measures in eight pairs, partly with other builds running: median
   from 6.59 to 11.78 ms before and from 6.78 to 9.67 after, lower after in five pairs and higher
   in three. Too noisy to rule out a small cost. In three of the eight runs after the touch-up
-  stalls of about 0.5 s appeared, cause not found.
+  stalls of about 0.5 s appeared. Repeated in four pairs with nothing else running: the stalls
+  show in both versions (three runs of four before, two of four after), so they do not come from
+  the touch-up. The cause is still unknown.
 - Seen in the game only in still pictures of map and globe: clicking to place the plant was not
   tried by hand, and aesthetic approval is up to Nicholas.
+
+## Ports, roads, power lines and growing cities: `#242`, `#244` (2027-01-01, branch `feat/v1.12.0-ports-cities`)
+
+- **Ports and airports** in the engine (`economy/hubs.rs`): cost, building days, upkeep, at most
+  four of each kind and 100 km apart. A port must be within 25 km of the sea and opens a sea
+  route; an airport brings tourism and an air route. Older saves load without them. **Choosing the
+  site in the interface is still missing**: for now only the code can open them.
+- **Ports on the coast:** the quay leans on the nearest land and looks at the open sea, including
+  the one of the capital that was already there. Up to two fishing boats leave each port.
+- **Cities:** the growth of a nation's sectors gives birth to new towns in its regions, up to 12:
+  village, town, city. On the map they carry the name of the region, because the data has no minor
+  cities.
+- **Roads and bridges** (`roads.rs`) between the player's cities: the course stays on land, avoids
+  mountains and does not cross straits. Bridges stand where it meets a river, 14 at most. Computed
+  once per game: 51 ms for Italy, 250 ms for Canada, the slowest.
+- **Pylons and cables** from every working plant to the nearest city; from an island without
+  cities the line stops at the shore. The line moves aside when a road runs along it.
+- **Sizes:** cities, plants, airports, civil ships and planes at about half of before (`map_size` in
+  `world3d/mod.rs`); ports 10% less, as Nicholas asked. From afar villages, towns and fishing boats
+  are not drawn. Military units still have their previous sizes.
+- Roads, bridges and pylons are drawn only below a certain view height; the globe has the roads but
+  not the bridges and pylons.
+- Seen in the game in still pictures, with growth, ports and airport simulated: a real game up to a
+  new town was not played. Aesthetic approval is up to Nicholas.
 
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

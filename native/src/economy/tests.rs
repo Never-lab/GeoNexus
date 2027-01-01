@@ -261,3 +261,87 @@ fn issue243_a_plan_can_be_cancelled_and_needs_cash() {
     nation.treasury_b = 0.0;
     assert!(nation.start_sector_plan(2).is_err());
 }
+
+mod hubs {
+    use super::*;
+    use crate::countries::{load_countries, CountryLandIndex};
+
+    const BARI: (f32, f32) = (41.05, 16.85);
+    const MILAN: (f32, f32) = (45.3, 9.3);
+
+    fn land() -> CountryLandIndex {
+        CountryLandIndex::from_shapes(&load_countries().expect("countries"))
+    }
+
+    #[test]
+    fn a_port_needs_the_coast_and_an_airport_does_not() {
+        let (land, mut nations) = (land(), world_now());
+        let mut build = |kind, site, government| {
+            build_player_hub("380", &mut nations, kind, site, government, &land)
+        };
+        assert!(build(HubKind::Port, BARI, false).is_err());
+        assert!(build(HubKind::Port, MILAN, true)
+            .unwrap_err()
+            .contains("costa"));
+        assert!(
+            build(HubKind::Port, (40.0, 12.0), true).is_err(),
+            "open sea"
+        );
+        assert!(
+            build(HubKind::Airport, (48.5, 2.5), true).is_err(),
+            "France"
+        );
+        build(HubKind::Port, BARI, true).expect("port");
+        build(HubKind::Airport, MILAN, true).expect("airport");
+        assert!(build(HubKind::Port, BARI, true).unwrap_err().contains("km"));
+        assert_eq!(nations[index_of(&nations, "380")].hubs.len(), 2);
+    }
+
+    #[test]
+    fn a_hub_costs_money_and_pays_only_once_open() {
+        let (land, mut nations) = (land(), world_now());
+        let italy = index_of(&nations, "380");
+        let before = nations[italy].treasury_b;
+        build_player_hub("380", &mut nations, HubKind::Port, BARI, true, &land).expect("port");
+        let nation = &mut nations[italy];
+        assert!((before - nation.treasury_b - 4.0).abs() < 0.011);
+        assert_eq!(nation.hub_income_b(), 0.0);
+        let days = nation.hubs[0].build_days_left;
+        for day in 1..=days {
+            assert_eq!(nation.advance_hubs().len(), usize::from(day == days));
+        }
+        assert!(nation.hub_income_b() > 0.0);
+        assert!(nation.hub_growth_points(HubKind::Port) > 0.0);
+        let revenue = nation.monthly_revenue_b;
+        nation.recalculate(&GlobalMarket::default(), 0, 0, TreatyMods::default());
+        assert!(nation.monthly_revenue_b > revenue);
+    }
+
+    #[test]
+    fn a_lost_partner_closes_the_route_until_another_is_found() {
+        let (land, mut nations) = (land(), world_now());
+        build_player_hub("380", &mut nations, HubKind::Port, BARI, true, &land).expect("port");
+        let italy = index_of(&nations, "380");
+        let nation = &mut nations[italy];
+        nation.hubs[0].build_days_left = 0;
+        let lost = nation.hubs[0].partner_iso.clone().expect("partner");
+        nation.partner_isos.retain(|iso| *iso != lost);
+        assert!(!nation.hub_is_open(&nation.hubs[0]));
+        nation.reroute_hubs();
+        assert!(nation.hub_is_open(&nation.hubs[0]));
+        assert_ne!(nation.hubs[0].partner_iso, Some(lost));
+    }
+
+    #[test]
+    fn saves_without_hubs_load_and_new_ones_keep_them() {
+        let (land, mut nations) = (land(), world_now());
+        build_player_hub("380", &mut nations, HubKind::Port, BARI, true, &land).expect("port");
+        let italy = player(&nations, "380");
+        let mut data = serde_json::to_value(italy).expect("write");
+        let same: NationEconomy = serde_json::from_value(data.clone()).expect("read");
+        assert_eq!(same.hubs, italy.hubs);
+        data.as_object_mut().expect("object").remove("hubs");
+        let old: NationEconomy = serde_json::from_value(data).expect("old save");
+        assert!(old.hubs.is_empty());
+    }
+}

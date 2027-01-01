@@ -146,7 +146,8 @@ impl NationEconomy {
     /// Where the monthly balance comes from: revenue positive, spending negative.
     pub(crate) fn balance_terms(&self) -> Terms {
         let monthly_gdp = self.gdp_b / 12.0;
-        let tax_revenue = self.monthly_revenue_b - self.monthly_energy_sales_b;
+        let tax_revenue =
+            self.monthly_revenue_b - self.monthly_energy_sales_b - self.hub_income_b();
         let share_total = tax_share_values(self) + self.non_tax_share;
         let part = |share: f64| tax_revenue * share / share_total.max(0.001);
         let mut terms: Terms = TAX_FIELDS
@@ -158,6 +159,7 @@ impl NationEconomy {
             .collect();
         terms.push(("Royalty e altre entrate", part(0.068 + self.non_tax_share)));
         terms.push(("Vendita di energia", self.monthly_energy_sales_b));
+        terms.push(("Porti e aeroporti", self.hub_income_b()));
         let mut listed = 0.0;
         for field in BUDGET_FIELDS {
             let cost = monthly_gdp * budget_rate_of(self, field).unwrap_or(0.0) / 100.0;
@@ -261,6 +263,11 @@ impl NationEconomy {
             (
                 "Investimenti nei settori",
                 (0..3).map(|sector| self.sector_growth_points(sector)).sum(),
+            ),
+            ("Porti", self.hub_growth_points(super::HubKind::Port)),
+            (
+                "Turismo e aeroporti",
+                self.hub_growth_points(super::HubKind::Airport),
             ),
             (
                 "Peso del debito",

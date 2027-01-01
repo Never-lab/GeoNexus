@@ -47,10 +47,16 @@ pub enum ModelSlot {
     TankEnemy,
     FighterEnemy,
     SoldierEnemy,
+    Village,
+    Town,
+    Airport,
+    Bridge,
+    Pylon,
+    FishingBoat,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 31] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -76,6 +82,12 @@ impl ModelSlot {
         Self::TankEnemy,
         Self::FighterEnemy,
         Self::SoldierEnemy,
+        Self::Village,
+        Self::Town,
+        Self::Airport,
+        Self::Bridge,
+        Self::Pylon,
+        Self::FishingBoat,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -106,6 +118,12 @@ impl ModelSlot {
             Self::TankEnemy => "tank_enemy.glb",
             Self::FighterEnemy => "fighter_enemy.glb",
             Self::SoldierEnemy => "soldier_enemy.glb",
+            Self::Village => "village.glb",
+            Self::Town => "town.glb",
+            Self::Airport => "airport.glb",
+            Self::Bridge => "bridge.glb",
+            Self::Pylon => "pylon.glb",
+            Self::FishingBoat => "fishing_boat.glb",
         }
     }
 
@@ -148,7 +166,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 24] = [
+const ORIGINAL_MODELS: [ModelSlot; 30] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -173,6 +191,12 @@ const ORIGINAL_MODELS: [ModelSlot; 24] = [
     ModelSlot::TankEnemy,
     ModelSlot::FighterEnemy,
     ModelSlot::SoldierEnemy,
+    ModelSlot::Village,
+    ModelSlot::Town,
+    ModelSlot::Airport,
+    ModelSlot::Bridge,
+    ModelSlot::Pylon,
+    ModelSlot::FishingBoat,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
@@ -1337,6 +1361,30 @@ pub(crate) fn spawn_city_skyline_children(
     ));
 }
 
+/// Spawns a town, an airport or the building site of a hub. Without power the
+/// windows go dark like those of the big cities.
+pub(crate) fn spawn_settlement_children(
+    parent: &mut ChildSpawnerCommands,
+    palette: &World3dPalette,
+    overrides: &BlenderModelOverrides,
+    slot: ModelSlot,
+    blackout: bool,
+) {
+    spawn_mountain_plinth(parent, palette, 0.72, 0.68);
+    let dark = blackout && slot != ModelSlot::Construction;
+    attach_model(
+        parent,
+        overrides,
+        slot,
+        Vec3::ONE,
+        dark.then(|| GlbMaterialSwap {
+            lights: Some(palette.city_window_blackout.clone()),
+            facades: Some(palette.facade_unpowered.clone()),
+            ..default()
+        }),
+    );
+}
+
 /// Spawns a PBR-textured Nimitz-class Aircraft Carrier (runway deck markings,
 /// haze-gray steel hull, island bridge, parked stealth fighters) or a stealth
 /// Guided-Missile Destroyer/Frigate (replaces cartoon cruise liner).
@@ -1917,7 +1965,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 24] = [
+        let models: [(&[u8], usize); 30] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1942,6 +1990,12 @@ mod tests {
             (include_bytes!("../assets/models/tank_enemy.glb"), 0),
             (include_bytes!("../assets/models/fighter_enemy.glb"), 0),
             (include_bytes!("../assets/models/soldier_enemy.glb"), 0),
+            (include_bytes!("../assets/models/village.glb"), 0),
+            (include_bytes!("../assets/models/town.glb"), 0),
+            (include_bytes!("../assets/models/airport.glb"), 0),
+            (include_bytes!("../assets/models/bridge.glb"), 0),
+            (include_bytes!("../assets/models/pylon.glb"), 0),
+            (include_bytes!("../assets/models/fishing_boat.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {
@@ -1954,7 +2008,14 @@ mod tests {
                 .count();
             assert_eq!(found, rotors, "{slot:?} rotor nodes");
             // Blackout and standby act on these materials: none, no effect.
-            if matches!(slot, ModelSlot::CitySkyline | ModelSlot::AiDatacenter) {
+            if matches!(
+                slot,
+                ModelSlot::CitySkyline
+                    | ModelSlot::AiDatacenter
+                    | ModelSlot::Village
+                    | ModelSlot::Town
+                    | ModelSlot::Airport
+            ) {
                 let materials = doc["materials"].as_array().unwrap();
                 assert!(materials
                     .iter()

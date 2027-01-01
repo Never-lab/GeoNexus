@@ -173,6 +173,43 @@ pub(crate) fn nearest_river(
         .map(|(_, p)| (p.y, p.x))
 }
 
+/// Where a road (longitude, latitude) crosses a river, and the direction of the
+/// road on the map.
+pub(crate) fn crossings(road: &[Vec2]) -> Vec<(Vec2, Vec2)> {
+    let waters = waters();
+    let mut found = Vec::new();
+    for [a, b] in road.array_windows::<2>() {
+        let (low, high) = (cell(a.min(*b)), cell(a.max(*b)));
+        let mut near: Vec<u32> = (low.0..=high.0)
+            .flat_map(|x| (low.1..=high.1).map(move |y| (x, y)))
+            .filter_map(|cell| waters.cells.get(&cell))
+            .flatten()
+            .copied()
+            .collect();
+        near.sort_unstable();
+        near.dedup();
+        let along = *b - *a;
+        for index in near {
+            let [c, d] = waters.reaches[index as usize];
+            let river = d - c;
+            let turn = along.perp_dot(river);
+            if turn.abs() < 1e-9 {
+                continue;
+            }
+            let (t, u) = (
+                (c - a).perp_dot(river) / turn,
+                (c - a).perp_dot(along) / turn,
+            );
+            if (0.0..1.0).contains(&t) && (0.0..1.0).contains(&u) {
+                let on_map = |p: &Vec2| flat_project(f64::from(p.x), f64::from(p.y));
+                let direction = (on_map(b) - on_map(a)).normalize_or(Vec2::X);
+                found.push((a.lerp(*b, t), direction));
+            }
+        }
+    }
+    found
+}
+
 pub struct RiversPlugin;
 
 impl Plugin for RiversPlugin {
@@ -236,7 +273,7 @@ const MAP_LIFT: f32 = 0.030;
 const GLOBE_LIFT: f32 = 0.0116;
 
 #[derive(Default)]
-struct Ribbons {
+pub(crate) struct Ribbons {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
@@ -246,7 +283,7 @@ struct Ribbons {
 impl Ribbons {
     /// Adds a band along `(point, up)`, bent at the joints without gaps, with
     /// darker banks. `settle` puts every vertex on the ground.
-    fn push(
+    pub(crate) fn push(
         &mut self,
         path: &[(Vec3, Vec3)],
         half_width: f32,
@@ -277,7 +314,24 @@ impl Ribbons {
         }
     }
 
-    fn mesh(self) -> Mesh {
+    /// The same band on the globe; widths are in degrees.
+    pub(crate) fn push_on_globe(&mut self, points: &[Vec2], half_width: f32, extra: f32) {
+        // Over the rivers.
+        const OVER: f32 = 1.0004;
+        let degrees = |width: f32| width.to_radians() * GLOBE_RADIUS;
+        self.push(
+            &globe_path(points),
+            degrees(half_width),
+            degrees(extra),
+            |p| p * OVER,
+        );
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    pub(crate) fn mesh(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -291,7 +345,7 @@ impl Ribbons {
 
 /// Height of a river on the flat map. The mountains are drawn with triangles
 /// that can pass above the exact relief, so there the highest ground around wins.
-fn settle_on_map(p: Vec3, inland: &InlandMask) -> Vec3 {
+pub(crate) fn settle_on_map(p: Vec3, inland: &InlandMask) -> Vec3 {
     const AROUND: f32 = 0.08;
     let ground = |x: f32, y: f32| flat_terrain_z_xy(x, y, inland);
     let mut z = ground(p.x, p.y);
@@ -304,7 +358,7 @@ fn settle_on_map(p: Vec3, inland: &InlandMask) -> Vec3 {
 }
 
 /// River on the flat map, with points close enough to follow the relief.
-fn map_path(points: &[Vec2], inland: &InlandMask) -> Vec<(Vec3, Vec3)> {
+pub(crate) fn map_path(points: &[Vec2], inland: &InlandMask) -> Vec<(Vec3, Vec3)> {
     let place = |p: Vec2| (p.extend(0.0), Vec3::Z);
     let project = |p: Vec2| flat_project(f64::from(p.x), f64::from(p.y));
     let mut path = vec![place(project(points[0]))];
@@ -571,6 +625,14 @@ mod tests {
         assert_eq!(shown, [0, 1, 2, 3, 3]);
         assert!((0..12).all(|rank| half_width(rank) >= half_width(rank + 1)));
         assert!((0..12).all(|rank| tier_of(rank) < TIERS));
+    }
+
+    #[test]
+    fn a_road_over_the_po_needs_a_bridge() {
+        let road = [Vec2::new(10.02, 45.6), Vec2::new(10.02, 44.7)];
+        let bridges = crossings(&road);
+        assert!(bridges.iter().any(|(at, _)| (at.y - 45.1).abs() < 0.15));
+        assert!(crossings(&[Vec2::new(8.0, 24.0), Vec2::new(9.0, 24.0)]).is_empty());
     }
 
     #[test]

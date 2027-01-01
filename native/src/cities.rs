@@ -28,9 +28,119 @@ pub struct CityAnchor {
 #[derive(Resource, Default, Clone, Debug)]
 pub struct WorldCities {
     pub cities: Vec<CityAnchor>,
+    /// Towns of the player's nation as they stand on the map, for the labels.
+    pub grown: Vec<CityAnchor>,
+    /// Places where each nation can grow new towns, the largest region first.
+    sites: BTreeMap<String, Vec<CityAnchor>>,
+}
+
+/// New towns a nation can grow beside its main cities.
+pub const MAX_NEW_TOWNS: usize = 12;
+/// Towns keep this distance, in degrees, from every other city.
+const TOWN_SPACING_DEG: f32 = 0.8;
+/// A port or an airport makes the closest site within this distance grow.
+const HUB_TOWN_KM: f64 = 300.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TownLevel {
+    Village,
+    Town,
+    City,
+}
+
+impl TownLevel {
+    fn from_points(points: u32) -> Option<Self> {
+        match points {
+            0 => None,
+            1..=3 => Some(Self::Village),
+            4..=6 => Some(Self::Town),
+            _ => Some(Self::City),
+        }
+    }
 }
 
 impl WorldCities {
+    /// Towns grown by investments, ports and airports. It depends only on the
+    /// economy, so saves do not store it and older saves need nothing (#242).
+    pub fn grown_towns(
+        &self,
+        nation: &crate::economy::NationEconomy,
+        land: Option<&crate::countries::CountryLandIndex>,
+    ) -> Vec<(&CityAnchor, TownLevel)> {
+        let Some(sites) = self.sites.get(&nation.iso_num) else {
+            return Vec::new();
+        };
+        // The centre of an archipelago can fall into the sea.
+        let sites: Vec<&CityAnchor> = sites
+            .iter()
+            .filter(|site| {
+                land.is_none_or(|land| {
+                    land.contains_point(&site.iso_num, f64::from(site.lon), f64::from(site.lat))
+                })
+            })
+            .collect();
+        let steps = nation.urban_steps();
+        // A new site every second step, while the ones before keep growing.
+        let mut points: Vec<u32> = (0..sites.len() as u32)
+            .map(|index| steps.saturating_sub(index * 2))
+            .collect();
+        for hub in nation.hubs.iter().filter(|hub| hub.build_days_left == 0) {
+            let distance = |site: &CityAnchor| {
+                crate::economy::geo_distance_km(
+                    f64::from(hub.lat),
+                    f64::from(hub.lon),
+                    f64::from(site.lat),
+                    f64::from(site.lon),
+                )
+            };
+            let closest = sites
+                .iter()
+                .enumerate()
+                .map(|(index, site)| (index, distance(site)))
+                .filter(|(_, km)| *km <= HUB_TOWN_KM)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((index, _)) = closest {
+                points[index] += 3;
+            }
+        }
+        sites
+            .into_iter()
+            .zip(points)
+            .filter_map(|(site, points)| Some((site, TownLevel::from_points(points)?)))
+            .collect()
+    }
+
+    fn town_sites(
+        iso: &str,
+        cities: &[CityAnchor],
+        regions: &[(String, f32, f32, f64)],
+    ) -> Vec<CityAnchor> {
+        let mut sites: Vec<CityAnchor> = Vec::new();
+        for (name, lat, lon, _) in regions {
+            if sites.len() >= MAX_NEW_TOWNS {
+                break;
+            }
+            let name = name.trim();
+            let crowded = cities
+                .iter()
+                .filter(|city| city.iso_num == iso)
+                .chain(&sites)
+                .any(|c| (c.lat - lat).hypot(c.lon - lon) < TOWN_SPACING_DEG);
+            if name.is_empty() || crowded {
+                continue;
+            }
+            sites.push(CityAnchor {
+                iso_num: iso.to_string(),
+                name: name.to_string(),
+                lat: *lat,
+                lon: *lon,
+                is_capital: false,
+                tier: 3,
+            });
+        }
+        sites
+    }
+
     /// Build the complete per-nation city list (at most `MAX_CITIES_PER_NATION`
     /// cities for each of the 173 nations).
     pub fn build(provinces: &[ProvinceShape]) -> Self {
@@ -193,7 +303,17 @@ impl WorldCities {
             cities.extend(nation_cities);
         }
 
-        Self { cities }
+        let sites = crate::economy::world_isos()
+            .filter_map(|iso| {
+                let regions = by_iso2.get(iso_num_to_iso2(iso)?)?;
+                Some((iso.to_string(), Self::town_sites(iso, &cities, regions)))
+            })
+            .collect();
+        Self {
+            cities,
+            grown: Vec::new(),
+            sites,
+        }
     }
 }
 
@@ -785,6 +905,63 @@ pub(crate) fn iso_num_to_iso2(iso_num: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::economy::{economy_for, Hub, HubKind};
+
+    #[test]
+    fn a_growth_cycle_makes_a_new_town_appear() {
+        let provinces = crate::map::load_provinces().expect("admin1");
+        let world = WorldCities::build(&provinces);
+        let mut italy = economy_for("380").expect("Italy");
+        assert!(world.grown_towns(&italy, None).is_empty());
+        italy.sector_boost[1] = 0.18;
+        let after_a_plan = world.grown_towns(&italy, None).len();
+        assert!(after_a_plan >= 1);
+        italy.sector_boost = [0.6; 3];
+        let rich = world.grown_towns(&italy, None);
+        assert!(world.cities.iter().filter(|c| c.iso_num == "380").count() + rich.len() > 5);
+        assert!(rich.len() > after_a_plan && rich.len() <= MAX_NEW_TOWNS);
+        for level in [TownLevel::Village, TownLevel::Town, TownLevel::City] {
+            assert!(rich.iter().any(|(_, l)| *l == level), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn an_open_hub_grows_the_closest_site() {
+        let provinces = crate::map::load_provinces().expect("admin1");
+        let world = WorldCities::build(&provinces);
+        let mut italy = economy_for("380").expect("Italy");
+        italy.hubs.push(Hub {
+            kind: HubKind::Port,
+            lat: 41.1,
+            lon: 16.8,
+            build_days_left: 1,
+            partner_iso: None,
+        });
+        assert!(world.grown_towns(&italy, None).is_empty(), "still building");
+        italy.hubs[0].build_days_left = 0;
+        assert_eq!(world.grown_towns(&italy, None).len(), 1);
+    }
+
+    #[test]
+    fn towns_stand_on_their_own_land() {
+        let provinces = crate::map::load_provinces().expect("admin1");
+        let shapes = crate::countries::load_countries().expect("countries");
+        let land = crate::countries::CountryLandIndex::from_shapes(&shapes);
+        let world = WorldCities::build(&provinces);
+        let mut nations_with_towns = 0;
+        for iso in crate::economy::world_isos() {
+            let mut nation = economy_for(iso).expect(iso);
+            nation.sector_boost = [0.6; 3];
+            let towns = world.grown_towns(&nation, Some(&land));
+            nations_with_towns += usize::from(!towns.is_empty());
+            for (town, _) in towns {
+                let (lon, lat) = (f64::from(town.lon), f64::from(town.lat));
+                assert!(land.contains_point(iso, lon, lat), "{iso} {}", town.name);
+            }
+        }
+        println!("{nations_with_towns} nations can grow towns");
+        assert!(nations_with_towns > 100);
+    }
 
     #[test]
     fn every_nation_has_at_least_one_and_at_most_five_cities() {
