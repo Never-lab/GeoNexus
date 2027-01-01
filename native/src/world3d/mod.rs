@@ -2,6 +2,7 @@
 //! drop-in asset pipeline, sculpted bespoke hero meshes, live 2.5D flat-map
 //! traffic, naval chokepoint task forces, war front miniatures, and tactical VFX.
 
+mod fit;
 pub mod infra;
 pub mod military;
 pub mod models;
