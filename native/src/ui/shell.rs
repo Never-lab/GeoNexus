@@ -545,7 +545,6 @@ pub(crate) fn draw_nation_panel(
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if let Some(economy) = &player {
                     let nation_resp = draw_hud_nation_chip(ui, economy, &world.campaign);
-                    left_end_x = nation_resp.rect.right() + 32.0;
                     if nation_resp.clicked() {
                         sfx.play(SfxKind::UiClick);
                         focus.selected = Some(player_iso.to_string());
@@ -562,6 +561,40 @@ pub(crate) fn draw_nation_panel(
                         camera_focus.lon = lon;
                         camera_focus.distance = dist;
                         camera_focus.nonce = next_nonce;
+                    }
+                    // Goal chip always one click away from any tab (#221).
+                    let goal_pct = if !world.mandate.objectives.is_empty() {
+                        let sum: u32 = world.mandate.objectives.iter().map(|o| o.progress).sum();
+                        (sum / world.mandate.objectives.len() as u32).min(100)
+                    } else if !world.mandate.promises.is_empty() {
+                        let sum: u32 = world.mandate.promises.iter().map(|p| p.progress).sum();
+                        (sum / world.mandate.promises.len() as u32).min(100)
+                    } else {
+                        let progress = crate::nexus::evaluate_scenario_progress(
+                            &world.nexus,
+                            &world.mandate.council,
+                            economy,
+                            clock.day,
+                        );
+                        (progress.progress_pct * 100.0).round().clamp(0.0, 100.0) as u32
+                    };
+                    let goal_resp = crate::theme::button(
+                        ui,
+                        &format!("Obiettivo {goal_pct}%"),
+                        crate::theme::ButtonVariant::Ghost,
+                        crate::theme::ButtonSize::Small,
+                    )
+                    .on_hover_text(format!(
+                        "Scenario: {} — clic per aprire obiettivo, promesse e avanzamento",
+                        world.nexus.scenario.title()
+                    ));
+                    left_end_x = goal_resp.rect.right() + 20.0;
+                    if goal_resp.clicked() {
+                        sfx.play(SfxKind::UiClick);
+                        focus.selected = Some(player_iso.to_string());
+                        *tab = UiTab::State;
+                        shell.state_ui.tab = StateSubTab::Overview;
+                        overlay.drawer_open = true;
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -669,7 +702,7 @@ pub(crate) fn draw_nation_panel(
                     |ui| {
                         // The treaty comes first and stays when something nearer expires.
                         let deadlines: Vec<&HudDeadline> = treaty.iter().chain(&deadline).collect();
-                        let fit = hud_fit(ui, economy, &deadlines);
+                        let fit = hud_fit(ui, economy, world.campaign.credibility, &deadlines);
                         ui.spacing_mut().item_spacing.x = fit.gap;
                         for kpi in HudKpi::ALL {
                             let inspected = world_ui.hovered_hud_kpi == Some(kpi);
@@ -678,6 +711,7 @@ pub(crate) fn draw_nation_panel(
                                 ui,
                                 kpi,
                                 economy,
+                                world.campaign.credibility,
                                 inspected,
                                 guide_open,
                                 fit.shows_extra(kpi),
@@ -800,12 +834,11 @@ pub(crate) fn draw_nation_panel(
                     economy.monthly_balance_b.to_bits(),
                     economy.energy_reserve_ratio.to_bits(),
                     economy.approval_pct.to_bits(),
-                    economy.political_capital.to_bits(),
-                    crate::laws::committed_bill_cp(economy).to_bits(),
+                    world.campaign.credibility.to_bits(),
                 );
                 let breakdowns = if let Some((prev_sig, cached)) = ctx.data(|d| {
                     d.get_temp::<(
-                        (u32, String, u64, u64, u64, u64, u64, u64),
+                        (u32, String, u64, u64, u64, u64, u64),
                         crate::economy::NationKpiBreakdowns,
                     )>(cache_id)
                 }) {
@@ -835,8 +868,8 @@ pub(crate) fn draw_nation_panel(
                     ctx.data_mut(|d| d.insert_temp(cache_id, (sig, computed.clone())));
                     computed
                 };
-                let breakdown = kpi.breakdown(&breakdowns);
-                let rect = draw_hud_kpi_popover(ctx, anchor, breakdown, ctx.viewport_rect());
+                let breakdown = kpi.breakdown(&breakdowns, world.campaign.credibility);
+                let rect = draw_hud_kpi_popover(ctx, anchor, &breakdown, ctx.viewport_rect());
                 world_ui.hud_popover_rect = Some(rect);
             } else {
                 world_ui.hud_popover_rect = None;
@@ -904,8 +937,13 @@ pub(crate) fn draw_nation_panel(
                 });
             });
     }
-    // Track real tutorial completion from player actions and render compact guide (#91).
+    // Track real tutorial completion from player actions and render compact guide (#91, #221).
     if phase == PlayPhase::Running {
+        shell.tutorial.sync_for_run(
+            clock.day,
+            world.rng.state(),
+            settings.show_tutorial_on_new_game,
+        );
         if let Some(ref p) = player {
             if !shell.tutorial.budget_done && notice.message.to_lowercase().contains("manovra") {
                 shell.tutorial.mark_budget_done();
@@ -934,7 +972,7 @@ pub(crate) fn draw_nation_panel(
                 .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -52.0])
                 .show(ctx, |ui| {
                     theme::popover_frame().show(ui, |ui| {
-                        ui.set_max_width(440.0);
+                        ui.set_max_width(480.0);
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(crate::i18n::tr(
@@ -950,17 +988,45 @@ pub(crate) fn draw_nation_panel(
                                     .color(theme::TEXT_PRIMARY),
                             );
                         });
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(step.instruction())
-                                    .size(12.0)
-                                    .color(theme::TEXT_SECONDARY),
-                            )
-                            .wrap(),
-                        );
+                        if step == crate::tutorial::TutorialStep::Overview {
+                            let goal = world.nexus.scenario.summary();
+                            let election_date = player
+                                .as_ref()
+                                .map(|econ| format_sim_date(econ.next_election_day))
+                                .unwrap_or_else(|| "n/d".into());
+                            let promises_n = world.mandate.promises.len();
+                            for line in [
+                                format!("Obiettivo ({}) — {goal}", world.nexus.scenario.title()),
+                                format!(
+                                    "Promesse attive: {promises_n} · Prossime elezioni: {election_date}"
+                                ),
+                                "Come puoi perdere: 1) Default sovrano (3 default o crollo fiducia) · 2) Caduta del governo (sfiducia o coesione) · 3) Sconfitta alle urne.".into(),
+                            ] {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(line)
+                                            .size(12.0)
+                                            .color(theme::TEXT_SECONDARY),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        } else {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(step.instruction())
+                                        .size(12.0)
+                                        .color(theme::TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                        }
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             let (cta_label, target_tab) = match step {
+                                crate::tutorial::TutorialStep::Overview => {
+                                    ("Inizia il mandato", UiTab::State)
+                                }
                                 crate::tutorial::TutorialStep::Budget => {
                                     ("Apri Economia", UiTab::Economy)
                                 }
@@ -969,6 +1035,9 @@ pub(crate) fn draw_nation_panel(
                                 }
                                 crate::tutorial::TutorialStep::Parliament => {
                                     ("Apri Politica", UiTab::Politics)
+                                }
+                                crate::tutorial::TutorialStep::MonthlyRead => {
+                                    ("Apri Perché è cambiato", UiTab::State)
                                 }
                                 crate::tutorial::TutorialStep::Complete => {
                                     ("Apri Stato", UiTab::State)
@@ -983,8 +1052,33 @@ pub(crate) fn draw_nation_panel(
                             .clicked()
                             {
                                 sfx.play(SfxKind::UiClick);
-                                *tab = target_tab;
-                                overlay.drawer_open = true;
+                                match step {
+                                    crate::tutorial::TutorialStep::Overview => {
+                                        shell.tutorial.mark_overview_done();
+                                    }
+                                    crate::tutorial::TutorialStep::MonthlyRead => {
+                                        shell.tutorial.mark_monthly_read_done();
+                                        *tab = UiTab::State;
+                                        shell.state_ui.tab = StateSubTab::Changes;
+                                        overlay.drawer_open = true;
+                                    }
+                                    _ => {
+                                        *tab = target_tab;
+                                        overlay.drawer_open = true;
+                                    }
+                                }
+                            }
+                            if step == crate::tutorial::TutorialStep::MonthlyRead
+                                && theme::button(
+                                    ui,
+                                    "Ho capito",
+                                    ButtonVariant::Secondary,
+                                    ButtonSize::Small,
+                                )
+                                .clicked()
+                            {
+                                sfx.play(SfxKind::UiClick);
+                                shell.tutorial.mark_monthly_read_done();
                             }
                             if theme::button(
                                 ui,
@@ -997,6 +1091,10 @@ pub(crate) fn draw_nation_panel(
                                 sfx.play(SfxKind::UiClick);
                                 shell.tutorial.skip();
                             }
+                            ui.checkbox(
+                                &mut settings.show_tutorial_on_new_game,
+                                "Ripeti su nuove partite",
+                            );
                         });
                     });
                 });
@@ -1406,7 +1504,7 @@ pub(crate) fn draw_nation_panel(
                             );
                         }
                         // Pinned Economy maneuver dock right above the footer so
-                        // staged changes + CP + confirm stay visible while scrolling (#133).
+                        // staged changes + confirm stay visible while scrolling (#133).
                         let show_maneuver_dock = active == UiTab::Economy
                             && drawer_iso == player_iso
                             && !shell.economy_ui.draft.is_empty()
@@ -1878,6 +1976,135 @@ pub(crate) fn draw_nation_panel(
             draw_quarterly_report_modal(ctx, &mut world, overlay, sfx);
         }
         Some(DecisionWindow::Finale) => draw_finale_modal(ctx, &mut world),
+        Some(DecisionWindow::BreakingNews) => {
+            if !settings.show_breaking_news {
+                world.events.breaking.dismiss_front();
+            } else if let Some(item) = world.events.breaking.front().cloned() {
+                let sound_id = egui::Id::new("breaking-news-sfx-key");
+                let last_key = ctx.data(|d| d.get_temp::<String>(sound_id));
+                if last_key.as_deref() != Some(item.key.as_str()) {
+                    sfx.play(SfxKind::BreakingNews);
+                    ctx.data_mut(|d| d.insert_temp(sound_id, item.key.clone()));
+                }
+                let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+                let mut action: Option<Option<UiTab>> = None;
+                let pulse = (ctx.input(|i| i.time) * 3.0).sin().abs() as f32;
+                ctx.request_repaint();
+                egui::Area::new(egui::Id::new("breaking-news-modal"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        theme::popover_frame()
+                            .stroke(egui::Stroke::new(2.0, theme::ACCENT_CRIMSON))
+                            .show(ui, |ui| {
+                                ui.set_width(540.0);
+                                let bar_h = 6.0;
+                                let (bar_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), bar_h),
+                                    egui::Sense::hover(),
+                                );
+                                let bar_color = egui::Color32::from_rgba_unmultiplied(
+                                    210,
+                                    48,
+                                    52,
+                                    (160.0 + 95.0 * pulse) as u8,
+                                );
+                                ui.painter().rect_filled(bar_rect, 2.0, bar_color);
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("EDIZIONE STRAORDINARIA")
+                                            .size(13.0)
+                                            .strong()
+                                            .color(theme::ACCENT_CRIMSON),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "· {} · {}",
+                                            item.category.label(),
+                                            format_sim_date(item.day)
+                                        ))
+                                        .size(12.0)
+                                        .color(theme::TEXT_MUTED),
+                                    );
+                                });
+                                ui.add_space(6.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&item.title)
+                                            .size(20.0)
+                                            .color(theme::TEXT_PRIMARY),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.add_space(6.0);
+                                for line in [&item.context_line_1, &item.context_line_2] {
+                                    if !line.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(line)
+                                                    .size(13.5)
+                                                    .color(theme::TEXT_SECONDARY),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
+                                }
+                                ui.add_space(8.0);
+                                theme::notice(theme::ACCENT_BRASS).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&item.player_effect)
+                                                .size(12.5)
+                                                .color(theme::TEXT_PRIMARY),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    let target_tab = match item.target_tab.as_str() {
+                                        "war" => UiTab::War,
+                                        "politics" => UiTab::Politics,
+                                        "economy" => UiTab::Economy,
+                                        _ => UiTab::News,
+                                    };
+                                    if theme::button(
+                                        ui,
+                                        "Vai alla scheda",
+                                        ButtonVariant::Primary,
+                                        ButtonSize::Small,
+                                    )
+                                    .clicked()
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        action = Some(Some(target_tab));
+                                    }
+                                    if theme::button(
+                                        ui,
+                                        "Continua (Esc)",
+                                        ButtonVariant::Secondary,
+                                        ButtonSize::Small,
+                                    )
+                                    .clicked()
+                                        || esc_pressed
+                                    {
+                                        sfx.play(SfxKind::UiClick);
+                                        action = Some(None);
+                                    }
+                                });
+                            });
+                    });
+                if let Some(target_opt) = action {
+                    world.events.breaking.dismiss_front();
+                    if let Some(target) = target_opt {
+                        *tab = target;
+                        overlay.drawer_open = true;
+                    }
+                }
+            }
+        }
         Some(DecisionWindow::Council) => {
             draw_council_modal(ctx, &clock, &mut world, &mut economies, &mut notice, sfx);
         }

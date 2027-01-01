@@ -102,16 +102,31 @@ fn run_election(
         ((approval(SocialGroupId::Greens) + approval(SocialGroupId::Youth)) / 2.0 - 50.0) * 0.04;
     // Issue #137: bound single-election government swing and distribute opposition
     // gains across opposition parties instead of lifting every challenger at once.
+    // Issue #194: for the player, severe fiscal distress, war and strikes weigh directly.
     let appr_part = (nation.approval_pct - 45.0) * 0.16;
     let infl_part = -(nation.inflation_pct - 4.0).max(0.0) * 0.45;
     let unemp_part = -(nation.unemployment_pct - 8.0).max(0.0) * 0.35;
     let growth_part = (nation.gdp_growth_pct - 1.0) * 0.65;
     let unrest_part = -(nation.unrest_pct - 40.0).max(0.0) * 0.08;
+    let (cash_part, spread_part, war_part, strike_part) = if player && campaign.player_government {
+        let cash = if nation.treasury_b < 0.0 && nation.gdp_b > 0.0 {
+            -(((-nation.treasury_b) / nation.gdp_b) * 140.0).min(4.5)
+        } else {
+            0.0
+        };
+        let spread = -((nation.spread_bps - 180.0).max(0.0) / 70.0).min(4.0);
+        let war = -(nation.war_count * 1.4).min(2.8);
+        let strikes = -(nation.active_strikes().len() as f64 * 1.1).min(2.5);
+        (cash, spread, war, strikes)
+    } else {
+        (0.0, 0.0, 0.0, 0.0)
+    };
     let mut gov = clamp(
         appr_part + infl_part + unemp_part + growth_part + unrest_part,
         -5.0,
         5.0,
     );
+    let crisis_drag = cash_part + spread_part + war_part + strike_part;
     // Issue #209: whoever has just lost the government earns no protest vote from the
     // state it left behind, and pays for the reason of the fall.
     let fall = if player {
@@ -147,10 +162,15 @@ fn run_election(
         .iter()
         .enumerate()
         .map(|(index, party)| {
-            let perf = if party.in_coalition {
-                gov * 0.38
+            let effective_gov = if inherited_record {
+                gov
             } else {
-                -gov * (0.45 / opp_count.sqrt())
+                gov + crisis_drag
+            };
+            let perf = if party.in_coalition {
+                effective_gov * if crisis_drag < -0.5 { 0.78 } else { 0.38 }
+            } else {
+                -effective_gov * (if crisis_drag < -0.5 { 0.65 } else { 0.45 } / opp_count.sqrt())
             };
             let mood = if party.econ_axis < 0.0 {
                 left * party.econ_axis.abs()
@@ -277,7 +297,6 @@ fn run_election(
             .iter()
             .any(|party| party.is_player_party && party.in_coalition);
     if returning && fall.is_none() {
-        nation.political_capital = round2(nation.political_capital.max(55.0));
         // Fresh electoral mandate honeymoon (Bug #2): prevents a newly elected
         // government taking over from opposition from collapsing 30 days later!
         nation.stability_pct = round2(nation.stability_pct.max(46.0));
@@ -561,16 +580,6 @@ impl OppositionAction {
         }
     }
 
-    pub fn cp_cost(self) -> f64 {
-        match self {
-            Self::Obstruction => 10.0,
-            Self::Rally => 10.0,
-            Self::NoConfidence => 20.0,
-            Self::MediaCampaign => 12.0,
-            Self::ShadowBudget => 14.0,
-        }
-    }
-
     pub fn cooldown_days(self) -> u32 {
         match self {
             Self::Obstruction => 21,
@@ -761,20 +770,12 @@ pub fn perform_opposition_detailed(
     };
     match action {
         OppositionAction::Obstruction => {
-            let cost = action.cp_cost();
-            if nation.political_capital < cost {
-                return Err(format!(
-                    "Capitale Politico insufficiente per l’ostruzionismo (servono {} punti).",
-                    cost as u32
-                ));
-            }
             let player_party_name = nation
                 .parties
                 .iter()
                 .find(|party| party.is_player_party)
                 .map(|party| party.name.clone())
                 .unwrap_or_else(|| "l’opposizione".into());
-            nation.political_capital = round2(nation.political_capital - cost);
             boost_party_support(nation, 1.8 * eff, 0.9 * eff);
             nation.shift_all_groups(-2.5 * eff, &[]);
             nation.stability_pct = round2(clamp(nation.stability_pct - 4.5 * eff, 0.0, 100.0));
@@ -804,7 +805,6 @@ pub fn perform_opposition_detailed(
             )
         }
         OppositionAction::Rally => {
-            spend(nation, action.cp_cost())?;
             nation.shift_groups(&[
                 (SocialGroupId::Workers, -4.0 * eff),
                 (SocialGroupId::Youth, -4.0 * eff),
@@ -824,7 +824,6 @@ pub fn perform_opposition_detailed(
             )
         }
         OppositionAction::MediaCampaign => {
-            spend(nation, action.cp_cost())?;
             nation.shift_all_groups(-4.5 * eff, &[]);
             boost_party_support(nation, 2.6 * eff, 0.8 * eff);
             nation.stability_pct = round2(clamp(nation.stability_pct - 4.5 * eff, 0.0, 100.0));
@@ -837,7 +836,6 @@ pub fn perform_opposition_detailed(
             )
         }
         OppositionAction::ShadowBudget => {
-            spend(nation, action.cp_cost())?;
             nation.shift_groups(&[
                 (SocialGroupId::MiddleClass, -3.5 * eff),
                 (SocialGroupId::Business, -3.5 * eff),
@@ -858,13 +856,9 @@ pub fn perform_opposition_detailed(
             )
         }
         OppositionAction::NoConfidence => {
-            if nation.political_capital < action.cp_cost() {
-                return Err("Capitale politico insufficiente".into());
-            }
             if nation.approval_pct >= 42.0 && nation.stability_pct >= 45.0 {
                 return Err("La maggioranza regge ancora".into());
             }
-            spend(nation, action.cp_cost())?;
             let vote = forecast_no_confidence(nation, day);
             record_opposition_use(campaign, action, day);
             if !vote.will_pass {
@@ -924,14 +918,6 @@ pub fn perform_opposition_detailed(
             )
         }
     }
-}
-
-fn spend(nation: &mut NationEconomy, cost: f64) -> Result<(), String> {
-    if nation.political_capital < cost {
-        return Err("Capitale politico insufficiente".into());
-    }
-    nation.political_capital = round2(nation.political_capital - cost);
-    Ok(())
 }
 
 pub(crate) fn boost_party_support(
@@ -1078,7 +1064,6 @@ mod tests {
             player_government: false,
             ..Default::default()
         };
-        nation.political_capital = 50.0;
         let before = nation.clone();
         let approval_before = before.approval_pct;
         let stability_before = before.stability_pct;
@@ -1094,7 +1079,6 @@ mod tests {
             result.message,
             "Ostruzionismo efficace (100%)! La maggioranza perde stabilità (-4.5%) e coesione."
         );
-        assert_eq!(nation.political_capital, 40.0);
         assert_eq!(
             nation.stability_pct,
             round2(clamp(stability_before - 4.5, 0.0, 100.0))
@@ -1164,19 +1148,15 @@ mod tests {
         );
         assert_eq!(draft.nation_iso, "380");
 
-        nation.political_capital = 9.0;
+        // Cooldown (not CP) blocks immediate repeat of Obstruction (#266).
         let err = perform_opposition_detailed(
             &mut nation,
             &mut campaign,
-            42 + OppositionAction::Obstruction.cooldown_days(),
+            43,
             OppositionAction::Obstruction,
         )
-        .expect_err("insufficient capital");
-        assert_eq!(
-            err,
-            "Capitale Politico insufficiente per l’ostruzionismo (servono 10 punti)."
-        );
-        assert_eq!(nation.political_capital, 9.0);
+        .expect_err("cooldown");
+        assert!(err.contains("disponibile"), "unexpected err: {err}");
 
         assert_eq!(OppositionAction::ALL.len(), 5);
         assert!(OppositionAction::ALL.contains(&OppositionAction::Obstruction));
@@ -1196,7 +1176,6 @@ mod tests {
             momentum: 4.0,
             ..Default::default()
         };
-        nation.political_capital = 100.0;
         nation.coalition_cohesion = 72.0;
 
         // 1. Repeated media campaign on the same day is rejected by cooldown.
@@ -1246,7 +1225,6 @@ mod tests {
             !vote.will_pass,
             "strong coalition should defeat no-confidence"
         );
-        let cp_before = nation.political_capital;
         let cred_before = campaign.credibility;
         let next_elec_before = nation.next_election_day;
         let res = perform_opposition_detailed(
@@ -1259,7 +1237,6 @@ mod tests {
         assert!(res.message.contains("respinta"));
         assert!(!campaign.player_government);
         assert_eq!(nation.next_election_day, next_elec_before);
-        assert_eq!(nation.political_capital, cp_before - 20.0);
         assert!(campaign.credibility < cred_before);
         assert!(opposition_cooldown_left(&campaign, OppositionAction::NoConfidence, 40) == 60);
 
@@ -1273,7 +1250,6 @@ mod tests {
             actions_taken_since_election: 5,
             ..Default::default()
         };
-        fragile.political_capital = 50.0;
         fragile.approval_pct = 20.0;
         fragile.stability_pct = 20.0;
         fragile.coalition_cohesion = 20.0;
@@ -1288,5 +1264,39 @@ mod tests {
         .expect("motion voted");
         assert!(pass_res.message.contains("approvata"));
         assert!(frag_camp.last_election_report.is_some());
+    }
+
+    #[test]
+    fn issue194_collapsed_finances_hurt_election_result() {
+        let mut healthy = economy_for("380").expect("Italy");
+        let mut collapsed = economy_for("380").expect("Italy");
+        healthy.treasury_b = 40.0;
+        healthy.spread_bps = 90.0;
+        healthy.war_count = 0.0;
+        collapsed.treasury_b = -120.0;
+        collapsed.spread_bps = 420.0;
+        collapsed.war_count = 1.0;
+        let mut ch = crate::campaign::CampaignState::default();
+        let mut cc = crate::campaign::CampaignState::default();
+        let mut r1 = || 0.5;
+        let mut r2 = || 0.5;
+        run_election(&mut healthy, 600, true, &mut ch, &mut r1);
+        run_election(&mut collapsed, 600, true, &mut cc, &mut r2);
+        let p_ok = healthy
+            .parties
+            .iter()
+            .find(|p| p.is_player_party)
+            .unwrap()
+            .support_pct;
+        let p_bad = collapsed
+            .parties
+            .iter()
+            .find(|p| p.is_player_party)
+            .unwrap()
+            .support_pct;
+        assert!(
+            p_ok > p_bad + 4.0,
+            "expected healthy finances to outperform collapsed finances: ok={p_ok}, bad={p_bad}"
+        );
     }
 }

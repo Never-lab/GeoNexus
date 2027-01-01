@@ -451,13 +451,13 @@ const QUALITIES: [(GraphicsQuality, &str, &str, &str); 3] = [
         GraphicsQuality::Balanced,
         "Bilanciata",
         "Consigliata",
-        "Ottimo equilibrio tra nitidezza cartografica e fluidità (DPR fino a 1.25x).",
+        "Ottimo equilibrio tra nitidezza cartografica e fluidità (Scala risoluzione fino a 1.25x).",
     ),
     (
         GraphicsQuality::Performance,
         "Prestazioni",
         "Priorità agli FPS",
-        "Priorità assoluta al frame rate: DPR 1x, effetti decorativi disattivati.",
+        "Priorità assoluta al frame rate: Scala risoluzione 1x, effetti decorativi disattivati.",
     ),
 ];
 
@@ -1031,6 +1031,28 @@ fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, sfx: &mut S
             if theme::switch(ui, settings.show_quarterly_briefing).clicked() {
                 sfx.play(SfxKind::UiClick);
                 settings.show_quarterly_briefing = !settings.show_quarterly_briefing;
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Guida iniziale su nuove partite",
+        "Mostra lo scopo dello scenario, i rischi e le azioni base a inizio mandato",
+        |ui| {
+            if theme::switch(ui, settings.show_tutorial_on_new_game).clicked() {
+                sfx.play(SfxKind::UiClick);
+                settings.show_tutorial_on_new_game = !settings.show_tutorial_on_new_game;
+            }
+        },
+    );
+    setting_row(
+        ui,
+        "Edizione straordinaria",
+        "Stacco a schermo intero per guerre, rivolte, attentati, default e cadute",
+        |ui| {
+            if theme::switch(ui, settings.show_breaking_news).clicked() {
+                sfx.play(SfxKind::UiClick);
+                settings.show_breaking_news = !settings.show_breaking_news;
             }
         },
     );

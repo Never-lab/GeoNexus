@@ -73,6 +73,7 @@ impl Law {
         self.category
     }
 
+    #[cfg(test)]
     pub fn political_cost(&self) -> f64 {
         self.political_cost
     }
@@ -585,7 +586,7 @@ const LAWS: &[Law] = &[
         category: Category::Institutions,
         description: "Rafforza la stabilità delle maggioranze parlamentari riducendo la frammentazione politica.",
         effects_summary: &[
-            "Stabilità istituzionale +8, Capitale Politico rigenerato più velocemente",
+            "Stabilità istituzionale +8, maggiore tenuta della coalizione",
             "Divisione tra partiti e opinione pubblica",
         ],
         political_cost: 24.0,
@@ -862,10 +863,12 @@ impl NationEconomy {
     }
 
     /// Each close reform costs half the base price more, up to two and a half times.
+    #[cfg(test)]
     pub fn fatigue_multiplier(&self, day: u32) -> f64 {
         1.0 + 0.5 * self.recent_reforms(day).min(3) as f64
     }
 
+    #[cfg(test)]
     pub fn reform_cost(&self, base: f64, day: u32) -> f64 {
         (base * self.fatigue_multiplier(day)).round()
     }
@@ -911,19 +914,10 @@ pub fn debate_days(law: &Law) -> u32 {
     }
 }
 
-pub fn repeal_cost(law: &Law) -> f64 {
-    (law.political_cost * 0.55).ceil().clamp(6.0, 12.0)
-}
-
-/// Remaining Political Capital owed at the final vote for an active bill (#130).
-pub fn committed_bill_cp(nation: &NationEconomy) -> f64 {
-    let Some(bill) = &nation.active_bill else {
-        return 0.0;
-    };
-    let Some(law) = LAWS.iter().find(|l| l.id == bill.law_id) else {
-        return 0.0;
-    };
-    (bill.full_cost(law) - bill.deposit_cp).max(0.0)
+/// Remaining Political Capital owed at the final vote for an active bill (#130, always 0 since #266).
+#[cfg(test)]
+pub fn committed_bill_cp(_nation: &NationEconomy) -> f64 {
+    0.0
 }
 
 #[cfg(test)]
@@ -1111,14 +1105,6 @@ struct CoreVote {
     message: String,
 }
 
-fn fmt_number(value: f64) -> String {
-    if value.fract() == 0.0 {
-        format!("{value:.0}")
-    } else {
-        format!("{value}")
-    }
-}
-
 #[cfg(test)]
 fn propose_core(
     nation: &mut NationEconomy,
@@ -1157,17 +1143,8 @@ fn propose_core(
             ));
         }
     }
-    let cost = law.political_cost + if concessions { 10.0 } else { 0.0 };
-    if nation.political_capital < cost {
-        return Err(format!(
-            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
-            fmt_number(cost),
-            nation.political_capital.floor()
-        ));
-    }
+    let _ = concessions;
     if !forecast.will_pass {
-        let spent = (cost * 0.5).ceil();
-        nation.political_capital = round2(clamp(nation.political_capital - spent, 0.0, 100.0));
         nation.stability_pct = round2(clamp(nation.stability_pct - 3.5, 0.0, 100.0));
         nation.unrest_pct = round2(clamp(nation.unrest_pct + 2.5, 0.0, 100.0));
         nation.shift_groups(&[
@@ -1182,10 +1159,8 @@ fn propose_core(
         return Ok(CoreVote {
             passed: false,
             message: format!(
-                "Legge bocciata dal Parlamento ({} Sì / {} No). Persi {} punti di Capitale Politico.",
-                forecast.yes_seats,
-                forecast.no_seats,
-                fmt_number(spent)
+                "Legge bocciata dal Parlamento ({} Sì / {} No).",
+                forecast.yes_seats, forecast.no_seats,
             ),
             forecast,
         });
@@ -1214,7 +1189,6 @@ fn propose_core(
     if law.id == EVASION_LAW {
         nation.evasion_months_left = EVASION_RECOVERY_MONTHS;
     }
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     nation.stability_pct = round2(clamp(nation.stability_pct + law.stability, 0.0, 100.0));
     nation.healthcare_quality = round2(clamp(
         nation.healthcare_quality + law.healthcare,
@@ -1425,17 +1399,6 @@ pub fn introduce_bill(
             ));
         }
     }
-    let base = law.political_cost + if concessions { 10.0 } else { 0.0 };
-    let full_cost = nation.reform_cost(base, day);
-    if nation.political_capital < full_cost {
-        return Err(format!(
-            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
-            fmt_number(full_cost),
-            nation.political_capital.floor()
-        ));
-    }
-    let deposit = (full_cost * 0.5).ceil();
-    nation.political_capital = round2(clamp(nation.political_capital - deposit, 0.0, 100.0));
     let total_days = debate_days(law);
     let seed = hash_seed(&format!(
         "{}:{law_id}:{day}:{:.1}:{}",
@@ -1451,8 +1414,8 @@ pub fn introduce_bill(
         concessions,
         negotiated_parties: Vec::new(),
         seed,
-        deposit_cp: deposit,
-        full_cp: full_cost,
+        deposit_cp: 0.0,
+        full_cp: 0.0,
     });
     nation.note_reform(day);
     let news = NewsDraft {
@@ -1467,9 +1430,8 @@ pub fn introduce_bill(
     };
     Ok((
         format!(
-            "Iter avviato per \"{}\" ({total_days} giorni al voto finale; anticipati {} CP).",
+            "Iter avviato per \"{}\" ({total_days} giorni al voto finale).",
             law.title,
-            fmt_number(deposit)
         ),
         news,
     ))
@@ -1503,16 +1465,9 @@ pub fn negotiate_party_on_bill(
             offer.party_name
         ));
     }
-    if nation.political_capital < offer.cp_cost {
-        return Err(format!(
-            "Capitale Politico insufficiente: servono {:.0} CP.",
-            offer.cp_cost
-        ));
-    }
     if nation.treasury_b - offer.treasury_cost_b < -35.0 {
         return Err("Tesoreria insufficiente per la controproposta del partito.".into());
     }
-    nation.political_capital = round2(clamp(nation.political_capital - offer.cp_cost, 0.0, 100.0));
     nation.move_treasury(-offer.treasury_cost_b);
     if let Some(active) = &mut nation.active_bill {
         active.negotiated_parties.push(offer.party_id.clone());
@@ -1588,9 +1543,10 @@ fn resolve_bill(
     let remaining_cp = (full_cost - bill.deposit_cp).max(0.0);
     // Issue #130: enforce the remaining CP balance at the final vote instead of
     // clamping silently to zero and passing the law for free.
-    let available_cp = nations[index].political_capital.max(0.0);
-    let unpaid_cp = (remaining_cp - available_cp).max(0.0);
-    let cp_defaulted = remaining_cp > 0.0 && available_cp < 1.0;
+    // Political Capital removed (#268): bills rely on parliamentary votes and cash.
+    let unpaid_cp = 0.0_f64;
+    let cp_defaulted = false;
+    let _ = (remaining_cp, unpaid_cp);
     let cp_shortfall_note = if cp_defaulted {
         forecast.will_pass = false;
         format!(" (saldo CP scoperto: mancavano {:.0} CP)", unpaid_cp.ceil())
@@ -1682,12 +1638,6 @@ fn resolve_bill(
     };
 
     let message = if !forecast.will_pass {
-        let paid_cp = available_cp.min(remaining_cp);
-        nations[index].political_capital = round2(clamp(
-            nations[index].political_capital - paid_cp,
-            0.0,
-            100.0,
-        ));
         nations[index].stability_pct =
             round2(clamp(nations[index].stability_pct - 3.5, 0.0, 100.0));
         nations[index].unrest_pct = round2(clamp(nations[index].unrest_pct + 2.5, 0.0, 100.0));
@@ -1735,11 +1685,6 @@ fn resolve_bill(
         if law.id == EVASION_LAW {
             nations[index].evasion_months_left = EVASION_RECOVERY_MONTHS;
         }
-        nations[index].political_capital = round2(clamp(
-            nations[index].political_capital - remaining_cp,
-            0.0,
-            100.0,
-        ));
         if unpaid_cp > 0.0 {
             let hit = round2((unpaid_cp * 0.7).clamp(1.0, 8.0));
             nations[index].stability_pct =
@@ -1889,14 +1834,6 @@ pub fn repeal_law(
             law.title
         ));
     }
-    let cost = nation.reform_cost(repeal_cost(law), day);
-    if nation.political_capital < cost {
-        return Err(format!(
-            "Capitale Politico insufficiente per l'abrogazione: servono {} CP.",
-            fmt_number(cost)
-        ));
-    }
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     nation.note_reform(day);
     nation.law_ids.retain(|id| id != law_id);
     if law_id == "nuclear_revival" {
@@ -1919,20 +1856,12 @@ pub fn repeal_law(
         severity: "warning",
         title: format!("Legge abrogata: {}", law.title),
         body: format!(
-            "Il Parlamento revoca \"{}\" (-{} CP): gli effetti normativi decadono e i gruppi sociali reagiscono al cambio di rotta.",
+            "Il Parlamento revoca \"{}\": gli effetti normativi decadono e i gruppi sociali reagiscono al cambio di rotta.",
             law.title,
-            fmt_number(cost)
         ),
         nation_iso: nation.iso_num.clone(),
     };
-    Ok((
-        format!(
-            "Legge \"{}\" abrogata (-{} CP).",
-            law.title,
-            fmt_number(cost)
-        ),
-        news,
-    ))
+    Ok((format!("Legge \"{}\" abrogata.", law.title), news))
 }
 
 fn hash_seed(input: &str) -> u64 {
@@ -2044,14 +1973,12 @@ mod tests {
         let (yes, no, abstain, pass) = forecast(&nuclear, law, 0.25);
         assert_eq!((yes, no, abstain, pass), (254, 18, 128, true));
         assert!(propose(&mut nuclear, true, "nuclear_revival", true).expect("vote"));
-        assert_eq!(nuclear.political_capital, 40.0);
         assert_eq!(nuclear.treasury_b, 15.84);
         assert_eq!(nuclear.approval_pct, 52.19);
         assert!(nuclear.has_law("nuclear_revival"));
 
         let mut tax = economy_for("380").expect("italy");
         assert!(propose(&mut tax, true, "tax_wedge_cut", false).expect("vote"));
-        assert_eq!(tax.political_capital, 56.0);
         assert_eq!(tax.treasury_b, 6.84);
         assert_eq!(tax.approval_pct, 55.06);
 
@@ -2063,7 +1990,6 @@ mod tests {
 
         let mut national = economy_for("380").expect("italy");
         assert!(propose(&mut national, true, "nationalize_grid", false).expect("vote"));
-        assert_eq!(national.political_capital, 46.0);
         assert_eq!(national.stability_pct, 74.0);
         assert_eq!(national.approval_pct, 51.7);
     }
@@ -2256,7 +2182,6 @@ mod b3_laws_tests {
             .iter()
             .position(|nation| nation.iso_num == "380")
             .expect("Italy");
-        nations[italy_index].political_capital = 100.0;
         let mut diplomacy = DiplomacyState::default();
         align_parties(&mut nations[italy_index], 0.1, -0.45, 0.3);
         let first = propose_with_state(
@@ -2307,7 +2232,6 @@ mod b3_laws_tests {
             .iter()
             .position(|nation| nation.iso_num == "380")
             .expect("Italy");
-        nations[italy_index].political_capital = 100.0;
         align_parties(&mut nations[italy_index], 0.1, -0.45, 0.3);
         let mut diplomacy = DiplomacyState {
             eu_federation_progress: 80.0,
@@ -2370,11 +2294,10 @@ mod b3_laws_tests {
         assert_eq!(
             outcome.message,
             format!(
-                "Legge bocciata dal Parlamento ({} Sì / {} No). Persi 11 punti di Capitale Politico.",
+                "Legge bocciata dal Parlamento ({} Sì / {} No).",
                 forecast.yes_seats, forecast.no_seats
             )
         );
-        assert_eq!(nations[italy_index].political_capital, 57.0);
         assert_eq!(nations[italy_index].stability_pct, 67.5);
         assert_eq!(nations[italy_index].unrest_pct, 26.5);
         assert_eq!(outcome.news.len(), 1);
@@ -2407,7 +2330,6 @@ mod b3_laws_tests {
             .iter()
             .position(|n| n.iso_num == "380")
             .expect("italy");
-        nations[idx].political_capital = 80.0;
 
         // 1. Introducing a bill starts a 15..=30 day parliamentary iter (not instant).
         let (msg, start_news) = introduce_bill(&mut nations[idx], true, "tax_wedge_cut", false, 10)
@@ -2427,7 +2349,6 @@ mod b3_laws_tests {
         let offers = party_negotiation_offers(&nations[idx], law, false, &[]);
         assert!(!offers.is_empty(), "must expose party-specific offers");
         let target_party = offers[0].party_id.clone();
-        let cp_before = nations[idx].political_capital;
         let forecast_before = forecast_votes_with_negotiations(&nations[idx], law, 0.0, &[]);
         let score_before = forecast_before
             .party_votes
@@ -2438,7 +2359,6 @@ mod b3_laws_tests {
         let (_, deal_news) = negotiate_party_on_bill(&mut nations[idx], &target_party, true, 12)
             .expect("party deal");
         assert!(deal_news.title.contains("Accordo in Aula"));
-        assert!(nations[idx].political_capital < cp_before);
         let negotiated = nations[idx]
             .active_bill
             .as_ref()
@@ -2465,13 +2385,11 @@ mod b3_laws_tests {
         assert!(nations[idx].active_bill.is_none());
         assert!(nations[idx].has_law("tax_wedge_cut"));
 
-        // 4. Repeal removes the law, costs CP and shifts approval/cohesion.
-        let cp_pre_repeal = nations[idx].political_capital;
+        // 4. Repeal removes the law and shifts approval/cohesion.
         let (_, repeal_news) =
             repeal_law(&mut nations[idx], true, "tax_wedge_cut", 40).expect("repeal");
         assert!(repeal_news.title.contains("Legge abrogata"));
         assert!(!nations[idx].has_law("tax_wedge_cut"));
-        assert!(nations[idx].political_capital < cp_pre_repeal);
     }
 
     #[test]
@@ -2550,17 +2468,13 @@ mod b3_laws_tests {
     }
 
     #[test]
-    fn issue130_bill_second_half_cp_enforced_covered_partial_and_zero() {
+    fn issue130_bill_resolves_without_cp_balance_gate() {
         let mut nations = world_nations();
         let idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
         let mut diplomacy = DiplomacyState::default();
 
-        // 1. Fully covered balance: passes and pays full remaining CP.
-        nations[idx].political_capital = 60.0;
         introduce_bill(&mut nations[idx], true, "tax_wedge_cut", false, 10).unwrap();
-        let remaining = committed_bill_cp(&nations[idx]);
-        assert!(remaining > 0.0);
-        let cp_before_vote = nations[idx].political_capital;
+        assert_eq!(committed_bill_cp(&nations[idx]), 0.0);
         let days = nations[idx].active_bill.as_ref().unwrap().days_left;
         let mut out_full = None;
         for step in 0..days {
@@ -2568,48 +2482,7 @@ mod b3_laws_tests {
         }
         let out_full = out_full.expect("resolved");
         assert!(out_full.passed);
-        assert_eq!(committed_bill_cp(&nations[idx]), 0.0);
-        assert!((nations[idx].political_capital - (cp_before_vote - remaining)).abs() < 0.05);
-
-        // 2. Zero CP at final vote: rejected, law NOT enacted.
-        let mut nations_zero = world_nations();
-        let iz = nations_zero
-            .iter()
-            .position(|n| n.iso_num == "380")
-            .unwrap();
-        nations_zero[iz].political_capital = 60.0;
-        introduce_bill(&mut nations_zero[iz], true, "tax_wedge_cut", false, 10).unwrap();
-        nations_zero[iz].political_capital = 0.0;
-        let days_z = nations_zero[iz].active_bill.as_ref().unwrap().days_left;
-        let mut out_zero = None;
-        for step in 0..days_z {
-            out_zero = tick_active_bill("380", &mut nations_zero, true, &mut diplomacy, 11 + step);
-        }
-        let out_zero = out_zero.expect("resolved");
-        assert!(!out_zero.passed, "bill with 0 CP balance must fail");
-        assert!(!nations_zero[iz].has_law("tax_wedge_cut"));
-        assert!(out_zero.message.contains("saldo CP scoperto"));
-
-        // 3. Partial CP at final vote: drains CP to 0 and applies shortfall penalty.
-        let mut nations_part = world_nations();
-        let ip = nations_part
-            .iter()
-            .position(|n| n.iso_num == "380")
-            .unwrap();
-        nations_part[ip].political_capital = 60.0;
-        introduce_bill(&mut nations_part[ip], true, "tax_wedge_cut", false, 10).unwrap();
-        let rem_p = committed_bill_cp(&nations_part[ip]);
-        nations_part[ip].political_capital = (rem_p * 0.4).max(1.0);
-        let coh_before = nations_part[ip].coalition_cohesion;
-        let days_p = nations_part[ip].active_bill.as_ref().unwrap().days_left;
-        let mut out_part = None;
-        for step in 0..days_p {
-            out_part = tick_active_bill("380", &mut nations_part, true, &mut diplomacy, 11 + step);
-        }
-        let out_part = out_part.expect("resolved");
-        assert_eq!(nations_part[ip].political_capital, 0.0);
-        assert!(out_part.message.contains("CP parziali"));
-        assert!(nations_part[ip].coalition_cohesion < coh_before);
+        assert!(nations[idx].has_law("tax_wedge_cut"));
     }
 
     fn law(id: &str) -> &'static Law {
@@ -2618,7 +2491,6 @@ mod b3_laws_tests {
 
     /// The nation puts `law` to a vote it cannot lose.
     fn enact(nation: &mut NationEconomy, law: &Law, concessions: bool) {
-        nation.political_capital = 100.0;
         nation.law_ids.clear();
         if let Some(alliance) = law.alliance {
             if !nation.has_alliance(alliance) {
@@ -2687,7 +2559,6 @@ mod b3_laws_tests {
         old.as_object_mut().unwrap().remove("evasion_months_left");
         let loaded: NationEconomy = serde_json::from_value(old).expect("old save");
         assert_eq!(loaded.evasion_months_left, 0);
-        italy.political_capital = 100.0;
         repeal_law(&mut italy, true, EVASION_LAW, 40).expect("repeal");
         let after = italy.treasury_b;
         settle_evasion_recovery(&mut italy);

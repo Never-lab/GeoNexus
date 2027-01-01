@@ -52,84 +52,118 @@ fn start_menu_nation_filter_matches_web_contract() {
 #[test]
 fn hud_kpi_states_match_web_thresholds_on_day0_and_edges() {
     let mut italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
-    assert_eq!(hud_chip_state(HudKpi::Gdp, &italy), HudChipState::Neutral);
-    assert_eq!(hud_chip_state(HudKpi::Treasury, &italy), HudChipState::Warn);
+    let cred = 78.0;
     assert_eq!(
-        hud_chip_state(HudKpi::DebtSpread, &italy),
+        hud_chip_state(HudKpi::Gdp, &italy, cred),
         HudChipState::Neutral
     );
     assert_eq!(
-        hud_chip_state(HudKpi::PoliticalCapital, &italy),
+        hud_chip_state(HudKpi::Treasury, &italy, cred),
+        HudChipState::Warn
+    );
+    assert_eq!(
+        hud_chip_state(HudKpi::DebtSpread, &italy, cred),
+        HudChipState::Neutral
+    );
+    assert_eq!(
+        hud_chip_state(HudKpi::Credibility, &italy, cred),
         HudChipState::Ok
     );
     // Issue #135: unified energy severity across HUD, Stato, and Energia:
     // Day-0 Italy is at ~98% (< 102%, >= 96%), so it is Warn rather than Ok.
-    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Warn);
-    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Ok);
+    assert_eq!(
+        hud_chip_state(HudKpi::Energy, &italy, cred),
+        HudChipState::Warn
+    );
+    assert_eq!(
+        hud_chip_state(HudKpi::Approval, &italy, cred),
+        HudChipState::Ok
+    );
 
     italy.monthly_balance_b = -4.0;
     assert_eq!(
-        hud_chip_state(HudKpi::Treasury, &italy),
+        hud_chip_state(HudKpi::Treasury, &italy, cred),
         HudChipState::Neutral
     );
     italy.monthly_balance_b = -4.01;
-    assert_eq!(hud_chip_state(HudKpi::Treasury, &italy), HudChipState::Warn);
+    assert_eq!(
+        hud_chip_state(HudKpi::Treasury, &italy, cred),
+        HudChipState::Warn
+    );
 
     italy.spread_bps = 150.0;
     assert_eq!(
-        hud_chip_state(HudKpi::DebtSpread, &italy),
+        hud_chip_state(HudKpi::DebtSpread, &italy, cred),
         HudChipState::Neutral
     );
     italy.spread_bps = 150.01;
     assert_eq!(
-        hud_chip_state(HudKpi::DebtSpread, &italy),
+        hud_chip_state(HudKpi::DebtSpread, &italy, cred),
         HudChipState::Warn
     );
     italy.spread_bps = 220.0;
     assert_eq!(
-        hud_chip_state(HudKpi::DebtSpread, &italy),
+        hud_chip_state(HudKpi::DebtSpread, &italy, cred),
         HudChipState::Warn
     );
     italy.spread_bps = 220.01;
     assert_eq!(
-        hud_chip_state(HudKpi::DebtSpread, &italy),
+        hud_chip_state(HudKpi::DebtSpread, &italy, cred),
         HudChipState::Danger
     );
 
-    italy.political_capital = 9.0;
     assert_eq!(
-        hud_chip_state(HudKpi::PoliticalCapital, &italy),
+        hud_chip_state(HudKpi::Credibility, &italy, 34.0),
         HudChipState::Danger
     );
-    italy.political_capital = 24.0;
     assert_eq!(
-        hud_chip_state(HudKpi::PoliticalCapital, &italy),
+        hud_chip_state(HudKpi::Credibility, &italy, 54.0),
         HudChipState::Warn
     );
-    italy.political_capital = 25.0;
     assert_eq!(
-        hud_chip_state(HudKpi::PoliticalCapital, &italy),
+        hud_chip_state(HudKpi::Credibility, &italy, 55.0),
         HudChipState::Ok
     );
 
     italy.energy_reserve_ratio = 1.02;
-    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Ok);
+    assert_eq!(
+        hud_chip_state(HudKpi::Energy, &italy, cred),
+        HudChipState::Ok
+    );
     italy.energy_reserve_ratio = 0.98;
-    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Warn);
+    assert_eq!(
+        hud_chip_state(HudKpi::Energy, &italy, cred),
+        HudChipState::Warn
+    );
     italy.energy_reserve_ratio = 0.96;
-    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Warn);
+    assert_eq!(
+        hud_chip_state(HudKpi::Energy, &italy, cred),
+        HudChipState::Warn
+    );
     italy.energy_reserve_ratio = 0.959;
-    assert_eq!(hud_chip_state(HudKpi::Energy, &italy), HudChipState::Danger);
+    assert_eq!(
+        hud_chip_state(HudKpi::Energy, &italy, cred),
+        HudChipState::Danger
+    );
 
     italy.approval_pct = 48.0;
-    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Ok);
+    assert_eq!(
+        hud_chip_state(HudKpi::Approval, &italy, cred),
+        HudChipState::Ok
+    );
     italy.approval_pct = 47.99;
-    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Warn);
+    assert_eq!(
+        hud_chip_state(HudKpi::Approval, &italy, cred),
+        HudChipState::Warn
+    );
     italy.approval_pct = 38.0;
-    assert_eq!(hud_chip_state(HudKpi::Approval, &italy), HudChipState::Warn);
+    assert_eq!(
+        hud_chip_state(HudKpi::Approval, &italy, cred),
+        HudChipState::Warn
+    );
     italy.approval_pct = 37.99;
     assert_eq!(
-        hud_chip_state(HudKpi::Approval, &italy),
+        hud_chip_state(HudKpi::Approval, &italy, cred),
         HudChipState::Danger
     );
 }
@@ -137,14 +171,15 @@ fn hud_kpi_states_match_web_thresholds_on_day0_and_edges() {
 #[test]
 fn hud_kpi_content_and_tabs_match_web() {
     let italy = crate::economy::opening_nation_for("380", "380").expect("italy opening");
+    let cred = 78.0;
     assert_eq!(HudKpi::Gdp.tab(), UiTab::Economy);
     assert_eq!(HudKpi::Treasury.tab(), UiTab::Economy);
     assert_eq!(HudKpi::DebtSpread.tab(), UiTab::Economy);
-    assert_eq!(HudKpi::PoliticalCapital.tab(), UiTab::Politics);
+    assert_eq!(HudKpi::Credibility.tab(), UiTab::Politics);
     assert_eq!(HudKpi::Energy.tab(), UiTab::Energy);
     assert_eq!(HudKpi::Approval.tab(), UiTab::Politics);
 
-    let (main, extra) = hud_kpi_content(HudKpi::Gdp, &italy);
+    let (main, extra) = hud_kpi_content(HudKpi::Gdp, &italy, cred);
     assert_eq!(main, format_billions(italy.gdp_b));
     let (growth, growth_color) = extra.expect("gdp growth sub-value");
     assert_eq!(
@@ -163,21 +198,21 @@ fn hud_kpi_content_and_tabs_match_web() {
             crate::theme::TEXT_DANGER
         }
     );
-    let (treasury, bal) = hud_kpi_content(HudKpi::Treasury, &italy);
+    let (treasury, bal) = hud_kpi_content(HudKpi::Treasury, &italy, cred);
     assert_eq!(treasury, format_billions(italy.treasury_b));
     assert!(bal.expect("monthly balance").0.ends_with("/m"));
 
-    let (debt, spread) = hud_kpi_content(HudKpi::DebtSpread, &italy);
+    let (debt, spread) = hud_kpi_content(HudKpi::DebtSpread, &italy, cred);
     assert_eq!(debt, format!("{:.0}%", italy.debt_to_gdp_pct));
     assert_eq!(
         spread.expect("spread").0,
         format!("{:.0} pb", italy.spread_bps.round())
     );
-    let (cp, cp_sub) = hud_kpi_content(HudKpi::PoliticalCapital, &italy);
-    assert_eq!(cp, format!("{:.0} CP", italy.political_capital.floor()));
-    assert_eq!(cp_sub.expect("cp sub").0, "/100");
+    let (cred_val, cred_sub) = hud_kpi_content(HudKpi::Credibility, &italy, cred);
+    assert_eq!(cred_val, "78");
+    assert_eq!(cred_sub.expect("cred sub").0, "/100");
 
-    let (energy, gw_margin) = hud_kpi_content(HudKpi::Energy, &italy);
+    let (energy, gw_margin) = hud_kpi_content(HudKpi::Energy, &italy, cred);
     assert_eq!(
         energy,
         format!("{:.0}%", (italy.energy_reserve_ratio * 100.0).round())
@@ -190,7 +225,7 @@ fn hud_kpi_content_and_tabs_match_web() {
     let breakdowns =
         crate::economy::compute_nation_breakdowns(&italy, &snapshot.nations, &wars, &diplomacy, 0);
     for kpi in HudKpi::ALL {
-        let breakdown = kpi.breakdown(&breakdowns);
+        let breakdown = kpi.breakdown(&breakdowns, cred);
         assert!(!breakdown.title.is_empty());
         assert!(!breakdown.factors.is_empty());
     }
@@ -795,12 +830,15 @@ fn news_category_labels_and_filter_order_match_web() {
     assert_eq!(news_category_label("general"), "Generale");
 
     let mut news = NewsLog::default();
-    for category in ["energy", "ai", "war", "politics", "energy", "general"] {
+    for (idx, category) in ["energy", "ai", "war", "politics", "energy", "general"]
+        .into_iter()
+        .enumerate()
+    {
         news.push_draft(&crate::news::NewsDraft {
             day: 1,
             category,
             severity: "info",
-            title: "Titolo".into(),
+            title: format!("Titolo {idx}"),
             body: "Corpo".into(),
             nation_iso: String::new(),
         });
@@ -1043,40 +1081,37 @@ fn government_modal_guards_and_esc_target_order() {
 #[test]
 fn summit_availability_tooltip_and_error_mapping() {
     let foreign = SummitTrack::Foreign.meta();
-    assert_eq!(foreign.political_cost, 6.0);
-    let ready = summit_availability(foreign, 0, true, true, true, 50.0, 10.0);
+    let ready = summit_availability(foreign, 0, true, true, true, 10.0);
     assert!(ready.enabled);
     assert!(!ready.host_missing && !ready.guest_missing);
-    assert_eq!(ready.cost_label, "6 CP");
+    assert_eq!(ready.cost_label, format!("{}g", foreign.cooldown_days));
 
-    let cooling = summit_availability(foreign, 12, true, true, true, 50.0, 10.0);
+    let cooling = summit_availability(foreign, 12, true, true, true, 10.0);
     assert!(!cooling.enabled);
     assert_eq!(cooling.cost_label, "12g");
 
-    let no_host = summit_availability(foreign, 0, false, true, true, 50.0, 10.0);
+    let no_host = summit_availability(foreign, 0, false, true, true, 10.0);
     assert!(!no_host.enabled && no_host.host_missing);
-    let no_guest = summit_availability(foreign, 0, true, false, true, 50.0, 10.0);
+    let no_guest = summit_availability(foreign, 0, true, false, true, 10.0);
     assert!(!no_guest.enabled && no_guest.guest_missing);
-    let poor = summit_availability(foreign, 0, true, true, true, 2.0, 10.0);
-    assert!(!poor.enabled);
-    let opposition = summit_availability(foreign, 0, true, true, false, 50.0, 10.0);
+    let opposition = summit_availability(foreign, 0, true, true, false, 10.0);
     assert!(!opposition.enabled);
 
     let energy = SummitTrack::Energy.meta();
     assert!(energy.treasury_cost_b > 0.0);
     let floor = -30.0 + energy.treasury_cost_b;
     assert!(
-        summit_availability(energy, 0, true, true, true, 50.0, floor).enabled,
+        summit_availability(energy, 0, true, true, true, floor).enabled,
         "treasury exactly at -30 must be allowed"
     );
     assert!(
-        !summit_availability(energy, 0, true, true, true, 50.0, floor - 0.1).enabled,
+        !summit_availability(energy, 0, true, true, true, floor - 0.1).enabled,
         "treasury below -30 must block the summit"
     );
 
     let hog = SummitTrack::HeadsOfGovernment.meta();
     let tooltip = summit_tooltip(hog, false, false);
-    assert!(tooltip.starts_with("Vertice Capi di Governo (10 CP"));
+    assert!(tooltip.starts_with(&format!("Vertice Capi di Governo ({}g", hog.cooldown_days)));
     assert!(tooltip.contains(&format_billions(hog.treasury_cost_b)));
     assert!(tooltip.contains("—"));
     assert!(tooltip.contains("[Dicastero vacante]"));
@@ -1088,10 +1123,6 @@ fn summit_availability_tooltip_and_error_mapping() {
     assert_eq!(
         map_summit_error("vertice in ricarica"),
         "Vertice in ricarica"
-    );
-    assert_eq!(
-        map_summit_error("capitale insufficiente"),
-        "Capitale Politico insufficiente"
     );
     assert_eq!(
         map_summit_error("cassa insufficiente"),
@@ -1866,8 +1897,6 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
 
     // Active bill closer than election takes priority.
     let law = &crate::laws::catalog()[0];
-    let deposit_cp = (law.political_cost() * 0.5).floor();
-    let expected_remaining = (law.political_cost() - deposit_cp).max(0.0);
     italy.active_bill = Some(crate::laws::ActiveBill {
         full_cp: 0.0,
         law_id: law.id.to_string(),
@@ -1877,7 +1906,7 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
         concessions: false,
         negotiated_parties: Vec::new(),
         seed: 42,
-        deposit_cp,
+        deposit_cp: 0.0,
     });
     let dl_bill =
         next_hud_deadline(10, &italy, &events, &mandate, &wars, true).expect("bill deadline");
@@ -1885,11 +1914,8 @@ fn issue135_hud_cp_unified_energy_severity_and_next_deadline() {
     assert!(dl_bill.urgent);
     assert_eq!(dl_bill.politics_sub_tab, Some(PoliticsSubTab::Laws));
 
-    let (_, cp_extra) = hud_kpi_content(HudKpi::PoliticalCapital, &italy);
-    assert_eq!(
-        cp_extra.expect("committed cp").0,
-        format!("-{expected_remaining:.0} imp.")
-    );
+    let (_, cred_extra) = hud_kpi_content(HudKpi::Credibility, &italy, 78.0);
+    assert_eq!(cred_extra.expect("cred sub").0, "/100");
 }
 
 #[test]
@@ -1906,7 +1932,8 @@ fn issue138_proposal_details_and_belarus_causal_log_consistency() {
         title: "Proposta commerciale".into(),
     };
     let details = proposal_details(&treaty_prop, 15);
-    assert!(details.gives.contains("4 CP"));
+    assert!(!details.gives.contains("CP"));
+    assert!(details.gives.contains("Durata"));
     assert!(details.receives.contains("Accordo Commerciale"));
     assert!(details.expiry.contains("tra 30 giorni"));
 
@@ -2747,13 +2774,14 @@ fn the_top_bar_never_runs_over_the_date() {
                         ui.scope_builder(
                             egui::UiBuilder::new().max_rect(rect).layout(layout),
                             |ui| {
-                                let fit = hud_fit(ui, nation, deadlines);
+                                let fit = hud_fit(ui, nation, 78.0, deadlines);
                                 ui.spacing_mut().item_spacing.x = fit.gap;
                                 for kpi in HudKpi::ALL {
                                     draw_hud_kpi_chip(
                                         ui,
                                         kpi,
                                         nation,
+                                        78.0,
                                         false,
                                         false,
                                         fit.shows_extra(kpi),
@@ -2831,6 +2859,9 @@ fn issue192_one_decision_window_at_a_time_and_none_is_lost() {
             DecisionWindow::Finale => {
                 mandate.council.finales.remove(0);
             }
+            DecisionWindow::BreakingNews => {
+                events.breaking.dismiss_front();
+            }
             DecisionWindow::Council => mandate.council.open = false,
         }
     }
@@ -2904,7 +2935,7 @@ fn issue183_explanation_and_summary_share_the_same_figures() {
     for spread in [508.0, 512.5] {
         ukraine.spread_bps = spread;
         let log = crate::economy::live_causal_log(&ukraine, &diplomacy, 45);
-        let expected = format!("Spread a {:.0} bps", spread.round());
+        let expected = format!("Spread a {:.0} pb", spread.round());
         assert!(
             log.iter().any(|item| item.headline.contains(&expected)),
             "{expected} missing in {log:?}"

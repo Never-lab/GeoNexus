@@ -13,9 +13,7 @@ use crate::war::{ActiveWars, AidKind};
 const SIZES: [&str; 3] = ["233", "380", "840"];
 
 fn nation(iso: &str) -> NationEconomy {
-    let mut nation = economy_for(iso).expect(iso);
-    nation.political_capital = 100.0;
-    nation
+    economy_for(iso).expect(iso)
 }
 
 /// Every amount as a share of GDP must match the Italian one: 3%, plus the
@@ -166,7 +164,6 @@ fn issue219_decrees_weigh_the_same_and_the_audit_runs_dry() {
         }
         (0..5)
             .map(|round| {
-                player.political_capital = 100.0;
                 let cost_b = audit.meta().cost_b(player.gdp_b);
                 let shown = directive_effects(&player, audit).gains.join(" ");
                 let before = player.treasury_b;

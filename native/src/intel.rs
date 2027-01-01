@@ -76,11 +76,35 @@ pub struct Agency {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Agent {
     id: String,
+    /// Deterministic display name or codename persisted in saves (`#186`).
+    #[serde(default)]
+    name: String,
     skill: f64,
     stealth: f64,
     status: AgentStatus,
     assigned: Option<String>,
     completed: u32,
+}
+
+const AGENT_FIRST_NAMES: &[&str] = &[
+    "Marco", "Elena", "Davide", "Chiara", "Matteo", "Sofia", "Lorenzo", "Giulia", "Andrea",
+    "Federica", "Luca", "Beatrice", "Simone", "Martina", "Filippo", "Alessia",
+];
+const AGENT_CODENAMES: &[&str] = &[
+    "Vela", "Corvo", "Marea", "Bruma", "Lince", "Falco", "Borea", "Sabbia", "Scudo", "Ago", "Faro",
+    "Ombra", "Ponte", "Riva", "Spada", "Vento",
+];
+
+/// Deterministic human name + codename derived from an agent id (`#186`).
+pub fn agent_display_name(id: &str) -> String {
+    let mut hash = 2_166_136_261u32;
+    for byte in id.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    let first = AGENT_FIRST_NAMES[(hash as usize) % AGENT_FIRST_NAMES.len()];
+    let code = AGENT_CODENAMES[((hash >> 8) as usize) % AGENT_CODENAMES.len()];
+    format!("{first} «{code}»")
 }
 
 /// Read-only agent row for the native intelligence panels: a human label
@@ -277,12 +301,11 @@ impl OpKind {
 
     /// UI-facing operation costs/requirements for this economy (same values as
     /// the engine charges, without exposing the private blueprint struct).
-    pub(crate) fn ui_cost(self, gdp_b: f64) -> (f64, f64, f64, f64, f64, u32) {
+    pub(crate) fn ui_cost(self, gdp_b: f64) -> (f64, f64, f64, f64, u32) {
         let blueprint = blueprint(self);
         (
             blueprint.cost_ip,
             scale_treasury_b(blueprint.cost_b, gdp_b),
-            blueprint.cost_cp,
             blueprint.min_infiltration,
             blueprint.min_dossier,
             blueprint.duration,
@@ -296,7 +319,6 @@ struct OpBlueprint {
     duration: u32,
     cost_ip: f64,
     cost_b: f64,
-    cost_cp: f64,
     success: f64,
     detection: f64,
     cooldown: u32,
@@ -513,21 +535,29 @@ pub fn ensure_player_agency(player: &str, intel: &mut IntelState, nations: &[Nat
         director_competence: director.map(|p| p.competence),
         spymaster: director.is_some_and(|p| p.traits.contains(&crate::cabinet::TraitId::Spymaster)),
         agents: vec![
-            Agent {
-                id: format!("agent_{player}_0_1"),
-                skill: seeded_int(&format!("minor_ag1_sk:{player}"), 60, 78) as f64,
-                stealth: seeded_int(&format!("minor_ag1_st:{player}"), 62, 78) as f64,
-                status: AgentStatus::Ready,
-                assigned: None,
-                completed: 0,
+            {
+                let id = format!("agent_{player}_0_1");
+                Agent {
+                    name: agent_display_name(&id),
+                    id,
+                    skill: seeded_int(&format!("minor_ag1_sk:{player}"), 60, 78) as f64,
+                    stealth: seeded_int(&format!("minor_ag1_st:{player}"), 62, 78) as f64,
+                    status: AgentStatus::Ready,
+                    assigned: None,
+                    completed: 0,
+                }
             },
-            Agent {
-                id: format!("agent_{player}_0_2"),
-                skill: seeded_int(&format!("minor_ag2_sk:{player}"), 58, 76) as f64,
-                stealth: seeded_int(&format!("minor_ag2_st:{player}"), 60, 76) as f64,
-                status: AgentStatus::Ready,
-                assigned: None,
-                completed: 0,
+            {
+                let id = format!("agent_{player}_0_2");
+                Agent {
+                    name: agent_display_name(&id),
+                    id,
+                    skill: seeded_int(&format!("minor_ag2_sk:{player}"), 58, 76) as f64,
+                    stealth: seeded_int(&format!("minor_ag2_st:{player}"), 60, 76) as f64,
+                    status: AgentStatus::Ready,
+                    assigned: None,
+                    completed: 0,
+                }
             },
         ],
         networks: HashMap::new(),
@@ -567,22 +597,26 @@ impl Agency {
             .count()
     }
 
-    /// Human-readable roster (numbered `Agente N`) for the intelligence UI.
+    /// Human-readable roster with named agents/codenames (`#186`) for the UI.
     pub fn agent_cards(&self) -> Vec<AgentCard> {
         self.agents
             .iter()
-            .enumerate()
-            .map(|(index, agent)| AgentCard {
-                id: agent.id.clone(),
-                label: format!(
-                    "Agente {} · Abilità {:.0} · Furtività {:.0}",
-                    index + 1,
-                    agent.skill,
-                    agent.stealth
-                ),
-                status: agent.status.label(),
-                assigned: agent.assigned.clone(),
-                ready: agent.status == AgentStatus::Ready,
+            .map(|agent| {
+                let display = if agent.name.trim().is_empty() {
+                    agent_display_name(&agent.id)
+                } else {
+                    agent.name.clone()
+                };
+                AgentCard {
+                    id: agent.id.clone(),
+                    label: format!(
+                        "{display} · Abilità {:.0} · Furtività {:.0}",
+                        agent.skill, agent.stealth
+                    ),
+                    status: agent.status.label(),
+                    assigned: agent.assigned.clone(),
+                    ready: agent.status == AgentStatus::Ready,
+                }
             })
             .collect()
     }
@@ -885,15 +919,18 @@ pub fn recruit_agent(
         return Err("Agenzia assente".into());
     };
     agency.intel_points = round2(clamp(agency.intel_points - 15.0, 0.0, 100.0));
+    let id = format!("agent_{player}_{day}_{}", slot + 1);
+    let name = agent_display_name(&id);
     agency.agents.push(Agent {
-        id: format!("agent_{player}_{day}_{}", slot + 1),
+        id,
+        name: name.clone(),
         skill,
         stealth,
         status: AgentStatus::Ready,
         assigned: None,
         completed: 0,
     });
-    Ok(format!("Reclutato agente, skill {skill:.0}"))
+    Ok(format!("Reclutato {name}, Abilità {skill:.0}"))
 }
 
 pub fn player_sweep(
@@ -1285,11 +1322,6 @@ fn launch(
         return false;
     };
     nation.move_treasury(-scale_treasury_b(blueprint.cost_b, nation.gdp_b));
-    nation.political_capital = round2(clamp(
-        nation.political_capital - blueprint.cost_cp,
-        0.0,
-        100.0,
-    ));
     let Some(agency) = intel.agencies.iter_mut().find(|agency| agency.iso == actor) else {
         return false;
     };
@@ -1410,9 +1442,6 @@ fn launch_block(
     };
     if actor_nation.treasury_b <= floor {
         return Some("Cassa al limite per operazioni coperte");
-    }
-    if actor_nation.political_capital < blueprint.cost_cp {
-        return Some("Capitale politico insufficiente");
     }
     None
 }
@@ -1770,8 +1799,6 @@ fn apply_success(
                 .find(|nation| nation.iso_num == op.target)
             {
                 nation.stability_pct = round2(clamp(nation.stability_pct - 6.0, 0.0, 100.0));
-                nation.political_capital =
-                    round2(clamp(nation.political_capital - 10.0, 0.0, 100.0));
                 mark(mutated, &op.target);
             }
         }
@@ -1983,7 +2010,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 12,
             cost_ip: 10.0,
             cost_b: 0.2,
-            cost_cp: 2.0,
             success: 82.0,
             detection: 14.0,
             cooldown: 15,
@@ -1994,7 +2020,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 15,
             cost_ip: 12.0,
             cost_b: 0.2,
-            cost_cp: 2.0,
             success: 78.0,
             detection: 16.0,
             cooldown: 18,
@@ -2005,7 +2030,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 18,
             cost_ip: 16.0,
             cost_b: 0.4,
-            cost_cp: 4.0,
             success: 70.0,
             detection: 24.0,
             cooldown: 30,
@@ -2016,7 +2040,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 20,
             cost_ip: 22.0,
             cost_b: 0.8,
-            cost_cp: 6.0,
             success: 62.0,
             detection: 30.0,
             cooldown: 45,
@@ -2027,7 +2050,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 20,
             cost_ip: 20.0,
             cost_b: 0.7,
-            cost_cp: 5.0,
             success: 64.0,
             detection: 28.0,
             cooldown: 45,
@@ -2038,7 +2060,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 22,
             cost_ip: 24.0,
             cost_b: 0.9,
-            cost_cp: 6.0,
             success: 58.0,
             detection: 32.0,
             cooldown: 45,
@@ -2049,7 +2070,6 @@ fn blueprint(kind: OpKind) -> OpBlueprint {
             duration: 14,
             cost_ip: 25.0,
             cost_b: 0.5,
-            cost_cp: 6.0,
             success: 68.0,
             detection: 26.0,
             cooldown: 60,
@@ -2099,13 +2119,17 @@ fn load_opening() -> Result<IntelState, String> {
             agents: seed
                 .agents
                 .into_iter()
-                .map(|agent| Agent {
-                    id: agent.id,
-                    skill: agent.skill,
-                    stealth: agent.stealth,
-                    status: AgentStatus::Ready,
-                    assigned: None,
-                    completed: 0,
+                .map(|agent| {
+                    let name = agent_display_name(&agent.id);
+                    Agent {
+                        id: agent.id,
+                        name,
+                        skill: agent.skill,
+                        stealth: agent.stealth,
+                        status: AgentStatus::Ready,
+                        assigned: None,
+                        completed: 0,
+                    }
                 })
                 .collect(),
             networks: seed
@@ -2270,5 +2294,29 @@ mod tests {
             &[SanctionInstrument::Finance, SanctionInstrument::Energy],
         );
         assert_eq!(intel.sanction_pressure("250"), (0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn agent_names_are_deterministic_and_persist_in_saves() {
+        let intel = IntelState::default();
+        let agency = intel.agency("380").expect("Italy agency");
+        let cards = agency.agent_cards();
+        assert!(!cards.is_empty());
+        assert!(
+            cards[0].label.contains('«'),
+            "expected named agent with codename, got {}",
+            cards[0].label
+        );
+        assert!(!cards[0].label.starts_with("Agente "));
+        let name_a = agent_display_name("agent_380_10_1");
+        let name_b = agent_display_name("agent_380_10_1");
+        assert_eq!(name_a, name_b);
+        let json = serde_json::to_string(&intel).expect("serialize intel");
+        let reloaded: IntelState = serde_json::from_str(&json).expect("deserialize intel");
+        let reloaded_cards = reloaded
+            .agency("380")
+            .expect("Italy agency after reload")
+            .agent_cards();
+        assert_eq!(reloaded_cards[0].label, cards[0].label);
     }
 }

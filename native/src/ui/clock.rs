@@ -1,6 +1,17 @@
 use super::*;
 
-/// Windows that stop the clock, the most serious first (#192).
+/// Windows that stop the clock, the most serious first (#192, #274).
+///
+/// Clock-blocking policy (#274):
+/// | Window            | Blocks clock? | User preference / note                          |
+/// |-------------------|---------------|-------------------------------------------------|
+/// | `Outcome`         | Yes (always)  | End of mandate / election result                |
+/// | `Crisis`          | Yes (always)  | Active emergency requiring immediate choice     |
+/// | `RedPhone`        | Yes (always)  | Urgent diplomatic/strategic call                |
+/// | `QuarterlyReport` | Optional      | Only when `show_quarterly_briefing` is enabled  |
+/// | `Finale`          | Yes (always)  | End-of-chapter council resolution               |
+/// | `BreakingNews`    | Optional      | Only when `show_breaking_news` is enabled       |
+/// | `Council`         | Optional      | Ordinary council meetings (can be dismissed)    |
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DecisionWindow {
     Outcome,
@@ -8,6 +19,7 @@ pub(crate) enum DecisionWindow {
     RedPhone,
     QuarterlyReport,
     Finale,
+    BreakingNews,
     Council,
 }
 
@@ -26,6 +38,10 @@ pub(crate) fn next_decision(
             DecisionWindow::QuarterlyReport,
         ),
         (!mandate.council.finales.is_empty(), DecisionWindow::Finale),
+        (
+            events.breaking.front().is_some(),
+            DecisionWindow::BreakingNews,
+        ),
         (mandate.council.open, DecisionWindow::Council),
     ]
     .into_iter()

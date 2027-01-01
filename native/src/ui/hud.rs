@@ -115,7 +115,7 @@ pub(crate) struct HudFit {
 
 /// The monthly balance is the last to go.
 const HUD_EXTRAS_FIRST_OUT: [HudKpi; 5] = [
-    HudKpi::PoliticalCapital,
+    HudKpi::Credibility,
     HudKpi::Energy,
     HudKpi::Gdp,
     HudKpi::DebtSpread,
@@ -175,6 +175,7 @@ fn deadlines_width(ui: &egui::Ui, deadlines: &[&HudDeadline], fit: HudFit) -> f3
 pub(crate) fn hud_fit(
     ui: &egui::Ui,
     economy: &NationEconomy,
+    credibility: f64,
     deadlines: &[&HudDeadline],
 ) -> HudFit {
     let room = ui.available_width();
@@ -182,7 +183,9 @@ pub(crate) fn hud_fit(
         .find(|fit| {
             let figures: f32 = HudKpi::ALL
                 .iter()
-                .map(|kpi| hud_kpi_width(ui, *kpi, economy, fit.shows_extra(*kpi)) + fit.gap)
+                .map(|kpi| {
+                    hud_kpi_width(ui, *kpi, economy, credibility, fit.shows_extra(*kpi)) + fit.gap
+                })
                 .sum();
             figures - fit.gap + deadlines_width(ui, deadlines, *fit) <= room
         })
@@ -190,9 +193,15 @@ pub(crate) fn hud_fit(
         .expect("at least one fit")
 }
 
-fn hud_kpi_width(ui: &egui::Ui, kpi: HudKpi, economy: &NationEconomy, extras: bool) -> f32 {
+fn hud_kpi_width(
+    ui: &egui::Ui,
+    kpi: HudKpi,
+    economy: &NationEconomy,
+    credibility: f64,
+    extras: bool,
+) -> f32 {
     let width = |text: &str, size: f32| hud_text(ui, text, size, egui::Color32::WHITE).size().x;
-    let (main, extra) = hud_kpi_content(kpi, economy);
+    let (main, extra) = hud_kpi_content(kpi, economy, credibility);
     let extra = extra
         .filter(|_| extras)
         .map_or(0.0, |(text, _)| HUD_EXTRA_GAP + width(&text, 13.0));
@@ -434,6 +443,7 @@ fn draw_hud_deadline_chip(
 pub(crate) fn hud_kpi_content(
     kpi: HudKpi,
     economy: &NationEconomy,
+    credibility: f64,
 ) -> (String, Option<(String, egui::Color32)>) {
     match kpi {
         HudKpi::Gdp => {
@@ -477,18 +487,10 @@ pub(crate) fn hud_kpi_content(
                 )),
             )
         }
-        HudKpi::PoliticalCapital => {
-            let committed = crate::laws::committed_bill_cp(economy);
-            let extra = if committed > 0.0 {
-                Some((format!("-{committed:.0} imp."), crate::theme::TEXT_WARN))
-            } else {
-                Some(("/100".to_string(), crate::theme::TEXT_MUTED))
-            };
-            (
-                format!("{:.0} CP", economy.political_capital.floor()),
-                extra,
-            )
-        }
+        HudKpi::Credibility => (
+            format!("{:.0}", credibility.round()),
+            Some(("/100".to_string(), crate::theme::TEXT_MUTED)),
+        ),
         HudKpi::Energy => {
             let margin = economy.energy_available_gw() - economy.energy_demand_gw();
             let margin_color = if economy.energy_reserve_ratio >= 1.0 {
@@ -522,13 +524,14 @@ pub(crate) fn draw_hud_kpi_chip(
     ui: &mut egui::Ui,
     kpi: HudKpi,
     economy: &NationEconomy,
+    credibility: f64,
     inspected: bool,
     guide_open: bool,
     extras: bool,
 ) -> (egui::Response, bool) {
-    let (main, extra) = hud_kpi_content(kpi, economy);
+    let (main, extra) = hud_kpi_content(kpi, economy, credibility);
     let extra = extra.filter(|_| extras);
-    let value_color = hud_value_color(hud_chip_state(kpi, economy));
+    let value_color = hud_value_color(hud_chip_state(kpi, economy, credibility));
     let layout = |text: String, size: f32, color: egui::Color32| {
         let font = crate::theme::font_ui_regular(ui.ctx(), size);
         ui.painter().layout_no_wrap(text, font, color)
@@ -537,7 +540,7 @@ pub(crate) fn draw_hud_kpi_chip(
     let value = layout(main, 18.0, value_color);
     let extra = extra.map(|(text, color)| (layout(text, 13.0, color), color));
     let (extra_gap, help_side) = (HUD_EXTRA_GAP, HUD_HELP_SIDE);
-    let width = hud_kpi_width(ui, kpi, economy, extras);
+    let width = hud_kpi_width(ui, kpi, economy, credibility, extras);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, HUD_ITEM_HEIGHT), egui::Sense::click());
 

@@ -126,7 +126,7 @@ impl DebtCrisisChoice {
         format!(
             "Cassa {} → {} • Debito/PIL {:.1} → {:.1}%\n\
              Spread {:.0} → {:.0} pb solo nell'immediato • Penalità mercati +{:.0} pb, -{:.0} al mese per {} mesi\n\
-             Consenso {:.1} → {:.1}% • Stabilità {:.1} → {:.1}% • Proteste {:.1} → {:.1}% • CP {:.0} → {:.0}\n\
+             Consenso {:.1} → {:.1}% • Stabilità {:.1} → {:.1}% • Proteste {:.1} → {:.1}%\n\
              {extra}{fall}",
             format_billions(nation.treasury_b),
             format_billions(plan.treasury_b),
@@ -143,8 +143,6 @@ impl DebtCrisisChoice {
             plan.stability_pct,
             nation.unrest_pct,
             plan.unrest_pct,
-            nation.political_capital,
-            plan.political_capital,
         )
     }
 
@@ -236,7 +234,6 @@ pub struct DebtCrisisPlan {
     pub approval_pct: f64,
     pub stability_pct: f64,
     pub unrest_pct: f64,
-    pub political_capital: f64,
     pub wealth_tax: f64,
     /// Welfare, healthcare and infrastructure, % of GDP.
     pub social_budgets: [f64; 3],
@@ -266,10 +263,10 @@ pub fn debt_crisis_plan(nation: &NationEconomy, choice: DebtCrisisChoice) -> Deb
     let defaults = nation.recent_defaults + 1;
     let severity = f64::from(defaults);
     let market_penalty_bps = base_penalty + 120.0 * f64::from(defaults - 1);
-    let (stability, unrest, political_capital) = match choice {
-        DebtCrisisChoice::TroikaAusterity => (6.0, 10.0, 12.0),
-        DebtCrisisChoice::DebtRestructuring => (6.0, 9.0, 10.0),
-        DebtCrisisChoice::EmergencyWealthLevy => (7.0, 10.0, 14.0),
+    let (stability, unrest) = match choice {
+        DebtCrisisChoice::TroikaAusterity => (6.0, 10.0),
+        DebtCrisisChoice::DebtRestructuring => (6.0, 9.0),
+        DebtCrisisChoice::EmergencyWealthLevy => (7.0, 10.0),
     };
     let mut social_groups = nation.social_groups.clone();
     for group in &mut social_groups {
@@ -301,7 +298,6 @@ pub fn debt_crisis_plan(nation: &NationEconomy, choice: DebtCrisisChoice) -> Deb
             95.0,
         )),
         unrest_pct: round2(clamp(nation.unrest_pct + unrest * severity, 0.0, 95.0)),
-        political_capital,
         wealth_tax: if choice == DebtCrisisChoice::EmergencyWealthLevy {
             round2((nation.wealth_tax() + 4.0).min(15.0))
         } else {
@@ -398,6 +394,9 @@ pub struct MandateState {
     /// Election day already handled by the mandate lifecycle (#119).
     #[serde(default)]
     pub last_mandate_election_day: u32,
+    /// Number of government falls endured in this run (#225).
+    #[serde(default)]
+    pub falls_count: u32,
     /// Readable outcome of the previous mandate closed on election or role change (#119).
     #[serde(default)]
     pub last_closed_mandate: Option<String>,
@@ -1010,6 +1009,13 @@ pub fn evaluate(
                 };
                 campaign.player_government
             }
+            "consolidation" => {
+                objective.current = round1(nation.approval_pct);
+                objective.progress = js_round(
+                    (nation.approval_pct / objective.target.max(1.0) * 100.0).clamp(0.0, 100.0),
+                ) as u32;
+                nation.approval_pct >= objective.target && day >= objective.deadline
+            }
             _ => false,
         };
         if fulfilled {
@@ -1027,12 +1033,24 @@ pub fn evaluate(
     update_promises(mandate, nation, campaign, day, new_laws, support, &chosen);
 
     // Only the evaluation that closes the last objective is a victory: once the
-    // player acknowledges it the game goes on and defeats stay possible.
+    // player acknowledges it the game goes on with a consolidation goal until elections (#196).
     if newly_done
         && mandate.objectives.len() == 3
         && mandate.objectives.iter().all(|objective| objective.done)
     {
         mandate.outcome = Some("Mandato compiuto".into());
+        mandate.objectives.push(Objective {
+            metric: "consolidation".into(),
+            title: "Consolidamento fino alle elezioni".into(),
+            target: 52.0,
+            current: round1(nation.approval_pct),
+            progress: ((nation.approval_pct / 52.0) * 100.0)
+                .round()
+                .clamp(0.0, 99.0) as u32,
+            deadline: nation.next_election_day.max(day + 90),
+            done: false,
+            failed: false,
+        });
         return;
     }
     if !campaign.player_government || !month_end {
@@ -1123,20 +1141,29 @@ pub fn evaluate_live(
                 promise.settled = true;
                 campaign.credibility =
                     clamp(campaign.credibility + KEPT_CREDIBILITY, 10.0, 100.0).round();
-                nation.shift_all_groups(KEPT_APPROVAL, &[]);
                 let detail = if promise.completion_reason.is_empty() {
                     "Il contratto di legislatura segna un punto chiave.".to_string()
                 } else {
                     promise.completion_reason.clone()
+                };
+                // Opposition promises reward the player's party polls, never the rival government (#215).
+                let body = if campaign.player_government {
+                    nation.shift_all_groups(KEPT_APPROVAL, &[]);
+                    format!(
+                        "{detail} ({KEPT_CREDIBILITY:+} Credibilità, {KEPT_APPROVAL:+}% Consenso del governo)."
+                    )
+                } else {
+                    crate::politics::boost_party_support(nation, KEPT_APPROVAL, 0.0);
+                    format!(
+                        "{detail} ({KEPT_CREDIBILITY:+} Credibilità, {KEPT_APPROVAL:+} punti ai sondaggi del tuo partito)."
+                    )
                 };
                 drafts.push(NewsDraft {
                     day,
                     category: "politics",
                     severity: "info",
                     title: format!("Promessa mantenuta: {}", promise.title),
-                    body: format!(
-                        "{detail} ({KEPT_CREDIBILITY:+} Credibilità, {KEPT_APPROVAL:+}% Consenso)."
-                    ),
+                    body,
                     nation_iso: nation.iso_num.clone(),
                 });
             }
@@ -1144,16 +1171,24 @@ pub fn evaluate_live(
                 promise.settled = true;
                 campaign.credibility =
                     clamp(campaign.credibility + BROKEN_CREDIBILITY, 10.0, 100.0).round();
-                nation.shift_polls_against_coalition(BROKEN_COALITION_POLLS);
-                nation.shift_all_groups(BROKEN_APPROVAL, &[]);
+                let body = if campaign.player_government {
+                    nation.shift_polls_against_coalition(BROKEN_COALITION_POLLS);
+                    nation.shift_all_groups(BROKEN_APPROVAL, &[]);
+                    format!(
+                        "Scadenza superata senza raggiungere l’obiettivo ({BROKEN_CREDIBILITY:+} Credibilità, {BROKEN_APPROVAL:+}% Consenso del governo, calo nei sondaggi di coalizione)."
+                    )
+                } else {
+                    crate::politics::boost_party_support(nation, BROKEN_APPROVAL, 0.0);
+                    format!(
+                        "Scadenza superata senza raggiungere l’obiettivo ({BROKEN_CREDIBILITY:+} Credibilità, {BROKEN_APPROVAL:+} punti ai sondaggi del tuo partito)."
+                    )
+                };
                 drafts.push(NewsDraft {
                     day,
                     category: "politics",
                     severity: "warning",
                     title: format!("Promessa disattesa: {}", promise.title),
-                    body: format!(
-                        "Scadenza superata senza raggiungere l’obiettivo ({BROKEN_CREDIBILITY:+} Credibilità, {BROKEN_APPROVAL:+}% Consenso, calo nei sondaggi di coalizione)."
-                    ),
+                    body,
                     nation_iso: nation.iso_num.clone(),
                 });
             }
@@ -1207,19 +1242,66 @@ pub fn build_quarterly_report(
         .iter()
         .filter(|p| p.status == PromiseStatus::Active)
         .count();
-    let mut highlights: Vec<String> = news
+    let mut highlights: Vec<String> = Vec::new();
+    // Put the player's own war, annexation and default first (#203).
+    let mut major_quarter: Vec<_> = nation
+        .major_events
+        .iter()
+        .filter(|ev| ev.day > start_day && ev.day <= day)
+        .filter(|ev| matches!(ev.kind.as_str(), "war" | "annexation" | "default"))
+        .collect();
+    major_quarter.sort_by_key(|ev| match ev.kind.as_str() {
+        "war" => 0u8,
+        "annexation" => 1,
+        "default" => 2,
+        _ => 3,
+    });
+    for ev in major_quarter {
+        let text = ev.display_text();
+        if !highlights.contains(&text) {
+            highlights.push(text);
+        }
+    }
+    let mut ranked_news: Vec<(u8, u32, String)> = news
         .structured_items()
         .iter()
-        .rev()
         .filter(|item| item.day > start_day && item.day <= day)
         .filter(|item| {
             item.severity != "info"
                 || item.nation_iso == nation.iso_num
                 || item.nation_iso.is_empty()
         })
-        .take(5)
-        .map(|item| item.title.clone())
+        .map(|item| {
+            let is_player_war = item.category == "war"
+                && (item.nation_iso == nation.iso_num
+                    || item.title.contains(&nation.name)
+                    || item.body.contains(&nation.name));
+            let rank = if is_player_war {
+                0u8
+            } else if item.severity == "critical" && item.nation_iso == nation.iso_num {
+                1
+            } else if item.severity == "critical" {
+                2
+            } else if item.category == "war" {
+                3
+            } else if item.severity == "warning" {
+                4
+            } else {
+                5
+            };
+            (rank, item.day, item.title.clone())
+        })
         .collect();
+    ranked_news.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, _, title) in ranked_news {
+        if highlights.len() >= 5 {
+            break;
+        }
+        if !highlights.contains(&title) {
+            highlights.push(title);
+        }
+    }
+    highlights.truncate(5);
     if highlights.is_empty() {
         highlights.push("Trimestre senza emergenze gravi registrate in agenda.".into());
     }
@@ -1328,7 +1410,7 @@ fn update_promises(
                     )
                 } else {
                     format!(
-                        "Spread sovrano ridotto stabilmente a {:.0} bps (target {:.0} bps) per 30 giorni.",
+                        "Spread sovrano ridotto stabilmente a {:.0} pb (target {:.0} pb) per 30 giorni.",
                         nation.spread_bps, promise.target
                     )
                 };
@@ -1665,7 +1747,7 @@ fn build_promises(
         };
         let summary = if target_spread > 0.0 {
             format!(
-                "Porta il saldo mensile in attivo oppure riduci lo spread sotto {target_spread:.0} bps per 30 giorni."
+                "Porta il saldo mensile in attivo oppure riduci lo spread sotto {target_spread:.0} pb per 30 giorni."
             )
         } else {
             "Porta il saldo mensile in attivo per almeno 30 giorni consecutivi.".into()
@@ -1774,10 +1856,21 @@ pub fn acknowledge_with_transition(
     match outcome.as_str() {
         "Caduta del governo" => {
             crate::council::close_legislature(mandate, nation, campaign, strategic, day, true);
+            mandate.falls_count = mandate.falls_count.saturating_add(1);
+            // After 3 falls, declare final political defeat instead of looping forever (#225).
+            if mandate.falls_count >= 3 {
+                mandate.outcome = Some("Sconfitta politica — tre cadute di governo".into());
+                news.push(NewsDraft {
+                    day,
+                    category: "politics",
+                    severity: "critical",
+                    title: format!("{}: terza caduta del governo, ciclo esaurito", nation.name),
+                    body: "Dopo tre cadute di governo, la legislatura si chiude con il bilancio finale.".into(),
+                    nation_iso: nation.iso_num.clone(),
+                });
+                return news;
+            }
             nation.apply_regime_stabilize();
-            // Bug #9: keep playable opposition CP floor so the player is not paralyzed
-            // immediately after falling into opposition.
-            nation.political_capital = nation.political_capital.max(18.0);
             nation.coalition_cohesion = 65.0;
             let cause = mandate.fall_cause;
             let notice = government_fall_notice(nation, cause, day);
@@ -1870,6 +1963,9 @@ pub fn resolve_debt_crisis(
     // The next default needs its own warning.
     mandate.last_default_warning_day = 0;
 
+    let before_cash = nation.treasury_b;
+    let before_approval = nation.approval_pct;
+    let before_spread = nation.spread_bps;
     nation.treasury_b = plan.treasury_b;
     nation.debt_to_gdp_pct = plan.debt_to_gdp_pct;
     nation.spread_bps = plan.spread_bps;
@@ -1881,11 +1977,26 @@ pub fn resolve_debt_crisis(
     nation.approval_pct = plan.approval_pct;
     nation.stability_pct = plan.stability_pct;
     nation.unrest_pct = plan.unrest_pct;
-    nation.political_capital = plan.political_capital;
     if choice == DebtCrisisChoice::TroikaAusterity {
         nation.set_social_budgets(plan.social_budgets);
     }
     nation.set_wealth_tax(plan.wealth_tax);
+    nation.record_major_event(
+        day,
+        "default",
+        format!(
+            "Default sovrano: {}",
+            match choice {
+                DebtCrisisChoice::TroikaAusterity => "commissariamento Troika",
+                DebtCrisisChoice::DebtRestructuring => "ristrutturazione del debito",
+                DebtCrisisChoice::EmergencyWealthLevy => "patrimoniale straordinaria",
+            }
+        ),
+        nation.approval_pct - before_approval,
+        nation.treasury_b - before_cash,
+        0.0,
+        nation.spread_bps - before_spread,
+    );
 
     let title = match choice {
         DebtCrisisChoice::TroikaAusterity => "commissariamento Troika e piano di austerità",
@@ -2629,7 +2740,7 @@ mod tests {
             ensure_player_agency, launch_player_op, recruit_agent, set_budget_level, BudgetLevel,
             IntelState, OpKind,
         };
-        use crate::nexus::{build_ai_datacenter, can_unlock_doctrine, unlock_doctrine, NexusState};
+        use crate::nexus::{build_ai_datacenter, unlock_doctrine, NexusState};
 
         // Bug #2: Minor nations (e.g. Luxembourg 442, Burundi 108) get a live intel agency
         let mut snap = opening_snapshot("442", true);
@@ -2671,17 +2782,10 @@ mod tests {
         recruit_agent("840", &mut usa_intel, &mut usa_snap.nations, 10, true)
             .expect("USA at -$50B must not be blocked by hardcoded -$30B intel floor");
 
-        // Bug #3 & #6: Nexus GDP-scaled costs, deficit credit floor, and floored CP error
+        // Bug #3: Nexus GDP-scaled costs and deficit credit floor (CP removed in #266).
         let mut nexus = NexusState::default();
         let mut burundi = economy_for("108").expect("burundi");
         burundi.treasury_b = -2.0;
-        burundi.political_capital = 7.8;
-        let cp_err = can_unlock_doctrine(&nexus, &burundi, true, "fis_t1").unwrap_err();
-        assert!(
-            cp_err.contains("hai 7 CP"),
-            "CP shortage must floor 7.8 to 7, got: {cp_err}"
-        );
-        burundi.political_capital = 20.0;
         unlock_doctrine(&mut nexus, &mut burundi, true, 10, "fis_t1")
             .expect("small nation in mild deficit can unlock tier-1 doctrine");
         assert!(
@@ -2761,18 +2865,13 @@ mod tests {
 
         // Bug #9: Government fall preserves playable Opposition CP floor (>= 18 CP)
         let mut it = italy();
-        it.political_capital = 0.0;
         let mut camp = CampaignState::default();
         let mut m = MandateState {
             outcome: Some("Caduta del governo".into()),
             ..Default::default()
         };
         acknowledge_with_transition(&mut m, &mut it, &mut camp, &[], 90);
-        assert!(
-            it.political_capital >= 18.0,
-            "falling into opposition must keep >=18 CP, got {}",
-            it.political_capital
-        );
+        assert!(!camp.player_government);
     }
 
     #[test]
@@ -2849,7 +2948,6 @@ mod tests {
         );
 
         // 2. Opposition -> Government via NoConfidence vote (after player campaigns back).
-        nation.political_capital = 50.0;
         nation.coalition_cohesion = 15.0;
         nation.stability_pct = 15.0;
         nation.approval_pct = 18.0;
@@ -3046,10 +3144,6 @@ mod tests {
                         "Proteste {:.1} → {:.1}%",
                         before.unrest_pct, nation.unrest_pct
                     ),
-                    format!(
-                        "CP {:.0} → {:.0}",
-                        before.political_capital, nation.political_capital
-                    ),
                 ];
                 match choice {
                     DebtCrisisChoice::TroikaAusterity => expected.push(format!(
@@ -3198,7 +3292,6 @@ mod tests {
         }
         nation.approval_pct = 29.0;
         nation.stability_pct = 30.0;
-        nation.political_capital = 40.0;
         let mut campaign = CampaignState::default();
         let mut mandate = MandateState {
             outcome: Some("Caduta del governo".into()),
@@ -3247,7 +3340,6 @@ mod tests {
 
         let (mut nation, mut campaign, _) = fallen(0.60, FallCause::War);
         // The day after, and until the lock ends, the motion is refused for free.
-        let capital = nation.political_capital;
         for day in [61, 239] {
             let refused = perform_opposition(
                 &mut nation,
@@ -3259,7 +3351,6 @@ mod tests {
             let until = crate::diplomacy::format_italian_date(240);
             assert!(refused.contains(&until), "{refused}");
         }
-        assert_eq!(nation.political_capital, capital);
         assert!(!campaign.player_government);
 
         let mut unlocked = (nation.clone(), campaign.clone());
@@ -3271,13 +3362,12 @@ mod tests {
         clean_campaign.last_fall = None;
         let clean = vote(nation.clone(), &mut clean_campaign, 120);
         assert!(clean_campaign.player_government);
-        assert!(clean.approval_pct >= 48.0 && clean.political_capital >= 55.0);
+        assert!(clean.approval_pct >= 48.0);
 
-        let (approval, capital) = (nation.approval_pct, nation.political_capital);
+        let approval = nation.approval_pct;
         let after_war = vote(nation.clone(), &mut campaign, 120);
         assert!(campaign.player_government, "60% of the votes still wins");
         assert_eq!(after_war.approval_pct, approval);
-        assert_eq!(after_war.political_capital, capital);
         assert!(support(&after_war) < support(&clean) - 1.0);
         let report = campaign.last_election_report.expect("report");
         assert!(report
@@ -3289,5 +3379,86 @@ mod tests {
         let (nation, mut campaign, _) = fallen(0.60, FallCause::Coalition);
         let after_quarrel = vote(nation, &mut campaign, 120);
         assert!(support(&after_quarrel) > support(&after_war));
+    }
+
+    #[test]
+    fn issue215_opposition_promise_moves_party_polls_not_government_approval() {
+        let mut nation = economy_for("233").expect("Estonia");
+        crate::economy::reseat_player_party_for_role(&mut nation, "233", false);
+        let mut campaign = CampaignState::default();
+        campaign.initialize_role(&mut nation, false, 0);
+        let mut mandate = MandateState {
+            mandate_role_government: Some(false),
+            opening_choices: Some(Vec::new()),
+            promises: vec![LegislaturePromise {
+                id: "p_opp".into(),
+                title: "Sorpasso nei Sondaggi".into(),
+                summary: "Supera il target.".into(),
+                metric: "opp_polls".into(),
+                target: 20.0,
+                current: 25.0,
+                deadline_day: 120,
+                status: PromiseStatus::Kept,
+                progress: 100,
+                hold_days: PROMISE_HOLD_DAYS,
+                last_eval_day: 0,
+                settled: false,
+                completion_reason: "Target mantenuto.".into(),
+            }],
+            ..Default::default()
+        };
+        let app_before = nation.approval_pct;
+        let polls_before = nation
+            .parties
+            .iter()
+            .find(|p| p.is_player_party)
+            .unwrap()
+            .support_pct;
+        let news = evaluate_live(
+            &mut mandate,
+            &mut nation,
+            &mut campaign,
+            &[],
+            &NewsLog::default(),
+            40,
+            false,
+            false,
+        );
+        let polls_after = nation
+            .parties
+            .iter()
+            .find(|p| p.is_player_party)
+            .unwrap()
+            .support_pct;
+        assert!(
+            (nation.approval_pct - app_before).abs() < 0.01,
+            "opposition promise must not raise rival government approval"
+        );
+        assert!(polls_after > polls_before);
+        assert!(news
+            .iter()
+            .any(|n| n.body.contains("sondaggi del tuo partito")));
+    }
+
+    #[test]
+    fn issue225_three_government_falls_end_in_political_defeat() {
+        let mut nation = economy_for("380").expect("Italy");
+        let mut campaign = CampaignState::default();
+        let mut mandate = MandateState::default();
+        for fall_num in 1..=3 {
+            mandate.outcome = Some("Caduta del governo".into());
+            let _ = acknowledge_with_transition(
+                &mut mandate,
+                &mut nation,
+                &mut campaign,
+                &[],
+                fall_num * 200,
+            );
+        }
+        assert_eq!(mandate.falls_count, 3);
+        assert!(mandate
+            .outcome
+            .as_deref()
+            .is_some_and(|s| s.contains("Sconfitta politica")));
     }
 }

@@ -169,6 +169,7 @@ pub struct Decision {
     pitch: &'static str,
     /// `None` for the shadow cabinet of an opposition party.
     pub ministry: Option<Ministry>,
+    #[allow(dead_code)] // Legacy CP cost metadata retained for table alignment (#266).
     cost_cp: f64,
     /// Billions for an economy the size of Italy, scaled by GDP.
     cost_cash: f64,
@@ -192,16 +193,25 @@ impl Decision {
 
     pub fn cost_text(&self, nation: &NationEconomy) -> String {
         let mut parts = Vec::new();
-        if self.cost_cp > 0.0 {
-            parts.push(format!("{:.0} CP", self.cost_cp));
-        }
         if self.cost_cash > 0.0 {
-            parts.push(format!(
-                "{} dalla cassa",
-                format_billions(self.cost_cash_b(nation))
-            ));
+            let cash = self.cost_cash_b(nation);
+            let funding = crate::events::funding_for(nation, cash);
+            if funding.borrowed_b > 0.01 {
+                parts.push(format!(
+                    "{} ({} cassa, {} aggiunto al debito)",
+                    format_billions(cash),
+                    format_billions(funding.cash_b),
+                    format_billions(funding.borrowed_b)
+                ));
+            } else {
+                parts.push(format!("{} dalla cassa", format_billions(cash)));
+            }
         }
-        parts.join(" e ")
+        if parts.is_empty() {
+            "Nessun costo immediato".to_string()
+        } else {
+            parts.join(" e ")
+        }
     }
 
     /// Range every effect can land in, once the delay is over.
@@ -227,23 +237,21 @@ impl Decision {
             .join(" · ")
     }
 
-    /// Why the player cannot approve it now.
+    /// Why the player cannot approve it now. Cash shortfalls use the same debt
+    /// financing rule as crisis choices (`events::funding_for`, #197).
     pub fn refusal(&self, nation: &NationEconomy) -> Option<String> {
-        if nation.political_capital + 1e-9 < self.cost_cp {
-            return Some(format!(
-                "Servono {:.0} CP (disponibili: {:.0})",
-                self.cost_cp,
-                nation.political_capital.floor().max(0.0)
-            ));
-        }
         let cash = self.cost_cash_b(nation);
-        (cash > 0.0 && nation.treasury_b < cash).then(|| {
-            format!(
-                "Cassa insufficiente: servono {} (disponibili: {})",
-                format_billions(cash),
-                format_billions(nation.treasury_b)
-            )
-        })
+        if cash > 0.0 && nation.treasury_b < cash {
+            let funding = crate::events::funding_for(nation, cash);
+            if funding.borrowed_b <= 0.0 && nation.debt_to_gdp_pct >= 320.0 {
+                return Some(format!(
+                    "Cassa insufficiente e tetto debito raggiunto (servono {}, disponibili: {})",
+                    format_billions(cash),
+                    format_billions(nation.treasury_b)
+                ));
+            }
+        }
+        None
     }
 }
 
@@ -329,7 +337,7 @@ const GOVERNMENT: &[Decision] = &[
     Decision {
         id: "social_table",
         title: "Tavolo con sindacati e piazze",
-        pitch: "La tensione sale. Un accordo ora costa capitale politico, uno sciopero generale costa di più.",
+        pitch: "La tensione sale. Un accordo ora costa consenso e cassa, uno sciopero generale costa di più.",
         ministry: Some(Ministry::Interior),
         cost_cp: 8.0,
         cost_cash: 0.0,
@@ -702,13 +710,27 @@ fn pick_proposals(
         .filter(|(need, _)| *need > 0.0)
         .collect();
     ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
-    ranked
+    let mut chosen: Vec<String> = ranked
         .iter()
         .enumerate()
         .take(MAX_PROPOSALS)
         .filter(|(index, (need, _))| *index == 0 || *need >= 1.0)
         .map(|(_, (_, decision))| decision.id.to_string())
-        .collect()
+        .collect();
+    // Ensure at least one affordable proposal is on the table when available (#197).
+    let has_affordable = chosen
+        .iter()
+        .filter_map(|id| decision(id))
+        .any(|d| d.refusal(nation).is_none());
+    if !has_affordable {
+        if let Some((_, best)) = ranked.iter().find(|(_, d)| d.refusal(nation).is_none()) {
+            if chosen.len() >= MAX_PROPOSALS {
+                chosen.pop();
+            }
+            chosen.insert(0, best.id.to_string());
+        }
+    }
+    chosen
 }
 
 /// Approve one of the proposals on the table: the cost is paid now, the effect
@@ -732,8 +754,16 @@ pub fn approve(
     if let Some(refusal) = decision.refusal(nation) {
         return Err(refusal);
     }
-    nation.political_capital = round2(nation.political_capital - decision.cost_cp);
-    nation.treasury_b = round3(nation.treasury_b - decision.cost_cash_b(nation));
+    let cost_cash = decision.cost_cash_b(nation);
+    if cost_cash > 0.0 {
+        let funding = crate::events::funding_for(nation, cost_cash);
+        nation.treasury_b = round3(nation.treasury_b - funding.cash_b);
+        if funding.borrowed_b > 0.0 && nation.gdp_b > 0.0 {
+            nation.debt_to_gdp_pct = (nation.debt_to_gdp_pct
+                + (funding.borrowed_b / nation.gdp_b) * 100.0)
+                .clamp(0.0, 320.0);
+        }
+    }
     if !campaign.player_government {
         campaign.actions_taken_since_election += 1;
     }
@@ -859,6 +889,24 @@ impl Kpi {
 
     /// Which decisions already recorded in the state speak about this figure.
     fn concerned_by(self, choice: &Choice) -> bool {
+        if choice.major {
+            return match self {
+                Self::Gdp => {
+                    choice.key.contains(":annexation:")
+                        || choice.key.contains(":war:")
+                        || choice.key.contains(":default:")
+                        || choice.label.contains("PIL")
+                }
+                Self::Treasury => {
+                    choice.label.contains("cassa") || choice.key.contains(":default:")
+                }
+                Self::Spread => choice.label.contains("spread") || choice.key.contains(":default:"),
+                Self::Energy => choice.concerns(Area::Energy),
+                Self::Approval => {
+                    choice.label.contains("consenso") || choice.concerns(Area::Campaign)
+                }
+            };
+        }
         match self {
             Self::Energy => choice.concerns(Area::Energy),
             Self::Treasury => choice.concerns(Area::Economy) && !choice.concerns(Area::Energy),
@@ -924,24 +972,39 @@ pub fn snapshot(
     }
 }
 
-fn causes(kpi: Kpi, before: &[Factor], now: &[Factor]) -> Vec<String> {
+fn causes(
+    kpi: Kpi,
+    before: &[Factor],
+    now: &[Factor],
+    total_delta: f64,
+    direction: i8,
+) -> Vec<String> {
     let mut found: Vec<(f64, String)> = Vec::new();
+    let mut explained = 0.0f64;
     if !kpi.is_stock() {
         for factor in now {
             match before.iter().find(|old| old.label == factor.label) {
-                Some(old) if old.text != factor.text => found.push((
-                    (factor.delta - old.delta).abs(),
-                    format!("{}: da {} a {}", factor.label, old.text, factor.text),
-                )),
+                Some(old) if old.text != factor.text => {
+                    let delta = factor.delta - old.delta;
+                    explained += delta;
+                    found.push((
+                        delta.abs(),
+                        format!("{}: da {} a {}", factor.label, old.text, factor.text),
+                    ));
+                }
                 Some(_) => {}
-                None => found.push((
-                    factor.delta.abs(),
-                    format!("{}: {} (nuovo)", factor.label, factor.text),
-                )),
+                None => {
+                    explained += factor.delta;
+                    found.push((
+                        factor.delta.abs(),
+                        format!("{}: {} (nuovo)", factor.label, factor.text),
+                    ));
+                }
             }
         }
         for old in before {
             if !now.iter().any(|factor| factor.label == old.label) {
+                explained -= old.delta;
                 found.push((
                     old.delta.abs(),
                     format!("{}: non pesa più (era {})", old.label, old.text),
@@ -961,8 +1024,28 @@ fn causes(kpi: Kpi, before: &[Factor], now: &[Factor]) -> Vec<String> {
             .collect();
     }
     found.sort_by(|left, right| right.0.total_cmp(&left.0));
-    found.truncate(3);
-    found.into_iter().map(|(_, text)| text).collect()
+    let mut residual_note = None;
+    // Surface the unexplained residual explicitly as "Altro" (#203).
+    if direction != 0 && !kpi.is_stock() {
+        let residual = total_delta - explained;
+        if residual.abs() > total_delta.abs() * 0.35 && residual.abs() >= 1.0 {
+            let formatted = match kpi {
+                Kpi::Spread => format!("{residual:+.0} pb"),
+                Kpi::Energy => format!("{residual:+.0} pt"),
+                Kpi::Approval => format!("{residual:+.1} pt"),
+                Kpi::Gdp | Kpi::Treasury => String::new(),
+            };
+            if !formatted.is_empty() {
+                residual_note = Some(format!("Altro (scarto non dettagliato): {formatted}"));
+            }
+        }
+    }
+    found.truncate(if residual_note.is_some() { 2 } else { 3 });
+    let mut out: Vec<String> = found.into_iter().map(|(_, text)| text).collect();
+    if let Some(note) = residual_note {
+        out.push(note);
+    }
+    out
 }
 
 /// Months to compare: the one before last, so that the report always covers at
@@ -1011,15 +1094,33 @@ pub fn explain(
                     }
                 })
                 .collect();
+            let mut major_hits: Vec<(f64, String)> = Vec::new();
+            let mut other_hits: Vec<String> = Vec::new();
             for choice in choices {
                 if kpi.concerned_by(choice)
                     && !before.choices.contains(&choice.key)
                     && !decisions.contains(&choice.label)
                 {
-                    decisions.push(choice.label.clone());
+                    if choice.major {
+                        major_hits.push((choice.weight, choice.label.clone()));
+                    } else {
+                        other_hits.push(choice.label.clone());
+                    }
+                }
+            }
+            major_hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, label) in major_hits {
+                if !decisions.contains(&label) {
+                    decisions.push(label);
+                }
+            }
+            for label in other_hits {
+                if !decisions.contains(&label) {
+                    decisions.push(label);
                 }
             }
             decisions.truncate(4);
+            let total_delta = now.values[index] - before.values[index];
             Change {
                 kpi,
                 from,
@@ -1029,6 +1130,8 @@ pub fn explain(
                     kpi,
                     before.factors.get(index).unwrap_or(&empty),
                     now.factors.get(index).unwrap_or(&empty),
+                    total_delta,
+                    direction,
                 ),
                 decisions,
             }
@@ -1108,16 +1211,29 @@ fn story(council: &CouncilState, opening: Option<&Snapshot>, choices: &[Choice])
             format!("Prima ancora hai approvato altre {skipped} decisioni in Consiglio."),
         );
     }
+    let mut major_labels: Vec<(f64, &str)> = Vec::new();
     let mut labels: Vec<&str> = Vec::new();
     for choice in choices {
         let known = opening.is_some_and(|snapshot| snapshot.choices.contains(&choice.key));
-        if !known && !labels.contains(&choice.label.as_str()) {
-            labels.push(&choice.label);
+        if !known {
+            if choice.major {
+                if !major_labels
+                    .iter()
+                    .any(|(_, l)| *l == choice.label.as_str())
+                {
+                    major_labels.push((choice.weight, &choice.label));
+                }
+            } else if !labels.contains(&choice.label.as_str()) {
+                labels.push(&choice.label);
+            }
         }
     }
-    if !labels.is_empty() {
-        let more = labels.len().saturating_sub(5);
-        labels.truncate(5);
+    major_labels.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut ordered_labels: Vec<&str> = major_labels.into_iter().map(|(_, l)| l).collect();
+    ordered_labels.extend(labels);
+    if !ordered_labels.is_empty() {
+        let more = ordered_labels.len().saturating_sub(5);
+        ordered_labels.truncate(5);
         let tail = if more > 0 {
             format!(" e altre {more} scelte")
         } else {
@@ -1125,7 +1241,7 @@ fn story(council: &CouncilState, opening: Option<&Snapshot>, choices: &[Choice])
         };
         lines.push(format!(
             "Hanno lasciato il segno: {}{tail}.",
-            labels.join(", ")
+            ordered_labels.join(", ")
         ));
     }
     if lines.is_empty() {
@@ -1252,18 +1368,42 @@ pub fn close_legislature(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    // Winning the election is itself an objective of the opposition mandate.
+    // Flag objectives reached earlier and later lost by election day (#194).
+    let lost_later = |objective: &crate::mandate::Objective| -> bool {
+        objective.done
+            && objective.metric == "fiscal_sustainability"
+            && (nation.monthly_balance_b < 0.0 || nation.spread_bps > 145.0)
+    };
     let reached = |objective: &crate::mandate::Objective| {
-        objective.done || (won && objective.metric == "opp_win_election")
+        (objective.done && !lost_later(objective))
+            || (won && objective.metric == "opp_win_election")
     };
     let done = titles(&reached);
-    let missed = titles(&|objective| !reached(objective));
+    let relapsed = titles(&lost_later);
+    let missed = titles(&|objective| !reached(objective) && !lost_later(objective));
     let mut lines = Vec::new();
     if !done.is_empty() {
         lines.push(format!("Obiettivi raggiunti: {done}."));
     }
+    if !relapsed.is_empty() {
+        lines.push(format!(
+            "Obiettivi raggiunti e poi persi al voto: {relapsed}."
+        ));
+    }
     if !missed.is_empty() {
         lines.push(format!("Obiettivi mancati: {missed}."));
+    }
+    // Election results breakdown by party (#194).
+    if !nation.parties.is_empty() {
+        let mut ranked: Vec<&crate::cabinet::Party> = nation.parties.iter().collect();
+        ranked.sort_by(|a, b| b.support_pct.total_cmp(&a.support_pct));
+        let summary = ranked
+            .iter()
+            .take(5)
+            .map(|p| format!("{} {:.1}% ({} seggi)", p.short_name, p.support_pct, p.seats))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("Risultato per partito: {summary}."));
     }
     let promises = |status| {
         mandate
@@ -1421,7 +1561,13 @@ pub fn tick(
         for id in &council.proposals {
             council.proposed_on.insert(id.clone(), day);
         }
-        council.open = show && !council.proposals.is_empty();
+        // Only interrupt the player when at least one proposal is actionable (#197).
+        let any_actionable = council
+            .proposals
+            .iter()
+            .filter_map(|id| decision(id))
+            .any(|d| d.refusal(nation).is_none());
+        council.open = show && any_actionable;
     }
     news
 }
@@ -1549,7 +1695,6 @@ mod tests {
             let mut run = Run::new_with_role("380", government, ScenarioId::Sandbox2026, 5);
             run.advance(30);
             act(&mut run, |council, nation, campaign, day| {
-                nation.political_capital = 60.0;
                 nation.treasury_b = 40.0;
                 nation.coalition_cohesion = 60.0;
                 council.proposals = vec![decision.id.into()];
@@ -1609,15 +1754,21 @@ mod tests {
         let mut run = Run::new("380", ScenarioId::Sandbox2026, 5);
         run.advance(30);
         act(&mut run, |council, nation, campaign, day| {
-            council.proposals = vec!["justice_reform".into(), "waiting_lists".into()];
-            nation.political_capital = 3.0;
+            council.proposals = vec!["waiting_lists".into()];
             nation.treasury_b = 0.1;
+            // At the debt ceiling, cash-short debt financing must be refused (#197).
+            nation.debt_to_gdp_pct = 320.0;
             let before = nation.clone();
-            for id in ["justice_reform", "waiting_lists", "opp_pact"] {
-                assert!(approve(council, nation, campaign, day, id).is_err());
-            }
+            assert!(approve(council, nation, campaign, day, "waiting_lists").is_err());
             assert_eq!(*nation, before);
             assert!(council.records.is_empty());
+
+            // Below the debt ceiling, council uses the same debt-financing rule as crises (#197).
+            nation.debt_to_gdp_pct = 130.0;
+            let debt_before = nation.debt_to_gdp_pct;
+            assert!(approve(council, nation, campaign, day, "waiting_lists").is_ok());
+            assert!(nation.treasury_b.abs() < 0.01);
+            assert!(nation.debt_to_gdp_pct > debt_before);
         });
     }
 
@@ -1694,7 +1845,6 @@ mod tests {
         for _ in 0..months * 3 {
             run.advance(10);
             act(run, |council, nation, campaign, day| {
-                nation.political_capital = 100.0;
                 nation.treasury_b = nation.treasury_b.max(50.0);
                 nation.shift_approval(3.0);
                 for id in council.proposals.clone() {

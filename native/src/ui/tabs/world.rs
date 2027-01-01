@@ -83,10 +83,7 @@ pub(crate) fn proposal_details(proposal: &crate::diplomacy::Proposal, day: u32) 
             if let Some(kind) = proposal.treaty {
                 let meta = treaty_meta(kind);
                 (
-                    format!(
-                        "Fino a 4 CP alla firma · durata {} giorni (rifiuto: -3 rel.)",
-                        meta.duration_days
-                    ),
+                    format!("Durata {} giorni (rifiuto: -3 rel.)", meta.duration_days),
                     format!(
                         "{}: {} · +8 relazioni",
                         meta.label, meta.monthly_bonus_summary
@@ -94,7 +91,7 @@ pub(crate) fn proposal_details(proposal: &crate::diplomacy::Proposal, day: u32) 
                 )
             } else {
                 (
-                    "Fino a 4 CP alla firma (rifiuto: -3 rel.)".to_string(),
+                    "Rifiuto: -3 rel.".to_string(),
                     "Trattato bilaterale · +8 relazioni".to_string(),
                 )
             }
@@ -170,9 +167,7 @@ fn draw_bloc_admissions(
     world: &WorldResources,
     economies: &Query<(&Nation, &mut NationEconomy)>,
 ) -> Option<&'static str> {
-    use crate::foreign::{
-        bloc_admission, bloc_label, BLOCS, BLOC_CONSENT_RELATION, BLOC_JOIN_COST,
-    };
+    use crate::foreign::{bloc_admission, bloc_label, BLOCS, BLOC_CONSENT_RELATION};
     let mut asked = None;
     egui::CollapsingHeader::new(
         egui::RichText::new("Adesione ai blocchi")
@@ -242,12 +237,10 @@ fn draw_bloc_admissions(
                     )
                 };
                 line(votes, admission.members > 0 && admission.against.is_empty());
-                let enabled = world.campaign.player_government
-                    && admission.granted()
-                    && player.political_capital >= BLOC_JOIN_COST;
+                let enabled = world.campaign.player_government && admission.granted();
                 let response = theme::button_enabled(
                     ui,
-                    &format!("Chiedi l’adesione · {BLOC_JOIN_COST:.0} CP"),
+                    "Chiedi l’adesione",
                     ButtonVariant::Secondary,
                     ButtonSize::Small,
                     enabled,

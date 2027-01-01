@@ -1782,7 +1782,7 @@ pub(crate) fn draw_map_labels(
             continue;
         }
         paint_city_marker(&painter, city, pos, city_font, city_alpha);
-        if grown {
+        if grown || city.tier <= 2 {
             named_towns.push(city.name.as_str());
         }
     }
@@ -1796,8 +1796,11 @@ pub(crate) fn draw_map_labels(
     let province_fade = province_label_fade(ortho_height);
     accepted.append(&mut city_accepted);
     for (name, lat, lon, area) in &provinces.anchors {
-        // A new town carries the name of its region.
-        if named_towns.contains(&name.as_str()) {
+        // Avoid duplicating a province name when a visible city already bears it.
+        if named_towns
+            .iter()
+            .any(|town| town.eq_ignore_ascii_case(name.as_str()))
+        {
             continue;
         }
         let label_rect = label_box(egui::Pos2::ZERO, name, province_font);

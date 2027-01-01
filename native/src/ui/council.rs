@@ -197,9 +197,8 @@ pub(crate) fn draw_council_modal(
                 "Governo ombra"
             },
             &format!(
-                "Giorno {} · {:.0} CP · cassa {} · rete {:.0}%",
+                "Giorno {} · cassa {} · rete {:.0}%",
                 world.mandate.council.agenda_day,
-                nation.political_capital.floor(),
                 crate::economy::format_billions(nation.treasury_b),
                 (nation.energy_reserve_ratio * 100.0).round()
             ),
@@ -435,16 +434,11 @@ pub(crate) fn draw_changes(
     };
     // The figures move once a day: rebuild the report only when they do.
     let key = egui::Id::new("council-changes");
-    // Cash and political capital also tell apart two loaded games.
+    // Cash and approval also tell apart two loaded games.
     let Some(purse) = economies
         .iter()
         .find(|(nation, _)| nation.iso_num == player_iso)
-        .map(|(_, economy)| {
-            (
-                economy.treasury_b.to_bits(),
-                economy.political_capital.to_bits(),
-            )
-        })
+        .map(|(_, economy)| (economy.treasury_b.to_bits(), economy.approval_pct.to_bits()))
     else {
         return;
     };

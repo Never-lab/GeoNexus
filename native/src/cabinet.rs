@@ -80,6 +80,9 @@ pub struct Politician {
     pub in_scandal: bool,
     #[serde(default)]
     pub scandal_headline: Option<String>,
+    /// Months an active scandal has gone unresolved (#216).
+    #[serde(default)]
+    pub scandal_months: u32,
     pub econ_axis: f64,
     pub social_axis: f64,
     pub green_axis: f64,
@@ -179,10 +182,6 @@ fn currency_text(value: f64) -> String {
     } else {
         format!("{value}")
     }
-}
-
-fn floor_text(value: f64) -> String {
-    format!("{}", value.floor() as i64)
 }
 
 fn ensure_roster(nation: &mut NationEconomy) {
@@ -475,7 +474,6 @@ pub fn apply_modifiers(nation: &mut NationEconomy) {
     nation.cab_approval = mods.approval_delta;
     nation.cab_healthcare = mods.healthcare_delta;
     nation.cab_military = mods.military_delta;
-    nation.cab_political_capital = mods.political_capital_delta;
 }
 
 pub(crate) fn diplomacy_bonus(nation: &NationEconomy) -> f64 {
@@ -610,14 +608,7 @@ pub fn appoint(
             .as_ref()
             .is_some_and(|party| party.in_coalition && person.loyalty >= 65.0 && !person.in_scandal)
     });
-    let cost = if dismissing_loyal { 10.0 } else { 6.0 };
-    if nation.political_capital < cost {
-        return Err(format!(
-            "Capitale Politico insufficiente per la nomina: servono {} punti (disponibili: {}).",
-            currency_text(cost),
-            floor_text(nation.political_capital)
-        ));
-    }
+    let _ = dismissing_loyal;
     let candidate_party_row = nation
         .parties
         .iter()
@@ -665,7 +656,6 @@ pub fn appoint(
             }
         }
     }
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     let stability = if dismissing_loyal {
         -2.0
     } else if bipartisan {
@@ -710,11 +700,7 @@ pub fn appoint(
     };
     apply_modifiers(nation);
     Ok((
-        format!(
-            "{} nominato a {label} (-{} CP).",
-            candidate.full_name(),
-            currency_text(cost)
-        ),
+        format!("{} nominato a {label}.", candidate.full_name()),
         vec![draft],
     ))
 }
@@ -754,12 +740,6 @@ pub fn dismiss(
     } else {
         4.0
     };
-    if nation.political_capital < cost {
-        return Err(format!(
-            "Capitale Politico insufficiente per la revoca: servono {} punti.",
-            currency_text(cost)
-        ));
-    }
     let reserve_title = build_reserve_role_title(&incumbent, &nation.parties);
     let person = &mut nation.politicians[index];
     person.ministry = None;
@@ -767,7 +747,6 @@ pub fn dismiss(
     person.loyalty = js_round(clamp(person.loyalty - 15.0, 5.0, 100.0));
     person.in_scandal = false;
     person.scandal_headline = None;
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     let stability = if incumbent.in_scandal { 1.5 } else { -1.5 };
     nation.stability_pct = round2(clamp(nation.stability_pct + stability, 0.0, 100.0));
     let draft = NewsDraft {
@@ -808,14 +787,6 @@ pub fn recruit_technocrat(
         return Err(
             "Sei all’opposizione: solo il Governo può reclutare tecnici indipendenti.".into(),
         );
-    }
-    let cost = 12.0;
-    if nation.political_capital < cost {
-        return Err(format!(
-            "Capitale Politico insufficiente per reclutare un tecnico: servono {} punti (disponibili: {}).",
-            currency_text(cost),
-            floor_text(nation.political_capital)
-        ));
     }
     ensure_roster(nation);
     let roster = nation.politicians.clone();
@@ -864,7 +835,6 @@ pub fn recruit_technocrat(
     politician.tenure_days = 0;
     let full_name = politician.full_name();
     nation.politicians.push(politician.clone());
-    nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
     let (title, body, message) = if let Some(ministry) = direct_ministry {
         (
             format!(
@@ -879,10 +849,9 @@ pub fn recruit_technocrat(
                 currency_text(politician.competence)
             ),
             format!(
-                "Reclutato e nominato {full_name} a {} (Comp. {}, -{} CP).",
+                "Reclutato e nominato {full_name} a {} (Comp. {}).",
                 ministry.label(),
                 currency_text(politician.competence),
-                currency_text(cost)
             ),
         )
     } else {
@@ -897,9 +866,8 @@ pub fn recruit_technocrat(
                 currency_text(politician.integrity)
             ),
             format!(
-                "Reclutato il tecnico indipendente {full_name} (Comp. {}, -{} CP).",
+                "Reclutato il tecnico indipendente {full_name} (Comp. {}).",
                 currency_text(politician.competence),
-                currency_text(cost)
             ),
         )
     };
@@ -921,7 +889,6 @@ pub fn recruit_technocrat(
 
 /// Issue #9: Intelligence report constants (Government panel action).
 pub const INTEL_REPORT_KEY: &str = "intel_report";
-pub const INTEL_REPORT_COST_CP: f64 = 8.0;
 pub const INTEL_REPORT_COOLDOWN_DAYS: u32 = 45;
 
 /// Issue #9: Request a foreign intelligence briefing directly from the Government panel,
@@ -963,23 +930,10 @@ pub fn intelligence_report(
             ));
         }
     }
-    if nations[player_idx].political_capital < INTEL_REPORT_COST_CP {
-        return Err(format!(
-            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
-            currency_text(INTEL_REPORT_COST_CP),
-            floor_text(nations[player_idx].political_capital)
-        ));
-    }
-
     ensure_roster(&mut nations[player_idx]);
     nations[player_idx]
         .last_cabinet_action_day
         .insert(INTEL_REPORT_KEY.to_string(), day);
-    nations[player_idx].political_capital = round2(clamp(
-        nations[player_idx].political_capital - INTEL_REPORT_COST_CP,
-        0.0,
-        100.0,
-    ));
 
     let minister = nations[player_idx]
         .politicians
@@ -1381,13 +1335,6 @@ pub fn execute_cabinet_directive(
             ));
         }
     }
-    if nation.political_capital < meta.political_cost {
-        return Err(format!(
-            "Capitale Politico insufficiente: servono {} punti (disponibili: {}).",
-            currency_text(meta.political_cost),
-            floor_text(nation.political_capital)
-        ));
-    }
     let cost_b = meta.cost_b(nation.gdp_b);
     if cost_b > 0.0 && nation.treasury_b - cost_b < -30.0 {
         return Err(format!(
@@ -1400,11 +1347,6 @@ pub fn execute_cabinet_directive(
     nation
         .last_cabinet_action_day
         .insert(directive.key().to_string(), day);
-    nation.political_capital = round2(clamp(
-        nation.political_capital - meta.political_cost,
-        0.0,
-        100.0,
-    ));
     nation.move_treasury(-cost_b);
 
     let effects = directive_effects(nation, directive);
@@ -1536,10 +1478,6 @@ pub fn resolve_minister_scandal(
                         .into(),
                 );
             }
-            let cost = 5.0;
-            if nation.political_capital < cost {
-                return Err("Capitale Politico insufficiente (servono 5 punti).".into());
-            }
             let former_ministry = target.ministry.map(Ministry::label).unwrap_or("Governo");
             let reserve_title = build_reserve_role_title(&target, &nation.parties);
             for person in &mut nation.politicians {
@@ -1551,7 +1489,6 @@ pub fn resolve_minister_scandal(
                     person.scandal_headline = None;
                 }
             }
-            nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
             nation.stability_pct = round2(clamp(nation.stability_pct + 2.0, 0.0, 100.0));
             nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.0, 0.0, 100.0));
             nation.shift_all_groups(-2.0, &[]);
@@ -1568,18 +1505,12 @@ pub fn resolve_minister_scandal(
             apply_modifiers(nation);
             Ok((
                 format!(
-                    "{full_name} rimosso dall’incarico: scandalo chiuso (+2 Stabilità, -2 Consenso, -5 CP)."
+                    "{full_name} rimosso dall’incarico: scandalo chiuso (+2 Stabilità, -2 Consenso)."
                 ),
                 vec![draft],
             ))
         }
         ScandalChoice::Defend => {
-            let cost = 10.0;
-            if nation.political_capital < cost {
-                return Err(
-                    "Capitale Politico insufficiente per fare quadrato (servono 10 punti).".into(),
-                );
-            }
             for person in &mut nation.politicians {
                 if person.id == target.id {
                     person.loyalty = js_round(clamp(person.loyalty + 12.0, 5.0, 100.0));
@@ -1588,7 +1519,6 @@ pub fn resolve_minister_scandal(
                     person.scandal_headline = None;
                 }
             }
-            nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
             nation.stability_pct = round2(clamp(nation.stability_pct - 3.0, 0.0, 100.0));
             nation.unrest_pct = round2(clamp(nation.unrest_pct + 3.0, 0.0, 100.0));
             nation.shift_all_groups(-5.0, &[]);
@@ -1605,20 +1535,13 @@ pub fn resolve_minister_scandal(
             apply_modifiers(nation);
             Ok((
                 format!(
-                    "Hai difeso {full_name}: resta in carica (+12 Lealtà), ma -5% Consenso e -3 Stabilità (-10 CP)."
+                    "Hai difeso {full_name}: resta in carica (+12 Lealtà), ma -5% Consenso e -3 Stabilità."
                 ),
                 vec![draft],
             ))
         }
         ScandalChoice::Inquiry => {
-            let cost = 8.0;
             let treasury_cost_b = scale_treasury_b(1.5, nation.gdp_b);
-            if nation.political_capital < cost {
-                return Err(
-                    "Capitale Politico insufficiente per la commissione d’inchiesta (servono 8 punti)."
-                        .into(),
-                );
-            }
             if nation.treasury_b - treasury_cost_b < -30.0 {
                 return Err(format!(
                     "Fondi in cassa insufficienti per l’audit istituzionale (-{}).",
@@ -1635,7 +1558,6 @@ pub fn resolve_minister_scandal(
                     person.integrity = js_round(clamp(person.integrity + 2.0, 1.0, 100.0));
                 }
             }
-            nation.political_capital = round2(clamp(nation.political_capital - cost, 0.0, 100.0));
             nation.move_treasury(-treasury_cost_b);
             nation.stability_pct = round2(clamp(nation.stability_pct + 3.0, 0.0, 100.0));
             nation.unrest_pct = round2(clamp(nation.unrest_pct - 2.0, 0.0, 100.0));
@@ -1678,7 +1600,9 @@ pub fn settle_month(
     let (center_econ, center_social, center_green, coalition_ids) =
         coalition_center(&nation.parties);
     let approval_drift = clamp((nation.approval_pct - 48.0) * 0.055, -2.5, 2.0);
-    let mut has_active_scandal = false;
+    let mut active_scandal_count = 0u32;
+    let mut forced_scandal_cost = 0.0f64;
+    let mut forced_scandal_unrest = 0.0f64;
     let parties = nation.parties.clone();
     let capital = nation.capital.clone();
     let iso_num = nation.iso_num.clone();
@@ -1689,7 +1613,53 @@ pub fn settle_month(
             continue;
         };
         if person.in_scandal {
-            has_active_scandal = true;
+            active_scandal_count += 1;
+            person.scandal_months = person.scandal_months.saturating_add(1);
+            // Ignored scandals escalate at 3 months and force resignation at 6 months (#216).
+            if person.scandal_months == 3 && is_player && player_government {
+                forced_scandal_cost += 1.5;
+                forced_scandal_unrest += 1.5;
+                let full_name = person.full_name();
+                news_items.push(NewsDraft {
+                    day,
+                    category: "politics",
+                    severity: "warning",
+                    title: format!("Scandalo ignorato si aggrava: {full_name}"),
+                    body: format!(
+                        "Dopo tre mesi senza decisioni su {}, la pressione mediatica erode il consenso (-1.5%) e alza le tensioni (+1.5).",
+                        ministry.label()
+                    ),
+                    nation_iso: iso_num.clone(),
+                });
+            } else if person.scandal_months >= 6 && ministry != Ministry::HeadOfGovernment {
+                forced_scandal_cost += 2.5;
+                forced_scandal_unrest += 2.5;
+                let full_name = person.full_name();
+                if is_player || is_major {
+                    news_items.push(NewsDraft {
+                        day,
+                        category: "politics",
+                        severity: "critical",
+                        title: format!(
+                            "Dimissioni forzate dopo lo scandalo: {full_name} lascia {}",
+                            ministry.short_label()
+                        ),
+                        body: format!(
+                            "Sei mesi di inerzia sullo scandalo travolgono {full_name} (-2.5% consenso, +2.5 tensioni). Il dicastero resta vacante."
+                        ),
+                        nation_iso: iso_num.clone(),
+                    });
+                }
+                person.ministry = None;
+                person.role_title = build_reserve_role_title(person, &parties);
+                person.in_scandal = false;
+                person.scandal_headline = None;
+                person.scandal_months = 0;
+                active_scandal_count = active_scandal_count.saturating_sub(1);
+                continue;
+            }
+        } else {
+            person.scandal_months = 0;
         }
         let de = person.econ_axis - center_econ;
         let ds = person.social_axis - center_social;
@@ -1742,12 +1712,18 @@ pub fn settle_month(
             person.tenure_days = next_tenure;
             person.in_scandal = false;
             person.scandal_headline = None;
+            person.scandal_months = 0;
         } else {
             person.loyalty = next_loyalty;
             person.tenure_days = next_tenure;
         }
     }
-    if is_player && player_government && !has_active_scandal {
+    if forced_scandal_cost > 0.0 {
+        nation.shift_approval(-forced_scandal_cost);
+        nation.unrest_pct = clamp(nation.unrest_pct + forced_scandal_unrest, 0.0, 100.0);
+    }
+    // An open scandal no longer shields the cabinet from new scandals (cap 3, #216).
+    if is_player && player_government && active_scandal_count < 3 {
         let risk = modifiers(&nation.politicians).scandal_risk_reduction;
         for person in &mut nation.politicians {
             let Some(ministry) = person.ministry else {
@@ -2580,10 +2556,6 @@ mod tests {
         assert_eq!(news[0].severity, "warning");
         assert_eq!(compute_modifiers(&dismissed).active_scandals, 0);
         assert!(cabinet_map(&dismissed.politicians)[ministry_index(Ministry::Interior)].is_none());
-        assert_eq!(
-            dismissed.political_capital,
-            round2(clamp(base.political_capital - 5.0, 0.0, 100.0))
-        );
 
         let mut defended = scandal.clone();
         let (_, news) =
@@ -2892,11 +2864,7 @@ mod tests {
 
         // Insufficient CP blocked.
         let p_idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
-        nations[p_idx].political_capital = 4.0;
-        assert!(intelligence_report("380", &mut nations, &intel, &wars, "643", true, 10).is_err());
-
         // Strong minister with Spymaster -> Approfondito tier with detailed metrics.
-        nations[p_idx].political_capital = 50.0;
         crate::economy::ensure_politicians(&mut nations[p_idx]);
         if let Some(m) = nations[p_idx]
             .politicians
@@ -2915,7 +2883,6 @@ mod tests {
         assert!(strong_msg.contains("Forza militare"));
         assert_eq!(strong_news.len(), 1);
         assert_eq!(strong_news[0].category, "intelligence");
-        assert_eq!(nations[p_idx].political_capital, 42.0);
 
         // Cooldown blocks immediate re-use, allows after INTEL_REPORT_COOLDOWN_DAYS.
         assert!(intelligence_report("380", &mut nations, &intel, &wars, "643", true, 25).is_err());
@@ -2941,5 +2908,37 @@ mod tests {
         .expect("weak report");
         assert!(weak_msg.contains("Rapporto Sommario"));
         assert!(!weak_msg.contains("Forza militare"));
+    }
+
+    #[test]
+    fn issue216_ignored_scandal_escalates_and_forces_resignation() {
+        let mut nation = economy_for("380").expect("Italy");
+        let target_idx = nation
+            .politicians
+            .iter()
+            .position(|p| p.ministry.is_some() && p.ministry != Some(Ministry::HeadOfGovernment))
+            .expect("minister");
+        let target_id = nation.politicians[target_idx].id.clone();
+        nation.politicians[target_idx].in_scandal = true;
+        nation.politicians[target_idx].scandal_headline = Some("Inchiesta di test".into());
+        nation.politicians[target_idx].scandal_months = 0;
+
+        let mut news_seen = Vec::new();
+        for month in 1..=24 {
+            let drafts = settle_month(&mut nation, month * 30, true, true);
+            news_seen.extend(drafts);
+        }
+        let after = nation
+            .politicians
+            .iter()
+            .find(|p| p.id == target_id)
+            .expect("politician still present");
+        assert!(
+            !after.in_scandal,
+            "ignored scandal must resolve/force resignation within 2 years"
+        );
+        assert!(news_seen.iter().any(
+            |n| n.title.contains("Scandalo ignorato") || n.title.contains("Dimissioni forzate")
+        ));
     }
 }

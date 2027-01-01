@@ -84,16 +84,6 @@ pub(crate) fn draw_tab_war(
         if let Some(economy) = &player_economy {
             ui.horizontal(|ui| {
                 crate::theme::section_title(ui, "Forze schierabili");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Dichiarare guerra costa {:.0} CP, ne hai {:.0}",
-                            WAR_DECLARE_COST, economy.political_capital
-                        ))
-                        .size(13.0)
-                        .color(crate::theme::TEXT_SECONDARY),
-                    );
-                });
             });
             ui.add_space(5.0);
             ui.columns(3, |columns| {
@@ -178,8 +168,7 @@ pub(crate) fn draw_tab_war(
                     economy.defense_posture.label()
                 ),
                 None => format!(
-                    "Cambiare postura costa {:.0} CP e richiede {} giorni.",
-                    crate::war::POSTURE_CHANGE_COST,
+                    "Cambiare postura richiede {} giorni.",
                     crate::war::POSTURE_CHANGE_DAYS
                 ),
             };
@@ -271,9 +260,7 @@ pub(crate) fn draw_tab_war(
                             for kind in AidKind::ALL {
                                 let cost_b = kind.cost_b(economy.gdp_b);
                                 let cost = format_billions(cost_b);
-                                let affordable = economy.treasury_b >= cost_b
-                                    && economy.political_capital >= reaction.cost_cp
-                                    && wait == 0;
+                                let affordable = economy.treasury_b >= cost_b && wait == 0;
                                 let label = format!("{} ({cost})", kind.label());
                                 let hint = match kind {
                                     AidKind::Military => format!(
@@ -687,13 +674,13 @@ pub(crate) fn draw_tab_war(
                 );
                 ui.horizontal_wrapped(|ui| {
                     let ops_ready = government && cd_left == 0;
-                    if war_action_button(ui, "Cyberattacco alla rete (7 CP · $1.4B)", ops_ready) {
+                    if war_action_button(ui, "Cyberattacco alla rete ($1.4B)", ops_ready) {
                         action = Some(WarUiAction::NexusOp(
                             enemy.iso_num.clone(),
                             crate::nexus::TacticalWarOp::CyberGridAttack,
                         ));
                     }
-                    if war_action_button(ui, "Droni sulle centrali (9 CP · $2.2B)", ops_ready) {
+                    if war_action_button(ui, "Droni sulle centrali ($2.2B)", ops_ready) {
                         action = Some(WarUiAction::NexusOp(
                             enemy.iso_num.clone(),
                             crate::nexus::TacticalWarOp::DronePlantStrike,
@@ -734,12 +721,8 @@ pub(crate) fn draw_tab_war(
                     )
                     .wrap(),
                 );
-                let cp = player_economy
-                    .as_ref()
-                    .map_or(0.0, |economy| economy.political_capital);
-                let ready = government && refusal.is_none() && cp >= crate::war::PEACE_COST;
-                let label = format!("Proponi · {:.0} CP (ne hai {cp:.0})", crate::war::PEACE_COST);
-                if war_action_button(ui, &label, ready) {
+                let ready = government && refusal.is_none();
+                if war_action_button(ui, "Proponi", ready) {
                     world_ui.peace_confirm = Some(enemy.iso_num.clone());
                 }
                 if draw_ceasefire_confirm(

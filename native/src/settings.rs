@@ -121,6 +121,10 @@ pub struct GameSettings {
     pub graphics: GraphicsSettings,
     #[serde(default = "default_true")]
     pub show_quarterly_briefing: bool,
+    #[serde(default = "default_true")]
+    pub show_tutorial_on_new_game: bool,
+    #[serde(default = "default_true")]
+    pub show_breaking_news: bool,
     #[serde(default)]
     pub language: crate::i18n::Lang,
     #[serde(default = "default_true")]
@@ -133,6 +137,8 @@ impl Default for GameSettings {
             audio: AudioSettings::default(),
             graphics: GraphicsSettings::default(),
             show_quarterly_briefing: true,
+            show_tutorial_on_new_game: true,
+            show_breaking_news: true,
             language: crate::i18n::Lang::It,
             auto_save: true,
         }
@@ -245,6 +251,11 @@ pub fn parse_settings_value(value: &Value) -> GameSettings {
             value.get("showQuarterlyBriefing"),
             defaults.show_quarterly_briefing,
         ),
+        show_tutorial_on_new_game: parse_bool(
+            value.get("showTutorialOnNewGame"),
+            defaults.show_tutorial_on_new_game,
+        ),
+        show_breaking_news: parse_bool(value.get("showBreakingNews"), defaults.show_breaking_news),
         language: match value.get("language").and_then(Value::as_str) {
             Some("en") => crate::i18n::Lang::En,
             _ => crate::i18n::Lang::It,
@@ -270,6 +281,8 @@ pub fn sanitize_settings(settings: &GameSettings) -> GameSettings {
             ..settings.graphics.clone()
         },
         show_quarterly_briefing: settings.show_quarterly_briefing,
+        show_tutorial_on_new_game: settings.show_tutorial_on_new_game,
+        show_breaking_news: settings.show_breaking_news,
         language: settings.language,
         auto_save: settings.auto_save,
     }

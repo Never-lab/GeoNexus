@@ -414,9 +414,6 @@ pub fn respond_with_news(
                 return Ok(Vec::new());
             }
             if let Some(nation) = nations.iter_mut().find(|nation| nation.iso_num == player) {
-                let cost = nation.political_capital.min(4.0);
-                nation.political_capital =
-                    round2(clamp(nation.political_capital - cost, 0.0, 100.0));
                 if kind == TreatyKind::PreferentialTrade {
                     nation.add_trade_partner(&proposal.from_iso);
                 }
@@ -572,10 +569,7 @@ fn hold_summit_inner(
     if !free && diplomacy.summit_cooldowns.get(&key).copied().unwrap_or(0) > day {
         return Err("vertice in ricarica".into());
     }
-    let (cp_cost, treasury_cost) = if free { (0.0, 0.0) } else { summit_cost(track) };
-    if host.political_capital < cp_cost {
-        return Err("capitale insufficiente".into());
-    }
+    let (_cp_cost, treasury_cost) = if free { (0.0, 0.0) } else { summit_cost(track) };
     if treasury_cost > 0.0 && host.treasury_b - treasury_cost < -30.0 {
         return Err("cassa insufficiente".into());
     }
@@ -662,11 +656,6 @@ fn hold_summit_inner(
         .iter()
         .position(|nation| nation.iso_num == target_iso)
         .expect("target");
-    nations[player_index].political_capital = round2(clamp(
-        nations[player_index].political_capital - cp_cost,
-        0.0,
-        100.0,
-    ));
     nations[player_index].treasury_b = round2(nations[player_index].treasury_b - treasury_cost);
     let mut effect_parts: Vec<String> = Vec::new();
     let mut news_category = "diplomacy";
@@ -701,12 +690,9 @@ fn hold_summit_inner(
                 effect_parts.push(format!("+{eu_boost:.0}% Unità UE"));
             }
             if is_breakthrough {
-                nations[player_index].political_capital = round2(clamp(
-                    nations[player_index].political_capital + 4.0,
-                    0.0,
-                    100.0,
-                ));
-                effect_parts.push("+4 CP".into());
+                nations[player_index].stability_pct =
+                    round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
+                effect_parts.push("+1 Stabilità bonus".into());
             }
             if !free && !shared {
                 nations[player_index].coalition_cohesion = round2(clamp(
@@ -729,12 +715,9 @@ fn hold_summit_inner(
             effect_parts.push(format!("+{gain:.0} Relazioni"));
             effect_parts.push(format!("+{stab:.1} Stabilità"));
             if is_breakthrough {
-                nations[player_index].political_capital = round2(clamp(
-                    nations[player_index].political_capital + 5.0,
-                    0.0,
-                    100.0,
-                ));
-                effect_parts.push("+5 CP".into());
+                nations[player_index].stability_pct =
+                    round2(clamp(nations[player_index].stability_pct + 1.0, 0.0, 100.0));
+                effect_parts.push("+1 Stabilità bonus".into());
             }
             if !is_stalled && host_has_ue && guest_has_ue && !diplomacy.eu_federated {
                 diplomacy.eu_federation_progress =
@@ -1357,7 +1340,7 @@ pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
             720,
             15.0,
             false,
-            "+4% Export bilaterale • +0.08% PIL/anno • -5 bps Spread",
+            "+4% Export bilaterale • +0.08% PIL/anno • -5 pb Spread",
             "Relazioni ≥ +15, nessuna guerra o sanzioni attive",
         ),
         TreatyKind::EnergyCorridor => (
@@ -1369,7 +1352,7 @@ pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
             720,
             20.0,
             false,
-            "+Capacità elettrica interconnessa • Rete più resiliente • -4 bps Spread",
+            "+Capacità elettrica interconnessa • Rete più resiliente • -4 pb Spread",
             "Relazioni ≥ +20, cassa disponibile (-$2.0B), nessuna guerra o sanzioni",
         ),
         TreatyKind::DefensePact => (
@@ -1381,7 +1364,7 @@ pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
             1080,
             45.0,
             false,
-            "+2.5 Forza Militare • +1.2 Stabilità • -5 bps Spread",
+            "+2.5 Forza Militare • +1.2 Stabilità • -5 pb Spread",
             "Relazioni ≥ +45, blocchi compatibili, cassa (-$1.5B), nessuna guerra o sanzioni",
         ),
         TreatyKind::TechExchange => (
@@ -1417,7 +1400,7 @@ pub fn treaty_meta(kind: TreatyKind) -> TreatyMeta {
             540,
             -25.0,
             true,
-            "-8 bps Spread sovrano • +1.5 Stabilità • Distensione progressiva",
+            "-8 pb Spread sovrano • +1.5 Stabilità • Distensione progressiva",
             "Relazioni ≥ -25, nessuna guerra attiva (negoziabile anche con rivali)",
         ),
         TreatyKind::Alliance => (
@@ -1738,12 +1721,6 @@ pub fn evaluate_treaty_acceptance(
             signed_int(rel),
             signed_int(treaty_min_relation(kind))
         ));
-    } else if player.political_capital < meta.political_cost {
-        blocker = Some(format!(
-            "Capitale Politico insufficiente (servono {} CP, disponibili {}).",
-            js_num(meta.political_cost),
-            js_num(player.political_capital.floor())
-        ));
     } else if meta.treasury_cost_b > 0.0 && player.treasury_b - meta.treasury_cost_b < -30.0 {
         blocker = Some(format!(
             "Fondi in cassa insufficienti per l’investimento bilaterale (-{}).",
@@ -2048,10 +2025,9 @@ pub fn propose_detailed_treaty(
         .map(|value| clamp(value, 0.0, 99.99))
         .unwrap_or_else(|| {
             deterministic_roll(&format!(
-                "treaty:{day}:{player}:{target_iso}:{}:{}:{}",
+                "treaty:{day}:{player}:{target_iso}:{}:{}",
                 treaty_key(kind),
-                diplomacy.treaties.len(),
-                js_num(js_round(nations[player_index].political_capital))
+                diplomacy.treaties.len()
             ))
         });
     let accepted = roll < f64::from(evaluation.probability_pct);
@@ -2070,7 +2046,6 @@ pub fn propose_detailed_treaty(
         .unwrap_or_else(|| format!("Governo di {target_capital}"));
 
     if !accepted {
-        let spent_cp = (meta.political_cost * 0.5).ceil().max(2.0);
         let mut worst: Option<&TreatyAcceptanceReason> = None;
         for reason in &evaluation.reasons {
             if reason.delta < 0.0 && worst.is_none_or(|current| reason.delta < current.delta) {
@@ -2080,8 +2055,6 @@ pub fn propose_detailed_treaty(
         let worst_reason = worst
             .map(|reason| reason.label.clone())
             .unwrap_or_else(|| "mancata convergenza politica sulle clausole bilaterali".into());
-        let pc = nations[player_index].political_capital;
-        nations[player_index].political_capital = round2(clamp(pc - spent_cp, 0.0, 100.0));
         intel.shift_relation(player, target_iso, -2.0);
         let news = vec![crate::news::NewsDraft {
             day,
@@ -2101,10 +2074,8 @@ pub fn propose_detailed_treaty(
             ok: false,
             accepted: false,
             message: format!(
-                "{target_name} ha respinto il {} ({}%): {worst_reason}. (-{} CP)",
-                meta.label,
-                evaluation.probability_pct,
-                js_num(spent_cp)
+                "{target_name} ha respinto il {} ({}%): {worst_reason}.",
+                meta.label, evaluation.probability_pct
             ),
             news,
             treaty_index: None,
@@ -2123,11 +2094,6 @@ pub fn propose_detailed_treaty(
     };
     {
         let nation = &mut nations[player_index];
-        nation.political_capital = round2(clamp(
-            nation.political_capital - meta.political_cost,
-            0.0,
-            100.0,
-        ));
         nation.treasury_b = round2(nation.treasury_b - meta.treasury_cost_b);
         if kind == TreatyKind::PreferentialTrade {
             nation.add_trade_partner(target_iso);
@@ -2270,10 +2236,8 @@ pub fn revoke_treaty(
     } else {
         -10.0
     };
-    let cp_cost = nations[player_index].political_capital.min(3.0);
     {
         let nation = &mut nations[player_index];
-        nation.political_capital = round2(clamp(nation.political_capital - cp_cost, 0.0, 100.0));
         let stability_loss = if matches!(kind, TreatyKind::DefensePact | TreatyKind::Alliance) {
             1.5
         } else {
@@ -2367,14 +2331,7 @@ pub fn renew_treaty(
         return failed_treaty_action(block);
     }
 
-    let cp_cost = js_round(meta.political_cost * 0.6).max(5.0);
     let treasury_cost_b = round2(meta.treasury_cost_b * 0.5);
-    if nations[player_index].political_capital < cp_cost {
-        return failed_treaty_action(format!(
-            "Capitale Politico insufficiente per il rinnovo (servono {} CP).",
-            js_num(cp_cost)
-        ));
-    }
     if treasury_cost_b > 0.0 && nations[player_index].treasury_b - treasury_cost_b < -30.0 {
         return failed_treaty_action(format!(
             "Fondi in cassa insufficienti per il rinnovo (-{}).",
@@ -2395,7 +2352,6 @@ pub fn renew_treaty(
 
     {
         let nation = &mut nations[player_index];
-        nation.political_capital = round2(clamp(nation.political_capital - cp_cost, 0.0, 100.0));
         nation.treasury_b = round2(nation.treasury_b - treasury_cost_b);
     }
     intel.shift_relation(player, &partner_iso, 5.0);
@@ -3122,7 +3078,7 @@ mod detailed_treaty_tests {
         );
         assert_eq!(
             trade.monthly_bonus_summary,
-            "+4% Export bilaterale • +0.08% PIL/anno • -5 bps Spread"
+            "+4% Export bilaterale • +0.08% PIL/anno • -5 pb Spread"
         );
         assert_eq!(
             trade.requirements_summary,
@@ -3132,7 +3088,7 @@ mod detailed_treaty_tests {
         assert!(defense.description.contains("nell’industria aerospaziale"));
         assert_eq!(
             defense.monthly_bonus_summary,
-            "+2.5 Forza Militare • +1.2 Stabilità • -5 bps Spread"
+            "+2.5 Forza Militare • +1.2 Stabilità • -5 pb Spread"
         );
         let non_aggression = treaty_meta(TreatyKind::NonAggression);
         assert_eq!(
@@ -3141,7 +3097,7 @@ mod detailed_treaty_tests {
         );
         assert_eq!(
             non_aggression.monthly_bonus_summary,
-            "-8 bps Spread sovrano • +1.5 Stabilità • Distensione progressiva"
+            "-8 pb Spread sovrano • +1.5 Stabilità • Distensione progressiva"
         );
     }
 
@@ -3432,27 +3388,7 @@ mod detailed_treaty_tests {
             Some("Relazioni insufficienti (-10): servono almeno +15.")
         );
 
-        let mut poor = nations.clone();
-        poor[italy_index].political_capital = 5.9;
-        let cp_block = evaluate_treaty_acceptance(
-            "380",
-            "724",
-            TreatyKind::PreferentialTrade,
-            &poor,
-            &intel,
-            &wars,
-            &diplomacy,
-            true,
-            0.0,
-        );
-        assert!(!cp_block.can_propose);
-        assert_eq!(
-            cp_block.blocker.as_deref(),
-            Some("Capitale Politico insufficiente (servono 10 CP, disponibili 5).")
-        );
-
         let mut broke = nations.clone();
-        broke[italy_index].political_capital = 100.0;
         broke[italy_index].treasury_b = -29.0;
         let treasury_block = evaluate_treaty_acceptance(
             "380",
@@ -3753,7 +3689,6 @@ mod detailed_treaty_tests {
         assert!(treaty.active);
         assert_eq!(diplomacy.treaties[0].kind, TreatyKind::PreferentialTrade);
 
-        assert_eq!(nations[italy_index].political_capital, 58.0);
         assert_eq!(nations[italy_index].treasury_b, 18.84);
         assert_eq!(nations[italy_index].stability_pct, 71.8);
         assert_eq!(nations[spain_index].stability_pct, 71.0);
@@ -3785,7 +3720,7 @@ mod detailed_treaty_tests {
         );
         assert_eq!(
             draft.body,
-            "Lorenzo Conti (Italia) e Lucia Morales (Spagna) ratificano l’intesa di Livello 2. Effetti: +4% Export bilaterale • +0.08% PIL/anno • -5 bps Spread."
+            "Lorenzo Conti (Italia) e Lucia Morales (Spagna) ratificano l’intesa di Livello 2. Effetti: +4% Export bilaterale • +0.08% PIL/anno • -5 pb Spread."
         );
         assert_eq!(draft.nation_iso, "724");
 
@@ -3796,7 +3731,6 @@ mod detailed_treaty_tests {
                 |treaty| treaty.kind == TreatyKind::PreferentialTrade && pair(treaty, "380", "724")
             ));
 
-        let pc_after = nations[italy_index].political_capital;
         let count_after = diplomacy.treaties.len();
         let duplicate = propose_detailed_treaty(
             "380",
@@ -3819,7 +3753,6 @@ mod detailed_treaty_tests {
             duplicate.message,
             "Esiste già un Commercio Pref. attivo con Spagna: puoi rinnovarlo dall’elenco."
         );
-        assert_eq!(nations[italy_index].political_capital, pc_after);
         assert_eq!(diplomacy.treaties.len(), count_after);
     }
 
@@ -3855,7 +3788,6 @@ mod detailed_treaty_tests {
         assert_eq!(treaty.kind, TreatyKind::EnergyCorridor);
         assert_eq!(treaty.level, 1);
         assert_eq!(treaty.expires_day, 723);
-        assert_eq!(nations[italy_index].political_capital, 56.0);
         assert_eq!(nations[italy_index].treasury_b, 16.84);
         assert_eq!(nations[italy_index].stability_pct, 71.8);
         assert_eq!(intel.relation("380", "724"), 28.0);
@@ -3882,7 +3814,7 @@ mod detailed_treaty_tests {
         );
         assert_eq!(
             result.news[0].body,
-            "Alessia Marchetti (Italia) e Fernando Reyes (Spagna) ratificano l’intesa di Livello 1. Effetti: +Capacità elettrica interconnessa • Rete più resiliente • -4 bps Spread."
+            "Alessia Marchetti (Italia) e Fernando Reyes (Spagna) ratificano l’intesa di Livello 1. Effetti: +Capacità elettrica interconnessa • Rete più resiliente • -4 pb Spread."
         );
         assert_eq!(result.news[0].nation_iso, "724");
 
@@ -3922,10 +3854,6 @@ mod detailed_treaty_tests {
             assert_eq!(treaty.level, 2);
             assert_eq!(treaty.expires_day, 4 + duration);
             assert!(treaty.active);
-            assert_eq!(
-                nations[italy_index].political_capital,
-                68.0 - meta.political_cost
-            );
             assert_eq!(
                 nations[italy_index].treasury_b,
                 round2(18.84 - treasury_cost)
@@ -3979,9 +3907,8 @@ mod detailed_treaty_tests {
         assert_eq!(result.treaty_index, None);
         assert_eq!(
             result.message,
-            "Spagna ha respinto il Accordo Commerciale Preferenziale (98%): Distanza ideologica tra i Governi. (-5 CP)"
+            "Spagna ha respinto il Accordo Commerciale Preferenziale (98%): Distanza ideologica tra i Governi."
         );
-        assert_eq!(nations[italy_index].political_capital, 63.0);
         assert_eq!(nations[italy_index].treasury_b, 18.84);
         assert_eq!(intel.relation("380", "724"), 76.0);
         assert_eq!(intel.relation("724", "380"), 76.0);
@@ -4016,7 +3943,7 @@ mod detailed_treaty_tests {
             true,
             0.0,
         );
-        let roll = deterministic_roll("treaty:0:380:724:preferential_trade:12:68");
+        let roll = deterministic_roll("treaty:0:380:724:preferential_trade:12");
         let result = propose_detailed_treaty(
             "380",
             &mut diplomacy,
@@ -4065,7 +3992,6 @@ mod detailed_treaty_tests {
         );
         assert_eq!(diplomacy.treaties[0].expires_day, 1450);
         assert_eq!(diplomacy.treaties[0].level, 3);
-        assert_eq!(nations[italy_index].political_capital, 62.0);
         assert_eq!(nations[italy_index].treasury_b, 18.84);
         assert_eq!(intel.relation("380", "250"), 75.0);
         assert_eq!(intel.relation("250", "380"), 75.0);
@@ -4113,7 +4039,6 @@ mod detailed_treaty_tests {
         );
         assert_eq!(diplomacy.treaties[index].level, 2);
         assert_eq!(diplomacy.treaties[index].expires_day, 1450);
-        assert_eq!(nations[italy_index].political_capital, 60.0);
         assert_eq!(nations[italy_index].treasury_b, 18.34);
         assert_eq!(
             result.news[0].title,
@@ -4258,26 +4183,6 @@ mod detailed_treaty_tests {
 
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         let italy_index = nation_index(&nations, "380");
-        nations[italy_index].political_capital = 5.0;
-        assert_eq!(
-            renew_treaty(
-                "380",
-                &mut diplomacy,
-                &mut intel,
-                &mut nations,
-                &wars,
-                0,
-                true,
-                0
-            )
-            .message,
-            "Capitale Politico insufficiente per il rinnovo (servono 6 CP)."
-        );
-        assert_eq!(nations[italy_index].political_capital, 5.0);
-        assert_eq!(diplomacy.treaties[0].expires_day, 1080);
-
-        let (mut diplomacy, mut intel, wars, mut nations) = world();
-        let italy_index = nation_index(&nations, "380");
         nations[italy_index].treasury_b = -30.0;
         let index = diplomacy
             .treaties
@@ -4334,7 +4239,6 @@ mod detailed_treaty_tests {
             "Trattato \"Accordo Commerciale Preferenziale Italia–Francia\" revocato (-10 relazioni con Francia)."
         );
         assert!(!diplomacy.treaties[0].active);
-        assert_eq!(nations[italy_index].political_capital, 65.0);
         assert_eq!(nations[italy_index].stability_pct, 70.5);
         assert_eq!(intel.relation("380", "250"), 60.0);
         assert_eq!(intel.relation("250", "380"), 60.0);
@@ -4465,7 +4369,6 @@ mod detailed_treaty_tests {
             .iter_mut()
             .find(|nation| nation.iso_num == "380")
             .expect("player");
-        player.political_capital = 95.0;
         player.treasury_b = 60.0;
         let outcome = hold_summit(
             "380",
@@ -4517,7 +4420,6 @@ mod detailed_treaty_tests {
         }
         let (mut diplomacy, mut intel, wars, mut nations) = world();
         let italy_idx = nations.iter().position(|n| n.iso_num == "380").unwrap();
-        nations[italy_idx].political_capital = 95.0;
         nations[italy_idx].treasury_b = 60.0;
         let tariffs_before = nations[italy_idx].tariffs();
         let outcome = hold_summit(

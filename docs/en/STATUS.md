@@ -5,6 +5,39 @@
 Summary of the native Rust engine, based on `main` at `0935ae8`. The Italian page also
 keeps the session-by-session log, with test counts and evidence for each change.
 
+**Political Capital (CP) removal — local changes (`#266`–`#276`, Option A, 2027-01-01):**
+implemented locally in the Rust engine with no new dependencies and no commit/push (see [ADR-rimozione-capitale-politico.md](../adr/ADR-rimozione-capitale-politico.md)):
+- `#266`–`#269`, `#272` Removed `political_capital` and `cab_political_capital` from `NationEconomy` and `SeedNation` (JSON backward compatibility verified in `save.rs`: older saves load cleanly and drop obsolete fields on re-save); replaced CP costs with cash/relations where meaningful, per-action cooldowns, and credibility/approval as consequences.
+- `#270` One active sanction package per nation pair (additional packages are rejected until the active one is lifted).
+- `#271`, `#273` Every crisis choice remains selectable without CP gates (`required_cp = 0.0`); event pacing slowed to `EVENT_MIN_INTERVAL_DAYS = 75` and `CRISIS_REPEAT_COOLDOWN_DAYS = 180`.
+- `#274` Explicit clock-blocking policy table documented in `native/src/ui/clock.rs` (`DecisionWindow`).
+- `#275` Replaced `HudKpi::PoliticalCapital` with `HudKpi::Credibility` (`Credibilità`, `campaign.credibility` / 100) in the HUD; removed all visible `CP`/`Capitale Politico` strings from `native/src/ui/`.
+Before/after HUD screenshots (`#275`) and the 2027–2036 manual playtest (`#277`) remain manual.
+
+**Milestone v1.14.0 — local changes (11 standalone issues: `#190`, `#191`, `#194`, `#196`, `#197`, `#204`, `#205`, `#215`, `#216`, `#224`, `#225`, 2027-01-01):**
+implemented locally in the Rust engine with no new dependencies and no commit/push:
+- `#215` In opposition, kept/broken promises shift the player party's polls instead of the rival government's approval, with explicit news text.
+- `#191` Non-EU spread emergency choice (`FMI`), non-Italian business association phrasing outside Italy, supercomputer news gated on operational AI data centers, and fixed `crisis_briefing_ministry` keyword matching (rent crisis → Economy).
+- `#216` Active scandals no longer shield the cabinet from new ones (cap 3); ignored scandals escalate at 3 months and force resignation at 6 months; "Scandali nel Governo" separated from "Consenso squadra di Governo".
+- `#190` Chokepoint flare-ups moved off fixed 135-day dates onto a saved `chokepoint_seed`, domestic ownership handling, subsea phrasing for `BalticSpine`, and "riaprire" restricted to `Blockaded` straits.
+- `#205` Shared 90-day cooldown (plus closing matching `CrisisAlert`s) between Red Phone and urgent energy/spread crises, referencing the prior choice.
+- `#197` Council aligned with crisis debt-financing (`events::funding_for`), only interrupts when at least one proposal is actionable, and warns when bill concessions push cash below zero.
+- `#196` "Mandato compiuto" modal lists reached objectives and clarifies the run continues until elections; added a `consolidation` follow-up objective.
+- `#204` Polls track approval throughout the legislature (no free drift for passive opposition), diminishing returns on clustered campaign actions, `PiazzaRally` capped at 4.8, and rival pushback.
+- `#194` Negative cash, high spread, war and strikes weigh on player government elections; closing balance flags relapsed objectives and reports party votes/seats.
+- `#224` / `#225` Year-3+ structural pressures softened for fragile states, caretaker government monthly deficit trimming with news, and political defeat after 3 government falls.
+Visual and audio verification on screen has not been performed (remains manual).
+
+**Milestone v1.13.0 — local changes (`#184`, `#186`, `#187`, `#203`, `#221`, `#247`, 2027-01-01):**
+implemented locally in the Rust engine with no new dependencies and no commit/push:
+- `#187` Consistent Italian terminology: `pb` instead of `bps` in player-facing text, `Abilità`/`Furtività` on recruitment messages, `Scala risoluzione` instead of `DPR`, `Kiev`/`Charkiv` place names, and duplicate city/province label suppression (`tier <= 2`).
+- `#184` Saves moved to the persistent per-user data directory outside `native/target/` with non-destructive legacy migration, timestamps formatted in local system time, and exact GDP formatting shared between HUD and save cards.
+- `#203` "Why it changed", quarterly reports and closing balances now surface crisis choices, Red Phone decisions, war, annexation and default; annexed power plants are excluded from newly built counts; player wars lead quarterly highlights; unexplained residuals appear as "Altro".
+- `#221` Tutorial expanded to 5 steps (goal/loss overview, 3 core actions, monthly reading), reset on new games controlled by Settings, and an `Obiettivo {pct}%` chip pinned in the top bar.
+- `#186` Same-day headline deduplication across `Crisi —` prefixes, front milestone news (±20/40/60/80%), deterministic named/codenamed Intelligence agents persisted in saves, and tooltips for `Ricerca` tracks and `Promesse` formulas.
+- `#247` "Edizione straordinaria" breaking-news cut-in (persistent queue inside `EventState`, automatic pause via `DecisionWindow::BreakingNews`, original procedural stinger `SfxKind::BreakingNews`, Settings toggle) plus rare deterministic foreign shocks (head-of-state death, assassination attempt) preceded by a warning rumor and gated by a 180-day cooldown.
+Visual and audio verification on screen has not been performed (remains manual).
+
 **Lighting and Satellite view (`#180`, `#185`, 2026-12-31):** bloom only above an exposed
 luminance threshold of 2.5 (additive composite), sun, environment map and ambient light
 rebalanced, less white snow, thinner atmosphere halo and weaker sun glint on the globe,
@@ -28,13 +61,13 @@ audio.
 | World simulation | 173 nations seeded from `native/assets/world_2026.json`; daily tick and monthly close |
 | Economy and taxes | GDP, growth, inflation, NAIRU unemployment recovery, debt, spread and GDP-scaled cash bounds; hydrocarbon royalties, financial-hub non-tax revenue and G7 domestic debt relief; GDP-proportional sovereign default thresholds with pre-default warning (`#84`) and persistent oil shocks (`#85`); 6 tax levers and 7 spending items confirmed together; bell-shaped Laffer curve; 3 selectable research programmes; AI retaliation to sanctions |
 | Energy | Six plant types; real daily grid load from active AI data centres (`#86`); base load versus intermittent balance; supplier reliability; 1–10 slots per real region, expandable; interactive placement on land only; blackout protection on plant decommissioning |
-| Politics | Bills take 15–30 days, with defectors, negotiation with single parties and coalition cohesion; elections and campaign; 30-day sustained legislature promises with causal news (`#87`); playable opposition with monthly CP recovery and 90-day outcome grace; debt crisis with GDP-scaled bailouts; optional quarterly report; 9 ministries |
+| Politics | Bills take 15–30 days, with defectors, negotiation with single parties and coalition cohesion; elections and campaign; 30-day sustained legislature promises with causal news (`#87`); playable opposition with cooldown-paced actions and 90-day outcome grace; debt crisis with GDP-scaled bailouts; optional quarterly report; 9 ministries |
 | Diplomacy and intelligence | 11 diplomatic actions; treaties to propose, renew and revoke; official summits on 6 tracks; alliances; trade, finance and energy sanctions; operational intelligence agency for all 173 playable nations with GDP-scaled covert budget floor |
 | Strategic layer | 5 playable 2026 scenarios calibrated per nation, GDP-scaled National Doctrine tree, sovereign AI data centres, 6 strategic straits, Red Phone |
 | War | Active fronts, peacetime defence with posture and modernisation effects (`#32`), co-belligerent allies, directives and reinforcement priorities, capitulation treaties up to full annexation, live AI geopolitics (`#88`) with bloc shifts and capped regional wars |
 | Map and globe | Flat map that tilts to 2.5D on zoom, with sculpted relief; 3D globe; Political and Satellite presentation; 6 colour modes; Italian labels |
 | 3D world | 24 embedded models for plants, cities, port, ships, aircraft and armies, with blackout, standby, construction and smoke states; animated ocean; seasonal clouds |
-| Interface | HUD with 6 KPIs (including Political Capital with committed bill CP), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
+| Interface | HUD with 6 KPIs (including Credibilità `/100`, replacing Political Capital in `#275`), next-deadline chip and breakdowns, rail, drawer with pinned Economy maneuver dock, foreign inspector with two-step war confirm, news ticker, 103 invented portraits, 173 vector flags |
 | Audio | Two 96-second procedural stems with crossfade on war and crisis, plus sound effects and stingers for votes, treaties, scandals and crises (`#32`); no audio files |
 | Saves | Validated multi-slot JSON, damaged-slot diagnostics, backup export and import |
 

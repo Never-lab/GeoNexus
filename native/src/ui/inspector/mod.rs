@@ -37,7 +37,6 @@ pub(crate) fn summit_availability(
     host_present: bool,
     guest_present: bool,
     role_government: bool,
-    political_capital: f64,
     treasury_b: f64,
 ) -> SummitAvailability {
     let host_missing = !host_present;
@@ -46,12 +45,13 @@ pub(crate) fn summit_availability(
         && cd_left == 0
         && host_present
         && guest_present
-        && political_capital >= meta.political_cost
         && (meta.treasury_cost_b == 0.0 || treasury_b - meta.treasury_cost_b >= -30.0);
     let cost_label = if cd_left > 0 {
         format!("{cd_left}g")
+    } else if meta.treasury_cost_b > 0.0 {
+        format_billions(meta.treasury_cost_b)
     } else {
-        format!("{:.0} CP", meta.political_cost)
+        format!("{}g", meta.cooldown_days)
     };
     SummitAvailability {
         enabled,
@@ -73,8 +73,8 @@ pub(crate) fn summit_tooltip(
         String::new()
     };
     let mut tooltip = format!(
-        "{} ({:.0} CP{treasury}) — {}",
-        meta.label, meta.political_cost, meta.effects_preview
+        "{} ({}g{treasury}) — {}",
+        meta.label, meta.cooldown_days, meta.effects_preview
     );
     if !host_present {
         tooltip.push_str(" [Dicastero vacante]");
@@ -96,7 +96,6 @@ pub(crate) fn summit_trust_note(trust: f64) -> String {
 pub(crate) fn map_summit_error(err: &str) -> String {
     match err {
         "vertice in ricarica" => "Vertice in ricarica".to_string(),
-        "capitale insufficiente" => "Capitale Politico insufficiente".to_string(),
         "cassa insufficiente" => "Fondi in cassa insufficienti".to_string(),
         "dicastero vacante" => "Dicastero vacante: nomina un ministro".to_string(),
         "guerra" => "Impossibile tenere vertici durante una guerra".to_string(),
@@ -427,8 +426,8 @@ pub(crate) fn draw_treaty_card(
         ui.add_space(2.0);
         ui.label(
             egui::RichText::new(format!(
-                "{:.0} CP{treasury} · {} gg · Rel. min {min_rel}",
-                meta.political_cost, meta.duration_days
+                "{} gg{treasury} · Rel. min {min_rel}",
+                meta.duration_days
             ))
             .size(12.0)
             .color(theme::TEXT_MUTED),
@@ -638,12 +637,14 @@ pub(crate) fn draw_summit_row(
                         &format!("Ricarica {}g", availability.cd_left),
                         theme::TEXT_WARN,
                     );
-                } else {
+                } else if meta.treasury_cost_b > 0.0 {
                     inspector_pill(
                         ui,
-                        &format!("{:.0} CP{treasury}", meta.political_cost),
+                        &format_billions(meta.treasury_cost_b),
                         theme::TEXT_SECONDARY,
                     );
+                } else {
+                    inspector_pill(ui, "Pronto", theme::TEXT_SECONDARY);
                 }
             });
         });
@@ -672,12 +673,9 @@ pub(crate) fn draw_summit_row(
             .wrap(),
         );
         ui.label(
-            egui::RichText::new(format!(
-                "Costo: {:.0} CP{treasury} · Ricarica: {} gg",
-                meta.political_cost, meta.cooldown_days
-            ))
-            .size(12.0)
-            .color(theme::TEXT_MUTED),
+            egui::RichText::new(format!("Ricarica: {} gg{treasury}", meta.cooldown_days))
+                .size(12.0)
+                .color(theme::TEXT_MUTED),
         );
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -873,7 +871,21 @@ pub(crate) fn draw_inspector(
                                     ),
                                 ),
                             ] {
-                                ui.horizontal(|ui| {
+                                let tooltip = (label == "Ricerca").then(|| {
+                                    format!(
+                                        "{}: {:.1}/{:.0}\n{}: {:.1}/{:.0}\n{}: {:.1}/{:.0}",
+                                        crate::economy::RESEARCH_PROGRAM_NAMES[0],
+                                        economy.research[0],
+                                        crate::economy::RESEARCH_THRESHOLDS[0],
+                                        crate::economy::RESEARCH_PROGRAM_NAMES[1],
+                                        economy.research[1],
+                                        crate::economy::RESEARCH_THRESHOLDS[1],
+                                        crate::economy::RESEARCH_PROGRAM_NAMES[2],
+                                        economy.research[2],
+                                        crate::economy::RESEARCH_THRESHOLDS[2],
+                                    )
+                                });
+                                let resp = ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(label)
                                             .size(12.0)
@@ -890,6 +902,11 @@ pub(crate) fn draw_inspector(
                                         },
                                     );
                                 });
+                                if let Some(tip) = tooltip {
+                                    resp.response
+                                        .on_hover_cursor(egui::CursorIcon::Help)
+                                        .on_hover_text(tip);
+                                }
                             }
                         });
                         if world.diplomacy.eu_federated && economy.has_alliance("UE") {

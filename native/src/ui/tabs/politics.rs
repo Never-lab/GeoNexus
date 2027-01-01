@@ -518,6 +518,7 @@ pub(crate) struct CampaignActionUi {
     pub(crate) title: &'static str,
     pub(crate) description: &'static str,
     pub(crate) summary: &'static str,
+    #[allow(dead_code)] // Legacy CP cost metadata retained for table alignment (#266).
     pub(crate) political_cost: f64,
     pub(crate) funds_cost_m: f64,
     pub(crate) cooldown_days: u32,
@@ -578,7 +579,7 @@ pub(crate) fn campaign_action_ui(action: crate::campaign::CampaignAction) -> Cam
             title: "Convention e raccolta fondi",
             description:
                 "Organizza la convention programmatica del tuo partito: ricarica i Fondi Campagna e consolida la credibilità del leader. Al governo è disponibile solo nei 180 giorni precedenti al voto.",
-            summary: "+$2.8M–$4.2M Fondi · +3 Credibilità · +2 Slancio · +40 XP (0 CP)",
+            summary: "+$2.8M–$4.2M Fondi · +3 Credibilità · +2 Slancio · +40 XP",
             political_cost: 0.0,
             funds_cost_m: 0.0,
             cooldown_days: 35,
@@ -730,17 +731,14 @@ pub(crate) fn draw_tab_politics(
     match politics_ui.tab {
         PoliticsSubTab::Situation => {
             let days = nation.next_election_day.saturating_sub(clock.day);
-            let committed_cp = crate::laws::committed_bill_cp(&nation);
             crate::theme::section().show(ui, |ui| {
                 ui.columns(3, |columns| {
-                    let cp_sub = (committed_cp > 0.0)
-                        .then(|| format!("{committed_cp:.0} CP impegnati (iter)"));
                     crate::theme::stat(
                         &mut columns[0],
-                        "Capitale politico",
-                        &format!("{:.0}/100", nation.political_capital.floor()),
+                        "Credibilità",
+                        &format!("{:.0}/100", world.campaign.credibility.round()),
                         crate::theme::TEXT_PRIMARY,
-                        cp_sub.as_deref(),
+                        None,
                     );
                     crate::theme::stat(
                         &mut columns[1],
@@ -763,7 +761,6 @@ pub(crate) fn draw_tab_politics(
                 });
             });
             if !government {
-                let capital = nation.political_capital;
                 let can_topple = can_topple_government(nation.approval_pct, nation.stability_pct);
                 let mut action: Option<crate::politics::OppositionAction> = None;
                 crate::theme::section()
@@ -810,7 +807,7 @@ pub(crate) fn draw_tab_politics(
                         let obs_label = if obs_cd > 0 {
                             format!("{obs_cd}g")
                         } else {
-                            "10 CP".into()
+                            "Avvia".into()
                         };
                         let obs_desc = format!(
                             "Logora la maggioranza e blocca l'agenda: Stabilità -4.5%, Coesione -4%, Tensioni +2.5% (attesa {}g, resa {obs_eff}%).",
@@ -823,12 +820,8 @@ pub(crate) fn draw_tab_politics(
                             false,
                             &obs_label,
                             ButtonVariant::Secondary,
-                            obs_cd == 0 && capital >= obs_action.cp_cost(),
-                            if obs_cd > 0 {
-                                "Azione in attesa"
-                            } else {
-                                "Servono 10 CP"
-                            },
+                            obs_cd == 0,
+                            "Azione in attesa",
                         ) {
                             action = Some(obs_action);
                         }
@@ -842,7 +835,7 @@ pub(crate) fn draw_tab_politics(
                         let sb_label = if sb_cd > 0 {
                             format!("{sb_cd}g")
                         } else {
-                            "14 CP".into()
+                            "Presenta".into()
                         };
                         let sb_desc = format!(
                             "Bilancio alternativo in Aula: balzo nei sondaggi (+4.4%) e pressione su ceto medio/imprese (attesa {}g, resa {sb_eff}%).",
@@ -855,12 +848,8 @@ pub(crate) fn draw_tab_politics(
                             false,
                             &sb_label,
                             ButtonVariant::Secondary,
-                            sb_cd == 0 && capital >= sb_action.cp_cost(),
-                            if sb_cd > 0 {
-                                "Azione in attesa"
-                            } else {
-                                "Servono 14 CP"
-                            },
+                            sb_cd == 0,
+                            "Azione in attesa",
                         ) {
                             action = Some(sb_action);
                         }
@@ -876,7 +865,7 @@ pub(crate) fn draw_tab_politics(
                         let nc_wait =
                             crate::politics::no_confidence_wait_note(&world.campaign, clock.day);
                         let mut confidence_desc = format!(
-                            "Voto in Aula (soglia {}): stima {} sì / {} no (franchi tiratori: {}). Richiede Consenso < 42% (ora {:.0}%) o Stabilità < 45% (ora {:.0}%). Costo: 20 CP, attesa {}g.",
+                            "Voto in Aula (soglia {}): stima {} sì / {} no (franchi tiratori: {}). Richiede Consenso < 42% (ora {:.0}%) o Stabilità < 45% (ora {:.0}%). Attesa {}g.",
                             nc_vote.majority_needed,
                             nc_vote.for_seats,
                             nc_vote.against_seats,
@@ -899,9 +888,9 @@ pub(crate) fn draw_tab_politics(
                             } else {
                                 ButtonVariant::Secondary
                             },
-                            nc_cd == 0 && can_topple && capital >= nc_action.cp_cost(),
+                            nc_cd == 0 && can_topple,
                             nc_wait.as_deref().unwrap_or(
-                                "Richiede Consenso Gov < 42% o Stabilità < 45% e 20 CP",
+                                "Richiede Consenso Gov < 42% o Stabilità < 45%",
                             ),
                         ) {
                             action = Some(nc_action);
@@ -1056,30 +1045,6 @@ pub(crate) fn draw_tab_politics(
                     let margin =
                         (forecast_ref.yes_seats as i32 - forecast_ref.no_seats as i32).abs();
                     let tight = margin <= (f64::from(nation.total_seats) * 0.14).ceil() as i32;
-                    let remaining_cp = crate::laws::committed_bill_cp(&nation);
-                    if remaining_cp > 0.0 {
-                        let cp_ok = nation.political_capital >= remaining_cp;
-                        let cp_msg = if cp_ok {
-                            format!(
-                                "Saldo CP al voto: {remaining_cp:.0} CP (disponibili: {:.0} CP)",
-                                nation.political_capital.floor()
-                            )
-                        } else {
-                            format!(
-                                "Attenzione CP al voto: servono {remaining_cp:.0} CP (disponibili: {:.0} CP) — rischio bocciatura o penalità!",
-                                nation.political_capital.floor()
-                            )
-                        };
-                        ui.label(
-                            egui::RichText::new(cp_msg)
-                                .size(12.0)
-                                .color(if cp_ok {
-                                    crate::theme::TEXT_SECONDARY
-                                } else {
-                                    crate::theme::TEXT_DANGER
-                                }),
-                        );
-                    }
                     ui.label(
                         egui::RichText::new(format!(
                             "Proiezione attuale: {} Sì · {} No · {} Ast.{}",
@@ -1121,30 +1086,37 @@ pub(crate) fn draw_tab_politics(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let can_deal = government
-                                            && !offer.already_negotiated
-                                            && nation.political_capital >= offer.cp_cost;
+                                        let can_deal = government && !offer.already_negotiated;
                                         let btn_text = if offer.already_negotiated {
                                             "Accordo chiuso".to_string()
                                         } else {
                                             format!(
-                                                "Tratta (-{:.0} CP, -{})",
-                                                offer.cp_cost,
+                                                "Tratta (-{})",
                                                 crate::economy::format_billions(
                                                     offer.treasury_cost_b
                                                 )
                                             )
                                         };
-                                        if theme::button_enabled(
+                                        let resp = theme::button_enabled(
                                             ui,
                                             &btn_text,
                                             ButtonVariant::Secondary,
                                             ButtonSize::Small,
                                             can_deal,
-                                        )
-                                        .clicked()
-                                            && can_deal
+                                        );
+                                        let resp = if offer.treasury_cost_b > 0.0
+                                            && nation.treasury_b - offer.treasury_cost_b < 0.0
                                         {
+                                            resp.on_hover_text(format!(
+                                                "Attenzione: la cassa scenderà sotto zero ({}). La parte scoperta peserà su debito e spread.",
+                                                crate::economy::format_billions(
+                                                    nation.treasury_b - offer.treasury_cost_b
+                                                )
+                                            ))
+                                        } else {
+                                            resp
+                                        };
+                                        if resp.clicked() && can_deal {
                                             negotiate_party = Some(offer.party_id.clone());
                                         }
                                     },
@@ -1187,20 +1159,12 @@ pub(crate) fn draw_tab_politics(
                 .required_alliance()
                 .is_some_and(|alliance| !nation.has_alliance(alliance));
             let bill_in_progress = nation.active_bill.is_some();
-            let base_cost = selected_law.political_cost()
-                + if politics_ui.use_concessions {
-                    10.0
-                } else {
-                    0.0
-                };
-            let cost = nation.reform_cost(base_cost, clock.day);
             let tired = nation.recent_reforms(clock.day);
             if tired > 0 {
                 ui.label(
                     egui::RichText::new(format!(
-                        "Stanchezza del presidente: {tired} riforme in {} giorni, i CP costano ×{:.1}. Il primo sconto torna tra {} giorni.",
+                        "Stanchezza del presidente: {tired} riforme in {} giorni. La finestra si libera tra {} giorni.",
                         crate::laws::REFORM_FATIGUE_DAYS,
-                        nation.fatigue_multiplier(clock.day),
                         nation.fatigue_days_left(clock.day)
                     ))
                     .size(12.0)
@@ -1213,9 +1177,12 @@ pub(crate) fn draw_tab_politics(
                         crate::theme::section_title(ui, selected_law.title);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                             ui.label(
-                                egui::RichText::new(format!("{cost:.0} CP"))
-                                    .size(12.0)
-                                    .color(crate::theme::ACCENT_BRASS),
+                                egui::RichText::new(format!(
+                                    "{}g iter",
+                                    crate::laws::debate_days(selected_law)
+                                ))
+                                .size(12.0)
+                                .color(crate::theme::TEXT_MUTED),
                             );
                         });
                     });
@@ -1244,7 +1211,7 @@ pub(crate) fn draw_tab_politics(
                             politics_ui.use_concessions = !politics_ui.use_concessions;
                         }
                         ui.label(
-                            egui::RichText::new("Mediazione e concessioni (+10 CP)")
+                            egui::RichText::new("Mediazione e concessioni")
                                 .size(13.0)
                                 .color(crate::theme::TEXT_PRIMARY),
                         );
@@ -1304,12 +1271,10 @@ pub(crate) fn draw_tab_politics(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if active {
-                                let repeal_cp = nation
-                                    .reform_cost(crate::laws::repeal_cost(selected_law), clock.day);
-                                let can_repeal = government && nation.political_capital >= repeal_cp;
+                                let can_repeal = government;
                                 let repeal_btn = theme::button_enabled(
                                     ui,
-                                    &format!("Abroga (-{repeal_cp:.0} CP)"),
+                                    "Abroga",
                                     ButtonVariant::Danger,
                                     ButtonSize::Small,
                                     can_repeal,
@@ -1340,8 +1305,7 @@ pub(crate) fn draw_tab_politics(
                                 let can_propose = government
                                     && !bill_in_progress
                                     && !exclusive_blocked
-                                    && !alliance_blocked
-                                    && nation.political_capital >= cost;
+                                    && !alliance_blocked;
                                 let days = crate::laws::debate_days(selected_law);
                                 let label = if bill_in_progress {
                                     "Iter in corso".to_string()
@@ -1360,10 +1324,8 @@ pub(crate) fn draw_tab_politics(
                                         "Attendi la chiusura dell'iter parlamentare in corso"
                                     } else if !government {
                                         "Solo il Governo può proporre leggi"
-                                    } else if exclusive_blocked || alliance_blocked {
-                                        "Prerequisiti della legge non soddisfatti"
                                     } else {
-                                        "Capitale politico insufficiente"
+                                        "Prerequisiti della legge non soddisfatti"
                                     })
                                 } else {
                                     propose
@@ -1472,8 +1434,8 @@ pub(crate) fn draw_tab_politics(
                             } else {
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "{:.0} CP",
-                                        nation.reform_cost(law.political_cost(), clock.day)
+                                        "{}g",
+                                        crate::laws::debate_days(law)
                                     ))
                                     .size(13.0)
                                     .color(crate::theme::TEXT_MUTED),
@@ -1590,7 +1552,6 @@ pub(crate) fn draw_tab_politics(
         PoliticsSubTab::Elections => {
             let campaign = world.campaign.clone();
             let day = clock.day;
-            let capital = nation.political_capital;
             // Campaign KPI row (web CampaignPanel: resources).
             ui.add_space(14.0);
             ui.columns(3, |columns| {
@@ -1650,9 +1611,8 @@ pub(crate) fn draw_tab_politics(
                 );
                 let fundraiser_locked = is_fundraiser
                     && !crate::campaign::fundraiser_available(&campaign, &nation, day);
-                let lack_cp = capital < meta.political_cost;
                 let lack_funds = campaign.funds_m < meta.funds_cost_m;
-                let enabled = cd_left == 0 && !fundraiser_locked && !lack_cp && !lack_funds;
+                let enabled = cd_left == 0 && !fundraiser_locked && !lack_funds;
                 let button_label = if cd_left > 0 {
                     format!("{cd_left}g")
                 } else if fundraiser_locked {
@@ -1666,23 +1626,13 @@ pub(crate) fn draw_tab_politics(
                     format!("Disponibile tra {cd_left} giorni")
                 } else if fundraiser_locked {
                     "Al governo disponibile solo entro 180 giorni dal voto".to_string()
-                } else if lack_cp {
-                    format!("Servono {:.0} CP", meta.political_cost)
                 } else if lack_funds {
                     format!("Servono ${:.1}M di fondi", meta.funds_cost_m)
                 } else {
                     String::new()
                 };
-                let cost_line = if meta.political_cost > 0.0 || meta.funds_cost_m > 0.0 {
-                    let funds = if meta.funds_cost_m > 0.0 {
-                        format!(" · ${:.1}M", meta.funds_cost_m)
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "{:.0} CP{funds} · ogni {}g",
-                        meta.political_cost, meta.cooldown_days
-                    )
+                let cost_line = if meta.funds_cost_m > 0.0 {
+                    format!("${:.1}M · ogni {}g", meta.funds_cost_m, meta.cooldown_days)
                 } else {
                     format!("Nessun costo · ogni {}g", meta.cooldown_days)
                 };
@@ -1746,7 +1696,7 @@ pub(crate) fn draw_tab_politics(
             ui.add_space(2.0);
             if government {
                 let days_to_election = nation.next_election_day.saturating_sub(day);
-                let can_snap = days_to_election > 95 && capital >= 15.0;
+                let can_snap = days_to_election > 95;
                 crate::theme::notice(crate::theme::ACCENT_AMBER)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -1767,11 +1717,9 @@ pub(crate) fn draw_tab_politics(
                                         can_snap,
                                     );
                                     let button = if can_snap {
-                                        button.on_hover_text("Convoca elezioni anticipate tra 90 giorni (15 CP)")
-                                    } else if days_to_election <= 95 {
-                                        button.on_hover_text("Elezioni già imminenti (≤ 95 giorni)")
+                                        button.on_hover_text("Convoca elezioni anticipate tra 90 giorni")
                                     } else {
-                                        button.on_hover_text("Servono 15 CP")
+                                        button.on_hover_text("Elezioni già imminenti (≤ 95 giorni)")
                                     };
                                     if button.clicked() && can_snap {
                                         pending_snap = true;
@@ -1782,7 +1730,7 @@ pub(crate) fn draw_tab_politics(
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(
-                                    "Sfrutta i sondaggi favorevoli e convoca il voto tra 90 giorni per consolidare la maggioranza (Costo: 15 CP).",
+                                    "Sfrutta i sondaggi favorevoli e convoca il voto tra 90 giorni per consolidare la maggioranza.",
                                 )
                                 .size(13.0)
                                 .color(crate::theme::TEXT_MUTED_COOL),

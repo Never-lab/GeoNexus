@@ -951,7 +951,6 @@ mod tests {
         war.loser.clear();
         run.advance(40);
         nation_mut(&mut run, "434").war_exhaustion = 95.0;
-        nation_mut(&mut run, "380").political_capital = 90.0;
         let day = run.clock.day;
         crate::foreign::act(
             "380",

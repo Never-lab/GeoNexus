@@ -43,7 +43,7 @@ The interface and part of the code use Italian terms.
 | Stato, Governo, Economia, Energia | State, Government, Economy, Energy (tabs) |
 | Politica, Mondo, Guerra, Notizie | Politics, World, War, News (tabs) |
 | Manovra di Bilancio | Budget package (taxes and spending confirmed together) |
-| Capitale Politico (CP) | Political Capital |
+| Credibilità | Credibility (0–100 reputation KPI; replaced Political Capital in `#266`–`#275`) |
 | franchi tiratori | defectors who vote against their own party in secret |
 | Dottrina Nazionale | National Doctrine |
 | Telefono Rosso | Red Phone (leader-to-leader crisis call) |

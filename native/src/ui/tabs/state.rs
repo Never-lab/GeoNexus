@@ -967,28 +967,68 @@ pub(crate) fn draw_promises(
                     (crate::theme::TEXT_MUTED, crate::theme::METER_NEUTRAL)
                 }
             };
-            draw_progress_row(
-                ui,
-                &promise.title,
-                (&promise_status_text(promise, day), color),
-                Some(if promise.completion_reason.is_empty() {
-                    &promise.summary
-                } else {
-                    &promise.completion_reason
-                }),
-                promise.progress as f32 / 100.0,
-                bar,
-                &if promise.hold_days > 0 && promise.status == crate::mandate::PromiseStatus::Active
-                {
+            let formula_tip = match promise.metric.as_str() {
+                "promise_energy" => {
                     format!(
-                        "Regge da {}/{} g",
-                        promise.hold_days,
+                        "Formula: 75% copertura rete (da 90% a {:.0}%) + 25% se indice bollette <= 114.",
+                        promise.target
+                    )
+                }
+                "promise_energy_invest" => {
+                    format!(
+                        "Formula: 70% nuove centrali ({:.0} richieste) + 15% se rete >= 106% + 15% se bollette <= 114.",
+                        promise.target
+                    )
+                }
+                "promise_fiscal" => {
+                    format!(
+                        "Formula: 60% discesa spread (target {:.0} pb) + 40% saldo mensile verso il pareggio.",
+                        promise.target
+                    )
+                }
+                "promise_growth" => {
+                    format!(
+                        "Formula: 70% crescita PIL (target {:+.1}%) + 30% se la disoccupazione scende di 0.4 pt.",
+                        promise.target
+                    )
+                }
+                _ => {
+                    format!(
+                        "Avanzamento verso la soglia target ({:.1}) da mantenere per {} giorni.",
+                        promise.target,
                         crate::mandate::PROMISE_HOLD_DAYS
                     )
-                } else {
-                    format!("{}%", promise.progress)
-                },
-            );
+                }
+            };
+            let row_resp = ui.vertical(|ui| {
+                draw_progress_row(
+                    ui,
+                    &promise.title,
+                    (&promise_status_text(promise, day), color),
+                    Some(if promise.completion_reason.is_empty() {
+                        &promise.summary
+                    } else {
+                        &promise.completion_reason
+                    }),
+                    promise.progress as f32 / 100.0,
+                    bar,
+                    &if promise.hold_days > 0
+                        && promise.status == crate::mandate::PromiseStatus::Active
+                    {
+                        format!(
+                            "Regge da {}/{} g",
+                            promise.hold_days,
+                            crate::mandate::PROMISE_HOLD_DAYS
+                        )
+                    } else {
+                        format!("{}%", promise.progress)
+                    },
+                );
+            });
+            row_resp
+                .response
+                .on_hover_cursor(egui::CursorIcon::Help)
+                .on_hover_text(formula_tip);
         }
     });
 }
@@ -1332,8 +1372,7 @@ fn draw_doctrine_tree(
                                 );
                             } else {
                                 let label = format!(
-                                    "Adotta ({:.0} CP · ${:.1}B)",
-                                    node.cp_cost,
+                                    "Adotta (${:.1}B)",
                                     crate::nexus::doctrine_cost_b(node, player.gdp_b)
                                 );
                                 let btn = theme::button_enabled(

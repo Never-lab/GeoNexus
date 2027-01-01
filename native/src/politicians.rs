@@ -100,7 +100,7 @@ pub static MINISTRY_METAS: [MinistryMeta; 9] = [
         label: "Capo del Governo",
         short_label: "Premier",
         description: "Guida l’indirizzo politico dell’esecutivo, coordina la coalizione parlamentare e rappresenta la nazione nei vertici internazionali.",
-        primary_impact: "Stabilità, Capitale Politico, Consenso e Voti in Aula",
+        primary_impact: "Stabilità, Credibilità, Consenso e Voti in Aula",
         icon_key: "crown",
     },
     MinistryMeta {
@@ -197,7 +197,7 @@ pub static TRAIT_METAS: [TraitMeta; 14] = [
         label: "Falco dei Conti",
         description: "Rigoroso custode dell’equilibrio di bilancio, molto apprezzato dagli investitori internazionali ma poco incline a sussidi.",
         tone: "mixed",
-        effects_summary: "-12 bps Spread • +1.8% Gettito • -0.6 Consenso",
+        effects_summary: "-12 pb Spread • +1.8% Gettito • -0.6 Consenso",
     },
     TraitMeta {
         id: TraitId::CharismaticOrator,
@@ -211,7 +211,7 @@ pub static TRAIT_METAS: [TraitMeta; 14] = [
         label: "Tessitore Diplomatico",
         description: "Esperto di negoziati multilaterali con una fitta rete di relazioni nelle cancellerie straniere.",
         tone: "positive",
-        effects_summary: "+20% Efficacia Diplomatica • -4 bps Spread",
+        effects_summary: "+20% Efficacia Diplomatica • -4 pb Spread",
     },
     TraitMeta {
         id: TraitId::EnergyTechnocrat,
@@ -239,7 +239,7 @@ pub static TRAIT_METAS: [TraitMeta; 14] = [
         label: "Tribuno Populista",
         description: "Linguaggio diretto che scalda le piazze e l’elettorato, ma insospettisce i mercati obbligazionari.",
         tone: "mixed",
-        effects_summary: "+1.8 Consenso • +4% Voti • +8 bps Spread",
+        effects_summary: "+1.8 Consenso • +4% Voti • +8 pb Spread",
     },
     TraitMeta {
         id: TraitId::GreenVisionary,
@@ -331,6 +331,7 @@ pub struct DirectiveMeta {
     pub title: &'static str,
     pub subtitle: &'static str,
     pub description: &'static str,
+    #[allow(dead_code)] // Legacy CP cost metadata retained for table alignment (#266).
     pub political_cost: f64,
     /// For the reference economy: what a nation pays is `cost_b` (#219).
     pub treasury_cost_b: f64,
@@ -1274,6 +1275,7 @@ pub fn generate_procedural_politician(opts: GenerateOptions<'_>) -> Politician {
         portrait_key: None,
         in_scandal: false,
         scandal_headline: None,
+        scandal_months: 0,
         tenure_days,
     }
 }

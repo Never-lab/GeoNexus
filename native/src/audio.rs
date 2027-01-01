@@ -93,11 +93,12 @@ pub enum SfxKind {
     TreatySigned,
     Scandal,
     CriticalAlert,
+    BreakingNews,
 }
 
 impl SfxKind {
     #[cfg(test)]
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::UiClick,
         Self::NationSelect,
         Self::Pause,
@@ -108,6 +109,7 @@ impl SfxKind {
         Self::TreatySigned,
         Self::Scandal,
         Self::CriticalAlert,
+        Self::BreakingNews,
     ];
 
     pub fn seconds(self) -> f32 {
@@ -121,6 +123,7 @@ impl SfxKind {
             Self::TreatySigned => 0.52,
             Self::Scandal => 0.30,
             Self::CriticalAlert => 0.62,
+            Self::BreakingNews => 0.85,
         }
     }
 }
@@ -353,6 +356,7 @@ pub struct AudioAssets {
     pub treaty_signed: Handle<SynthClip>,
     pub scandal: Handle<SynthClip>,
     pub critical_alert: Handle<SynthClip>,
+    pub breaking_news: Handle<SynthClip>,
 }
 
 impl AudioAssets {
@@ -368,6 +372,7 @@ impl AudioAssets {
             SfxKind::TreatySigned => &self.treaty_signed,
             SfxKind::Scandal => &self.scandal,
             SfxKind::CriticalAlert => &self.critical_alert,
+            SfxKind::BreakingNews => &self.breaking_news,
         }
     }
 }
@@ -496,6 +501,7 @@ fn setup_audio_assets(mut commands: Commands, mut clips: ResMut<Assets<SynthClip
     let treaty_signed = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::TreatySigned)));
     let scandal = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::Scandal)));
     let critical_alert = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::CriticalAlert)));
+    let breaking_news = clips.add(SynthClip::from_mono(synth_sfx(SfxKind::BreakingNews)));
     commands.insert_resource(AudioAssets {
         ui_click,
         nation_select,
@@ -507,6 +513,7 @@ fn setup_audio_assets(mut commands: Commands, mut clips: ResMut<Assets<SynthClip
         treaty_signed,
         scandal,
         critical_alert,
+        breaking_news,
     });
 }
 
@@ -2066,6 +2073,7 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
         SfxKind::TreatySigned => 0.52,
         SfxKind::Scandal => 0.30,
         SfxKind::CriticalAlert => 0.62,
+        SfxKind::BreakingNews => 0.85,
     };
     let n = (seconds * sr).round() as usize;
     let mut out = vec![0.0f32; n];
@@ -2249,6 +2257,31 @@ pub fn synth_sfx_at(kind: SfxKind, sample_rate: u32) -> Vec<f32> {
                 *sample = value as f32;
             }
         }
+        SfxKind::BreakingNews => {
+            // Short original broadcast stinger (low pulse + rising brass triad).
+            let notes = [
+                (293.66f64, 0.0f64, 0.14f64, 0.12f64),
+                (440.00, 0.14, 0.14, 0.12),
+                (587.33, 0.28, 0.18, 0.13),
+                (440.00, 0.48, 0.34, 0.11),
+            ];
+            for (i, sample) in out.iter_mut().enumerate() {
+                let t = i as f64 / sr;
+                let mut value = 0.0;
+                for (freq, offset, dur, amp) in notes {
+                    if t < offset || t > offset + dur + 0.02 {
+                        continue;
+                    }
+                    let local = t - offset;
+                    let phase = TAU * freq * local;
+                    let wave =
+                        phase.sin() + 0.28 * (2.0 * phase).sin() + 0.12 * (3.0 * phase).sin();
+                    let env = envelope(t, offset, offset + 0.012, amp, offset + dur);
+                    value += wave * env;
+                }
+                *sample = value.clamp(-0.95, 0.95) as f32;
+            }
+        }
     }
     render_master(&mut out, sample_rate);
     out
@@ -2327,6 +2360,7 @@ mod tests {
             (SfxKind::TreatySigned, 24_960),
             (SfxKind::Scandal, 14_400),
             (SfxKind::CriticalAlert, 29_760),
+            (SfxKind::BreakingNews, 40_800),
         ];
         let mut clips: Vec<(SfxKind, Vec<f32>)> = Vec::new();
         for (kind, len) in expected {
@@ -2724,41 +2758,34 @@ mod tests {
     #[test]
     fn a_vote_plays_its_own_stinger_exactly_once() {
         use crate::{nexus::ScenarioId, sim::harness::Run};
-        for (funded, expected) in [(true, SfxKind::LawPassed), (false, SfxKind::LawRejected)] {
+        for (passes, expected) in [(true, SfxKind::LawPassed), (false, SfxKind::LawRejected)] {
             let mut run = Run::new("380", ScenarioId::Sandbox2026, 7);
             let italy = run
                 .nations
                 .iter_mut()
                 .find(|nation| nation.iso_num == "380")
                 .expect("Italy");
-            italy.political_capital = 100.0;
             crate::laws::introduce_bill(italy, true, "anti_corruption_digital", true, 0)
                 .expect("bill");
-            if !funded {
-                // The unpaid balance sinks the bill at the final vote.
-                italy.political_capital = 0.0;
-            }
             for party in &mut italy.parties {
-                party.in_coalition = true;
+                party.in_coalition = passes;
+                if !passes {
+                    party.econ_axis = 1.0;
+                    party.social_axis = 1.0;
+                    party.green_axis = -1.0;
+                }
             }
             let mut app = stinger_app(run.player().clone());
             let mut votes = Vec::new();
             for _ in 0..90 {
                 run.advance(1);
-                if !funded && run.player().active_bill.is_some() {
-                    run.nations
-                        .iter_mut()
-                        .find(|nation| nation.iso_num == "380")
-                        .expect("Italy")
-                        .political_capital = 0.0;
-                }
                 set_nation(&mut app, run.clock.day, run.player());
                 votes = asked(&app)
                     .into_iter()
                     .filter(|kind| matches!(kind, SfxKind::LawPassed | SfxKind::LawRejected))
                     .collect();
             }
-            assert_eq!(run.player().has_law("anti_corruption_digital"), funded);
+            assert_eq!(run.player().has_law("anti_corruption_digital"), passes);
             assert_eq!(votes, vec![expected]);
         }
     }
@@ -2803,7 +2830,6 @@ mod tests {
     #[test]
     fn a_bill_dropped_without_a_vote_is_silent() {
         let mut nation = crate::economy::economy_for("380").expect("Italy");
-        nation.political_capital = 100.0;
         let before = nation.clone();
         crate::laws::introduce_bill(&mut nation, true, "anti_corruption_digital", false, 10)
             .expect("bill");

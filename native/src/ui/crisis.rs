@@ -12,23 +12,10 @@ pub(crate) fn crisis_choice_button_state(
     choice: &crate::events::PendingChoice,
     player: Option<&NationEconomy>,
 ) -> bool {
-    let available_cp = player.map(|nation| nation.political_capital);
-    let lack_cp =
-        choice.required_cp > 0.0 && available_cp.is_some_and(|cp| cp + 1e-9 < choice.required_cp);
     let borrowed_b = player.map_or(0.0, |nation| {
         crate::events::funding_for(nation, (-choice.treasury_delta_b).max(0.0)).borrowed_b
     });
     let mut warnings: Vec<(String, egui::Color32)> = Vec::new();
-    if lack_cp {
-        let have = available_cp.unwrap_or(0.0).floor().max(0.0);
-        warnings.push((
-            format!(
-                "Capitale Politico insufficiente: servono {:.0} CP (disponibili: {have:.0})",
-                choice.required_cp
-            ),
-            crate::theme::TEXT_DANGER,
-        ));
-    }
     if borrowed_b > 0.0 {
         let debt_note = format!(
             "Cassa insufficiente: {} saranno aggiunti al debito pubblico, senza passare dalla cassa.",
@@ -40,24 +27,8 @@ pub(crate) fn crisis_choice_button_state(
     let width = ui.available_width().max(220.0);
     let wrap = (width - 28.0).max(80.0);
     let mut lines: Vec<_> = [
-        (
-            &choice.label,
-            14.0,
-            if lack_cp {
-                crate::theme::TEXT_MUTED
-            } else {
-                crate::theme::TEXT_PRIMARY
-            },
-        ),
-        (
-            &choice.description,
-            13.0,
-            if lack_cp {
-                crate::theme::TEXT_MUTED
-            } else {
-                crate::theme::TEXT_SECONDARY
-            },
-        ),
+        (&choice.label, 14.0, crate::theme::TEXT_PRIMARY),
+        (&choice.description, 13.0, crate::theme::TEXT_SECONDARY),
         (&choice.preview, 12.0, crate::theme::TEXT_MUTED),
     ]
     .into_iter()
@@ -72,9 +43,7 @@ pub(crate) fn crisis_choice_button_state(
         lines.push(ui.painter().layout(text.clone(), font, *color, wrap));
     }
     let height = 20.0 + lines.iter().map(|line| line.size().y + 4.0).sum::<f32>();
-    let (rect, response) = ui
-        .add_enabled_ui(!lack_cp, |ui| theme::tile(ui, egui::vec2(width, height)))
-        .inner;
+    let (rect, response) = theme::tile(ui, egui::vec2(width, height));
     let mut y = rect.top() + 12.0;
     for line in lines {
         let line_height = line.size().y;
@@ -85,16 +54,7 @@ pub(crate) fn crisis_choice_button_state(
         );
         y += line_height + 4.0;
     }
-    if lack_cp {
-        let have = available_cp.unwrap_or(0.0).floor().max(0.0);
-        let _ = response.on_disabled_hover_text(format!(
-            "Richiede {:.0} CP (disponibili: {have:.0})",
-            choice.required_cp
-        ));
-        false
-    } else {
-        response.clicked()
-    }
+    response.clicked()
 }
 
 /// Infers the most relevant cabinet ministry to brief the player on a crisis
@@ -115,13 +75,17 @@ fn crisis_briefing_ministry(title: &str, desc: &str) -> Ministry {
         || lower.contains("stretto")
     {
         Ministry::Defense
-    } else if lower.contains("spread")
+    } else if lower.contains("affitt")
+        || lower.contains("casa")
+        || lower.contains("immobili")
+        || lower.contains("spread")
         || lower.contains("debito")
         || lower.contains("inflaz")
         || lower.contains("pil")
         || lower.contains("banca")
         || lower.contains("tass")
         || lower.contains("mercati")
+        || lower.contains("mutu")
     {
         Ministry::Economy
     } else if lower.contains("cyber")
@@ -130,7 +94,9 @@ fn crisis_briefing_ministry(title: &str, desc: &str) -> Ministry {
         || lower.contains("intel")
     {
         Ministry::Intelligence
-    } else if lower.contains("ester")
+    } else if lower.contains("affari esteri")
+        || lower.contains("politica estera")
+        || lower.contains("ministro degli esteri")
         || lower.contains("diplom")
         || lower.contains("sanzion")
         || lower.contains("alleanz")
@@ -586,10 +552,18 @@ pub(crate) fn draw_outcome_modal(
                         }
                         _ => String::new(),
                     };
+                    let is_mandate_done = outcome == "Mandato compiuto";
+                    let done_text = if is_mandate_done {
+                        "Tutti gli obiettivi iniziali sono stati completati. La partita continua fino alle prossime elezioni con nuovi obiettivi di consolidamento.".to_string()
+                    } else {
+                        String::new()
+                    };
                     let detail = if is_occupied || is_annexed {
                         occupation_text.as_str()
                     } else if is_debt_crisis || is_gov_fall {
                         crisis_text.as_str()
+                    } else if is_mandate_done {
+                        done_text.as_str()
                     } else {
                         outcome.as_str()
                     };
@@ -601,6 +575,22 @@ pub(crate) fn draw_outcome_modal(
                         )
                         .wrap(),
                     );
+                    if is_mandate_done && !world.mandate.objectives.is_empty() {
+                        ui.add_space(10.0);
+                        for obj in &world.mandate.objectives {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "• {} — {:.1} / {:.1} ({})",
+                                    obj.title,
+                                    obj.current,
+                                    obj.target,
+                                    if obj.done { "raggiunto" } else { "in corso" }
+                                ))
+                                .size(12.5)
+                                .color(crate::theme::TEXT_PRIMARY),
+                            );
+                        }
+                    }
                     if is_debt_crisis {
                         ui.add_space(12.0);
                         ui.spacing_mut().item_spacing.y = 8.0;

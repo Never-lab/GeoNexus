@@ -1050,8 +1050,8 @@ pub(crate) fn maneuver_extra_lines(forecast: &crate::economy::ManeuverForecast) 
 }
 
 /// Pinned Economy maneuver confirmation dock rendered above the drawer footer
-/// whenever the player has staged fiscal draft changes, so the summary, CP cost,
-/// and confirm button stay reachable while scrolling through all 13 levers (#133).
+/// whenever the player has staged fiscal draft changes, so the summary and
+/// confirm button stay reachable while scrolling through all 13 levers (#133).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_economy_maneuver_dock(
     ui: &mut egui::Ui,
@@ -1079,7 +1079,7 @@ pub(crate) fn draw_economy_maneuver_dock(
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
-                egui::RichText::new("Nessun costo in CP")
+                egui::RichText::new("Nessun costo immediato")
                     .size(12.0)
                     .color(crate::theme::TEXT_MUTED),
             );

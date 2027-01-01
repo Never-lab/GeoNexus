@@ -50,8 +50,26 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
         &world.nexus.leader_memory,
     );
     world.news.push_drafts(&war_news);
+    for draft in &war_news {
+        world
+            .events
+            .breaking
+            .maybe_enqueue_from_draft(draft, player);
+    }
     let day = world.clock.day;
+    let shock_news = crate::events::advance_world_shocks(
+        player,
+        world.events,
+        world.nations,
+        world.intel,
+        day,
+        rng,
+    );
+    world.news.push_drafts(&shock_news);
     let month_end = world.clock.is_month_end();
+    if world.nexus.chokepoint_seed == 0 {
+        world.nexus.chokepoint_seed = (rng() * (u64::MAX as f64)).to_bits().max(1);
+    }
     let nexus_news = tick_nexus_daily(
         player,
         world.nexus,
@@ -63,6 +81,28 @@ pub fn advance_day(world: &mut WorldDay, show_briefings: bool, rng: &mut impl Fn
         world.campaign.player_government,
     );
     world.news.push_drafts(&nexus_news);
+    for draft in &nexus_news {
+        world
+            .events
+            .breaking
+            .maybe_enqueue_from_draft(draft, player);
+    }
+    // Keep Red Phone and CrisisAlert synchronized on energy/spread topics (#205).
+    if world.nexus.last_energy_decision_day > 0
+        && day < world.nexus.last_energy_decision_day + crate::nexus::SHARED_EMERGENCY_COOLDOWN_DAYS
+    {
+        world.events.alerts.retain(|a| {
+            a.template_id != "gov_blackout_risk" && a.template_id != "gov_gas_corridor_shock"
+        });
+    }
+    if world.nexus.last_spread_decision_day > 0
+        && day < world.nexus.last_spread_decision_day + crate::nexus::SHARED_EMERGENCY_COOLDOWN_DAYS
+    {
+        world
+            .events
+            .alerts
+            .retain(|a| a.template_id != "gov_spread_storm");
+    }
     if month_end {
         crate::nexus::align_relations_with_trust(player, world.nexus, world.intel);
     }
@@ -568,7 +608,6 @@ mod tests {
         let day = run.clock.day;
         let law = crate::laws::catalog()[0].id;
         let index = run.nations.iter().position(|n| n.iso_num == "380").unwrap();
-        run.nations[index].political_capital = 100.0;
         run.nations[index].treasury_b = 500.0;
         let war = crate::foreign::act(
             "380",
@@ -796,7 +835,6 @@ mod tests {
             for path in ["nuc", "fis"] {
                 let mut run = Run::new(iso, ScenarioId::Sandbox2026, 5);
                 set_player(&mut run, |player| {
-                    player.political_capital = 100.0;
                     player.treasury_b = 1000.0;
                 });
                 let index = run.nations.iter().position(|n| n.iso_num == iso).unwrap();
@@ -863,7 +901,6 @@ mod tests {
             let mut run = Run::new(iso, ScenarioId::GlobalStorm, 5);
             let opening = run.player().military_strength;
             set_player(&mut run, |player| {
-                player.political_capital = 100.0;
                 player.treasury_b = 1000.0;
                 player.stability_pct = 90.0;
             });
@@ -873,7 +910,6 @@ mod tests {
                 unlock_doctrine(&mut run.nexus, &mut run.nations[index], true, 0, &id)
                     .expect("doctrine");
             }
-            run.nations[index].political_capital = 100.0;
             let escort = |run: &mut Run| {
                 let day = run.clock.day;
                 escort_chokepoint(
@@ -991,7 +1027,6 @@ mod tests {
                 .iter_mut()
                 .find(|nation| nation.iso_num == iso)
                 .expect("player");
-            player.political_capital = 50.0;
             player.treasury_b = 50.0;
             player.military_strength = 80.0;
             escort_chokepoint(&mut run.nexus, player, true, day, id).expect("escort");
@@ -1064,7 +1099,6 @@ mod tests {
         let rich = |run: &mut Run| {
             let player = run.nations.iter_mut().find(|n| n.iso_num == "380").unwrap();
             player.treasury_b = 200.0;
-            player.political_capital = 100.0;
         };
         fn war_op(run: &mut Run, op: TacticalWarOp) {
             execute_tactical_war_op(
@@ -1212,7 +1246,6 @@ mod tests {
         run.advance(day);
         let player = run.nations.iter_mut().find(|n| n.iso_num == "380").unwrap();
         player.treasury_b = 80.0;
-        player.political_capital = 40.0;
         run.wars.crisis = Some(crate::war::AiCrisis {
             attacker: "643".into(),
             defender: "380".into(),
@@ -1243,11 +1276,7 @@ mod tests {
             assert_eq!(call.speaker_iso, "643");
             assert!(call.choices.iter().any(|c| c.id == choice));
             assert!(day_with_call(&mut run).is_none(), "it rings only once");
-            let (relation, cash, cp) = (
-                run.intel.relation("643", "380"),
-                run.player().treasury_b,
-                run.player().political_capital,
-            );
+            let (relation, cash) = (run.intel.relation("643", "380"), run.player().treasury_b);
             let day = run.clock.day;
             let mut answer = |government| {
                 resolve_ultimatum_choice(
@@ -1268,14 +1297,14 @@ mod tests {
             outcomes.push((
                 run.intel.relation("643", "380") - relation,
                 cash - run.player().treasury_b > 1.0,
-                cp - run.player().political_capital,
+                0.0,
                 run.wars.crisis.as_ref().map(|c| (c.stage, c.answered)),
                 run.diplomacy.initiative.memory_score("643", "380", day),
             ));
         }
         use crate::war::CrisisStage::*;
         assert_eq!(outcomes[0], (20.0, true, 0.0, None, 12.0));
-        assert_eq!(outcomes[1], (12.0, false, 12.0, Some((Demand, false)), 0.0));
+        assert_eq!(outcomes[1], (12.0, false, 0.0, Some((Demand, false)), 0.0));
         assert_eq!(
             outcomes[2],
             (-10.0, false, 0.0, Some((Ultimatum, true)), -12.0)
@@ -1427,7 +1456,6 @@ mod tests {
         use crate::nexus::*;
         let mut run = Run::new("380", ScenarioId::Sandbox2026, 5);
         let index = run.nations.iter().position(|n| n.iso_num == "380").unwrap();
-        run.nations[index].political_capital = 0.0;
         run.nations[index].treasury_b = -5.0;
         let poor = run.player().clone();
         let open = |run: &mut Run, government, day| {
@@ -1815,11 +1843,9 @@ mod tests {
                             );
                         }
                         seen.insert(pending.template_id.clone(), run.clock.day);
-                        let cp = run.player().political_capital;
                         let pick = pending
                             .choices
-                            .iter()
-                            .find(|c| c.required_cp <= cp)
+                            .first()
                             .expect("every crisis must have an affordable choice");
                         resolve_choice(
                             iso,

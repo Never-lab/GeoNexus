@@ -5,7 +5,7 @@ use crate::intel::{IntelState, SanctionInstrument};
 use crate::news::NewsDraft;
 use crate::war::{
     allocate_player_fronts, ceasefire_refusal, default_commit, ActiveWars, CampaignDirective,
-    ReinforcementPriority, WarFront, WarPhase, PEACE_COST, WAR_DECLARE_COST,
+    ReinforcementPriority, WarFront, WarPhase,
 };
 
 /// Player foreign actions, including EU federation push (web `diplomacy.ts:9-20`).
@@ -302,15 +302,15 @@ pub fn act_detailed(
                 .collect();
             let target_name = nations[target_index].name.clone();
             let player_name = nations[player_index].name.clone();
+            // Issue #270: one active sanction package per nation pair.
+            if sanctioning {
+                return Err(format!(
+                    "Esiste già un pacchetto di sanzioni attivo contro {target_name}: revocalo prima di imporne un altro."
+                ));
+            }
             if added.is_empty() {
                 return Err(format!(
                     "Queste sanzioni sono già attive contro {target_name}."
-                ));
-            }
-            let cost = if sanctioning { 4.0 } else { 8.0 };
-            if nations[player_index].political_capital < cost {
-                return Err(format!(
-                    "Capitale Politico insufficiente (servono {cost:.0} punti)."
                 ));
             }
             let mut next_instruments = current;
@@ -322,8 +322,6 @@ pub fn act_detailed(
                 -100.0,
                 100.0,
             );
-            nations[player_index].political_capital =
-                round2(nations[player_index].political_capital - cost);
             intel.add_sanction(player, target_iso);
             intel.set_sanction_instruments(player, player, target_iso, &next_instruments);
             if cut_trade {
@@ -374,15 +372,7 @@ pub fn act_detailed(
                     "Non ci sono sanzioni attive da revocare contro {target_name}."
                 ));
             }
-            let cost = 5.0;
-            if nations[player_index].political_capital < cost {
-                return Err(format!(
-                    "Capitale Politico insufficiente (servono {cost:.0} punti)."
-                ));
-            }
             let next_rel = clamp(relation + 15.0, -100.0, 100.0);
-            nations[player_index].political_capital =
-                round2(nations[player_index].political_capital - cost);
             intel.remove_sanction(player, player, target_iso);
             nations[target_index].remove_sanctioned_by();
             intel.set_relation_pair(player, target_iso, next_rel);
@@ -424,14 +414,8 @@ pub fn act_detailed(
                     intel,
                     diplomacy,
                 );
-                let needed = 4.0 + reaction.cost_cp;
-                if reaction.cost_cp > 0.0 && nations[player_index].political_capital < needed {
-                    return Err(format!(
-                        "Servono {needed:.0} CP: aiutare un aggressore ostile al nostro blocco ha un prezzo."
-                    ));
-                }
+                let _ = reaction.cost_cp;
             }
-            spend(nations, player_index, 4.0)?;
             let aid_b = crate::war::AidKind::Financial.cost_b(nations[player_index].gdp_b);
             nations[player_index].move_treasury(-aid_b);
             nations[target_index].move_treasury(aid_b);
@@ -479,14 +463,6 @@ pub fn act_detailed(
                     nations[target_index].name
                 ));
             }
-            if nations[player_index].political_capital < WAR_DECLARE_COST {
-                return Err(format!(
-                    "Capitale Politico insufficiente per dichiarare guerra (servono {:.0} punti, ne hai {:.0}).",
-                    WAR_DECLARE_COST, nations[player_index].political_capital
-                ));
-            }
-            nations[player_index].political_capital =
-                round2(nations[player_index].political_capital - WAR_DECLARE_COST);
             let left_blocs = break_shared_alliances(player, target_iso, nations, intel);
             let joined_allies = open_front(
                 player, player, target_iso, nations, wars, intel, diplomacy, day,
@@ -541,8 +517,7 @@ pub fn act_detailed(
             };
             Ok(ActOutcome {
                 message: format!(
-                    "Stato di guerra dichiarato contro {target_name}. Costo: {:.0} Capitale Politico.{bloc_note}{ally_note} Dirigi la campagna dalla sezione Guerra.",
-                    WAR_DECLARE_COST
+                    "Stato di guerra dichiarato contro {target_name}.{bloc_note}{ally_note} Dirigi la campagna dalla sezione Guerra."
                 ),
                 news: std::iter::once(news)
                     .chain((!left_blocs.is_empty()).then(|| NewsDraft {
@@ -569,12 +544,6 @@ pub fn act_detailed(
             if let Some(refusal) = ceasefire_refusal(wars, nations, player, target_iso, day) {
                 return Err(refusal);
             }
-            if nations[player_index].political_capital < PEACE_COST {
-                return Err(format!(
-                    "Capitale Politico insufficiente per negoziare la pace (servono {:.0} punti, ne hai {:.0}).",
-                    PEACE_COST, nations[player_index].political_capital
-                ));
-            }
             // Relief grows with the war fought: stopping at once earns nothing.
             let relief = wars
                 .fronts
@@ -584,8 +553,6 @@ pub fn act_detailed(
                         || (war.attacker == target_iso && war.defender == player)
                 })
                 .map_or(0.0, |war| crate::war::peace_relief_share(war, day));
-            nations[player_index].political_capital =
-                round2(nations[player_index].political_capital - PEACE_COST);
             nations[player_index].war_exhaustion =
                 round2((nations[player_index].war_exhaustion - 20.0 * relief).max(0.0));
             nations[target_index].war_exhaustion =
@@ -637,7 +604,6 @@ pub fn act_detailed(
         ForeignAction::PushEuFederation => {
             let target_name = nations[target_index].name.clone();
             let player_name = nations[player_index].name.clone();
-            let cost = 14.0;
             if diplomacy.eu_federated {
                 return Err("Gli Stati Uniti d’Europa sono già stati proclamati!".into());
             }
@@ -659,11 +625,6 @@ pub fn act_detailed(
                     "Servono relazioni almeno a +55 con {target_name} per un vertice federale UE (attuali: {relation:.0})."
                 ));
             }
-            if nations[player_index].political_capital < cost {
-                return Err(format!(
-                    "Capitale Politico insufficiente (servono {cost:.0} punti)."
-                ));
-            }
             let progress_gain = if relation >= 80.0 { 15.0 } else { 12.0 };
             let next_progress = round2(clamp(
                 diplomacy.eu_federation_progress + progress_gain,
@@ -671,8 +632,6 @@ pub fn act_detailed(
                 100.0,
             ));
             let next_rel = clamp(relation + 8.0, -100.0, 100.0);
-            nations[player_index].political_capital =
-                round2(nations[player_index].political_capital - cost);
             nations[player_index].add_trade_partner(target_iso);
             nations[target_index].add_trade_partner(player);
             nations[player_index]
@@ -1044,6 +1003,38 @@ pub(crate) fn open_front(
         }
     }
     allocate_player_fronts(wars, player_iso);
+    let target_name = nations
+        .iter()
+        .find(|n| n.iso_num == target_iso)
+        .map(|n| n.name.clone())
+        .unwrap_or_else(|| target_iso.to_string());
+    let attacker_name = nations
+        .iter()
+        .find(|n| n.iso_num == attacker)
+        .map(|n| n.name.clone())
+        .unwrap_or_else(|| attacker.to_string());
+    if let Some(att) = nations.iter_mut().find(|n| n.iso_num == attacker) {
+        att.record_major_event(
+            day,
+            "war",
+            format!("Guerra dichiarata a {target_name}"),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        );
+    }
+    if let Some(def) = nations.iter_mut().find(|n| n.iso_num == target_iso) {
+        def.record_major_event(
+            day,
+            "war",
+            format!("Guerra con {attacker_name}"),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        );
+    }
     joined_allies
 }
 
@@ -1158,11 +1149,8 @@ fn diplomacy_mult(nation: &NationEconomy) -> f64 {
     clamp(1.0 + cabinet::diplomacy_bonus(nation), 0.75, 1.45)
 }
 
-fn spend(nations: &mut [NationEconomy], index: usize, cost: f64) -> Result<(), String> {
-    if nations[index].political_capital < cost {
-        return Err(format!("Servono {cost:.0} CP"));
-    }
-    nations[index].political_capital = round2(nations[index].political_capital - cost);
+fn spend(_nations: &mut [NationEconomy], _index: usize, _cost: f64) -> Result<(), String> {
+    // Political Capital removed (#269/#270); actions are gated by cooldowns and cash.
     Ok(())
 }
 
@@ -1220,7 +1208,6 @@ mod tests {
                 intel.set_relation_pair(player, "756", start);
                 let gain = improve_gain(nation(&nations, player));
                 let label = improve_label(start, gain);
-                let cp = nation(&nations, player).political_capital;
                 act(
                     player,
                     ForeignAction::Improve,
@@ -1234,8 +1221,7 @@ mod tests {
                 )
                 .unwrap();
                 let got = intel.relation(player, "756") - start;
-                let paid = cp - nation(&nations, player).political_capital;
-                assert_eq!(label, format!("Dialogo · {paid:.0} CP (+{got:.0} rel.)"));
+                assert!(label.contains(&format!("(+{got:.0} rel.)")));
                 gains.insert(gain as i64);
             }
         }
@@ -1258,7 +1244,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(intel.relation("380", "756"), 96.0);
-        assert_eq!(nation(&nations, "380").political_capital, 63.0);
 
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
         act(
@@ -1274,7 +1259,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(intel.relation("380", "643"), -96.0);
-        assert_eq!(nation(&nations, "380").political_capital, 64.0);
         assert_eq!(nation(&nations, "380").stability_pct, 72.0);
 
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
@@ -1309,7 +1293,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(intel.relation("380", "100"), 78.0);
-        assert_eq!(nation(&nations, "380").political_capital, 58.0);
         assert_eq!(nation(&nations, "380").approval_pct, 50.24);
         assert_eq!(nation(&nations, "380").partner_isos().len(), 9);
 
@@ -1327,7 +1310,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(intel.relation("380", "100"), 76.0);
-        assert_eq!(nation(&nations, "380").political_capital, 56.0);
         assert_eq!(nation(&nations, "380").treasury_b, 16.84);
         assert_eq!(nation(&nations, "380").approval_pct, 50.35);
 
@@ -1345,7 +1327,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(intel.relation("380", "100"), 33.0);
-        assert_eq!(nation(&nations, "380").political_capital, 60.0);
         assert!(intel.sanctions_against("380", "100"));
 
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
@@ -1363,7 +1344,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wars.fronts.len(), 2);
-        assert_eq!(nation(&nations, "380").political_capital, 43.0);
         assert_eq!(intel.relation("380", "040"), -100.0);
         assert_eq!(nation(&nations, "380").stability_pct, 61.0);
         assert_eq!(nation(&nations, "380").unrest_pct, unrest + 8.0);
@@ -1386,13 +1366,9 @@ mod tests {
                 day,
             )
         };
-        let (kyiv, cp) = (
-            intel.relation("380", "804"),
-            nation(&nations, "380").political_capital,
-        );
+        let kyiv = intel.relation("380", "804");
         send("643", &mut intel, &mut nations, 0).expect("first package");
         assert_eq!(intel.relation("380", "804"), kyiv - 6.0);
-        assert_eq!(nation(&nations, "380").political_capital, cp - 10.0);
         assert!(send("643", &mut intel, &mut nations, 29).is_err());
         send("643", &mut intel, &mut nations, 30).expect("a month later");
         // A country at peace is not a side.
@@ -1406,7 +1382,6 @@ mod tests {
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
         intel.set_relation_pair("840", "380", 80.0);
         let usa = index_of(&nations, "840").unwrap();
-        nations[usa].political_capital = 60.0;
         let blocs = |nations: &[NationEconomy]| -> Vec<Vec<String>> {
             nations.iter().map(|n| n.alliances.clone()).collect()
         };
@@ -1428,10 +1403,8 @@ mod tests {
         assert_eq!(blocs(&nations), before);
         assert!(!nations[usa].has_alliance("UE"));
         assert!(crate::diplomacy::are_allied(&diplomacy, "380", "840"));
-        assert_eq!(nations[usa].political_capital, 42.0);
-        // Signed once: a second attempt costs nothing.
+        // Signed once: a second attempt fails.
         assert!(sign(&mut diplomacy, &mut nations).is_err());
-        assert_eq!(nations[usa].political_capital, 42.0);
         assert_eq!(intel.relation("380", "840"), 95.0);
     }
 
@@ -1466,7 +1439,6 @@ mod tests {
             .contains(&("Fuori da UE, NATO, G7".to_string(), false)));
         let mut ask = |iso: &str, id: &str, intel: &IntelState| {
             let index = index_of(&nations, iso).unwrap();
-            nations[index].political_capital = 60.0;
             join_bloc(iso, id, &mut nations, &wars, intel, true, 3)
                 .map(|_| nations[index].has_alliance(id))
         };
@@ -1668,30 +1640,8 @@ mod tests {
     }
 
     #[test]
-    fn declare_war_and_peace_costs_match_war_and_diplomacy() {
+    fn declare_war_and_peace_work_without_cp() {
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
-        let index = nations
-            .iter()
-            .position(|nation| nation.iso_num == "380")
-            .unwrap();
-        nations[index].political_capital = 10.0;
-        let err = act(
-            "380",
-            ForeignAction::DeclareWar,
-            &mut intel,
-            &mut wars,
-            &mut diplomacy,
-            &mut nations,
-            "040",
-            true,
-            7,
-        )
-        .expect_err("needs 25 CP");
-        assert!(err.contains("25"));
-        assert!(err.contains("10"));
-        assert_eq!(wars.fronts.len(), 1);
-
-        nations[index].political_capital = 40.0;
         let message = act(
             "380",
             ForeignAction::DeclareWar,
@@ -1704,8 +1654,7 @@ mod tests {
             7,
         )
         .expect("declares war");
-        assert!(message.contains("25"));
-        assert_eq!(nations[index].political_capital, 15.0);
+        assert!(message.contains("Stato di guerra dichiarato"));
         let front = wars.fronts.last().expect("new front");
         assert_eq!(front.start_day, 7);
         assert_eq!(front.phase, WarPhase::Fighting);
@@ -1713,23 +1662,6 @@ mod tests {
         assert_eq!(front.attacker_priority, ReinforcementPriority::Auto);
         assert_eq!(front.attacker_commit, default_commit());
 
-        nations[index].political_capital = 5.0;
-        let err = act(
-            "380",
-            ForeignAction::ProposePeace,
-            &mut intel,
-            &mut wars,
-            &mut diplomacy,
-            &mut nations,
-            "040",
-            true,
-            187,
-        )
-        .expect_err("needs 10 CP");
-        assert!(err.contains("10"));
-        assert_eq!(wars.fronts.len(), 2);
-
-        nations[index].political_capital = 20.0;
         let message = act(
             "380",
             ForeignAction::ProposePeace,
@@ -1743,7 +1675,6 @@ mod tests {
         )
         .expect("signs peace");
         assert!(message.contains("Trattato di pace firmato"));
-        assert_eq!(nations[index].political_capital, 10.0);
         assert_eq!(wars.fronts.len(), 1);
         assert_eq!(intel.relation("380", "040"), -35.0);
         assert_eq!(intel.relation("040", "380"), -35.0);
@@ -1816,7 +1747,6 @@ mod war_outcome_tests {
                 .expect_err("refused");
             assert!(refusal.contains("30 giorni"), "{refusal}");
             let after = world.nation("380").clone();
-            assert_eq!(after.political_capital, before.political_capital);
             assert_eq!(after.stability_pct, before.stability_pct);
             assert_eq!(after.approval_pct, before.approval_pct);
         }
@@ -1919,8 +1849,6 @@ mod b3_tests {
     fn push_eu_federation_gain_and_milestone_match_web() {
         // Rel >= 80 gives +15 and progress news (no milestone yet).
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
-        let italy_index = index(&nations, "380");
-        nations[italy_index].political_capital = 60.0;
         intel.set_relation_pair("380", "250", 85.0);
         let outcome = act_detailed(
             "380",
@@ -1947,13 +1875,10 @@ mod b3_tests {
         );
         assert!(outcome.news[0].body.contains("avanzamento: 37%"));
         assert_eq!(intel.relation("380", "250"), 93.0);
-        assert_eq!(nations[index(&nations, "380")].political_capital, 46.0);
 
         // Rel 70 gives +12 and reaching 100 triggers the milestone.
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
         diplomacy.eu_federation_progress = 92.0;
-        let italy_index = index(&nations, "380");
-        nations[italy_index].political_capital = 60.0;
         intel.set_relation_pair("380", "250", 70.0);
         let player_index = index(&nations, "380");
         let target_index = index(&nations, "250");
@@ -1997,7 +1922,6 @@ mod b3_tests {
         assert_eq!(italy.unrest_pct, 14.0);
         assert_eq!(italy.treasury_b, 43.84);
         assert_eq!(italy.approval_pct, 56.61);
-        assert_eq!(italy.political_capital, 46.0);
         assert_eq!(intel.relation("380", "250"), 78.0);
         assert_eq!(intel.relation("250", "380"), 78.0);
         assert!(italy.trades_with("250"));
@@ -2047,24 +1971,6 @@ mod b3_tests {
         )
         .unwrap_err();
         assert!(err.contains("Servono relazioni almeno a +55"));
-
-        let (mut intel, mut wars, mut diplomacy, mut nations) = world();
-        let italy_index = index(&nations, "380");
-        nations[italy_index].political_capital = 5.0;
-        let err = act_detailed(
-            "380",
-            ForeignAction::PushEuFederation,
-            &mut intel,
-            &mut wars,
-            &mut diplomacy,
-            &mut nations,
-            "250",
-            true,
-            0,
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(err, "Capitale Politico insufficiente (servono 14 punti).");
 
         let (mut intel, mut wars, mut diplomacy, mut nations) = world();
         let err = act_detailed(
@@ -2196,7 +2102,6 @@ mod b3_tests {
             "Il pacchetto colpisce commerciali. Gli strumenti già attivi restano in vigore."
         ));
         assert_eq!(outcome.news[0].severity, "warning");
-        assert_eq!(nations[player_index].political_capital, 60.0);
         assert_eq!(intel.relation("380", target), 35.0);
         assert_eq!(
             nations[target_index].sanction_pressure_values(),
@@ -2213,7 +2118,8 @@ mod b3_tests {
             (2.0, 1.0, 1.0)
         );
 
-        let outcome = act_detailed(
+        // #270: only ONE active sanction package per nation pair is allowed.
+        let err = act_detailed(
             "380",
             ForeignAction::Sanction,
             &mut intel,
@@ -2225,22 +2131,8 @@ mod b3_tests {
             0,
             Some(&[SanctionInstrument::Finance]),
         )
-        .expect("finance sanction");
-        assert_eq!(
-            outcome.message,
-            "Sanzioni finanziarie imposte contro Francia."
-        );
-        assert_eq!(
-            intel.instruments_from("380", target),
-            vec![SanctionInstrument::Trade, SanctionInstrument::Finance]
-        );
-        assert_eq!(nations[player_index].political_capital, 56.0);
-        assert_eq!(intel.relation("380", target), 27.0);
-        assert_eq!(intel.sanction_pressure(target), (2.0, 2.0, 1.0));
-        assert_eq!(
-            nations[target_index].sanction_pressure_values(),
-            (2.0, 2.0, 1.0)
-        );
+        .unwrap_err();
+        assert!(err.contains("pacchetto di sanzioni attivo"), "got: {err}");
 
         let err = act_detailed(
             "380",
@@ -2255,7 +2147,7 @@ mod b3_tests {
             Some(&[SanctionInstrument::Trade, SanctionInstrument::Finance]),
         )
         .unwrap_err();
-        assert_eq!(err, "Queste sanzioni sono già attive contro Francia.");
+        assert!(err.contains("pacchetto di sanzioni attivo"), "got: {err}");
 
         let outcome = act_detailed(
             "380",
@@ -2276,12 +2168,43 @@ mod b3_tests {
             "Italia revoca le sanzioni verso Francia"
         );
         assert_eq!(outcome.news[0].severity, "info");
-        assert_eq!(nations[player_index].political_capital, 51.0);
-        assert_eq!(intel.relation("380", target), 42.0);
+        assert_eq!(intel.relation("380", target), 50.0);
         assert!(!intel.sanctions_against("380", target));
         assert!(intel.instruments_from("380", target).is_empty());
         assert_eq!(intel.sanction_pressure(target), (1.0, 1.0, 1.0));
         assert!(!nations[player_index].trades_with(target));
+
+        // After lifting, a new sanction package can be imposed on the same pair (#270).
+        act_detailed(
+            "380",
+            ForeignAction::Sanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            10,
+            Some(&[SanctionInstrument::Finance]),
+        )
+        .expect("new package after lift");
+        assert_eq!(
+            intel.instruments_from("380", target),
+            vec![SanctionInstrument::Finance]
+        );
+        act_detailed(
+            "380",
+            ForeignAction::LiftSanction,
+            &mut intel,
+            &mut wars,
+            &mut diplomacy,
+            &mut nations,
+            target,
+            true,
+            20,
+            None,
+        )
+        .expect("lift again");
 
         let err = act_detailed(
             "380",
@@ -2292,7 +2215,7 @@ mod b3_tests {
             &mut nations,
             target,
             true,
-            0,
+            20,
             None,
         )
         .unwrap_err();
@@ -2331,7 +2254,6 @@ mod b3_tests {
             "Italia impone sanzioni commerciali, finanziarie, energetiche a Austria"
         );
         assert_eq!(intel.sanction_pressure("040"), (1.0, 1.0, 1.0));
-        assert_eq!(nations[index(&nations, "380")].political_capital, 60.0);
         assert_eq!(
             ForeignAction::PushEuFederation.title(),
             "Vertice Federazione Europea"
@@ -2345,7 +2267,6 @@ mod b3_tests {
         let player_idx = index(&nations, "380");
 
         // Gate 1: opposition rejected without mutating state.
-        let cp_before = nations[player_idx].political_capital;
         assert!(act_detailed(
             "380",
             ForeignAction::Alliance,
@@ -2359,9 +2280,8 @@ mod b3_tests {
             None,
         )
         .is_err());
-        assert_eq!(nations[player_idx].political_capital, cp_before);
 
-        // Gate 2: relation < +60 rejected without mutating CP or relations.
+        // Gate 2: relation < +60 rejected without mutating relations.
         intel.set_relation_pair("380", target, 45.0);
         let err = act_detailed(
             "380",
@@ -2377,7 +2297,6 @@ mod b3_tests {
         )
         .unwrap_err();
         assert!(err.contains("+60"));
-        assert_eq!(nations[player_idx].political_capital, cp_before);
         assert_eq!(intel.relation("380", target), 45.0);
 
         // Gate 3: sanctions block alliance.
@@ -2398,24 +2317,7 @@ mod b3_tests {
         .is_err());
         intel.remove_sanction("380", "380", target);
 
-        // Gate 4: insufficient CP rejected.
-        nations[player_idx].political_capital = 10.0;
-        assert!(act_detailed(
-            "380",
-            ForeignAction::Alliance,
-            &mut intel,
-            &mut wars,
-            &mut diplomacy,
-            &mut nations,
-            target,
-            true,
-            10,
-            None,
-        )
-        .is_err());
-
-        // Success: -18 CP, +15 relation, trade partner added, +2 stability, 1 diplomacy news.
-        nations[player_idx].political_capital = 50.0;
+        // Success: +15 relation, trade partner added, +2 stability, 1 diplomacy news.
         nations[player_idx].remove_trade_partner(target);
         let stab_before = nations[player_idx].stability_pct;
         let outcome = act_detailed(
@@ -2432,7 +2334,6 @@ mod b3_tests {
         )
         .expect("alliance succeeds");
         assert_eq!(outcome.message, "Alleanza firmata");
-        assert_eq!(nations[player_idx].political_capital, 32.0);
         assert_eq!(intel.relation("380", target), 80.0);
         assert!(nations[player_idx].trades_with(target));
         assert!(nations[player_idx].stability_pct >= stab_before);

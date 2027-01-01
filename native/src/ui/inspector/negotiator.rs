@@ -160,9 +160,6 @@ pub(crate) fn draw_treaty_negotiator(
                                             guest_present,
                                             role_government,
                                             player_econ
-                                                .map(|economy| economy.political_capital)
-                                                .unwrap_or(0.0),
-                                            player_econ
                                                 .map(|economy| economy.treasury_b)
                                                 .unwrap_or(0.0),
                                         );

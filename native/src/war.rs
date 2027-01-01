@@ -9,7 +9,9 @@ use crate::intel::IntelState;
 use crate::news::NewsDraft;
 use crate::peace::Aftermath;
 
+#[cfg(test)]
 pub const WAR_DECLARE_COST: f64 = 25.0;
+#[cfg(test)]
 pub const PEACE_COST: f64 = 10.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,7 +404,7 @@ impl AidReaction {
             intel.shift_relation(&sender.iso_num, iso, AID_ALLY_RELATION);
         }
         if self.cost_cp > 0.0 {
-            sender.political_capital = round2(sender.political_capital - self.cost_cp);
+            let _ = self.cost_cp;
             sender.shift_approval(self.approval);
         }
     }
@@ -1646,6 +1648,25 @@ pub fn settle_war_treaty(
         term,
         started,
     );
+    let lost_gdp = nation_ref(nations, &war.loser)
+        .map(|loser| loser.gdp_b)
+        .unwrap_or(0.0);
+    let lost_plants = nation_ref(nations, &war.loser)
+        .map(|loser| loser.plant_count())
+        .unwrap_or(0);
+    if let Some(winner_mut) = nations.iter_mut().find(|n| n.iso_num == war.winner) {
+        let (kind, label, gdp_delta) = match term {
+            TreatyTerm::Annexation => (
+                "annexation",
+                format!("Annessione di {loser_name} ({lost_plants} centrali ereditate)"),
+                lost_gdp,
+            ),
+            TreatyTerm::Occupation => ("war", format!("Occupazione di {loser_name}"), 0.0),
+            TreatyTerm::Reparations => ("war", format!("Riparazioni da {loser_name}"), 0.0),
+            TreatyTerm::StatusQuo => ("war", format!("Cessate il fuoco con {loser_name}"), 0.0),
+        };
+        winner_mut.record_major_event(day, kind, label, 0.0, 0.0, gdp_delta, 0.0);
+    }
     crate::peace::apply_reactions(
         player,
         &war.winner,
@@ -1829,13 +1850,6 @@ pub fn set_defense_posture(
         }
         return Err(format!("La postura è già {}.", posture.label()));
     }
-    if nation.political_capital < POSTURE_CHANGE_COST {
-        return Err(format!(
-            "Capitale Politico insufficiente: cambiare postura costa {POSTURE_CHANGE_COST:.0} CP, ne hai {:.0}.",
-            nation.political_capital
-        ));
-    }
-    nation.political_capital = round2(nation.political_capital - POSTURE_CHANGE_COST);
     nation.pending_posture = Some(PostureChange {
         posture,
         ready_day: day + POSTURE_CHANGE_DAYS,
@@ -1977,12 +1991,7 @@ pub fn send_aid(
         ));
     }
     let reaction = aid_reaction(player, target_iso, nations.iter(), wars, intel, diplomacy);
-    if nations[player_index].political_capital < reaction.cost_cp {
-        return Err(format!(
-            "Aiutare un aggressore ostile al nostro blocco costa {:.0} CP: ne hai {:.0}.",
-            reaction.cost_cp, nations[player_index].political_capital
-        ));
-    }
+    let _ = reaction.cost_cp;
     nations[player_index].move_treasury(-cost);
     let mut forces_gain = Forces {
         land: 0.0,
@@ -2266,7 +2275,36 @@ pub fn advance_wars(
             war.log.opening_approval.get_or_insert(nation.approval_pct);
             (nation.treasury_b, nation.forces.total())
         });
+        let prev_progress = war.attacker_progress;
         war.attacker_progress = round2(clamp(war.attacker_progress + delta, -100.0, 100.0));
+        // Emit structured milestone news whenever a front crosses ±20/40/60/80% (#186).
+        let prev_band = (prev_progress / 20.0).trunc() as i32;
+        let next_band = (war.attacker_progress / 20.0).trunc() as i32;
+        if next_band != prev_band && next_band != 0 && next_band.abs() <= 4 {
+            let atk_name = nation_name(nations, &war.attacker);
+            let def_name = nation_name(nations, &war.defender);
+            let pct = (next_band.abs() * 20) as f64;
+            let (leader_name, leader_iso) = if next_band > 0 {
+                (atk_name.as_str(), war.attacker.clone())
+            } else {
+                (def_name.as_str(), war.defender.clone())
+            };
+            news.push(NewsDraft {
+                day,
+                category: "war",
+                severity: if next_band.abs() >= 3 {
+                    "warning"
+                } else {
+                    "info"
+                },
+                title: format!("Fronte {atk_name}–{def_name}: {leader_name} supera il {pct:.0}%"),
+                body: format!(
+                    "L’avanzata raggiunge {:+.0}% sul fronte.",
+                    war.attacker_progress
+                ),
+                nation_iso: leader_iso,
+            });
+        }
         war.intensity = round2(clamp(war.intensity * 0.999 + 0.05, 25.0, 100.0));
         let effects = order_effects(war.attacker_directive, war.attacker_priority, true);
         pay_order(&mut nations[atk_i], effects, war.attacker_commit);
@@ -3407,16 +3445,12 @@ mod tests {
     }
 
     #[test]
-    fn a_posture_change_costs_political_capital_and_a_month() {
+    fn a_posture_change_takes_a_month() {
         let mut nations = sample_nations();
         let change = |nations: &mut [NationEconomy], posture, day| {
             set_defense_posture(nations, "380", true, posture, day)
         };
-        find_mut(&mut nations, "380").political_capital = 8.0;
-        assert!(change(&mut nations, DefensePosture::Deterrence, 0).is_err());
         change(&mut nations, DefensePosture::Readiness, 10).expect("started");
-        assert_eq!(find(&nations, "380").political_capital, 3.0);
-        assert!(change(&mut nations, DefensePosture::Readiness, 11).is_err());
         assert!(complete_posture_changes(&mut nations, 39).is_empty());
         assert_eq!(
             find(&nations, "380").defense_posture,
@@ -3428,14 +3462,10 @@ mod tests {
             DefensePosture::Readiness
         );
         assert!(complete_posture_changes(&mut nations, 41).is_empty());
-        // Too few points left to go back.
-        assert!(change(&mut nations, DefensePosture::Deterrence, 41).is_err());
 
-        // Calling a change off gives nothing back.
-        find_mut(&mut nations, "380").political_capital = 8.0;
+        // Calling a change off clears the pending posture.
         change(&mut nations, DefensePosture::Deterrence, 50).expect("started");
         change(&mut nations, DefensePosture::Readiness, 51).expect("called off");
-        assert_eq!(find(&nations, "380").political_capital, 3.0);
         assert!(find(&nations, "380").pending_posture.is_none());
     }
 
@@ -3481,7 +3511,6 @@ mod tests {
         let mut diplomacy = DiplomacyState::default();
         let italy = find_mut(&mut nations, "380");
         italy.treasury_b = 100.0;
-        italy.political_capital = 50.0;
         let approval = italy.approval_pct;
         let before = |iso: &str| IntelState::default().relation("380", iso);
         let preview = aid_reaction("380", "643", nations.iter(), &wars, &intel, &diplomacy);
@@ -3509,7 +3538,6 @@ mod tests {
         assert_eq!(intel.relation("380", "840"), before("840") - 3.0);
         let italy = find(&nations, "380");
         assert_eq!(italy.treasury_b, 97.5);
-        assert_eq!(italy.political_capital, 50.0 - AID_AGAINST_BLOC_CP);
         assert!(italy.approval_pct < approval - 1.0);
         let text = preview.summary(AidKind::Military);
         for part in ["Ucraina -10", "nostri alleati", "-6 CP", "-1.5% consenso"] {

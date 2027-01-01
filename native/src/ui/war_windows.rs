@@ -8,8 +8,7 @@ use crate::peace::TreatyPreview;
 pub(crate) fn ceasefire_terms(war: &crate::war::WarFront, day: u32) -> String {
     let relief = war::peace_relief_share(war, day);
     format!(
-        "Costa {:.0} CP: logoramento -{:.0}, stabilità +{:.0}, relazioni a -35. Nessuna cessione e nessuna riparazione.",
-        war::PEACE_COST,
+        "Logoramento -{:.0}, stabilità +{:.0}, relazioni a -35. Nessuna cessione e nessuna riparazione.",
         20.0 * relief,
         6.0 * relief
     )

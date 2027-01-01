@@ -37,9 +37,50 @@ pub fn autosave_slot_for_day(day: u32) -> String {
 }
 
 fn migrate_legacy_on_startup() {
-    if let Err(err) = migrate_legacy_slot(&save_dir()) {
+    let target = save_dir();
+    let legacy_dir = runtime_base_dir().join("saves");
+    if legacy_dir != target && legacy_dir.is_dir() {
+        migrate_saves_from_dir(&legacy_dir, &target);
+    }
+    if let Err(err) = migrate_legacy_slot(&target) {
         warn!("Legacy save migration failed: {err}");
     }
+}
+
+/// Non-destructive copy of legacy `.json` save files into the persistent user
+/// data directory (`#184`). Existing files in `dest` are never overwritten.
+pub fn migrate_saves_from_dir(src: &Path, dest: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(src) else {
+        return 0;
+    };
+    let mut copied = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        if !is_json {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let target = dest.join(name);
+        if target.exists() {
+            continue;
+        }
+        if std::fs::create_dir_all(dest).is_err() {
+            return copied;
+        }
+        if std::fs::copy(&path, &target).is_ok() {
+            copied += 1;
+        }
+    }
+    copied
 }
 
 #[derive(Resource, Default)]
@@ -422,9 +463,48 @@ struct SaveEnvelope {
     data: serde::de::IgnoredAny,
 }
 
-/// Directory for multi-slot saves (`native/saves`, legacy `slot.json` lives here).
+/// Persistent per-user data directory for player saves, outside `native/target/`
+/// and build artifacts (`#184`).
+pub fn user_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("GeoNexus");
+        }
+        if let Some(dir) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("GeoNexus");
+        }
+        if let Some(dir) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join(".geonexus");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(dir) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir)
+                .join("Library")
+                .join("Application Support")
+                .join("GeoNexus");
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("GeoNexus");
+        }
+        if let Some(dir) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir)
+                .join(".local")
+                .join("share")
+                .join("GeoNexus");
+        }
+    }
+    runtime_base_dir()
+}
+
+/// Directory for multi-slot saves (`<user_data_dir>/saves`), outside `target/` (#184).
 pub fn save_dir() -> PathBuf {
-    runtime_base_dir().join("saves")
+    user_data_dir().join("saves")
 }
 
 /// Parametric opening reset for `begin_run` (player nation and Government /
@@ -566,7 +646,7 @@ pub fn save_meta_from_native(save: &NativeSave) -> SaveMeta {
         .filter(|name| !name.trim().is_empty())
         .or_else(|| crate::economy::nation_name(&save.player_iso).map(str::to_string))
         .unwrap_or_else(|| save.player_iso.clone());
-    let gdp_b = nation.map(|nation| nation.gdp_b.round()).unwrap_or(0.0);
+    let gdp_b = nation.map(|nation| nation.gdp_b).unwrap_or(0.0);
     SaveMeta {
         nation_name,
         nation_iso: Some(save.player_iso.clone()),
@@ -697,23 +777,179 @@ pub fn write_save_slot(
     })
 }
 
-/// Formats an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) into a compact
-/// human-readable Italian date/time (`DD/MM/YYYY HH:MM`) for the Save/Load UI.
-pub fn format_saved_timestamp(iso: &str) -> String {
-    let bytes = iso.as_bytes();
-    if iso.is_ascii()
-        && bytes.len() >= 16
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes[10] == b'T'
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy as u64;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+#[cfg(any(windows, unix))]
+#[repr(C)]
+struct CTm {
+    tm_sec: std::ffi::c_int,
+    tm_min: std::ffi::c_int,
+    tm_hour: std::ffi::c_int,
+    tm_mday: std::ffi::c_int,
+    tm_mon: std::ffi::c_int,
+    tm_year: std::ffi::c_int,
+    tm_wday: std::ffi::c_int,
+    tm_yday: std::ffi::c_int,
+    tm_isdst: std::ffi::c_int,
+}
+
+#[cfg(any(windows, unix))]
+fn unix_secs_from_tm(tm: &CTm) -> i64 {
+    let days = days_from_civil(
+        i64::from(tm.tm_year) + 1900,
+        (tm.tm_mon + 1) as u32,
+        tm.tm_mday as u32,
+    );
+    days * 86_400 + i64::from(tm.tm_hour) * 3_600 + i64::from(tm.tm_min) * 60 + i64::from(tm.tm_sec)
+}
+
+/// System UTC offset in seconds for `unix_secs` (positive east of UTC, e.g. +3600 CET).
+fn local_utc_offset_secs_at(unix_secs: i64) -> i64 {
+    #[cfg(windows)]
     {
-        let year = &iso[0..4];
-        let month = &iso[5..7];
-        let day = &iso[8..10];
-        let hm = &iso[11..16];
-        return format!("{day}/{month}/{year} {hm}");
+        extern "C" {
+            fn _localtime64_s(tm: *mut CTm, time: *const i64) -> std::ffi::c_int;
+            fn _gmtime64_s(tm: *mut CTm, time: *const i64) -> std::ffi::c_int;
+        }
+        let mut local_tm = CTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+        };
+        let mut utc_tm = CTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+        };
+        // Safety: both structs are valid writable out-parameters and `unix_secs` is initialized.
+        unsafe {
+            if _localtime64_s(&mut local_tm, &unix_secs) != 0
+                || _gmtime64_s(&mut utc_tm, &unix_secs) != 0
+            {
+                return 0;
+            }
+        }
+        unix_secs_from_tm(&local_tm) - unix_secs_from_tm(&utc_tm)
     }
-    iso.to_string()
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn localtime_r(time: *const i64, tm: *mut CTm) -> *mut CTm;
+            fn gmtime_r(time: *const i64, tm: *mut CTm) -> *mut CTm;
+        }
+        let mut local_tm = CTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+        };
+        let mut utc_tm = CTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+        };
+        // Safety: both structs are valid writable out-parameters and `unix_secs` is initialized.
+        unsafe {
+            if localtime_r(&unix_secs, &mut local_tm).is_null()
+                || gmtime_r(&unix_secs, &mut utc_tm).is_null()
+            {
+                return 0;
+            }
+        }
+        unix_secs_from_tm(&local_tm) - unix_secs_from_tm(&utc_tm)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = unix_secs;
+        0
+    }
+}
+
+fn parse_iso_utc_unix(iso: &str) -> Option<i64> {
+    let bytes = iso.as_bytes();
+    if !iso.is_ascii()
+        || bytes.len() < 16
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+    {
+        return None;
+    }
+    let year: i64 = iso[0..4].parse().ok()?;
+    let month: u32 = iso[5..7].parse().ok()?;
+    let day: u32 = iso[8..10].parse().ok()?;
+    let hour: i64 = iso[11..13].parse().ok()?;
+    let minute: i64 = iso[14..16].parse().ok()?;
+    let second: i64 = if bytes.len() >= 19 && bytes[16] == b':' {
+        iso[17..19].parse().ok()?
+    } else {
+        0
+    };
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+    {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// Formats an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) shifted by
+/// `offset_secs` into a compact Italian date/time (`DD/MM/YYYY HH:MM`).
+pub fn format_saved_timestamp_with_offset(iso: &str, offset_secs: i64) -> String {
+    let Some(utc_secs) = parse_iso_utc_unix(iso) else {
+        return iso.to_string();
+    };
+    let local_secs = utc_secs.saturating_add(offset_secs);
+    let days = local_secs.div_euclid(86_400);
+    let rem = local_secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    format!("{day:02}/{month:02}/{year:04} {hour:02}:{minute:02}")
+}
+
+/// Formats an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) in the system
+/// local timezone as `DD/MM/YYYY HH:MM` for the Save/Load UI (`#184`).
+pub fn format_saved_timestamp(iso: &str) -> String {
+    let Some(utc_secs) = parse_iso_utc_unix(iso) else {
+        return iso.to_string();
+    };
+    format_saved_timestamp_with_offset(iso, local_utc_offset_secs_at(utc_secs))
 }
 
 /// Check schema major version compatibility: accepts empty/legacy or `1.x.y`.
@@ -1304,7 +1540,7 @@ mod slot_tests {
         assert_eq!(meta.nation_name, italy.name);
         assert_eq!(meta.nation_flag, None);
         assert_eq!(meta.date_str, "31 Gen 2026");
-        assert_eq!(meta.gdp_b, italy.gdp_b.round());
+        assert_eq!(meta.gdp_b, italy.gdp_b);
         assert_eq!(meta.role, "opposition");
 
         save.day = 0;
@@ -2494,9 +2730,62 @@ mod b3_save_tests {
         let imported = import_save_backup(&listed[0], &backups, &dir).expect("import");
         assert_eq!(imported.slot, "valido_imported");
         assert_eq!(
-            format_saved_timestamp("2026-12-25T23:45:10Z"),
+            format_saved_timestamp_with_offset("2026-12-25T23:45:10Z", 0),
             "25/12/2026 23:45"
         );
+        assert_eq!(
+            format_saved_timestamp_with_offset("2026-12-31T10:57:00Z", 3_600),
+            "31/12/2026 11:57"
+        );
+        assert_eq!(
+            format_saved_timestamp_with_offset("2026-12-31T23:30:00Z", 3_600),
+            "01/01/2027 00:30"
+        );
+        assert_eq!(
+            format_saved_timestamp_with_offset("2026-01-01T01:15:00Z", -18_000),
+            "31/12/2025 20:15"
+        );
+        // Save dir must live outside native/target/ (#184).
+        let dir_str = save_dir().to_string_lossy().replace('\\', "/");
+        assert!(
+            !dir_str.contains("/target/"),
+            "save_dir must not be inside target/: {dir_str}"
+        );
+        // Shared GDP formatting between HUD and save metadata (#184).
+        let mut gdp_save = sample_save();
+        if let Some(it) = gdp_save.nations.iter_mut().find(|n| n.iso_num == "380") {
+            it.gdp_b = 2374.6;
+        }
+        let gdp_meta = save_meta_from_native(&gdp_save);
+        assert_eq!(crate::economy::format_billions(gdp_meta.gdp_b), "$2.37T");
+        assert_eq!(
+            crate::economy::format_billions(gdp_meta.gdp_b),
+            crate::economy::format_billions(2374.6)
+        );
+        // Legacy migration copies without overwriting existing slots.
+        let leg = dir.join("legacy-src");
+        let dst = dir.join("legacy-dst");
+        write_save_slot(&leg, "vecchia", &sample_save()).expect("legacy write");
+        assert_eq!(migrate_saves_from_dir(&leg, &dst), 1);
+        assert_eq!(migrate_saves_from_dir(&leg, &dst), 0);
+
+        // Legacy saves carrying removed CP fields load cleanly and drop them on re-save (#267).
+        let legacy_path = save_path_for(&dir, "legacy_cp");
+        let base_save = sample_save();
+        let mut raw_val = serde_json::to_value(&base_save).expect("to value");
+        if let Some(n0) = raw_val["nations"].as_array_mut().and_then(|a| a.get_mut(0)) {
+            n0["political_capital"] = serde_json::json!(65.0);
+            n0["cab_political_capital"] = serde_json::json!(1.5);
+        }
+        std::fs::write(
+            &legacy_path,
+            serde_json::to_string(&raw_val).expect("serialize legacy cp"),
+        )
+        .expect("write legacy cp");
+        let (_, reloaded_cp) = read_save_entry(&legacy_path).expect("load legacy cp save");
+        let re_json = serde_json::to_string(&reloaded_cp).expect("re-serialize");
+        assert!(!re_json.contains("\"political_capital\""));
+        assert!(!re_json.contains("\"cab_political_capital\""));
 
         delete_corrupted_file(&dir, "rotto.json").expect("delete corrupted");
         assert!(!dir.join("rotto.json").exists());

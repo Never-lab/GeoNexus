@@ -276,7 +276,6 @@ impl CampaignState {
             self.rank = CareerRank::Activist;
             self.elections_won = 0;
             nation.next_election_day = day + 180;
-            nation.political_capital = nation.political_capital.max(45.0);
             self.announced_election_day = Some(day + 180);
         }
     }
@@ -333,11 +332,6 @@ pub fn settle_month(campaign: &mut CampaignState, nation: &mut NationEconomy, da
     let rank_index = rank_index(campaign.rank);
     let donation = round1(0.7 + f64::from(rank_index) * 0.35);
     campaign.funds_m = round1(clamp(campaign.funds_m + donation, 0.0, 40.0));
-    // Bug #9: when in Opposition, grassroots organizing grants monthly Political Capital
-    // so OppositionAction and CampaignAction remain playable without CP starvation.
-    if !campaign.player_government {
-        nation.political_capital = round2(clamp(nation.political_capital + 4.0, 0.0, 100.0));
-    }
     if days_to_election <= 180
         && days_to_election > 0
         && campaign.announced_election_day != Some(nation.next_election_day)
@@ -354,8 +348,24 @@ pub fn settle_month(campaign: &mut CampaignState, nation: &mut NationEconomy, da
         campaign.active = should_be_active;
         return;
     };
-    if should_be_active {
-        let (appeal, coherence, _, _) = synergy(nation, &player);
+    // Polls track government approval throughout the legislature, not only in the
+    // final 180 days (#204). A passive opposition never receives free positive drift (#137).
+    let approval_drift = (nation.approval_pct - 45.0) * 0.032;
+    let raw_gov_drift = if campaign.player_government {
+        approval_drift
+    } else {
+        -approval_drift * 0.65
+    };
+    let gov_party_drift = if !campaign.player_government
+        && raw_gov_drift > 0.0
+        && campaign.actions_taken_since_election == 0
+    {
+        0.0
+    } else {
+        raw_gov_drift
+    };
+    let (appeal, coherence, _, _) = synergy(nation, &player);
+    let active_total = if should_be_active {
         let raw_total = clamp(
             campaign.momentum * 0.045
                 + (appeal * 0.12) * (coherence / 100.0)
@@ -364,23 +374,26 @@ pub fn settle_month(campaign: &mut CampaignState, nation: &mut NationEconomy, da
             1.6,
         );
         // Issue #137: a passive opposition player does not receive free positive poll drift.
-        let total = if !campaign.player_government
+        if !campaign.player_government
             && raw_total > 0.0
             && campaign.actions_taken_since_election == 0
         {
             0.0
         } else {
             raw_total
-        };
-        if total.abs() >= 0.05 {
-            adjust_parties(
-                &mut nation.parties,
-                &player.id,
-                round2(total),
-                0.0,
-                player.in_coalition,
-            );
         }
+    } else {
+        0.0
+    };
+    let total = clamp(active_total + gov_party_drift, -1.8, 1.8);
+    if total.abs() >= 0.04 {
+        adjust_parties(
+            &mut nation.parties,
+            &player.id,
+            round2(total),
+            0.0,
+            player.in_coalition,
+        );
     }
     campaign.active = should_be_active;
 }
@@ -457,13 +470,10 @@ pub fn execute(
                 .into(),
         );
     }
-    let (political_cost, funds_cost, cooldown, xp) = action.cost();
+    let (_political_cost, funds_cost, cooldown, xp) = action.cost();
     let ready = campaign.cooldowns.get(action.id()).copied().unwrap_or(0);
     if day < ready {
         return Err(format!("{} tra {} giorni", action.title(), ready - day));
-    }
-    if nation.political_capital < political_cost {
-        return Err(format!("Servono {political_cost:.0} CP"));
     }
     if campaign.funds_m < funds_cost {
         return Err(format!("Servono ${funds_cost:.1}M"));
@@ -497,12 +507,11 @@ pub fn execute(
     let mut turnout = 0.0;
     let mut credibility = 0.0;
     let mut funds_delta = -funds_cost;
-    let cp_delta = -political_cost;
     let mut approval = 0.0;
     let mut group_deltas = [(SocialGroupId::Workers, 0.0); 0].to_vec();
     match action {
         CampaignAction::PiazzaRally => {
-            poll = round2(clamp((2.2 + appeal.max(0.0) * 0.65) * skill, 1.8, 5.2));
+            poll = round2(clamp((2.2 + appeal.max(0.0) * 0.65) * skill, 1.8, 4.8));
             momentum = 6.0;
             turnout = 1.5;
             approval = if government { 2.0 } else { -1.8 };
@@ -595,11 +604,29 @@ pub fn execute(
             poll = 0.6;
         }
     }
+    // Diminishing returns when spamming multiple campaign actions inside 30 days (#204),
+    // plus a visible counter-campaign pushback from the leading rival.
+    let recent_actions = campaign
+        .cooldowns
+        .values()
+        .filter(|&&cd_end| cd_end > day)
+        .count();
+    let diminishing = 1.0 / (1.0 + recent_actions as f64 * 0.55);
+    let effective_poll = if poll > 0.0 {
+        round2(poll * diminishing)
+    } else {
+        poll
+    };
+    let rival_counter = if recent_actions >= 2 && poll > 0.0 {
+        round2((recent_actions as f64 - 1.0).min(3.0) * 0.45)
+    } else {
+        0.0
+    };
     adjust_parties(
         &mut nation.parties,
         &player.id,
-        poll,
-        rival,
+        effective_poll,
+        rival + rival_counter,
         player.in_coalition,
     );
     let applied: Vec<(SocialGroupId, f64)> = nation
@@ -615,7 +642,6 @@ pub fn execute(
         })
         .collect();
     nation.shift_groups(&applied);
-    nation.political_capital = round2(clamp(nation.political_capital + cp_delta, 0.0, 100.0));
     campaign.career_xp = campaign.career_xp.saturating_add(xp);
     let next_rank = resolve_rank(
         campaign.career_xp,
@@ -648,10 +674,6 @@ pub fn call_snap_election(
     if nation.next_election_day.saturating_sub(day) <= 95 {
         return Err("Elezioni gia imminenti".into());
     }
-    if nation.political_capital < 15.0 {
-        return Err("Servono 15 CP".into());
-    }
-    nation.political_capital = round2(nation.political_capital - 15.0);
     nation.next_election_day = day + 90;
     campaign.active = true;
     campaign.log_len = (campaign.log_len + 1).min(20);
@@ -920,7 +942,7 @@ mod tests {
                 0.0,
             ),
         ];
-        for (action, _legacy_support, momentum, funds, cp, credibility, approval, turnout) in cases
+        for (action, _legacy_support, momentum, funds, _cp, credibility, approval, turnout) in cases
         {
             let mut nation = economy_for("380").expect("italy");
             let base_support = party_support(&nation, "it_fdi");
@@ -944,7 +966,6 @@ mod tests {
             );
             assert_eq!(campaign.momentum, momentum, "{}", action.id());
             assert_eq!(campaign.funds_m, funds, "{}", action.id());
-            assert_eq!(nation.political_capital, cp, "{}", action.id());
             assert_eq!(campaign.credibility, credibility, "{}", action.id());
             assert_eq!(nation.approval_pct, approval, "{}", action.id());
             assert_eq!(campaign.turnout_boost, turnout, "{}", action.id());
@@ -974,7 +995,6 @@ mod b3_role_tests {
         assert!(campaign.announced_election_day.is_none());
 
         let mut nation = economy_for("380").expect("Italy");
-        nation.political_capital = 10.0;
         let mut campaign = CampaignState::default();
         campaign.initialize_role(&mut nation, false, 0);
         assert!(!campaign.player_government);
@@ -985,7 +1005,6 @@ mod b3_role_tests {
         assert_eq!(campaign.rank, CareerRank::Activist);
         assert_eq!(campaign.elections_won, 0);
         assert_eq!(nation.next_election_day, 180);
-        assert_eq!(nation.political_capital, 45.0);
         assert_eq!(campaign.announced_election_day, Some(180));
     }
 
@@ -1021,10 +1040,9 @@ mod b3_role_tests {
         )
         .is_err());
 
-        // Inside 180-day window (or active campaign), it raises funds with 0 net CP.
+        // Inside 180-day window (or active campaign), it raises funds without needing CP (#266).
         let day_in_window = nation.next_election_day - 120;
         assert!(fundraiser_available(&gov_campaign, &nation, day_in_window));
-        let cp_before = nation.political_capital;
         let funds_before = gov_campaign.funds_m;
         execute(
             &mut gov_campaign,
@@ -1033,25 +1051,56 @@ mod b3_role_tests {
             CampaignAction::FundraiserConvention,
         )
         .expect("fundraiser inside election window");
-        assert_eq!(nation.political_capital, cp_before);
         assert!(gov_campaign.funds_m > funds_before);
 
-        // One year of maximum usage of ALL campaign actions in opposition never generates net CP.
+        // Cooldowns still gate repeated campaign actions over a year.
         let mut opp_nation = economy_for("380").expect("Italy");
         crate::economy::reseat_player_party_for_role(&mut opp_nation, "380", false);
         let mut opp_campaign = CampaignState::default();
         opp_campaign.initialize_role(&mut opp_nation, false, 0);
-        opp_nation.political_capital = 50.0;
-        let start_cp = opp_nation.political_capital;
-        for d in 0..360 {
-            for action in CampaignAction::ALL {
-                let _ = execute(&mut opp_campaign, &mut opp_nation, d, action);
-            }
+        assert!(execute(
+            &mut opp_campaign,
+            &mut opp_nation,
+            0,
+            CampaignAction::PiazzaRally
+        )
+        .is_ok());
+        assert!(execute(
+            &mut opp_campaign,
+            &mut opp_nation,
+            1,
+            CampaignAction::PiazzaRally
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn issue204_polls_track_approval_and_spam_has_diminishing_returns() {
+        let mut high = economy_for("380").expect("Italy");
+        let mut low = economy_for("380").expect("Italy");
+        high.approval_pct = 65.0;
+        low.approval_pct = 42.0;
+        let mut ch = CampaignState::default();
+        let mut cl = CampaignState::default();
+        for m in 1..=6 {
+            settle_month(&mut ch, &mut high, m * 30);
+            settle_month(&mut cl, &mut low, m * 30);
         }
+        let p_high = high
+            .parties
+            .iter()
+            .find(|p| p.is_player_party)
+            .unwrap()
+            .support_pct;
+        let p_low = low
+            .parties
+            .iter()
+            .find(|p| p.is_player_party)
+            .unwrap()
+            .support_pct;
         assert!(
-            opp_nation.political_capital <= start_cp,
-            "campaign actions must never print net CP over a year: start={start_cp}, end={}",
-            opp_nation.political_capital
+            p_high > p_low + 2.0,
+            "expected higher approval to lift polls over 6 months: high={p_high}, low={p_low}"
         );
     }
 }

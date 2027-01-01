@@ -429,7 +429,7 @@ pub(crate) static SLAVIC_EAST: CulturePool = CulturePool {
     cities: &[
         "Mosca",
         "San Pietroburgo",
-        "Kyiv",
+        "Kiev",
         "Leopoli",
         "Varsavia",
         "Cracovia",

@@ -48,7 +48,7 @@ use crate::{
     theme::{self, ButtonSize, ButtonVariant, CommandButton},
     war::{
         self, ActiveWars, AidKind, CampaignDirective, DefensePosture, DefensePriority,
-        ReinforcementPriority, TreatyTerm, WAR_DECLARE_COST,
+        ReinforcementPriority, TreatyTerm,
     },
 };
 
@@ -306,13 +306,13 @@ impl WorldFilter {
     }
 }
 
-/// HUD KPI chip ids in display order (#135: includes CP alongside core macro KPIs).
+/// HUD KPI chip ids in display order (#275: Credibilità replaces Political Capital).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudKpi {
     Gdp,
     Treasury,
     DebtSpread,
-    PoliticalCapital,
+    Credibility,
     Energy,
     Approval,
 }
@@ -322,7 +322,7 @@ impl HudKpi {
         Self::Gdp,
         Self::Treasury,
         Self::DebtSpread,
-        Self::PoliticalCapital,
+        Self::Credibility,
         Self::Energy,
         Self::Approval,
     ];
@@ -332,7 +332,7 @@ impl HudKpi {
             Self::Gdp => "PIL",
             Self::Treasury => "Cassa",
             Self::DebtSpread => "Debito e spread",
-            Self::PoliticalCapital => "Capitale politico",
+            Self::Credibility => "Credibilità",
             Self::Energy => "Energia",
             Self::Approval => "Consenso",
         }
@@ -341,19 +341,51 @@ impl HudKpi {
     pub fn tab(self) -> UiTab {
         match self {
             Self::Gdp | Self::Treasury | Self::DebtSpread => UiTab::Economy,
-            Self::PoliticalCapital | Self::Approval => UiTab::Politics,
+            Self::Credibility | Self::Approval => UiTab::Politics,
             Self::Energy => UiTab::Energy,
         }
     }
 
-    pub fn breakdown(self, breakdowns: &NationKpiBreakdowns) -> &KpiBreakdown {
+    pub fn breakdown<'a>(
+        self,
+        breakdowns: &'a NationKpiBreakdowns,
+        credibility: f64,
+    ) -> std::borrow::Cow<'a, KpiBreakdown> {
         match self {
-            Self::Gdp => &breakdowns.gdp,
-            Self::Treasury => &breakdowns.treasury,
-            Self::DebtSpread => &breakdowns.debt_spread,
-            Self::PoliticalCapital => &breakdowns.political_capital,
-            Self::Energy => &breakdowns.energy,
-            Self::Approval => &breakdowns.approval,
+            Self::Gdp => std::borrow::Cow::Borrowed(&breakdowns.gdp),
+            Self::Treasury => std::borrow::Cow::Borrowed(&breakdowns.treasury),
+            Self::DebtSpread => std::borrow::Cow::Borrowed(&breakdowns.debt_spread),
+            Self::Credibility => {
+                let delta = credibility - crate::campaign::NEUTRAL_CREDIBILITY;
+                let tone = if delta > 0.0 {
+                    crate::economy::KpiTone::Positive
+                } else if delta < 0.0 {
+                    crate::economy::KpiTone::Negative
+                } else {
+                    crate::economy::KpiTone::Neutral
+                };
+                std::borrow::Cow::Owned(KpiBreakdown {
+                    title: "Credibilità".into(),
+                    summary_value: format!("{credibility:.0}/100"),
+                    subtitle: "Fiducia istituzionale ed elettorale".into(),
+                    factors: vec![
+                        crate::economy::KpiFactor {
+                            label: "Soglia neutra".into(),
+                            delta: crate::campaign::NEUTRAL_CREDIBILITY,
+                            formatted: format!("{:.0}", crate::campaign::NEUTRAL_CREDIBILITY),
+                            tone: crate::economy::KpiTone::Neutral,
+                        },
+                        crate::economy::KpiFactor {
+                            label: "Effetto su sondaggi ed elezioni".into(),
+                            delta,
+                            formatted: format!("{delta:+.0}"),
+                            tone,
+                        },
+                    ],
+                })
+            }
+            Self::Energy => std::borrow::Cow::Borrowed(&breakdowns.energy),
+            Self::Approval => std::borrow::Cow::Borrowed(&breakdowns.approval),
         }
     }
 
@@ -377,10 +409,10 @@ impl HudKpi {
                 "Il Debito/PIL confronta tutto il debito pubblico con la grandezza dell'economia (es. 135% = debito superiore a un anno di PIL). Lo Spread (in punti base) misura quanto i mercati si fidano del tuo Paese: più è alto (oltre 200), più interessi paghi ogni mese.",
                 "Consiglio: riduci il deficit, fai crescere il PIL ed evita instabilità politica per far scendere lo Spread e risparmiare miliardi di interessi.",
             ),
-            Self::PoliticalCapital => (
-                "Cos'è il Capitale Politico (CP)?",
-                "È la tua forza di manovra istituzionale (da 0 a 100 CP): serve per approvare manovre fiscali, leggi in Parlamento, decreti, trattati, sanzioni e azioni diplomatiche o d'opposizione.",
-                "Consiglio: si rigenera ogni mese in base a stabilità e squadra di Governo. Controlla eventuali CP già impegnati per una legge in aula prima di spendere.",
+            Self::Credibility => (
+                "Cos'è la Credibilità?",
+                "Misura l'affidabilità del tuo leadership presso elettori e istituzioni (da 0 a 100, soglia neutra 65). Non è una moneta da spendere, ma una conseguenza delle tue scelte.",
+                "Consiglio: sopra 65 rafforza i sondaggi e il voto finale; evita sfiducie respinte, dossier azzardati o manovre incoerenti che la erodono.",
             ),
             Self::Energy => (
                 "Cos'è la Copertura Energetica?",
@@ -416,8 +448,8 @@ pub fn energy_chip_state(energy_reserve_ratio: f64) -> HudChipState {
     }
 }
 
-/// HUD chip state thresholds (unified across panels, #135).
-pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy) -> HudChipState {
+/// HUD chip state thresholds (unified across panels, #135, #275).
+pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy, credibility: f64) -> HudChipState {
     match kpi {
         HudKpi::Gdp => HudChipState::Neutral,
         HudKpi::Treasury => {
@@ -438,12 +470,10 @@ pub fn hud_chip_state(kpi: HudKpi, economy: &NationEconomy) -> HudChipState {
                 HudChipState::Neutral
             }
         }
-        HudKpi::PoliticalCapital => {
-            let free =
-                (economy.political_capital - crate::laws::committed_bill_cp(economy)).max(0.0);
-            if free < 10.0 {
+        HudKpi::Credibility => {
+            if credibility < 35.0 {
                 HudChipState::Danger
-            } else if free < 25.0 {
+            } else if credibility < 55.0 {
                 HudChipState::Warn
             } else {
                 HudChipState::Ok

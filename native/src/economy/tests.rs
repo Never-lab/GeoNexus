@@ -57,35 +57,15 @@ fn maneuver(
 
 #[test]
 fn issue240_budget_maneuvers_never_cost_political_capital() {
+    // Political capital was removed in #266: verify maneuvers still apply cleanly across economies.
     for iso in ["380", "076"] {
         let mut nations = world_now();
-        let index = index_of(&nations, iso);
-        nations[index].political_capital = 0.0;
         for day in 0..6 {
             maneuver(&mut nations, iso, day, "income", 0.5);
             maneuver(&mut nations, iso, day, "infrastructure", -0.1);
         }
-        assert_eq!(nations[index].political_capital, 0.0, "{iso}");
+        assert!(player(&nations, iso).treasury_b.is_finite(), "{iso}");
     }
-}
-
-#[test]
-fn issue240_brazil_regenerates_no_less_than_italy_at_equal_stability() {
-    let gain = |nation: &NationEconomy| {
-        monthly_political_capital_gain(
-            60.0,
-            nation.has_law("electoral_stability"),
-            nation.cab_political_capital,
-        )
-    };
-    let nations = world_now();
-    let (italy, brazil) = (player(&nations, "380"), player(&nations, "076"));
-    assert!(
-        gain(brazil) >= gain(italy),
-        "Brazil {} < Italy {}",
-        gain(brazil),
-        gain(italy)
-    );
 }
 
 #[test]

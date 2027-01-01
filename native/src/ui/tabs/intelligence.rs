@@ -47,9 +47,9 @@ pub(crate) fn draw_tab_intelligence(
         let sanctioned = world
             .intel
             .sanctions_against(player_iso, &target_nation.iso_num);
-        let (capital, treasury, gdp_b) = player_nation(player_iso, economies)
-            .map(|p| (p.political_capital, p.treasury_b, p.gdp_b))
-            .unwrap_or((0.0, -30.0, 0.0));
+        let (treasury, gdp_b) = player_nation(player_iso, economies)
+            .map(|p| (p.treasury_b, p.gdp_b))
+            .unwrap_or((-30.0, 0.0));
         crate::theme::section()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -150,10 +150,8 @@ pub(crate) fn draw_tab_intelligence(
                             crate::intel::OpKind::InfiltrateNetwork,
                             crate::intel::OpKind::ExtractDossier,
                         ] {
-                            let (cost_ip, cost_b, cost_cp, min_inf, min_dos, dur) = kind.ui_cost(gdp_b);
-                            let can_run = agency.intel_points() >= cost_ip
-                                && capital >= cost_cp
-                                && treasury > -30.0;
+                            let (cost_ip, cost_b, min_inf, min_dos, dur) = kind.ui_cost(gdp_b);
+                            let can_run = agency.intel_points() >= cost_ip && treasury > -30.0;
                             let btn = theme::button_enabled(
                                 ui,
                                 kind.label(),
@@ -162,7 +160,7 @@ pub(crate) fn draw_tab_intelligence(
                                 can_run,
                             )
                             .on_hover_text(format!(
-                                "{cost_ip:.0} IP · {} · {cost_cp:.0} CP · {dur}g (req. inf {min_inf:.0}%, dossier {min_dos:.0}%)",
+                                "{cost_ip:.0} IP · {} · {dur}g (req. inf {min_inf:.0}%, dossier {min_dos:.0}%)",
                                 crate::economy::format_billions(cost_b)
                             ));
                             if btn.clicked() && can_run {

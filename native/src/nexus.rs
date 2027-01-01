@@ -86,7 +86,7 @@ impl ScenarioId {
                 "La corsa globale al calcolo sovrano è iniziata: costruisci almeno 3 Data Center AI, tienili accesi e porta l'Indice AI >= 70 senza far collassare la rete elettrica."
             }
             Self::DebtRescue => {
-                "Mercati in allarme (+110 bps di spread e cassa ridotta): riporta lo Spread <= 135 bps e il bilancio mensile in attivo, e tienili così per 180 giorni senza perdere la maggioranza."
+                "Mercati in allarme (+110 pb di spread e cassa ridotta): riporta lo Spread <= 135 pb e il bilancio mensile in attivo, e tienili così per 180 giorni senza perdere la maggioranza."
             }
             Self::GlobalStorm => {
                 "Tensioni su Stretto di Taiwan e Mar Baltico con rischio escalation: riapri lo Stretto (90 giorni di convogli), porta la difesa 10 punti sopra la partenza (tra 55 e 95) e la stabilità >= 60%, senza altri blocchi. Da tenere per 90 giorni."
@@ -157,6 +157,7 @@ pub struct DoctrineNode {
     pub title: &'static str,
     pub description: &'static str,
     pub effects_summary: &'static str,
+    #[allow(dead_code)] // Legacy CP cost metadata retained for table alignment (#266).
     pub cp_cost: f64,
     pub treasury_cost_b: f64,
 }
@@ -220,7 +221,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 3,
         title: "Superpotenza Computazionale",
         description: "Posiziona la nazione tra i poli mondiali dell'intelligenza artificiale e della manifattura avanzata.",
-        effects_summary: "+0.60% Crescita PIL · +1.4 CP/mese · +10 Forza Militare · +16 Indice AI",
+        effects_summary: "+0.60% Crescita PIL · +10 Forza Militare · +16 Indice AI",
         cp_cost: 15.0,
         treasury_cost_b: 5.0,
     },
@@ -251,7 +252,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 3,
         title: "Snodo Commerciale Globale",
         description: "I porti e i cavi dati nazionali diventano il passaggio obbligato tra continenti.",
-        effects_summary: "+0.50% Crescita PIL · +$1.1B/mese commercio · +1.0 CP/mese",
+        effects_summary: "+0.50% Crescita PIL · +$1.1B/mese commercio",
         cp_cost: 15.0,
         treasury_cost_b: 4.5,
     },
@@ -262,7 +263,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 1,
         title: "Patto di Stabilità Sovrano",
         description: "Regola fiscale credibile che rassicura subito i mercati obbligazionari riducendo gli interessi.",
-        effects_summary: "-28 bps Spread · +$0.5B/mese efficienza · -3 Ceto Medio",
+        effects_summary: "-28 pb Spread · +$0.5B/mese efficienza · -3 Ceto Medio",
         cp_cost: 8.0,
         treasury_cost_b: 0.5,
     },
@@ -272,7 +273,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 2,
         title: "Fondo Sovrano Industriale",
         description: "Capitalizza le filiere strategiche attirando investimenti esteri a basso costo del debito.",
-        effects_summary: "-42 bps Spread · +0.30% Crescita PIL · +$0.7B/mese dividendi",
+        effects_summary: "-42 pb Spread · +0.30% Crescita PIL · +$0.7B/mese dividendi",
         cp_cost: 11.0,
         treasury_cost_b: 2.0,
     },
@@ -282,7 +283,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 3,
         title: "Credibilità Tripla A",
         description: "Lo Stato rifinanzia il debito ai minimi storici liberando risorse enormi per lo sviluppo.",
-        effects_summary: "-60 bps Spread · +0.40% Crescita PIL · +4 Stabilità · +1.0 CP/mese",
+        effects_summary: "-60 pb Spread · +0.40% Crescita PIL · +4 Stabilità",
         cp_cost: 15.0,
         treasury_cost_b: 2.0,
     },
@@ -313,7 +314,7 @@ pub const DOCTRINE_NODES: [DoctrineNode; 15] = [
         tier: 3,
         title: "Deterrenza Strategica Integrata",
         description: "Forze armate moderne e rete resiliente rendono qualsiasi aggressione insostenibile per il nemico.",
-        effects_summary: "+16 Forza Militare · +6 Stabilità · +1.2 CP/mese",
+        effects_summary: "+16 Forza Militare · +6 Stabilità",
         cp_cost: 15.0,
         treasury_cost_b: 5.5,
     },
@@ -645,10 +646,40 @@ pub struct NexusState {
     /// Day of the last call opened by the player; the game's own calls ignore it.
     #[serde(default)]
     pub last_council_call_day: Option<u32>,
+    /// Next scheduled day for a random chokepoint flare-up (`#190`).
+    #[serde(default)]
+    pub next_chokepoint_day: u32,
+    /// Per-run seed for chokepoint scheduling, saved for reload parity (`#190`).
+    #[serde(default)]
+    pub chokepoint_seed: u64,
+    /// Shared cooldown and memory note with crisis alerts on energy/spread (`#205`).
+    #[serde(default)]
+    pub last_energy_decision_day: u32,
+    #[serde(default)]
+    pub last_energy_decision_note: String,
+    #[serde(default)]
+    pub last_spread_decision_day: u32,
+    #[serde(default)]
+    pub last_spread_decision_note: String,
     /// Transient queue of 3D tactical animations (cyber arcs, drone raids,
     /// naval escorts, construction bursts) drained by `world3d`.
     #[serde(skip)]
     pub pending_vfx: Vec<TacticalVfxEvent>,
+}
+
+/// Shared cooldown (days) between Red Phone calls and urgent crisis alerts on the same topic (#205).
+pub const SHARED_EMERGENCY_COOLDOWN_DAYS: u32 = 90;
+
+/// Countries that hold sovereignty over a strategic chokepoint (#190).
+pub fn is_domestic_chokepoint(id: ChokepointId, iso: &str) -> bool {
+    match id {
+        ChokepointId::Suez => iso == "818",
+        ChokepointId::Hormuz => iso == "364",
+        ChokepointId::Panama => iso == "591",
+        ChokepointId::Malacca => matches!(iso, "702" | "458" | "360"),
+        ChokepointId::TaiwanStrait => matches!(iso, "158" | "156"),
+        ChokepointId::BalticSpine => matches!(iso, "246" | "233" | "428" | "440" | "752" | "276"),
+    }
 }
 
 impl Default for NexusState {
@@ -667,6 +698,12 @@ impl Default for NexusState {
             last_war_op_day: 0,
             red_phone_spread_bps: 0.0,
             last_council_call_day: None,
+            next_chokepoint_day: 0,
+            chokepoint_seed: 0,
+            last_energy_decision_day: 0,
+            last_energy_decision_note: String::new(),
+            last_spread_decision_day: 0,
+            last_spread_decision_note: String::new(),
             pending_vfx: Vec::new(),
         }
     }
@@ -909,6 +946,11 @@ impl NexusState {
         player.nexus_reserve_bonus = mods.energy_reserve_bonus;
         player.doctrine = mods.lasting;
         player.nexus_spread_bps_delta = mods.spread_bps_delta + self.red_phone_spread_bps;
+        player.ai_datacenter_count = self
+            .ai_datacenters
+            .iter()
+            .filter(|dc| dc.build_days_left == 0)
+            .count() as u32;
         player.nexus_elec_price_surcharge =
             mods.electricity_price_delta + if stress > 0.1 { stress * 4.5 } else { 0.0 };
     }
@@ -1016,7 +1058,7 @@ pub fn initialize_for_scenario(
                 "economy",
                 "critical",
                 player_iso_num,
-                format!("Allarme Mercati: Spread a {:.0} bps", player.spread_bps),
+                format!("Allarme Mercati: Spread a {:.0} pb", player.spread_bps),
                 "Le agenzie di rating minacciano il taglio: servono misure rapide per riportare credibilità.",
             ));
             nexus.pending_call = Some(build_spread_emergency_call(player));
@@ -1181,7 +1223,7 @@ pub fn evaluate_scenario_progress(
             ScenarioProgress {
                 title: nexus.scenario.title(),
                 goal_text: format!(
-                    "Spread {:.0} bps (<=135) · Bilancio {:+.1}B/m (>=0)",
+                    "Spread {:.0} pb (<=135) · Bilancio {:+.1}B/m (>=0)",
                     player.spread_bps, player.monthly_balance_b
                 ),
                 progress_pct: (p1 * 0.65 + p2 * 0.35).clamp(0.0, 1.0),
@@ -1292,13 +1334,6 @@ pub fn can_unlock_doctrine(
             ));
         }
     }
-    if player.political_capital < node.cp_cost {
-        return Err(format!(
-            "Servono {:.0} CP (hai {:.0} CP).",
-            node.cp_cost,
-            player.political_capital.floor()
-        ));
-    }
     let cost_b = doctrine_cost_b(node, player.gdp_b);
     let credit_floor = nexus_credit_floor(player.gdp_b);
     if player.treasury_b - cost_b < credit_floor {
@@ -1319,7 +1354,6 @@ pub fn unlock_doctrine(
 ) -> Result<(String, NewsDraft), String> {
     let node = can_unlock_doctrine(nexus, player, government, node_id)?;
     let cost_b = doctrine_cost_b(node, player.gdp_b);
-    player.political_capital = (player.political_capital - node.cp_cost).max(0.0);
     charge_nexus_investment(player, cost_b);
     nexus.active_doctrine = Some(node.path);
     nexus.unlocked_doctrines.push(node.id.to_string());
@@ -1543,20 +1577,13 @@ pub fn escort_chokepoint(
         ));
     }
     let convoys = nexus.reopens_with_convoys(id);
-    let (cp_cost, cash_cost) = escort_cost(nexus, player);
-    if player.political_capital < cp_cost {
-        return Err(format!(
-            "Servono {cp_cost:.0} CP per la missione navale (hai {:.0} CP).",
-            player.political_capital.floor()
-        ));
-    }
+    let (_cp_cost, cash_cost) = escort_cost(nexus, player);
     let credit_floor = nexus_credit_floor(player.gdp_b);
     if player.treasury_b - cash_cost < credit_floor {
         return Err(format!(
             "Cassa oltre il limite (${credit_floor:.0}B): servono ${cash_cost:.1}B per la missione navale."
         ));
     }
-    player.political_capital -= cp_cost;
     charge_nexus_investment(player, cash_cost);
 
     let new_status =
@@ -1573,7 +1600,7 @@ pub fn escort_chokepoint(
                 player.name
             ),
             format!(
-                "Missione riuscita! {} riaperto (-${cash_cost:.1}B, -{cp_cost:.0} CP).",
+                "Missione riuscita! {} riaperto (-${cash_cost:.1}B).",
                 id.name()
             ),
         ),
@@ -1581,7 +1608,7 @@ pub fn escort_chokepoint(
             CONVOY_DAYS,
             format!("Convogli scortati da {}: il transito riprende a tappe", player.name),
             format!(
-                "Blocco spezzato a {}: i convogli lo riaprono del tutto in {CONVOY_DAYS} giorni (-${cash_cost:.1}B, -{cp_cost:.0} CP).",
+                "Blocco spezzato a {}: i convogli lo riaprono del tutto in {CONVOY_DAYS} giorni (-${cash_cost:.1}B).",
                 id.name()
             ),
         ),
@@ -1676,7 +1703,6 @@ pub fn execute_tactical_war_op(
         TacticalWarOp::CyberGridAttack => (7.0, 1.4),
         TacticalWarOp::DronePlantStrike => (9.0, 2.2),
     };
-    let cp_cost = (base_cp * mods.war_ops_cost_mult).round().max(4.0);
     let player_idx = nations
         .iter()
         .position(|n| n.iso_num == player_iso)
@@ -1689,12 +1715,7 @@ pub fn execute_tactical_war_op(
         base_cash * mods.war_ops_cost_mult,
         nations[player_idx].gdp_b,
     );
-    if nations[player_idx].political_capital < cp_cost {
-        return Err(format!(
-            "Servono {cp_cost:.0} CP (hai {:.0} CP).",
-            nations[player_idx].political_capital.floor()
-        ));
-    }
+    let _ = (base_cp, mods.war_ops_cost_mult);
     let credit_floor = nexus_credit_floor(nations[player_idx].gdp_b);
     if nations[player_idx].treasury_b - cash_cost < credit_floor {
         return Err(format!(
@@ -1702,7 +1723,6 @@ pub fn execute_tactical_war_op(
         ));
     }
 
-    nations[player_idx].political_capital -= cp_cost;
     charge_nexus_investment(&mut nations[player_idx], cash_cost);
     nexus.last_war_op_day = day;
 
@@ -1834,23 +1854,46 @@ pub fn tick_nexus_daily(
         }
     }
 
-    // Periodic deterministic chokepoint flare-up every ~135 days if world is calm
-    // (Bug #9: avoids pinning global oil_shock permanently around 1.5 during peace).
-    if day > 30 && day.is_multiple_of(135) && nexus.active_chokepoint_alerts() < 2 {
-        let idx = ((day / 135) as usize + wars.fronts.len()) % ChokepointId::ALL.len();
+    // Randomised chokepoint flare-up (no fixed 135-day cadence, #190).
+    let hash_seed = |salt: u32| -> u64 {
+        let mut h = (u64::from(day) ^ u64::from(salt) ^ nexus.chokepoint_seed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        for b in player_iso.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        }
+        h ^= nexus.scenario as u64;
+        h ^= wars.fronts.len() as u64;
+        h ^ (h >> 27)
+    };
+    if nexus.next_chokepoint_day == 0 {
+        // Seed-like initial offset derived from nation, scenario and front count.
+        let offset = (hash_seed(17) % 95) as u32;
+        nexus.next_chokepoint_day = 85 + offset;
+    }
+    if day >= nexus.next_chokepoint_day && nexus.active_chokepoint_alerts() < 2 {
+        let step = 95 + (hash_seed(31) % 105) as u32;
+        nexus.next_chokepoint_day = day + step;
+        let idx = (hash_seed(53) as usize) % ChokepointId::ALL.len();
         let target_cp = ChokepointId::ALL[idx];
         let is_open = nexus
             .chokepoints
             .iter()
             .any(|c| c.id == target_cp && c.status == ChokepointStatus::Open);
         if is_open {
-            let escalate = !wars.fronts.is_empty() && (day / 75).is_multiple_of(2);
+            let escalate = !wars.fronts.is_empty() && (hash_seed(71) % 2 == 0);
             let status = if escalate {
                 ChokepointStatus::Blockaded
             } else {
                 ChokepointStatus::Tension
             };
-            let cause = if escalate {
+            let cause = if target_cp == ChokepointId::BalticSpine {
+                if escalate {
+                    "Sabotaggio e interruzione della Dorsale Baltica sottomarina"
+                } else {
+                    "Attività sospette e allarmi di sicurezza attorno a cavi e gasdotti del Baltico"
+                }
+            } else if escalate {
                 "Escalation militare e blocco navale sul corridoio strategico"
             } else {
                 "Attacchi ibridi e tensioni militari rallentano il traffico marittimo"
@@ -1871,12 +1914,24 @@ pub fn tick_nexus_daily(
             if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 45
             {
                 if let Some(player) = nations.iter().find(|n| n.iso_num == player_iso) {
-                    nexus.pending_call = Some(build_chokepoint_call(
-                        nexus,
-                        target_cp,
-                        player,
-                        "Le nostre navi e le forniture strategiche sono esposte. Dobbiamo decidere subito come rispondere!",
-                    ));
+                    let quote = if is_domestic_chokepoint(target_cp, player_iso) {
+                        format!(
+                            "{} ricade nella nostra area sovrana: la sicurezza interna, i transiti e le nostre entrate sono direttamente coinvolti.",
+                            target_cp.name()
+                        )
+                    } else if status == ChokepointStatus::Blockaded {
+                        format!(
+                            "{} è bloccato: le nostre navi e le forniture strategiche sono esposte. Dobbiamo decidere come rispondere.",
+                            target_cp.name()
+                        )
+                    } else {
+                        format!(
+                            "La tensione cresce attorno a {}: il traffico rallenta e servono misure per prevenire un blocco.",
+                            target_cp.name()
+                        )
+                    };
+                    nexus.pending_call =
+                        Some(build_chokepoint_call(nexus, target_cp, player, &quote));
                     nexus.last_call_day = day;
                 }
             }
@@ -1956,20 +2011,34 @@ pub fn tick_nexus_daily(
             // Doctrine monthly dividends; growth, inflation and the rest are in the
             // targets of `settle_month` (#142).
             player.move_treasury(mods.monthly_treasury_bonus_b);
-            player.political_capital =
-                (player.political_capital + mods.monthly_cp_bonus).clamp(0.0, 100.0);
 
-            // Trigger an immersive Red Phone briefing if spread or grid hits critical stress!
+            // Trigger an immersive Red Phone briefing if spread or grid hits critical stress,
+            // respecting the shared cooldown with urgent crisis alerts (#205).
             if nexus.pending_call.is_none() && player_government && day >= nexus.last_call_day + 50
             {
-                if player.energy_reserve_ratio < 0.94 {
-                    nexus.pending_call = Some(build_grid_blackout_call(
-                        player,
-                        player.ai_datacenter_load_gw,
-                    ));
+                let energy_ready = nexus.last_energy_decision_day == 0
+                    || day >= nexus.last_energy_decision_day + SHARED_EMERGENCY_COOLDOWN_DAYS;
+                let spread_ready = nexus.last_spread_decision_day == 0
+                    || day >= nexus.last_spread_decision_day + SHARED_EMERGENCY_COOLDOWN_DAYS;
+                if player.energy_reserve_ratio < 0.94 && energy_ready {
+                    let mut call = build_grid_blackout_call(player, player.ai_datacenter_load_gw);
+                    if !nexus.last_energy_decision_note.is_empty() {
+                        call.context = format!(
+                            "{} Precedente scelta: {}.",
+                            call.context, nexus.last_energy_decision_note
+                        );
+                    }
+                    nexus.pending_call = Some(call);
                     nexus.last_call_day = day;
-                } else if player.spread_bps > 270.0 {
-                    nexus.pending_call = Some(build_spread_emergency_call(player));
+                } else if player.spread_bps > 270.0 && spread_ready {
+                    let mut call = build_spread_emergency_call(player);
+                    if !nexus.last_spread_decision_note.is_empty() {
+                        call.context = format!(
+                            "{} Precedente scelta: {}.",
+                            call.context, nexus.last_spread_decision_note
+                        );
+                    }
+                    nexus.pending_call = Some(call);
                     nexus.last_call_day = day;
                 }
             }
@@ -2044,7 +2113,7 @@ pub fn resolve_ultimatum_choice(
         choice_id,
         day,
     )?;
-    player.political_capital -= cp;
+    let _ = cp;
     if cash_b > 0.0 {
         charge_nexus_investment(player, cash_b);
     }
@@ -2059,13 +2128,7 @@ pub fn red_phone_refusal(
     player: &NationEconomy,
     choice_id: &str,
 ) -> Option<String> {
-    let (cp, cash_b) = red_phone_cost(nexus, player, choice_id);
-    if player.political_capital < cp {
-        return Some(format!(
-            "Servono {cp:.0} CP (hai {:.0}).",
-            player.political_capital.floor()
-        ));
-    }
+    let (_cp, cash_b) = red_phone_cost(nexus, player, choice_id);
     if cash_b > 0.0 && player.treasury_b < cash_b {
         return Some(format!(
             "Servono ${cash_b:.1}B in cassa (hai ${:.1}B).",
@@ -2104,20 +2167,71 @@ pub fn build_chokepoint_call(
 ) -> RedPhoneCall {
     let (escort_cp, escort_b) = red_phone_cost(nexus, player, "escort");
     let (_, stock_b) = red_phone_cost(nexus, player, "reserves");
-    let (escort_text, escort_result) = if nexus.reopens_with_convoys(id) {
+    let is_blocked = nexus
+        .chokepoints
+        .iter()
+        .find(|c| c.id == id)
+        .is_some_and(|c| c.status == ChokepointStatus::Blockaded);
+    let is_baltic = id == ChokepointId::BalticSpine;
+    let is_domestic = is_domestic_chokepoint(id, &player.iso_num);
+    let (escort_label, escort_text, escort_result) = if is_baltic {
         (
-            "Dispiega fregate nazionali con gli alleati: il blocco cade subito, poi i convogli riaprono il corridoio a tappe.",
+            "Invia Pattuglie & Mezzi Subacquei",
+            "Dispiega fregate e sensori sui cavi e gasdotti sottomarini della Dorsale Baltica per proteggerli da sabotaggi.".to_string(),
+            if is_blocked {
+                "Ripristina/protegge l'infrastruttura"
+            } else {
+                "Mette in sicurezza cavi e gasdotti"
+            }
+            .to_string(),
+        )
+    } else if nexus.reopens_with_convoys(id) {
+        (
+            "Invia Scorta Navale Immediata",
+            "Dispiega fregate nazionali con gli alleati: il blocco cade subito, poi i convogli riaprono il corridoio a tappe.".to_string(),
             format!("Riapertura completa in {CONVOY_DAYS} giorni"),
+        )
+    } else if is_blocked {
+        (
+            if is_domestic {
+                "Mobilita la Marina Nazionale"
+            } else {
+                "Invia Scorta Navale Immediata"
+            },
+            if is_domestic {
+                "Impiega unità nazionali per rimuovere il blocco nelle acque sotto la nostra sovranità.".to_string()
+            } else {
+                "Dispiega fregate nazionali con gli alleati per riaprire subito il corridoio marittimo.".to_string()
+            },
+            "Riapre lo stretto".to_string(),
         )
     } else {
         (
-            "Dispiega fregate nazionali con gli alleati per riaprire subito il corridoio marittimo.",
-            "Riapre/allenta lo stretto".to_string(),
+            if is_domestic {
+                "Rafforza il Presidio Nazionale"
+            } else {
+                "Invia Pattuglia di Sicurezza"
+            },
+            if is_domestic {
+                "Rafforza il controllo sulle acque nazionali per stabilizzare il transito ed evitare un blocco.".to_string()
+            } else {
+                "Schiera unità di scorta per stabilizzare la rotta e prevenire un blocco del passaggio.".to_string()
+            },
+            "Stabilizza lo stretto".to_string(),
         )
+    };
+    let diplo_preview = if is_blocked {
+        "-4 CP · Fissa la riapertura, 35g prima del previsto · +5 Fiducia partner"
+    } else {
+        "-4 CP · Allenta la tensione, 35g prima del previsto · +5 Fiducia partner"
     };
     RedPhoneCall {
         id: format!("call_chokepoint_{:?}", id),
-        kicker: "Telefono rosso · Rotte strategiche".into(),
+        kicker: if is_domestic {
+            "Telefono rosso · Sovranità e rotte".into()
+        } else {
+            "Telefono rosso · Rotte strategiche".into()
+        },
         title: format!("Crisi su {}", id.name()),
         speaker_iso: player.iso_num.clone(),
         speaker_ministry: Some(Ministry::Defense),
@@ -2131,8 +2245,8 @@ pub fn build_chokepoint_call(
         choices: vec![
             RedPhoneChoice {
                 id: "escort".into(),
-                label: "Invia Scorta Navale Immediata".into(),
-                description: escort_text.into(),
+                label: escort_label.into(),
+                description: escort_text,
                 preview: format!("-${escort_b:.1}B · -{escort_cp:.0} CP · {escort_result} · +1.5% Consenso"),
             },
             RedPhoneChoice {
@@ -2145,7 +2259,7 @@ pub fn build_chokepoint_call(
                 id: "diplomacy".into(),
                 label: "Vertice d'Emergenza con le Cancellerie".into(),
                 description: "Mediazione diplomatica rapida: costo basso ma riduce solo parzialmente la durata della crisi.".into(),
-                preview: "-4 CP · Fissa la riapertura, 35g prima del previsto · +5 Fiducia partner".into(),
+                preview: diplo_preview.into(),
             },
             RedPhoneChoice {
                 id: "wait_out".into(),
@@ -2211,11 +2325,11 @@ pub fn build_spread_emergency_call(player: &NationEconomy) -> RedPhoneCall {
     RedPhoneCall {
         id: "call_spread_emergency".into(),
         kicker: "Telefono rosso · Mercati e spread".into(),
-        title: format!("Spread a {:.0} bps: Pressione sui Titoli di Stato", player.spread_bps),
+        title: format!("Spread a {:.0} pb: Pressione sui Titoli di Stato", player.spread_bps),
         speaker_iso: player.iso_num.clone(),
         speaker_ministry: Some(Ministry::Economy),
         quote: "I rendimenti dei nostri titoli stanno esplodendo e gli investitori esteri chiedono un segnale immediato entro stasera.".into(),
-        context: "Uno spread prolungato sopra 280 bps brucia miliardi in interessi ogni mese e apre la strada al commissariamento.".into(),
+        context: "Uno spread prolungato sopra 280 pb brucia miliardi in interessi ogni mese e apre la strada al commissariamento.".into(),
         chokepoint: None,
         choices: vec![
             RedPhoneChoice {
@@ -2223,21 +2337,36 @@ pub fn build_spread_emergency_call(player: &NationEconomy) -> RedPhoneCall {
                 label: "Decreto Rigore & Garanzia Tesoro".into(),
                 description: "Taglio immediato delle spese non essenziali e impegno pubblico alla riduzione del deficit.".into(),
                 preview: format!(
-                    "-45 bps Spread · +{} cassa · -3.5% Consenso",
+                    "-45 pb Spread · +{} cassa · -3.5% Consenso",
                     crate::economy::format_billions(fiscal_shield_cash_b(player.gdp_b))
                 ),
             },
-            RedPhoneChoice {
-                id: "ecb_talks".into(),
-                label: "Linea Diretta con Bruxelles & Partner UE".into(),
-                description: "Negozia uno scudo anti-spread impegnando capitale politico e disciplina di bilancio.".into(),
-                preview: "-32 bps Spread · -8 CP · +8 Fiducia Francia/Germania".into(),
+            {
+                let in_eu = player.in_eu();
+                RedPhoneChoice {
+                    id: "ecb_talks".into(),
+                    label: if in_eu {
+                        "Linea Diretta con Bruxelles & Partner UE".into()
+                    } else {
+                        "Vertice con FMI & Banche Centrali Partner".into()
+                    },
+                    description: if in_eu {
+                        "Negozia uno scudo anti-spread impegnando capitale politico e disciplina di bilancio.".into()
+                    } else {
+                        "Negozia una linea di stabilità con il FMI e i creditori internazionali.".into()
+                    },
+                    preview: if in_eu {
+                        "-32 pb Spread · -8 CP · +8 Fiducia Francia/Germania".into()
+                    } else {
+                        "-32 pb Spread · -8 CP · +Fiducia mercati internazionali".into()
+                    },
+                }
             },
             RedPhoneChoice {
                 id: "defy_markets".into(),
                 label: "Sfida la Speculazione: Difesa della Sovranità".into(),
                 description: "Respingi le richieste dei mercati rivendicando piena autonomia fiscale davanti al Paese.".into(),
-                preview: "+3.5% Consenso · +20 bps Spread · -6 Fiducia mercati".into(),
+                preview: "+3.5% Consenso · +20 pb Spread · -6 Fiducia mercati".into(),
             },
         ],
     }
@@ -2362,8 +2491,10 @@ pub fn resolve_red_phone_choice(
         return Ok(done);
     }
     nexus.pending_call = None;
-    let (cp_cost, cash_b) = red_phone_cost(nexus, player, choice_id);
-    player.political_capital -= cp_cost;
+    let before_approval = player.approval_pct;
+    let before_cash = player.treasury_b;
+    let before_spread = player.spread_bps;
+    let (_cp_cost, cash_b) = red_phone_cost(nexus, player, choice_id);
     if cash_b > 0.0 {
         charge_nexus_investment(player, cash_b);
     }
@@ -2459,7 +2590,7 @@ pub fn resolve_red_phone_choice(
             player.shift_approval(-3.5);
             (
                 format!(
-                    "Decreto Rigore varato: Spread -45 bps, cassa +{}, consenso -3.5%.",
+                    "Decreto Rigore varato: Spread -45 pb, cassa +{}, consenso -3.5%.",
                     crate::economy::format_billions(cash_b)
                 ),
                 format!(
@@ -2472,23 +2603,36 @@ pub fn resolve_red_phone_choice(
         "ecb_talks" => {
             player.spread_bps = (player.spread_bps - 32.0).max(25.0);
             nexus.shift_red_phone_spread(-32.0);
-            nexus.record_leader_memory("250", 8.0, true, false, "Accordo stabilità UE");
-            nexus.record_leader_memory("276", 8.0, true, false, "Accordo stabilità UE");
-            (
-                "Intesa europea raggiunta: Spread -32 bps (-8 CP), fiducia UE rafforzata.".into(),
-                format!(
-                    "{}: linea diretta con i partner europei frena lo spread",
-                    player.name
-                ),
-                "economy",
-            )
+            if player.in_eu() {
+                nexus.record_leader_memory("250", 8.0, true, false, "Accordo stabilità UE");
+                nexus.record_leader_memory("276", 8.0, true, false, "Accordo stabilità UE");
+                (
+                    "Intesa europea raggiunta: Spread -32 pb (-8 CP), fiducia UE rafforzata."
+                        .into(),
+                    format!(
+                        "{}: linea diretta con i partner europei frena lo spread",
+                        player.name
+                    ),
+                    "economy",
+                )
+            } else {
+                (
+                    "Accordo di stabilità con FMI e creditori internazionali: Spread -32 pb (-8 CP)."
+                        .into(),
+                    format!(
+                        "{}: intesa con il FMI frena la pressione sullo spread",
+                        player.name
+                    ),
+                    "economy",
+                )
+            }
         }
         "defy_markets" => {
             player.shift_approval(3.5);
             player.spread_bps = (player.spread_bps + 20.0).min(650.0);
             nexus.shift_red_phone_spread(20.0);
             (
-                "Linea sovranista: consenso +3.5%, ma lo Spread sale di +20 bps.".into(),
+                "Linea sovranista: consenso +3.5%, ma lo Spread sale di +20 pb.".into(),
                 format!(
                     "{}: il governo sfida i mercati rivendicando autonomia fiscale",
                     player.name
@@ -2567,6 +2711,23 @@ pub fn resolve_red_phone_choice(
     };
 
     nexus.sync_player_factors(player);
+    // Record shared emergency cooldown & note so crisis alerts never double-fire (#205).
+    if call.id == "call_grid_blackout" {
+        nexus.last_energy_decision_day = day;
+        nexus.last_energy_decision_note = msg.clone();
+    } else if call.id == "call_spread_emergency" {
+        nexus.last_spread_decision_day = day;
+        nexus.last_spread_decision_note = msg.clone();
+    }
+    player.record_major_event(
+        day,
+        "red_phone",
+        format!("Telefono rosso: {headline}"),
+        player.approval_pct - before_approval,
+        player.treasury_b - before_cash,
+        0.0,
+        player.spread_bps - before_spread,
+    );
 
     Ok((
         msg.clone(),
@@ -2584,7 +2745,6 @@ mod tests {
     fn doctrine_tree_enforces_exclusive_path_and_tier_order() {
         let mut nexus = NexusState::default();
         let mut italy = economy_for("380").expect("italy");
-        italy.political_capital = 80.0;
         italy.treasury_b = 40.0;
 
         // Cannot skip directly to Tier 2.
@@ -2742,7 +2902,6 @@ mod tests {
         assert!(!before.completed);
 
         // Escorting Hormuz and Suez clears alerts.
-        nations[0].political_capital = 50.0;
         nations[0].treasury_b = 50.0;
         nations[0].military_strength = 70.0;
         escort_chokepoint(&mut nexus, &mut nations[0], true, 1, ChokepointId::Hormuz)
@@ -2758,7 +2917,6 @@ mod tests {
         let mut nexus = NexusState::default();
         let mut nations = vec![economy_for("380").expect("italy")];
         nations[0].treasury_b = 20.0;
-        nations[0].political_capital = 20.0;
         open_council_red_phone(
             &mut nexus,
             &nations[0],
@@ -2794,7 +2952,6 @@ mod tests {
             economy_for("380").expect("italy"),
             economy_for("643").expect("russia"),
         ];
-        nations[0].political_capital = 30.0;
         nations[0].treasury_b = 30.0;
         let before_reserve = nations[1].energy_reserve_ratio;
         let mut wars = ActiveWars::default();
@@ -3173,7 +3330,6 @@ mod tests {
                     .iter_mut()
                     .find(|n| n.iso_num == iso)
                     .expect("nation");
-                player.political_capital = 100.0;
                 player.treasury_b = 500.0;
                 unlock_doctrine(&mut run.nexus, player, true, 0, step.id).expect("unlock");
             }
@@ -3194,7 +3350,6 @@ mod tests {
     fn equalise(run: &mut Run) {
         let iso = run.iso.clone();
         for nation in run.nations.iter_mut().filter(|n| n.iso_num == iso) {
-            nation.political_capital = 20.0;
             nation.treasury_b = 100.0;
         }
     }
@@ -3228,14 +3383,9 @@ mod tests {
         );
         let at = |nations: &[NationEconomy], iso: &str| {
             let nation = nations.iter().find(|n| n.iso_num == iso).expect("nation");
-            (
-                nation.political_capital,
-                nation.treasury_b,
-                nation.stability_pct,
-            )
+            (nation.treasury_b, nation.stability_pct)
         };
         for nation in nations.iter_mut() {
-            nation.political_capital = 50.0;
             nation.treasury_b = 500.0;
             nation.stability_pct = 70.0;
         }
@@ -3252,8 +3402,8 @@ mod tests {
             true,
         )
         .expect("cyber attack");
-        let (cp, cash, _) = at(&nations, &run.iso);
-        (50.0 - cp, 500.0 - cash, 70.0 - at(&nations, "643").2)
+        let (cash, _) = at(&nations, &run.iso);
+        (0.0, 500.0 - cash, 70.0 - at(&nations, "643").1)
     }
 
     /// What an entry of `effects_summary` announces and what the game measures.
@@ -3276,14 +3426,14 @@ mod tests {
             of(b) - of(a)
         };
         let change = |x: f64, y: f64| (y / x - 1.0) * 100.0;
-        // A month later, from the same cash and CP: neither can be at its cap.
+        // A month later, from the same cash.
         let next_month = || {
             let gain = |run: &Run| {
                 let mut run2 = Run::new(&run.iso, ScenarioId::Sandbox2026, 5);
                 run2.clone_world(run);
                 equalise(&mut run2);
                 run2.advance(31);
-                (run2.player().political_capital, run2.player().treasury_b)
+                (0.0, run2.player().treasury_b)
             };
             let (x, y) = (gain(without), gain(with));
             (y.0 - x.0, y.1 - x.1)
@@ -3301,7 +3451,7 @@ mod tests {
             "Forza Militare" => b.military_strength - a.military_strength,
             "Crescita PIL" => b.gdp_growth_pct - a.gdp_growth_pct,
             "Inflazione" => b.inflation_pct - a.inflation_pct,
-            "bps Spread" => b.spread_bps - a.spread_bps,
+            "pb Spread" => b.spread_bps - a.spread_bps,
             "costo Data Center AI" => change(
                 ai_datacenter_cost_b(&without.nexus, a.gdp_b),
                 ai_datacenter_cost_b(&with.nexus, a.gdp_b),
@@ -3465,5 +3615,44 @@ mod tests {
             trust_effects(-50.0),
             "Trattati -13 punti · svolta nei vertici -8 · rischio di crisi +25%"
         );
+    }
+
+    #[test]
+    fn issue191_spread_call_adapts_for_eu_and_non_eu_nations() {
+        let it = economy_for("380").expect("Italy");
+        let eg = economy_for("818").expect("Egypt");
+        let it_call = build_spread_emergency_call(&it);
+        let eg_call = build_spread_emergency_call(&eg);
+        assert!(it_call
+            .choices
+            .iter()
+            .any(|c| c.label.contains("Bruxelles")));
+        assert!(!eg_call
+            .choices
+            .iter()
+            .any(|c| c.label.contains("Bruxelles") || c.label.contains("UE")));
+        assert!(eg_call.choices.iter().any(|c| c.label.contains("FMI")));
+    }
+
+    #[test]
+    fn issue190_chokepoint_wording_and_domestic_ownership() {
+        let mut nexus = NexusState::default();
+        let eg = economy_for("818").expect("Egypt");
+        nexus.set_chokepoint(ChokepointId::Suez, ChokepointStatus::Tension, 60, "test");
+        let call_tense = build_chokepoint_call(&nexus, ChokepointId::Suez, &eg, "test");
+        assert!(call_tense.kicker.contains("Sovranità"));
+        assert!(!call_tense
+            .choices
+            .iter()
+            .any(|c| c.description.to_lowercase().contains("riaprire")));
+
+        nexus.set_chokepoint(ChokepointId::Suez, ChokepointStatus::Blockaded, 60, "test");
+        let call_blocked = build_chokepoint_call(&nexus, ChokepointId::Suez, &eg, "test");
+        assert!(call_blocked
+            .choices
+            .iter()
+            .any(|c| c.preview.contains("Riapre")));
+        assert!(is_domestic_chokepoint(ChokepointId::Suez, "818"));
+        assert!(!is_domestic_chokepoint(ChokepointId::Suez, "380"));
     }
 }

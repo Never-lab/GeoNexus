@@ -718,16 +718,14 @@ pub(crate) fn draw_tab_energy(
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let can_expand = active_region.max_slots < crate::economy::MAX_REGION_SLOTS
-                        && player.political_capital >= crate::economy::REGION_EXPAND_COST_CP
                         && player.treasury_b > -30.0;
                     let expand_label = if active_region.max_slots >= crate::economy::MAX_REGION_SLOTS
                     {
                         "Slot al massimo".to_string()
                     } else {
                         format!(
-                            "Aggiungi slot (${:.1}B · {:.0} CP)",
-                            crate::economy::REGION_EXPAND_COST_B,
-                            crate::economy::REGION_EXPAND_COST_CP
+                            "Aggiungi slot (${:.1}B)",
+                            crate::economy::REGION_EXPAND_COST_B
                         )
                     };
                     if theme::button_enabled(

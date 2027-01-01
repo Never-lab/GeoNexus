@@ -776,7 +776,7 @@ pub(crate) fn draw_tab_government(
                 } else {
                     mods.law_vote_bonus.round() as i32
                 };
-                let chips: [(&str, String, egui::Color32); 6] = [
+                let chips: [(&str, String, egui::Color32); 5] = [
                     (
                         "PIL / anno",
                         format_signed(mods.gdp_growth_delta, 2, "%"),
@@ -795,11 +795,6 @@ pub(crate) fn draw_tab_government(
                         "Stabilità",
                         format_signed(mods.stability_delta, 1, ""),
                         delta_tone(mods.stability_delta, false),
-                    ),
-                    (
-                        "CP / mese",
-                        format_signed(mods.political_capital_delta, 1, ""),
-                        delta_tone(mods.political_capital_delta, false),
                     ),
                     (
                         "Diplomazia",
@@ -1246,18 +1241,13 @@ pub(crate) fn draw_tab_government(
             }
         }
         GovTab::Directives => {
-            let committed_cp = crate::laws::committed_bill_cp(&player);
-            let cp_label = if committed_cp > 0.0 {
-                format!(
-                    "{:.0} / 100 CP ({committed_cp:.0} impegnati)",
-                    player.political_capital.floor()
-                )
-            } else {
-                format!("{:.0} / 100 CP", player.political_capital.floor())
-            };
             ui.columns(2, |cols| {
                 for (index, (label, value, color)) in [
-                    ("Capitale politico", cp_label, crate::theme::ACCENT_BRASS),
+                    (
+                        "Credibilità",
+                        format!("{:.0} / 100", world.campaign.credibility.round()),
+                        crate::theme::ACCENT_BRASS,
+                    ),
                     (
                         "Tesoreria",
                         format!("${:.1}B", player.treasury_b),
@@ -1299,10 +1289,9 @@ pub(crate) fn draw_tab_government(
                     _ => 0,
                 };
                 let on_cooldown = cooldown_remaining > 0;
-                let enough_cp = player.political_capital >= meta.political_cost;
                 let cost_b = meta.cost_b(player.gdp_b);
                 let enough_treasury = cost_b <= 0.0 || player.treasury_b - cost_b >= -30.0;
-                let can_execute = is_gov && !on_cooldown && enough_cp && enough_treasury;
+                let can_execute = is_gov && !on_cooldown && enough_treasury;
                 crate::theme::section().show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -1329,15 +1318,6 @@ pub(crate) fn draw_tab_government(
                                         }),
                                 );
                             }
-                            ui.label(
-                                egui::RichText::new(format!("{:.0} CP", meta.political_cost))
-                                    .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
-                                    .color(if enough_cp {
-                                        crate::theme::TEXT_PRIMARY
-                                    } else {
-                                        egui::Color32::from_rgb(223, 160, 160)
-                                    }),
-                            );
                         });
                     });
                     ui.label(
@@ -1430,8 +1410,6 @@ pub(crate) fn draw_tab_government(
                                 "Azione riservata al Governo in carica (sei all’Opposizione)"
                             } else if on_cooldown {
                                 "Direttiva in ricarica"
-                            } else if !enough_cp {
-                                "Capitale Politico insufficiente"
                             } else if !enough_treasury {
                                 "Fondi di Tesoreria insufficienti"
                             } else {
@@ -1460,7 +1438,6 @@ pub(crate) fn draw_tab_government(
                     _ => 0,
                 };
                 let intel_on_cooldown = intel_cooldown > 0;
-                let intel_enough_cp = player.political_capital >= cabinet::INTEL_REPORT_COST_CP;
                 let mut foreign_targets: Vec<(String, String, f64)> = economies
                     .iter()
                     .filter(|(n, _)| n.iso_num != player_iso)
@@ -1480,10 +1457,8 @@ pub(crate) fn draw_tab_government(
                     .find(|(iso, _, _)| iso == &gov_ui.intel_report_target)
                     .map(|(_, name, _)| name.as_str())
                     .unwrap_or("Seleziona nazione");
-                let can_report = is_gov
-                    && !intel_on_cooldown
-                    && intel_enough_cp
-                    && !gov_ui.intel_report_target.is_empty();
+                let can_report =
+                    is_gov && !intel_on_cooldown && !gov_ui.intel_report_target.is_empty();
                 crate::theme::section()
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -1506,15 +1481,11 @@ pub(crate) fn draw_tab_government(
                                 |ui| {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "{:.0} CP",
-                                            cabinet::INTEL_REPORT_COST_CP
+                                            "ogni {}g",
+                                            cabinet::INTEL_REPORT_COOLDOWN_DAYS
                                         ))
                                         .font(crate::theme::font_ui_regular(ui.ctx(), 13.0))
-                                        .color(if intel_enough_cp {
-                                            crate::theme::ACCENT_BRASS
-                                        } else {
-                                            crate::theme::LAFFER_OVER_VALUE
-                                        }),
+                                        .color(crate::theme::TEXT_MUTED),
                                     );
                                 },
                             );
@@ -1541,10 +1512,8 @@ pub(crate) fn draw_tab_government(
                                     if theme::button_enabled(ui, &btn_label, ButtonVariant::Secondary, ButtonSize::Small, can_report)
                                         .on_disabled_hover_text(if !is_gov {
                                             "Azione riservata al Governo in carica (sei all’Opposizione)"
-                                        } else if intel_on_cooldown {
-                                            "Rapporto Intelligence in ricarica"
                                         } else {
-                                            "Capitale Politico insufficiente"
+                                            "Rapporto Intelligence in ricarica"
                                         })
                                         .clicked()
                                     {
@@ -1589,9 +1558,9 @@ pub(crate) fn draw_tab_government(
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
-                                egui::RichText::new("12 CP")
+                                egui::RichText::new("Nessun costo")
                                     .size(12.0)
-                                    .color(crate::theme::ACCENT_BRASS),
+                                    .color(crate::theme::TEXT_MUTED),
                             );
                         });
                     });
@@ -1612,13 +1581,11 @@ pub(crate) fn draw_tab_government(
                                     );
                                 }
                             });
-                        let enabled = is_gov && player.political_capital >= 12.0;
+                        let enabled = is_gov;
                         if theme::button_enabled(ui, "Recluta", ButtonVariant::Secondary, ButtonSize::Small, enabled)
-                            .on_disabled_hover_text(if !is_gov {
-                                "Azione riservata al Governo in carica (sei all’Opposizione)"
-                            } else {
-                                "Servono almeno 12 CP per reclutare un tecnico"
-                            })
+                            .on_disabled_hover_text(
+                                "Azione riservata al Governo in carica (sei all’Opposizione)",
+                            )
                             .clicked()
                         {
                             pending = Some(GovAction::Recruit(gov_ui.recruit_ministry));
@@ -1819,7 +1786,7 @@ pub(crate) fn draw_tab_government(
 
     // Replacement / appointment modal with web candidate scoring.
     if let Some(ministry) = gov_ui.replace_ministry.filter(|_| dialogs) {
-        let cost = cabinet::appoint_cost(&player.politicians, &player.parties, ministry);
+        let _ = cabinet::appoint_cost(&player.politicians, &player.parties, ministry);
         let incumbent = player
             .politicians
             .iter()
@@ -1885,11 +1852,6 @@ pub(crate) fn draw_tab_government(
                             .id_salt("appoint-modal-scroll")
                             .max_height(scroll_h)
                             .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("Costo nomina: {:.0} CP", cost))
-                                        .size(13.0)
-                                        .color(crate::theme::TEXT_SECONDARY),
-                                );
                                 if let Some(incumbent) = &incumbent {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 12.0;
@@ -1915,26 +1877,11 @@ pub(crate) fn draw_tab_government(
                                                 .color(crate::theme::TEXT_SECONDARY),
                                             );
                                         });
-                                        let remove_cost = if incumbent.in_scandal {
-                                            2.0
-                                        } else if player
-                                            .parties
-                                            .iter()
-                                            .find(|party| party.id == incumbent.party_id)
-                                            .is_some_and(|party| {
-                                                party.in_coalition && incumbent.loyalty >= 65.0
-                                            })
-                                        {
-                                            6.0
-                                        } else {
-                                            4.0
-                                        };
-                                        let dismiss_label =
-                                            format!("Rimuovi l’attuale ({remove_cost:.0} CP)");
+                                        let dismiss_label = "Rimuovi l’attuale";
                                         let dismiss_response = themed_tooltip(
                                             theme::button_enabled(
                                                 ui,
-                                                &dismiss_label,
+                                                dismiss_label,
                                                 ButtonVariant::Secondary,
                                                 ButtonSize::Small,
                                                 is_gov,
@@ -2023,11 +1970,10 @@ pub(crate) fn draw_tab_government(
                                                             egui::Align::Center,
                                                         ),
                                                         |ui| {
-                                                            let nomina_label =
-                                                                format!("Nomina ({:.0} CP)", cost);
+                                                            let nomina_label = "Nomina";
                                                             if theme::button_enabled(
                                                                 ui,
-                                                                &nomina_label,
+                                                                nomina_label,
                                                                 ButtonVariant::Secondary,
                                                                 ButtonSize::Small,
                                                                 is_gov,

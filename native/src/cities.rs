@@ -478,8 +478,8 @@ fn curated_cities(iso_num: &str) -> Option<&'static [(&'static str, f32, f32, bo
             ("Aalborg", 57.05, 9.92, false),
         ],
         "804" => &[
-            ("Kyiv", 50.45, 30.52, true),
-            ("Kharkiv", 49.99, 36.23, false),
+            ("Kiev", 50.45, 30.52, true),
+            ("Charkiv", 49.99, 36.23, false),
             ("Odessa", 46.48, 30.72, false),
             ("Dnipro", 48.46, 35.05, false),
             ("Leopoli", 49.84, 24.03, false),
