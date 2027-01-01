@@ -163,7 +163,7 @@ fn move_ships(
         }
         return;
     }
-    let scale = globe_scale(&camera, map_size::TRADE_SHIP);
+    let scale = globe_scale(&camera, map_size::CIVIL_SHIP);
     let eye = camera.iter().next().map(|t| t.translation);
     for (ship, mut transform, mut visibility) in &mut ships {
         let raw_t = (now * ship.speed + ship.phase).fract();

@@ -42,7 +42,7 @@ pub(crate) const LANDING: f64 = 10.0;
 const GLOBE_FILL: f32 = GLOBE_RADIUS + 0.0108;
 const GLOBE_LINE: f32 = GLOBE_RADIUS + 0.0145;
 const GLOBE_LINE_HALF_WIDTH: f32 = 0.0022;
-const MAP_LINE_HALF_WIDTH: f32 = 0.068;
+const MAP_LINE_HALF_WIDTH: f32 = 0.03;
 
 #[derive(Component)]
 pub(crate) struct WarOccupationEntity;

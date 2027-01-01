@@ -585,9 +585,6 @@ pub(crate) fn sync_city_skylines(
 /// Fishing boats are specks from higher up.
 const FISHING_BOATS_BELOW: f32 = 24.0;
 
-/// Side of a port, in degrees on the flat map.
-const PORT_SCALE: f32 = 0.55;
-
 /// Land under a point of the flat map.
 pub(crate) fn map_land(land: &CountryLandIndex, point: Vec2) -> bool {
     let lat = crate::map::inverse_miller_y(f64::from(point.y));
@@ -602,7 +599,7 @@ fn port_site(anchor: Vec2, land: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32)> {
     const BEARINGS: usize = 24;
     const STEP_DEG: f32 = 0.08;
     const RINGS: usize = 40;
-    const HALF: f32 = PORT_SCALE * 0.5;
+    const HALF: f32 = map_size::PORT * 0.5;
     /// How much of the pad goes under the coast, so that no water shows between.
     const OVERLAP: f32 = 0.055;
     let bearings = || (0..BEARINGS).map(|i| Vec2::from_angle(i as f32 / BEARINGS as f32 * TAU));
@@ -645,7 +642,7 @@ fn boat_courses(site: Vec2, heading: f32, land: impl Fn(Vec2) -> bool) -> Vec<Ve
         .into_iter()
         .filter_map(|turn| {
             let dir = Vec2::from_angle(turn).rotate(seaward);
-            let start = site + (seaward + dir) * (PORT_SCALE * 0.5);
+            let start = site + (seaward + dir) * (map_size::PORT * 0.5);
             let at = |i: usize| start + dir * (i as f32 * STEP);
             let clear = (0..=LONGEST).take_while(|i| !land(at(*i))).count();
             (clear > SHORTEST).then(|| vec![start, at(clear - 1)])
@@ -716,7 +713,7 @@ pub(crate) fn sync_map_traffic(
 
     let vis = flat_view_visible(**view);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
+    let ship_scale = map_unit_scale(map_h, map_size::CIVIL_SHIP);
     let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
     let lane_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.46, 0.72, 0.88, 0.30),
@@ -747,7 +744,7 @@ pub(crate) fn sync_map_traffic(
                     // The camera looks from the south: a port behind the
                     // coast rises towards it, or the cliff would hide it.
                     let seaward = Vec2::from_angle(heading - FRAC_PI_2);
-                    let shore = site - seaward * (PORT_SCALE * 0.5);
+                    let shore = site - seaward * (map_size::PORT * 0.5);
                     let cliff = crate::terrain::flat_surface_z_xy(shore.x, shore.y) - sea_z;
                     let port_z = sea_z + cliff.max(0.0) * seaward.y.max(0.0);
                     commands
@@ -760,7 +757,7 @@ pub(crate) fn sync_map_traffic(
                                 translation: site.extend(port_z),
                                 rotation: Quat::from_rotation_z(heading)
                                     * Quat::from_rotation_x(FRAC_PI_2),
-                                scale: Vec3::splat(PORT_SCALE),
+                                scale: Vec3::splat(map_size::PORT),
                             },
                             Pickable::IGNORE,
                         ))
@@ -826,7 +823,7 @@ pub(crate) fn sync_map_traffic(
                             phase: phase_init,
                             speed,
                             wake_timer: (index as f32) * 0.05,
-                            size: map_size::TRADE_SHIP,
+                            size: map_size::CIVIL_SHIP,
                         },
                         Pickable::IGNORE,
                     ))
@@ -1522,11 +1519,11 @@ pub(crate) fn sync_global_ocean_ships(
         } else {
             2usize
         };
-        let (base_map_scale, base_speed) = match kind {
-            OceanVesselKind::CruiseLiner => (map_size::CRUISE_SHIP, 0.020),
-            OceanVesselKind::SuperTanker => (map_size::TANKER, 0.016),
-            OceanVesselKind::CargoShip => (map_size::CARGO_SHIP, 0.018),
-            OceanVesselKind::Yacht => (map_size::YACHT, 0.028),
+        let base_speed = match kind {
+            OceanVesselKind::CruiseLiner => 0.020,
+            OceanVesselKind::SuperTanker => 0.016,
+            OceanVesselKind::CargoShip => 0.018,
+            OceanVesselKind::Yacht => 0.028,
         };
         let lane_speed = (base_speed * (24.0 / total.max(12.0))).clamp(0.008, 0.045);
 
@@ -1534,7 +1531,7 @@ pub(crate) fn sync_global_ocean_ships(
             let phase_init = ((lane_idx as f32) * 0.23
                 + (v_idx as f32) * (2.0 / vessel_count as f32))
                 .rem_euclid(2.0);
-            let m_scale = map_unit_scale(map_h, base_map_scale);
+            let m_scale = map_unit_scale(map_h, map_size::CIVIL_SHIP);
             let start_flat = pts_flat[0];
 
             // 1. 2.5D Flat Map ocean ship
@@ -1553,7 +1550,7 @@ pub(crate) fn sync_global_ocean_ships(
                         phase: phase_init,
                         speed: lane_speed,
                         wake_timer: (lane_idx as f32 * 0.04) % 0.24,
-                        base_scale: base_map_scale,
+                        base_scale: map_size::CIVIL_SHIP,
                         on_globe: false,
                     },
                     Pickable::IGNORE,
@@ -1589,7 +1586,7 @@ pub(crate) fn sync_global_ocean_ships(
                             phase: phase_init,
                             speed: lane_speed,
                             wake_timer: (lane_idx as f32 * 0.05) % 0.26,
-                            base_scale: base_map_scale,
+                            base_scale: map_size::CIVIL_SHIP,
                             on_globe: true,
                         },
                         Pickable::IGNORE,
@@ -1742,7 +1739,7 @@ mod tests {
         let shapes = crate::countries::load_countries().expect("countries");
         let index = CountryLandIndex::from_shapes(&shapes);
         let land = |p: Vec2| map_land(&index, p);
-        let half = PORT_SCALE * 0.5;
+        let half = map_size::PORT * 0.5;
         for (name, lat, lon) in [
             ("Rome", 41.8, 12.2),
             ("Bari", 41.05, 16.85),

@@ -16,17 +16,29 @@ use crate::{
 
 pub struct MapPlugin;
 
-/// Flat international land border ribbon: bold, crisp atlas-style
-/// dark obsidian frontier (full 0.112°), draped smoothly over the 3D terrain.
-const FLAT_BORDER_HALF_WIDTH: f32 = 0.056;
+/// Borders between countries: one thin line.
+#[cfg(test)]
+const FLAT_BORDER_HALF_WIDTH: f32 = border_half_width(0.0);
 const FLAT_BORDER_Z: f32 = 0.005;
 /// Crisp maritime coastline rim sitting cleanly on top of the 3D coastal cliffs.
-const COAST_BORDER_HALF_WIDTH: f32 = 0.028;
+const COAST_BORDER_HALF_WIDTH: f32 = 0.012;
 const COAST_BORDER_Z: f32 = 0.0044;
 /// Regional (admin-1 province) border ribbon: refined draped hairlines below
 /// the international border layer.
-const REGION_BORDER_HALF_WIDTH: f32 = 0.016;
+const REGION_BORDER_HALF_WIDTH: f32 = 0.007;
 const REGION_BORDER_Z: f32 = 0.0025;
+
+/// Half width of the borders for a view height: a thin line close by, a little wider
+/// from afar or it would break up into dots.
+const fn border_half_width(map_height: f32) -> f32 {
+    if map_height < 9.0 {
+        0.013
+    } else if map_height < 22.0 {
+        0.022
+    } else {
+        0.042
+    }
+}
 
 /// Miller cylindrical projection, parity with the web flat map
 /// (`millerRawY` in the web flat map, lat clamped to ±84°): x = lon in
@@ -91,9 +103,6 @@ struct MapPresentationAssets {
 /// when a nation is annexed so conqueror + annexed territory fuse seamlessly!).
 #[derive(Component)]
 pub(crate) struct MapCountryBordersMain;
-
-#[derive(Component)]
-pub(crate) struct MapCountryBordersHighlight;
 
 /// Shared international frontier edge carrying the two owning ISO-numeric codes.
 #[derive(Clone, Debug)]
@@ -220,24 +229,14 @@ fn sync_annexed_map_borders(
     borders: Res<MapLandBorders>,
     changed: Query<(), Changed<crate::economy::NationEconomy>>,
     economies: Query<(&Nation, &crate::economy::NationEconomy)>,
-    mut main_q: Query<
-        &mut Mesh3d,
-        (
-            With<MapCountryBordersMain>,
-            Without<MapCountryBordersHighlight>,
-        ),
-    >,
-    mut hi_q: Query<
-        &mut Mesh3d,
-        (
-            With<MapCountryBordersHighlight>,
-            Without<MapCountryBordersMain>,
-        ),
-    >,
+    camera: Query<&crate::camera::MapCamera>,
+    mut lines: Query<&mut Mesh3d, With<MapCountryBordersMain>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut last_sig: Local<Option<String>>,
+    mut last: Local<Option<(String, f32)>>,
 ) {
-    if borders.draped.is_empty() || (last_sig.is_some() && changed.is_empty()) {
+    let half_width = border_half_width(camera.iter().next().map_or(0.0, |c| c.height));
+    let same_width = last.as_ref().is_some_and(|(_, width)| *width == half_width);
+    if borders.draped.is_empty() || (changed.is_empty() && same_width) {
         return;
     }
     let mut owners: BTreeMap<String, String> = BTreeMap::new();
@@ -251,23 +250,15 @@ fn sync_annexed_map_borders(
         .map(|(k, v)| format!("{k}>{v}"))
         .collect::<Vec<_>>()
         .join(",");
-    if last_sig.as_deref() == Some(sig.as_str()) {
+    let now = Some((sig, half_width));
+    if *last == now {
         return;
     }
-    *last_sig = Some(sig);
+    *last = now;
 
-    let main_mesh =
-        meshes.add(borders.build_draped_mesh(FLAT_BORDER_Z, FLAT_BORDER_HALF_WIDTH, &owners));
-    let hi_mesh = meshes.add(borders.build_draped_mesh(
-        FLAT_BORDER_Z + 0.002,
-        FLAT_BORDER_HALF_WIDTH * 0.27,
-        &owners,
-    ));
-    for mut m in &mut main_q {
-        m.0 = main_mesh.clone();
-    }
-    for mut m in &mut hi_q {
-        m.0 = hi_mesh.clone();
+    let mesh = meshes.add(borders.build_draped_mesh(FLAT_BORDER_Z, half_width, &owners));
+    for mut line in &mut lines {
+        line.0 = mesh.clone();
     }
 }
 
@@ -564,33 +555,11 @@ pub(crate) fn spawn_map(
             Pickable::IGNORE,
             Mesh3d(meshes.add(land_borders_res.build_draped_mesh(
                 FLAT_BORDER_Z,
-                FLAT_BORDER_HALF_WIDTH,
+                border_half_width(0.0),
                 &empty_owners,
             ))),
             MeshMaterial3d(materials.add(StandardMaterial {
-                // Crisp, unmistakable dark obsidian international frontiers.
-                base_color: Color::srgba(14.0 / 255.0, 17.0 / 255.0, 22.0 / 255.0, 0.94),
-                metallic: 0.0,
-                unlit: true,
-                alpha_mode: AlphaMode::Blend,
-                ..default()
-            })),
-            Visibility::Hidden,
-        ));
-        // Crisp warm parchment etched inner line inside international frontiers
-        // (cartographic double-border finish).
-        commands.spawn((
-            Name::new("Map CountryBordersHighlight"),
-            MapSurface,
-            MapCountryBordersHighlight,
-            Pickable::IGNORE,
-            Mesh3d(meshes.add(land_borders_res.build_draped_mesh(
-                FLAT_BORDER_Z + 0.002,
-                FLAT_BORDER_HALF_WIDTH * 0.27,
-                &empty_owners,
-            ))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgba(242.0 / 255.0, 232.0 / 255.0, 208.0 / 255.0, 0.28),
+                base_color: Color::srgba(14.0 / 255.0, 17.0 / 255.0, 22.0 / 255.0, 0.85),
                 metallic: 0.0,
                 unlit: true,
                 alpha_mode: AlphaMode::Blend,

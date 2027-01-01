@@ -255,8 +255,8 @@ pub(crate) fn sample_ordered_chain_points(
     chosen
 }
 
-/// Distance between units and the raised border ribbons of the map (half width
-/// 0.056): half a tank at the usual zoom, less only where the country is tiny.
+/// Distance between units and the borders of the map: half a tank at the usual zoom,
+/// less only where the country is tiny.
 const BORDER_CLEARANCE: [f32; 2] = [0.34, 0.20];
 
 /// Looks around `anchor` for two opposing positions that both `stand` (the flag is
@@ -660,7 +660,7 @@ pub(crate) fn sync_chokepoint_fleets(
                 });
 
             // 3D Globe warship
-            let g_scale = if carrier_here { 0.022 } else { 0.017 };
+            let g_scale = if carrier_here { 0.031 } else { 0.017 };
             commands
                 .spawn((
                     Name::new(format!("GlobeChokepointFleet {}", cp.id.short_label())),
@@ -739,7 +739,7 @@ pub(crate) fn sync_war_front_units(
     let g_vis = globe_vis(**view);
     let tank_base_scale = map_size::TANK;
     let tank_map_scale = map_unit_scale(map_h, tank_base_scale);
-    let tank_footprint = (tank_map_scale * 0.55).clamp(0.18, 0.42);
+    let tank_footprint = (tank_map_scale * 0.55).clamp(0.09, 0.42);
     let soldier_base_scale = map_size::SOLDIER;
     let soldier_map_scale = map_unit_scale(map_h, soldier_base_scale);
 
@@ -1412,7 +1412,7 @@ fn spawn_battle_missile(
     let scale = if on_globe {
         0.016
     } else {
-        map_unit_scale(map_h, 0.44)
+        map_unit_scale(map_h, map_size::MISSILE)
     };
     let fwd = (to_3d - from_3d).normalize_or(Vec3::NEG_Z);
     let up = if on_globe {
@@ -1884,11 +1884,11 @@ fn spawn_direct_tank_shell(
     map_h: f32,
 ) {
     let bolt = if on_globe {
-        globe_unit_scale(map_h, 0.42)
+        globe_unit_scale(map_h, 0.21)
     } else if is_bullet {
-        map_unit_scale(map_h, 0.24)
+        map_unit_scale(map_h, 0.12)
     } else {
-        map_unit_scale(map_h, 0.42)
+        map_unit_scale(map_h, 0.21)
     };
     let fwd = (to_3d - from_3d).normalize_or(Vec3::X);
     let up = if on_globe {
@@ -1962,7 +1962,7 @@ fn spawn_volumetric_explosion(
 
     if on_globe {
         let pos = lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.028);
-        let base_s = globe_unit_scale(map_h, if is_missile { 1.75 } else { 1.05 });
+        let base_s = globe_unit_scale(map_h, if is_missile { 0.88 } else { 0.52 });
         commands.queue(emit_puff(
             vfx,
             vfx.fireball_for_age(0.05),
@@ -1987,7 +1987,7 @@ fn spawn_volumetric_explosion(
         return;
     }
 
-    let scale_ref = map_unit_scale(map_h, if is_missile { 1.75 } else { 1.05 });
+    let scale_ref = map_unit_scale(map_h, if is_missile { 0.88 } else { 0.52 });
     let p = flat_project(f64::from(lon), f64::from(lat));
     let gz = crate::terrain::flat_surface_z_xy(p.x, p.y);
 
@@ -2136,7 +2136,7 @@ pub(crate) fn animate_battle_combat(
                     let p_from_xy = flat_project(f64::from(tank.lon), f64::from(tank.lat));
                     let p_to_xy = flat_project(f64::from(tgt_lon), f64::from(tgt_lat));
                     let fwd_xy = (p_to_xy - p_from_xy).normalize_or(Vec2::X);
-                    let foot_r = (tank_s * 0.55).clamp(0.18, 0.42);
+                    let foot_r = (tank_s * 0.55).clamp(0.09, 0.42);
                     let gz_from = crate::terrain::flat_surface_z_xy(p_from_xy.x, p_from_xy.y).max(
                         crate::terrain::flat_footprint_max_z_xy(
                             p_from_xy.x,
@@ -2166,7 +2166,7 @@ pub(crate) fn animate_battle_combat(
 
                     // Brief volumetric muzzle blast + curling gunsmoke puff at barrel tip!
                     if let Some(vfx) = volumetric.as_deref() {
-                        let flash_s = map_unit_scale(map_h, 0.52);
+                        let flash_s = map_unit_scale(map_h, 0.37);
                         commands.queue(emit_puff(
                             vfx,
                             vfx.fireball_for_age(0.06),
@@ -2362,7 +2362,7 @@ pub(crate) fn animate_battle_combat(
                 next_dir * (GLOBE_RADIUS + 0.022 + (u_next * PI).sin() * tr.ridge_clearance);
             tf.translation = pos;
             tf.look_to((next_pos - pos).normalize_or(Vec3::X), dir);
-            let bolt = globe_unit_scale(map_h, 0.42);
+            let bolt = globe_unit_scale(map_h, 0.21);
             tf.scale = Vec3::new(bolt * 0.46, bolt * 0.46, bolt * 2.15);
         } else {
             let eval = |s: f32| {
@@ -2375,7 +2375,7 @@ pub(crate) fn animate_battle_combat(
             let pos = eval(u);
             let next_pos = eval(u_next);
             let vel = (next_pos - pos).normalize_or(Vec3::X);
-            let bolt = map_unit_scale(map_h, if tr.is_bullet { 0.24 } else { 0.42 });
+            let bolt = map_unit_scale(map_h, if tr.is_bullet { 0.12 } else { 0.21 });
             tf.translation = pos;
             tf.look_to(vel, Vec3::Z);
             tf.scale = if tr.is_bullet {
@@ -2389,7 +2389,7 @@ pub(crate) fn animate_battle_combat(
             if tr.is_bullet {
                 // Crisp small-arms spark + dust/smoke puff at bullet impact!
                 if let Some(vfx) = volumetric.as_deref() {
-                    let s = map_unit_scale(map_h, 0.34);
+                    let s = map_unit_scale(map_h, 0.24);
                     commands.queue(emit_puff(
                         vfx,
                         vfx.fireball_for_age(0.08),
@@ -2484,7 +2484,7 @@ pub(crate) fn animate_battle_combat(
             let pos = eval(accel_u);
             let next_pos = eval(next_u);
             let vel = (next_pos - pos).normalize_or(Vec3::NEG_Z);
-            let m_scale = map_unit_scale(map_h, 0.44);
+            let m_scale = map_unit_scale(map_h, map_size::MISSILE);
             tf.translation = pos;
             tf.look_to(vel, Vec3::Z);
             tf.scale = Vec3::splat(m_scale);

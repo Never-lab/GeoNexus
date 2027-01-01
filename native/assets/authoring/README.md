@@ -47,6 +47,24 @@ python tools/asset_<slot>.py import                    # 5. copia in src/assets/
 | Texture | 512 px per materiale, incorporate nel GLB, nessuna URI esterna |
 | Parti mobili | materiali dedicati, riseparate in nodi `rotor_N` che girano su Z locale |
 
+### Sostituire un asset senza ricalibrare
+
+La grandezza in gioco la decide `map_size` in `native/src/world3d/mod.rs`, una riga per
+categoria. Cambiando modello o texture resta invariata:
+
+1. Metti il nuovo file in `native/src/assets/models/<slot>.glb` (o, per provarlo senza
+   compilare, in `models/<slot>.glb` accanto all'eseguibile).
+2. Unità, origine e scala del file non contano: all'avvio il gioco ne misura l'ingombro e lo
+   porta a 1, in modo uniforme, con la base a terra e centrato. Conta il lato più lungo in
+   pianta; per soldati e tralicci l'altezza. Il piano d'ombra `Ground` è escluso.
+3. Per cambiare la grandezza di una categoria si tocca solo `map_size`. Mai scale nel codice
+   legate a un file.
+
+Restano legati alla forma del modello, e vanno aggiornati se cambia: bocche di camini e torri
+(`NUCLEAR_VENTS`, `COAL_VENTS`), albero della portaerei (`CARRIER_MAST`), ganci dei cavi
+(`HOOKS` in `roads.rs`). Si scrivono nelle unità del file. Uno slot nuovo va aggiunto anche
+al test `a_model_keeps_its_size_whatever_the_units_of_its_file`.
+
 Insidie già incontrate:
 
 - L'export TextureCraft **fonde tutti i nodi**: senza `split_rotors` le pale si

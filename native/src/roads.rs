@@ -21,7 +21,7 @@ use crate::{
     world3d::{
         fingerprint,
         infra::{map_land, separate_sites},
-        map_building_transform,
+        map_building_transform, map_size,
         models::{try_attach_blender_override, BlenderModelOverrides, ModelSlot},
     },
 };
@@ -213,7 +213,6 @@ const LOCAL_HALF: f32 = 0.006;
 const ROAD_RIM: f32 = 0.003;
 /// Roads pass over rivers and region borders.
 const ROAD_LIFT: f32 = 0.010;
-const BRIDGE_SCALE: f32 = 0.085;
 
 type RoadKey = [u32; 4];
 
@@ -339,7 +338,7 @@ fn sync_roads(
                             at.x,
                             0.05,
                             0.035,
-                            BRIDGE_SCALE,
+                            map_size::BRIDGE,
                             direction.to_angle(),
                         ),
                         Visibility::Hidden,
@@ -376,8 +375,6 @@ fn sync_roads(
     );
 }
 
-/// Pylons keep one size at every zoom, so that the cables stay hooked.
-const PYLON_SCALE: f32 = 0.09;
 const PYLON_SPACING: f32 = 0.30;
 const MAX_PYLONS: usize = 6;
 const POWER_FROM: f32 = 24.0;
@@ -535,12 +532,13 @@ fn sync_power_lines(
             .map(|p| {
                 Transform::from_translation(p.extend(flat_surface_z_xy(p.x, p.y) + 0.02))
                     .with_rotation(turn)
-                    .with_scale(Vec3::splat(PYLON_SCALE))
+                    .with_scale(Vec3::splat(map_size::PYLON))
             })
             .collect();
         let ends = |p: Vec2| p.extend(flat_surface_z_xy(p.x, p.y) + 0.04);
+        let fit = overrides.fit(ModelSlot::Pylon);
         for (x, y) in HOOKS {
-            let hook = |pylon: &Transform| pylon.transform_point(Vec3::new(x, y, 0.0));
+            let hook = |pylon: &Transform| pylon.transform_point(fit.point(Vec3::new(x, y, 0.0)));
             let mut line = vec![ends(from)];
             line.extend(pylons.iter().map(hook));
             line.push(ends(node));
