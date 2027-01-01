@@ -183,6 +183,37 @@ Verificato solo con i test automatici (507): **la prova a schermo non è stata e
 - Il test sulle elezioni dall'opposizione passa da 20% a 25% di vittorie ammesse: su 720
   partite il valore reale era già 20,8% prima di queste modifiche (21,3% a metà lavoro).
 
+## Fronte su mappa e globo: `#199`, `#207`, `#182`, `#181`, parte di `#246` (2027-01-01, branch `fix/v1.12.0-front-map-globe`)
+
+- **Un solo fronte per due viste (`world3d/front.rs`).** Terreno occupato, linea, badge, tooltip, carri,
+  navi e caccia leggono lo stesso contorno. Prima la mappa ne aveva uno, le unità un altro e il globo nessuno.
+- **Superficie colorata (`#199`), regola decisa da Nicholas:** la quota di territorio è `avanzata^1,5`.
+  Misurata nei test su Russia, Slovenia e Ucraina: 3,2% al 10%, 35,4% al 50%, 100% al 100%. A +10% in Russia
+  Mosca e San Pietroburgo restano russe; prima la macchia arrivava agli Urali.
+- **Costo (`#207`):** il Paese che perde terreno si misura una volta sola, fuori dal thread principale; poi
+  ogni due punti si aggiunge o si toglie una fascia, al massimo una per frame e solo nella vista aperta.
+  Nel test di costo un passo passa da 32-58 ms a 1,4-2,6 ms, piatto dal 10 al 100%.
+- **Misure** (Ryzen 5 9600X, RX 6650 XT, 1600×900, base `c8ebc53`, due prove alternate su mappa e tre su globo, release):
+
+  | Scena | Mediana | p99 | Massimo |
+  |---|---|---|---|
+  | `map-front` | da 6,6-7,0 a 6,6-6,7 ms | da 17-18 a 14-15 ms | da 120-123 a 40-45 ms |
+  | `globe-front` | da 8,6-9,2 a 8,3-9,2 ms | da 86-93 a 16-20 ms | da 128-156 a 30-32 ms, una prova 113 |
+
+  Dopo la modifica restano 5 frame sopra 33 ms in cinque prove, nessuno subito dopo un passo. I due di
+  `map-front` cadono circa 0,09 s dopo un passo, verso l'80%: un legame con il fronte non è escluso.
+  `skipped: confronto completo, add when gate prestazioni finale`.
+- **Globo (`#182`):** occupazione e linea anche lì. Carri, caccia e proiettili hanno la stessa misura che
+  sulla mappa, a ogni zoom. Archi delle rotte e aerei restano dentro l'atmosfera: la curva del web portava
+  i più lunghi nello spazio.
+- **Badge e tooltip (`#181`):** il badge sta accanto alla linea attiva, dalla parte del Paese più grande in
+  guerra. Il tooltip di un Paese che perde terreno dice chi controlla il punto sotto il cursore.
+- **Unità (`#181`, `#246`):** ogni carro sta sul terreno della sua parte, lontano dai confini rilevati.
+  Senza confine terrestre si combatte in mare fino al 10%, da una parte o dall'altra; poi c'è lo sbarco
+  e i carri compaiono solo a terra.
+- **Limite:** alle estremità del globo visto da lontano il badge copre comunque i Paesi piccoli vicini.
+- Approvazione estetica di Nicholas ancora da avere.
+
 ## Modelli di navi, carri e caccia: `#246` (2026-12-31, branch `feat/v1.12.0-unified-vehicle-models`)
 
 - `cargo_ship`, `cruise_ship`, `frigate`, `tank` e `fighter` sono rifatti con il processo asset,

@@ -191,6 +191,7 @@ pub(crate) fn draw_hover_tooltip(
     nation: Option<&Nation>,
     economy: Option<&NationEconomy>,
     hovered_province: Option<&str>,
+    control: Option<&str>,
     hovered_plant: Option<&crate::globe::PlantMarkerInfo>,
     intel: &IntelState,
     wars: &ActiveWars,
@@ -281,6 +282,19 @@ pub(crate) fn draw_hover_tooltip(
                         egui::RichText::new(province)
                             .size(12.0)
                             .color(crate::theme::TEXT_PRIMARY),
+                    );
+                }
+                if let Some(holder) = control {
+                    let name = crate::economy::nation_name(holder).unwrap_or(holder);
+                    let color = if holder == nation.iso_num {
+                        crate::theme::TEXT_SECONDARY
+                    } else {
+                        crate::theme::TEXT_WARN
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("Controllo: {name}"))
+                            .size(12.0)
+                            .color(color),
                     );
                 }
                 let mut facts: Vec<(&str, String)> = Vec::new();

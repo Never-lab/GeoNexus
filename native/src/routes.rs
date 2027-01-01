@@ -80,15 +80,22 @@ impl RouteKind {
         }
     }
 
-    /// Altitude bonus over the chord lift, as on the web:
-    /// trade `0` (`Globe3D.tsx:1655`), energy `0.06` (`:1685`), war `0.1` (`:1736`).
+    /// Altitude bonus over the chord lift: keeps the three kinds apart where they
+    /// overlap, and inside the atmosphere (#182).
     fn altitude_bonus(self) -> f32 {
         match self {
             Self::Trade => 0.0,
-            Self::Energy => 0.06,
-            Self::War => 0.1,
+            Self::Energy => 0.01,
+            Self::War => 0.02,
         }
     }
+}
+
+/// Height of a route over the ground at mid-way. The web let the longest ones rise
+/// by more than half a globe radius, out into space (#182): here even they stay
+/// inside the atmosphere, bonus included.
+pub(crate) fn arc_lift(chord: f32) -> f32 {
+    (0.03 + chord * 0.03).min(0.10)
 }
 
 /// Point on the great-circle arc from `from` to `to` at `t` in `0..=1`.
@@ -99,7 +106,7 @@ impl RouteKind {
 ///
 /// Mirrors the web `buildArcCurve` (`src/components/Globe3D.tsx:696-717`):
 /// the chord between the endpoints placed at `surface_radius` sets the apex
-/// lift `min(1.15, 0.14 + chord * 0.26) + altitude_bonus` (`:706`, `:713`),
+/// lift, here [`arc_lift`] plus `altitude_bonus` instead of the web formula,
 /// and exact antipodes fall back to lifting over `+Y`
 /// (`:709-712`). The native evaluation takes the normalised slerp direction
 /// and scales the radius by `sin(t * PI) * lift` instead of evaluating the
@@ -115,7 +122,7 @@ pub(crate) fn arc_point(
     let from_dir = unit_or_y(from);
     let to_dir = unit_or_y(to);
     let chord = (from_dir * surface_radius - to_dir * surface_radius).length();
-    let lift = (0.14 + chord * 0.26).min(1.15) + altitude_bonus;
+    let lift = arc_lift(chord) + altitude_bonus;
     let radius = surface_radius + (t * PI).sin() * lift;
     arc_dir(from_dir, to_dir, t) * radius
 }
@@ -394,6 +401,23 @@ mod tests {
     fn arc_point_midpoint_lifts_above_the_surface() {
         let mid = arc_point(dir(41.9, 12.5), dir(52.5, 13.4), 0.5, GLOBE_RADIUS, 0.0);
         assert!(mid.length() > GLOBE_RADIUS);
+    }
+
+    #[test]
+    fn routes_and_planes_never_leave_the_atmosphere() {
+        let ceiling = crate::globe::ATMOSPHERE_RADIUS;
+        for lon in (5..=180).step_by(5) {
+            let to = dir(-20.0, lon as f32);
+            for step in 0..=20 {
+                let t = step as f32 / 20.0;
+                for kind in [RouteKind::Trade, RouteKind::Energy, RouteKind::War] {
+                    let p = arc_point(Vec3::X, to, t, GLOBE_RADIUS, kind.altitude_bonus());
+                    assert!(p.length() < ceiling, "{kind:?} {lon}");
+                }
+                let plane = crate::planes::plane_pose(Vec3::X, to, t, GLOBE_RADIUS);
+                assert!(plane.length() < ceiling, "{lon}");
+            }
+        }
     }
 
     #[test]
