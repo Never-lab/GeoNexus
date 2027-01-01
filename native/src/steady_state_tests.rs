@@ -303,7 +303,14 @@ fn map_systems_are_idle_until_their_data_change() {
 
 #[test]
 fn route_systems_are_idle_until_the_partners_change() {
-    let partners: &[Change] = &[("partners", other_nation)];
+    let partners: &[Change] = &[
+        ("partners", other_nation),
+        ("an airport opening", |world| {
+            edit_nation(world, PLAYER, |n| {
+                n.hubs.push(open_hub(HubKind::Airport, n))
+            })
+        }),
+    ];
     check(MapView::Globe, "ships", ships::sync_trade_ships, partners);
     check(
         MapView::Globe,

@@ -11,16 +11,15 @@ use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use crate::camera::MapCamera;
 use crate::cities::WorldCities;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
-use crate::economy::{Hub, HubKind, NationEconomy};
+use crate::economy::NationEconomy;
 use crate::game::{
     sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView,
 };
 use crate::globe::{PlayerPlant, PlayerPlants};
 use crate::map::flat_project;
 use crate::nexus::NexusState;
-use crate::sea::sea_path;
+use crate::routes::{air_track, flat_track, trade_key, trade_routes, wrap_seam, AIR_CORRIDORS};
 use crate::settings::GameSettings;
-use crate::ui::vec3_to_lat_lon;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
 use crate::world3d::military::{TrailKind, TrailParticle, WarFrontEntity};
 use crate::world3d::models::{
@@ -33,8 +32,8 @@ use crate::world3d::models::{
 use crate::world3d::particles::emit_trail;
 use crate::world3d::settlements::{settlements, spawn_settlements};
 use crate::world3d::{
-    building_ground_z, fingerprint, globe_surface_transform, map_building_transform, map_size,
-    map_unit_scale, near_scale,
+    building_ground_z, fingerprint, globe_surface_transform, globe_unit_scale,
+    map_building_transform, map_size, map_unit_scale, near_scale,
 };
 
 #[derive(Resource, Default)]
@@ -116,8 +115,10 @@ pub(crate) struct FlatTradeShip {
 
 #[derive(Component)]
 pub(crate) struct FlatTradePlane {
-    from: Vec2,
-    to: Vec2,
+    /// See `routes::flat_track`.
+    waypoints: Vec<Vec2>,
+    cumulative: Vec<f32>,
+    total_len: f32,
     phase: f32,
     speed: f32,
     peak_z: f32,
@@ -132,7 +133,7 @@ fn flat_view_visible(view: MapView) -> Visibility {
     }
 }
 
-fn globe_view_visible(view: MapView) -> Visibility {
+pub(crate) fn globe_view_visible(view: MapView) -> Visibility {
     if view == MapView::Globe {
         Visibility::Visible
     } else {
@@ -695,13 +696,10 @@ pub(crate) fn sync_map_traffic(
     let Some((_, player)) = nations.iter().find(|(n, _)| n.iso_num == p_iso) else {
         return;
     };
-    let partners = player.partner_isos();
     let sea_z = crate::terrain::map_sea_z(*presentation);
     let key = Some(fingerprint(&(
-        p_iso,
         *presentation as u8,
-        partners,
-        player.hubs_key(),
+        trade_key(p_iso, player),
     )));
     if key == sync.key {
         return;
@@ -720,7 +718,6 @@ pub(crate) fn sync_map_traffic(
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
     let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
-    let capital = (player.lat as f32, player.lon as f32);
     let lane_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.46, 0.72, 0.88, 0.30),
         alpha_mode: AlphaMode::Blend,
@@ -729,180 +726,133 @@ pub(crate) fn sync_map_traffic(
     });
 
     let mut port_built = false;
-    let mut used_bearings: Vec<f32> = Vec::new();
-    let hubs: Vec<&Hub> = player
-        .hubs
-        .iter()
-        .filter(|hub| player.hub_is_open(hub))
-        .collect();
-    // The capital trades with every partner; each hub adds a route of its own.
-    let routes = partners.iter().take(12).map(|iso| (iso, None)).chain(
-        hubs.iter()
-            .filter_map(|hub| Some((hub.partner_iso.as_ref()?, Some(*hub)))),
-    );
-    for (index, (partner_iso, hub)) in routes.enumerate() {
-        let (sails, flies) = match hub.map(|hub| hub.kind) {
-            None => (true, true),
-            Some(kind) => (kind == HubKind::Port, kind == HubKind::Airport),
-        };
-        let origin = hub.map_or(capital, |hub| (hub.lat, hub.lon));
-        let from_flat = flat_project(f64::from(origin.1), f64::from(origin.0));
-        let Some((_, partner)) = nations.iter().find(|(n, _)| n.iso_num == *partner_iso) else {
-            continue;
-        };
-        let to_flat = flat_project(partner.lon, partner.lat);
-        let bearing = (to_flat.y - from_flat.y).atan2(to_flat.x - from_flat.x);
-        // Prevent 5 cargo ships stacking bumper-to-bumper on the exact same sea lane:
-        // allow at most one flat-map cargo vessel per ~22° coastal exit corridor.
-        let crowded_corridor = hub.is_none()
-            && used_bearings.iter().any(|&b| {
-                let diff = (bearing - b + PI).rem_euclid(TAU) - PI;
-                diff.abs() < 0.38
-            });
-        let from_dir = lat_lon_to_vec3(origin.0, origin.1, 1.0);
-        let to_dir = lat_lon_to_vec3(partner.lat as f32, partner.lon as f32, 1.0);
-        if sails && !crowded_corridor {
-            if let Some(path) = sea_path(from_dir, to_dir) {
-                if let (false, Some(land)) = (port_built && hub.is_none(), land_index.as_deref()) {
-                    // An inland capital has its port where its lane starts.
-                    let anchor = match hub {
-                        Some(_) => Some(from_flat),
-                        None => vec3_to_lat_lon(path.point_at(0.0).0)
-                            .map(|(lat, lon)| flat_project(f64::from(lon), f64::from(lat))),
-                    };
-                    let berth = anchor.and_then(|at| port_site(at, |p| map_land(land, p)));
-                    if let Some((site, heading)) = berth {
-                        port_built |= hub.is_none();
-                        // The camera looks from the south: a port behind the
-                        // coast rises towards it, or the cliff would hide it.
-                        let seaward = Vec2::from_angle(heading - FRAC_PI_2);
-                        let shore = site - seaward * (PORT_SCALE * 0.5);
-                        let cliff = crate::terrain::flat_surface_z_xy(shore.x, shore.y) - sea_z;
-                        let port_z = sea_z + cliff.max(0.0) * seaward.y.max(0.0);
-                        commands
-                            .spawn((
-                                Name::new("MapPort3D"),
-                                MapSurface,
-                                MapTradeRibbon,
-                                vis,
-                                Transform {
-                                    translation: site.extend(port_z),
-                                    rotation: Quat::from_rotation_z(heading)
-                                        * Quat::from_rotation_x(FRAC_PI_2),
-                                    scale: Vec3::splat(PORT_SCALE),
-                                },
-                                Pickable::IGNORE,
-                            ))
-                            .with_children(|parent| {
-                                try_attach_blender_override(parent, &overrides, ModelSlot::Port);
-                            });
-                        let courses = boat_courses(site, heading, |p| map_land(land, p));
-                        for (number, waypoints) in courses.into_iter().enumerate() {
-                            let total_len = waypoints[0].distance(waypoints[1]);
-                            commands
-                                .spawn((
-                                    Name::new("MapFishingBoat3D"),
-                                    MapSurface,
-                                    vis,
-                                    Transform::from_translation(waypoints[0].extend(sea_z + 0.020)),
-                                    FlatTradeShip {
-                                        cumulative: vec![0.0, total_len],
-                                        waypoints,
-                                        total_len,
-                                        phase: number as f32 * 0.7,
-                                        speed: 0.25 / total_len,
-                                        wake_timer: number as f32 * 0.1,
-                                        size: map_size::FISHING_BOAT,
-                                    },
-                                    Pickable::IGNORE,
-                                ))
-                                .with_children(|parent| {
-                                    let slot = ModelSlot::FishingBoat;
-                                    try_attach_blender_override(parent, &overrides, slot);
-                                });
-                        }
-                    }
-                }
-                let mut pts: Vec<Vec2> = path
-                    .points()
-                    .iter()
-                    .filter_map(|&dir| vec3_to_lat_lon(dir))
-                    .map(|(lat, lon)| flat_project(f64::from(lon), f64::from(lat)))
-                    .collect();
-                // Avoid paths that leap across the ±180° antimeridian on the flat map.
-                let wraps_seam = pts.windows(2).any(|w| (w[1].x - w[0].x).abs() > 140.0);
-                if pts.len() >= 2 && !wraps_seam {
-                    if hub.is_none() {
-                        used_bearings.push(bearing);
-                    }
-                    if let Some(ribbon) = flat_ribbon_mesh(&pts, sea_z + 0.012) {
-                        commands.spawn((
-                            Name::new(format!("MapSeaLane {partner_iso}")),
+    let position = |iso: &str| {
+        nations
+            .iter()
+            .find(|(nation, _)| nation.iso_num == iso)
+            .map(|(_, economy)| (economy.lat, economy.lon))
+    };
+    for (index, route) in trade_routes(player, position).into_iter().enumerate() {
+        let (partner_iso, hub) = (route.partner_iso, route.hub);
+        if let Some(path) = &route.sea {
+            if let (false, Some(land)) = (port_built && hub.is_none(), land_index.as_deref()) {
+                // An inland capital has its port where its lane starts.
+                let anchor = match hub {
+                    Some(hub) => flat_project(f64::from(hub.lon), f64::from(hub.lat)),
+                    None => flat_track(&[path.point_at(0.0).0])[0],
+                };
+                let berth = port_site(anchor, |p| map_land(land, p));
+                if let Some((site, heading)) = berth {
+                    port_built |= hub.is_none();
+                    // The camera looks from the south: a port behind the
+                    // coast rises towards it, or the cliff would hide it.
+                    let seaward = Vec2::from_angle(heading - FRAC_PI_2);
+                    let shore = site - seaward * (PORT_SCALE * 0.5);
+                    let cliff = crate::terrain::flat_surface_z_xy(shore.x, shore.y) - sea_z;
+                    let port_z = sea_z + cliff.max(0.0) * seaward.y.max(0.0);
+                    commands
+                        .spawn((
+                            Name::new("MapPort3D"),
                             MapSurface,
                             MapTradeRibbon,
                             vis,
-                            Mesh3d(meshes.add(ribbon)),
-                            MeshMaterial3d(lane_mat.clone()),
+                            Transform {
+                                translation: site.extend(port_z),
+                                rotation: Quat::from_rotation_z(heading)
+                                    * Quat::from_rotation_x(FRAC_PI_2),
+                                scale: Vec3::splat(PORT_SCALE),
+                            },
                             Pickable::IGNORE,
-                        ));
-                    }
-                    let mut cumulative = Vec::with_capacity(pts.len());
-                    cumulative.push(0.0);
-                    let mut total = 0.0f32;
-                    for w in pts.windows(2) {
-                        total += w[0].distance(w[1]);
-                        cumulative.push(total);
-                    }
-                    if total > 1.5 {
-                        let speed = 0.018 + (index % 3) as f32 * 0.004;
-                        let phase_init = (0.18 + index as f32 * 0.31) % 0.92;
-                        let start = pts[0];
+                        ))
+                        .with_children(|parent| {
+                            try_attach_blender_override(parent, &overrides, ModelSlot::Port);
+                        });
+                    let courses = boat_courses(site, heading, |p| map_land(land, p));
+                    for (number, waypoints) in courses.into_iter().enumerate() {
+                        let total_len = waypoints[0].distance(waypoints[1]);
                         commands
                             .spawn((
-                                Name::new(format!("MapCargoShip3D {partner_iso}")),
+                                Name::new("MapFishingBoat3D"),
                                 MapSurface,
                                 vis,
-                                Transform::from_xyz(start.x, start.y, sea_z + 0.020)
-                                    .with_scale(Vec3::splat(ship_scale)),
+                                Transform::from_translation(waypoints[0].extend(sea_z + 0.020)),
                                 FlatTradeShip {
-                                    waypoints: std::mem::take(&mut pts),
-                                    cumulative,
-                                    total_len: total,
-                                    phase: phase_init,
-                                    speed,
-                                    wake_timer: (index as f32) * 0.05,
-                                    size: map_size::TRADE_SHIP,
+                                    cumulative: vec![0.0, total_len],
+                                    waypoints,
+                                    total_len,
+                                    phase: number as f32 * 0.7,
+                                    speed: 0.25 / total_len,
+                                    wake_timer: number as f32 * 0.1,
+                                    size: map_size::FISHING_BOAT,
                                 },
                                 Pickable::IGNORE,
                             ))
                             .with_children(|parent| {
-                                spawn_flat_cargo_children(parent, &palette, &overrides);
+                                let slot = ModelSlot::FishingBoat;
+                                try_attach_blender_override(parent, &overrides, slot);
                             });
                     }
                 }
             }
+            let pts = flat_track(path.points());
+            let lane: Vec<Vec2> = pts.iter().copied().map(wrap_seam).collect();
+            if let Some(ribbon) = flat_ribbon_mesh(&lane, sea_z + 0.012) {
+                commands.spawn((
+                    Name::new(format!("MapSeaLane {partner_iso}")),
+                    MapSurface,
+                    MapTradeRibbon,
+                    vis,
+                    Mesh3d(meshes.add(ribbon)),
+                    MeshMaterial3d(lane_mat.clone()),
+                    Pickable::IGNORE,
+                ));
+            }
+            let (cumulative, total) = measure(&pts);
+            if total > 1.5 {
+                let speed = 0.018 + (index % 3) as f32 * 0.004;
+                let phase_init = (0.18 + index as f32 * 0.31) % 0.92;
+                let start = pts[0];
+                commands
+                    .spawn((
+                        Name::new(format!("MapCargoShip3D {partner_iso}")),
+                        MapSurface,
+                        vis,
+                        Transform::from_xyz(start.x, start.y, sea_z + 0.020)
+                            .with_scale(Vec3::splat(ship_scale)),
+                        FlatTradeShip {
+                            waypoints: pts,
+                            cumulative,
+                            total_len: total,
+                            phase: phase_init,
+                            speed,
+                            wake_timer: (index as f32) * 0.05,
+                            size: map_size::TRADE_SHIP,
+                        },
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|parent| {
+                        spawn_flat_cargo_children(parent, &palette, &overrides);
+                    });
+            }
         }
 
-        // Partner air route? Spawn a clearly visible 3D airliner flying a graceful arc!
-        let flat_dist = from_flat.distance(to_flat);
-        if flies
-            && flat_dist > if hub.is_some() { 2.0 } else { 8.0 }
-            && (to_flat.x - from_flat.x).abs() < 155.0
-        {
-            let phase_init = ((index as f32) * 0.37 + 0.15) % 1.0;
+        if route.flies {
+            let waypoints = flat_track(&air_track(route.from, route.to));
+            let (cumulative, total_len) = measure(&waypoints);
             commands
                 .spawn((
                     Name::new(format!("MapAirliner3D {partner_iso}")),
                     MapSurface,
                     vis,
-                    Transform::from_xyz(from_flat.x, from_flat.y, 0.45)
+                    Transform::from_translation(waypoints[0].extend(0.45))
                         .with_scale(Vec3::splat(plane_scale)),
                     FlatTradePlane {
-                        from: from_flat,
-                        to: to_flat,
-                        phase: phase_init,
+                        waypoints,
+                        cumulative,
+                        total_len,
+                        phase: ((index as f32) * 0.37 + 0.15) % 1.0,
                         speed: 0.045 + (index % 3) as f32 * 0.008,
-                        peak_z: (flat_dist * 0.05).clamp(1.0, 3.6),
+                        peak_z: (total_len * 0.05).clamp(1.0, 3.6),
                         wake_timer: (index as f32) * 0.04,
                     },
                     Pickable::IGNORE,
@@ -915,42 +865,10 @@ pub(crate) fn sync_map_traffic(
 
     // Global commercial airliner corridors across all continents so world skies
     // feel richly populated with clearly visible civilian air traffic!
-    const GLOBAL_AIR_CORRIDORS: [((f64, f64), (f64, f64)); 30] = [
-        ((51.5, -0.1), (40.7, -74.0)),    // London - New York
-        ((48.9, 2.3), (25.2, 55.3)),      // Paris - Dubai
-        ((50.1, 8.7), (1.3, 103.8)),      // Frankfurt - Singapore
-        ((41.9, 12.5), (35.7, 139.7)),    // Rome - Tokyo
-        ((40.4, -3.7), (-23.5, -46.6)),   // Madrid - Sao Paulo
-        ((40.7, -74.0), (34.0, -118.2)),  // New York - Los Angeles
-        ((34.0, -118.2), (19.4, -99.1)),  // Los Angeles - Mexico City
-        ((25.2, 55.3), (19.1, 72.9)),     // Dubai - Mumbai
-        ((19.1, 72.9), (1.3, 103.8)),     // Mumbai - Singapore
-        ((1.3, 103.8), (-33.9, 151.2)),   // Singapore - Sydney
-        ((35.7, 139.7), (31.2, 121.5)),   // Tokyo - Shanghai
-        ((41.0, 29.0), (-26.2, 28.0)),    // Istanbul - Johannesburg
-        ((48.9, 2.3), (30.0, 31.2)),      // Paris - Cairo
-        ((41.9, 12.5), (40.7, -74.0)),    // Rome - New York
-        ((52.5, 13.4), (59.3, 18.1)),     // Berlin - Stockholm
-        ((-34.6, -58.4), (-12.0, -77.0)), // Buenos Aires - Lima
-        ((45.5, 9.2), (51.5, -0.1)),      // Milan - London
-        ((41.9, 12.5), (40.4, -3.7)),     // Rome - Madrid
-        ((48.2, 16.4), (37.9, 23.7)),     // Vienna - Athens
-        ((52.4, 4.9), (41.0, 29.0)),      // Amsterdam - Istanbul
-        ((43.7, -79.4), (48.9, 2.3)),     // Toronto - Paris
-        ((25.8, -80.2), (-23.5, -46.6)),  // Miami - Sao Paulo
-        ((41.9, -87.6), (50.1, 8.7)),     // Chicago - Frankfurt
-        ((37.6, 127.0), (13.7, 100.5)),   // Seoul - Bangkok
-        ((22.3, 114.2), (-33.9, 151.2)),  // Hong Kong - Sydney
-        ((24.7, 46.7), (51.5, -0.1)),     // Riyadh - London
-        ((6.5, 3.4), (48.9, 2.3)),        // Lagos - Paris
-        ((-1.3, 36.8), (25.2, 55.3)),     // Nairobi - Dubai
-        ((38.7, -9.1), (-22.9, -43.2)),   // Lisbon - Rio de Janeiro
-        ((55.7, 12.6), (41.9, 12.5)),     // Copenhagen - Rome
-    ];
-    for (g_idx, &((lat_a, lon_a), (lat_b, lon_b))) in GLOBAL_AIR_CORRIDORS.iter().enumerate() {
-        let a = flat_project(lon_a, lat_a);
-        let b = flat_project(lon_b, lat_b);
-        let dist = a.distance(b);
+    for (g_idx, &((lat_a, lon_a), (lat_b, lon_b))) in AIR_CORRIDORS.iter().enumerate() {
+        let ends = [(lat_a, lon_a), (lat_b, lon_b)].map(|(la, lo)| lat_lon_to_vec3(la, lo, 1.0));
+        let track = flat_track(&air_track(ends[0], ends[1]));
+        let (cumulative, dist) = measure(&track);
         // 2 staggered jets on long intercontinental corridors, 1 on regional routes
         let plane_count = if dist > 42.0 { 2usize } else { 1usize };
         for p_idx in 0..plane_count {
@@ -960,10 +878,12 @@ pub(crate) fn sync_map_traffic(
                     Name::new(format!("GlobalAirliner3D {g_idx}_{p_idx}")),
                     MapSurface,
                     vis,
-                    Transform::from_xyz(a.x, a.y, 0.55).with_scale(Vec3::splat(plane_scale)),
+                    Transform::from_translation(track[0].extend(0.55))
+                        .with_scale(Vec3::splat(plane_scale)),
                     FlatTradePlane {
-                        from: a,
-                        to: b,
+                        waypoints: track.clone(),
+                        cumulative: cumulative.clone(),
+                        total_len: dist,
                         phase: phase_init,
                         speed: (0.036 * (38.0 / dist.max(14.0))).clamp(0.016, 0.055),
                         peak_z: (dist * 0.045).clamp(1.1, 3.8),
@@ -976,6 +896,17 @@ pub(crate) fn sync_map_traffic(
                 });
         }
     }
+}
+
+/// Distance of each point from the start, then the whole length.
+fn measure(points: &[Vec2]) -> (Vec<f32>, f32) {
+    let mut total = 0.0;
+    let mut cumulative = vec![0.0];
+    for pair in points.windows(2) {
+        total += pair[0].distance(pair[1]);
+        cumulative.push(total);
+    }
+    (cumulative, total)
 }
 
 fn sample_polyline(pts: &[Vec2], cum: &[f32], total: f32, u: f32) -> (Vec2, Vec2) {
@@ -1060,6 +991,7 @@ pub(crate) fn animate_map_traffic(
         // Keep vessels strictly offshore in open sea (never beaching onto coastal capitals).
         let u = 0.06 + raw_u * 0.88;
         let (pos, mut dir) = sample_polyline(&ship.waypoints, &ship.cumulative, ship.total_len, u);
+        let pos = wrap_seam(pos);
         if reverse {
             dir = -dir;
         }
@@ -1099,9 +1031,10 @@ pub(crate) fn animate_map_traffic(
         } else {
             (2.0 - plane.phase, true)
         };
-        let pos = plane.from.lerp(plane.to, u);
+        let (pos, mut dir) =
+            sample_polyline(&plane.waypoints, &plane.cumulative, plane.total_len, u);
+        let pos = wrap_seam(pos);
         let z = 0.72 + (u * PI).sin() * plane.peak_z;
-        let mut dir = (plane.to - plane.from).normalize_or(Vec2::X);
         if reverse {
             dir = -dir;
         }
@@ -1589,11 +1522,11 @@ pub(crate) fn sync_global_ocean_ships(
         } else {
             2usize
         };
-        let (base_map_scale, globe_scale, base_speed) = match kind {
-            OceanVesselKind::CruiseLiner => (map_size::CRUISE_SHIP, 0.032, 0.020),
-            OceanVesselKind::SuperTanker => (map_size::TANKER, 0.032, 0.016),
-            OceanVesselKind::CargoShip => (map_size::CARGO_SHIP, 0.028, 0.018),
-            OceanVesselKind::Yacht => (map_size::YACHT, 0.024, 0.028),
+        let (base_map_scale, base_speed) = match kind {
+            OceanVesselKind::CruiseLiner => (map_size::CRUISE_SHIP, 0.020),
+            OceanVesselKind::SuperTanker => (map_size::TANKER, 0.016),
+            OceanVesselKind::CargoShip => (map_size::CARGO_SHIP, 0.018),
+            OceanVesselKind::Yacht => (map_size::YACHT, 0.028),
         };
         let lane_speed = (base_speed * (24.0 / total.max(12.0))).clamp(0.008, 0.045);
 
@@ -1647,7 +1580,7 @@ pub(crate) fn sync_global_ocean_ships(
                         Name::new(format!("GlobeOceanShip {name}")),
                         GlobeSurface,
                         g_vis,
-                        globe_surface_transform(pts_ll[0].0, pts_ll[0].1, 0.018, globe_scale, 0.0),
+                        globe_surface_transform(pts_ll[0].0, pts_ll[0].1, 0.018, 0.0, 0.0),
                         WorldOceanShip {
                             waypoints_latlon: pts_ll.to_vec(),
                             waypoints_flat: pts_flat.clone(),
@@ -1656,7 +1589,7 @@ pub(crate) fn sync_global_ocean_ships(
                             phase: phase_init,
                             speed: lane_speed,
                             wake_timer: (lane_idx as f32 * 0.05) % 0.26,
-                            base_scale: globe_scale,
+                            base_scale: base_map_scale,
                             on_globe: true,
                         },
                         Pickable::IGNORE,
@@ -1690,14 +1623,17 @@ pub(crate) fn animate_global_ocean_ships(
     presentation: Res<GlobePresentation>,
     palette: Res<World3dPalette>,
     settings: Option<Res<GameSettings>>,
-    cameras: Query<&MapCamera>,
+    cameras: Query<(&MapCamera, &GlobalTransform)>,
     mut ships: Query<(&mut WorldOceanShip, &mut Transform)>,
 ) {
     let reduced = settings
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let dt = if reduced { 0.0 } else { time.delta_secs() };
-    let map_h = cameras.iter().next().map_or(28.0, |c| c.height);
+    let (map_h, globe_h) = cameras.iter().next().map_or((28.0, 56.0), |(map, at)| {
+        let distance = at.translation().length();
+        (map.height, crate::camera::globe_visible_height(distance))
+    });
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
@@ -1725,7 +1661,7 @@ pub(crate) fn animate_global_ocean_ships(
             let fwd = (n_dir - dir).normalize_or(Vec3::X);
             tf.translation = dir * (crate::globe::GLOBE_RADIUS + 0.018);
             tf.look_to(fwd, dir);
-            tf.scale = Vec3::splat(ship.base_scale);
+            tf.scale = Vec3::splat(globe_unit_scale(globe_h, ship.base_scale));
         } else {
             if *view != MapView::Map {
                 continue;
@@ -1773,6 +1709,33 @@ pub(crate) fn animate_global_ocean_ships(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_site_near_any_click_can_be_drawn() {
+        let shapes = crate::countries::load_countries().expect("countries");
+        let index = CountryLandIndex::from_shapes(&shapes);
+        let (mut found, mut hidden) = (0, Vec::new());
+        // Italy, its seas included: clicks inland and offshore.
+        for i in 0..22 {
+            for j in 0..24 {
+                let click = (36.5 + i as f32 * 0.5, 6.6 + j as f32 * 0.5);
+                let owned = |lat: f32, lon: f32| {
+                    index.contains_point("380", f64::from(lon), f64::from(lat))
+                };
+                let Some(site) = crate::economy::port_site_near(click, owned, &index) else {
+                    continue;
+                };
+                assert!(owned(site.0, site.1), "{click:?} -> {site:?}");
+                found += 1;
+                let anchor = flat_project(f64::from(site.1), f64::from(site.0));
+                if port_site(anchor, |p| map_land(&index, p)).is_none() {
+                    hidden.push(site);
+                }
+            }
+        }
+        assert!(found > 100, "{found}");
+        assert!(hidden.is_empty(), "{} of {found}: {hidden:?}", hidden.len());
+    }
 
     #[test]
     fn ports_lean_on_the_coast_and_look_at_the_sea() {

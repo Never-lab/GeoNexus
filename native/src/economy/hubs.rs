@@ -45,6 +45,20 @@ impl HubKind {
         }
     }
 
+    /// Key of the placement mode on the map.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Port => "port",
+            Self::Airport => "airport",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Port, Self::Airport]
+            .into_iter()
+            .find(|kind| kind.key() == key)
+    }
+
     pub fn label_it(self) -> &'static str {
         match self {
             Self::Port => "Porto",
@@ -66,7 +80,7 @@ pub struct Hub {
 }
 
 /// Name shown to the player for the country at the other end of a route.
-pub(super) fn partner_name(iso: &str) -> String {
+pub(crate) fn partner_name(iso: &str) -> String {
     super::economy_for(iso).map_or_else(|| iso.to_string(), |nation| nation.name)
 }
 
@@ -208,11 +222,79 @@ impl NationEconomy {
     }
 }
 
+/// Spot on the player's coast closest to a point, for a port. The point can be
+/// inland or out at sea, up to `REACH_KM` away.
+pub fn port_site_near(
+    (lat, lon): (f32, f32),
+    owned: impl Fn(f32, f32) -> bool,
+    land: &CountryLandIndex,
+) -> Option<(f32, f32)> {
+    const REACH_KM: f32 = 120.0;
+    const STEP_KM: f32 = 10.0;
+    const BEARINGS: u32 = 16;
+    let dry = |(lat, lon): (f32, f32)| land.is_any_land(f64::from(lon), f64::from(lat));
+    let shrink = lat.to_radians().cos().max(0.1);
+    let at = |bearing: u32, ring: u32| {
+        let (sin, cos) = (std::f32::consts::TAU * bearing as f32 / BEARINGS as f32).sin_cos();
+        let reach = ring as f32 * STEP_KM / 111.2;
+        (lat + reach * sin, lon + reach * cos / shrink)
+    };
+    let inland = dry((lat, lon));
+    (1..=(REACH_KM / STEP_KM) as u32)
+        .flat_map(|ring| (0..BEARINGS).map(move |bearing| (bearing, ring)))
+        .filter_map(|(bearing, ring)| {
+            let site = at(bearing, ring);
+            if inland {
+                // The sea starts here: the port goes one step back.
+                (!dry(site)).then(|| at(bearing, ring - 1))
+            } else {
+                Some(site)
+            }
+        })
+        .find(|&(lat, lon)| owned(lat, lon) && near_sea(lat, lon, land))
+}
+
+/// Why the player cannot build a hub at a point, if so.
+pub fn hub_site_problem(
+    nation: &NationEconomy,
+    kind: HubKind,
+    (lat, lon): (f32, f32),
+    on_owned_land: bool,
+    land: &CountryLandIndex,
+) -> Option<String> {
+    let name = kind.label_it();
+    if !on_owned_land {
+        return Some("Sito fuori dal tuo territorio: scegli un punto sulla terraferma.".into());
+    }
+    if nation.treasury_b <= -30.0 {
+        return Some("Cassa oltre il limite di debito".into());
+    }
+    let same = || nation.hubs.iter().filter(|hub| hub.kind == kind);
+    if same().count() >= MAX_HUBS {
+        return Some(format!("{name}: hai già il massimo di {MAX_HUBS}."));
+    }
+    let too_close = same().any(|hub| {
+        geo_distance_km(
+            f64::from(hub.lat),
+            f64::from(hub.lon),
+            f64::from(lat),
+            f64::from(lon),
+        ) < HUB_SPACING_KM
+    });
+    if too_close {
+        return Some(format!(
+            "{name}: ne hai già uno a meno di {HUB_SPACING_KM:.0} km."
+        ));
+    }
+    if kind == HubKind::Port && !near_sea(lat, lon, land) {
+        return Some(format!(
+            "Un porto va costruito sulla costa, entro {PORT_RANGE_KM:.0} km dal mare."
+        ));
+    }
+    None
+}
+
 /// Starts a port or an airport for the player.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the placement panel comes with the map UI")
-)]
 pub fn build_player_hub(
     player: &str,
     nations: &mut [NationEconomy],
@@ -235,36 +317,11 @@ pub fn build_player_hub(
         || nations
             .iter()
             .any(|n| n.annexed && n.controller_iso == player && owned(&n.iso_num));
-    if !on_owned_land {
-        return Err("Sito fuori dal tuo territorio: scegli un punto sulla terraferma.".into());
-    }
     let nation = &mut nations[index];
-    if nation.treasury_b <= -30.0 {
-        return Err("Cassa oltre il limite di debito".into());
+    if let Some(problem) = hub_site_problem(nation, kind, (lat, lon), on_owned_land, land) {
+        return Err(problem);
     }
     let name = kind.label_it();
-    let same = || nation.hubs.iter().filter(|hub| hub.kind == kind);
-    if same().count() >= MAX_HUBS {
-        return Err(format!("{name}: hai già il massimo di {MAX_HUBS}."));
-    }
-    let too_close = same().any(|hub| {
-        geo_distance_km(
-            f64::from(hub.lat),
-            f64::from(hub.lon),
-            f64::from(lat),
-            f64::from(lon),
-        ) < HUB_SPACING_KM
-    });
-    if too_close {
-        return Err(format!(
-            "{name}: ne hai già uno a meno di {HUB_SPACING_KM:.0} km."
-        ));
-    }
-    if kind == HubKind::Port && !near_sea(lat, lon, land) {
-        return Err(format!(
-            "Un porto va costruito sulla costa, entro {PORT_RANGE_KM:.0} km dal mare."
-        ));
-    }
     let Some(partner) = nation.pick_hub_partner(kind, lat, lon) else {
         return Err(match kind {
             HubKind::Port => "Nessun partner commerciale raggiungibile via mare da qui.".into(),

@@ -16,7 +16,12 @@ pub struct PlantPlacementState {
     pub selected_region: Option<String>,
     /// Plant whose decommission waits for the player's confirmation (#208).
     pub(crate) pending_decommission: Option<PendingDecommission>,
+    /// Coast found for the last cursor position: searched again when it moves.
+    port_hover: Option<PortHover>,
 }
+
+/// Cursor position and the port site next to it.
+type PortHover = ((f32, f32), Option<(f32, f32)>);
 
 /// Exact inverse of `countries::lat_lon_to_vec3` for points on the sphere.
 pub(crate) fn vec3_to_lat_lon(point: Vec3) -> Option<(f32, f32)> {
@@ -538,6 +543,242 @@ fn hydro_region_site(
     })
 }
 
+/// Banner of the placement mode: its rectangle, then whether the player asked
+/// to cancel or to let the game choose.
+fn placement_banner(
+    ctx: &egui::Context,
+    title: &str,
+    line: &str,
+    auto: bool,
+) -> (egui::Rect, bool, bool) {
+    let mut cancel = false;
+    let mut auto_place = false;
+    let area = egui::Area::new(egui::Id::new("plant-placement-banner"))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_TOP, [0.0, 68.0])
+        .show(ctx, |ui| {
+            theme::popover_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(
+                            egui::RichText::new(title)
+                                .size(14.0)
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(line)
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                    if auto
+                        && theme::button(
+                            ui,
+                            "Posizione automatica",
+                            ButtonVariant::Secondary,
+                            ButtonSize::Small,
+                        )
+                        .clicked()
+                    {
+                        auto_place = true;
+                    }
+                    if theme::button(ui, "Annulla", ButtonVariant::Ghost, ButtonSize::Small)
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+    (area.response.rect, cancel, auto_place)
+}
+
+fn over_placement_ui(pointer: egui::Pos2, banner: egui::Rect, block: &ShellPointerBlock) -> bool {
+    let point = Vec2::new(pointer.x, pointer.y);
+    banner.contains(pointer)
+        || [
+            block.hud,
+            block.dock,
+            block.panel,
+            block.rail,
+            block.inspector,
+            block.ticker,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|r| r.contains(point))
+}
+
+/// What a click would do, in a pill under the cursor.
+fn placement_hint(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    pointer: egui::Pos2,
+    text: String,
+    color: egui::Color32,
+) {
+    let galley = painter.layout_no_wrap(text, theme::font_ui_bold(ctx, 12.0), color);
+    let pill = egui::Rect::from_center_size(
+        pointer + egui::vec2(0.0, 24.0),
+        galley.size() + egui::vec2(14.0, 6.0),
+    );
+    painter.rect(
+        pill,
+        egui::CornerRadius::same(5),
+        egui::Color32::from_rgba_unmultiplied(12, 16, 22, 238),
+        egui::Stroke::new(1.2, color),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(pill.center() - galley.size() * 0.5, galley, color);
+}
+
+fn owned_by_player(
+    player_iso: &str,
+    economies: &Query<(&Nation, &mut NationEconomy)>,
+    land_index: Option<&CountryLandIndex>,
+    lat: f32,
+    lon: f32,
+) -> bool {
+    land_index.is_none_or(|idx| {
+        idx.contains_point(player_iso, f64::from(lon), f64::from(lat))
+            || economies.iter().any(|(_, e)| {
+                e.annexed
+                    && e.controller_iso == player_iso
+                    && idx.contains_point(&e.iso_num, f64::from(lon), f64::from(lat))
+            })
+    })
+}
+
+/// Screen position of a point on the ground of either view.
+fn site_to_screen(
+    view: MapView,
+    camera: &Camera,
+    cam_transform: &GlobalTransform,
+    (lat, lon): (f32, f32),
+) -> Option<egui::Pos2> {
+    let world = match view {
+        MapView::Map => {
+            let p = crate::map::flat_project(f64::from(lon), f64::from(lat));
+            p.extend(crate::terrain::flat_surface_z_xy(p.x, p.y) + 0.04)
+        }
+        MapView::Globe => lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.02),
+    };
+    let site = camera.world_to_viewport(cam_transform, world).ok()?;
+    Some(egui::pos2(site.x, site.y))
+}
+
+/// Site choice for a port or an airport (#242, #244), on both views. A port
+/// goes to the coast closest to the cursor.
+#[allow(clippy::too_many_arguments)]
+fn draw_hub_placement_overlay(
+    ctx: &egui::Context,
+    view: MapView,
+    cameras: &Query<(&Camera, &GlobalTransform)>,
+    land: &CountryLandIndex,
+    kind: HubKind,
+    placement: &mut PlantPlacementState,
+    world: &mut WorldResources,
+    economies: &mut Query<(&Nation, &mut NationEconomy)>,
+    notice: &mut SaveNotice,
+    overlay: &mut UiOverlayState,
+    sfx: &mut SfxRequests,
+    block: &ShellPointerBlock,
+) {
+    let player_iso = world.player.iso();
+    let plan = kind.blueprint();
+    let line = format!(
+        "{} · cantiere {}g · {}",
+        format_billions(plan.cost_b),
+        plan.build_days,
+        match kind {
+            HubKind::Port => "clicca vicino alla costa",
+            HubKind::Airport => "clicca sul territorio nazionale",
+        }
+    );
+    let (banner, cancel, _) = placement_banner(ctx, kind.label_it(), &line, false);
+    if cancel || ctx.input(|i| i.pointer.secondary_clicked()) {
+        sfx.play(SfxKind::UiClick);
+        placement.pending_kind = None;
+        notice.message = "Posizionamento annullato.".into();
+        return;
+    }
+    let (Some((camera, cam_transform)), Some(pointer)) =
+        (cameras.iter().next(), ctx.input(|i| i.pointer.hover_pos()))
+    else {
+        return;
+    };
+    if block.modal_open || over_placement_ui(pointer, banner, block) {
+        return;
+    }
+    let Some(pointed) = pointer_to_lat_lon(view, camera, cam_transform, pointer) else {
+        return;
+    };
+    let owned = |lat: f32, lon: f32| owned_by_player(player_iso, economies, Some(land), lat, lon);
+    let site = match kind {
+        HubKind::Airport => Some(pointed),
+        HubKind::Port => match placement.port_hover {
+            Some((at, site)) if at == pointed => site,
+            _ => {
+                let site = crate::economy::port_site_near(pointed, owned, land);
+                placement.port_hover = Some((pointed, site));
+                site
+            }
+        },
+    };
+    let problem = match site {
+        None => Some("Nessuna costa nazionale entro 120 km".to_string()),
+        Some(site) => economies
+            .iter()
+            .find(|(nation, _)| nation.iso_num == player_iso)
+            .and_then(|(_, economy)| {
+                let owned = owned(site.0, site.1);
+                crate::economy::hub_site_problem(economy, kind, site, owned, land)
+            }),
+    };
+
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("plant-placement-preview"),
+    ));
+    let color = if problem.is_none() {
+        theme::ACCENT_EMERALD
+    } else {
+        theme::ACCENT_CRIMSON
+    };
+    let stroke = egui::Stroke::new(2.2, color);
+    painter.circle_stroke(pointer, 16.0, stroke);
+    let on_screen = site.and_then(|site| site_to_screen(view, camera, cam_transform, site));
+    if let Some(at) = on_screen {
+        if at.distance(pointer) > 16.0 {
+            let edge = pointer + (at - pointer).normalized() * 16.0;
+            painter.line_segment([edge, at], egui::Stroke::new(1.6, color));
+        }
+        painter.circle_filled(at, 4.5, color);
+    }
+    let hint = problem
+        .clone()
+        .unwrap_or_else(|| "Clicca per costruire qui".into());
+    placement_hint(ctx, &painter, pointer, hint, color);
+
+    if !ctx.input(|i| i.pointer.primary_clicked()) {
+        return;
+    }
+    match (problem, site) {
+        (None, Some(site)) => {
+            sfx.play(SfxKind::UiClick);
+            notice.message = run_hub(player_iso, &world.campaign, economies, kind, site, land);
+            placement.pending_kind = None;
+            overlay.drawer_open = true;
+        }
+        (problem, _) => {
+            sfx.play(SfxKind::Alert);
+            notice.message = problem.unwrap_or_default();
+        }
+    }
+}
+
 /// Interactive power-plant placement banner, live cursor land/water validator,
 /// and click-to-build handler on both 2D map and 3D globe (#69).
 #[allow(clippy::too_many_arguments)]
@@ -560,6 +801,13 @@ pub(crate) fn draw_plant_placement_overlay(
     let Some(kind_key) = placement.pending_kind else {
         return;
     };
+    if let (Some(kind), Some(land)) = (HubKind::from_key(kind_key), land_index) {
+        draw_hub_placement_overlay(
+            ctx, view, cameras, land, kind, placement, world, economies, notice, overlay, sfx,
+            block,
+        );
+        return;
+    }
     let Some(kind) = kind_from_key(kind_key) else {
         placement.pending_kind = None;
         return;
@@ -583,46 +831,12 @@ pub(crate) fn draw_plant_placement_overlay(
         })
         .unwrap_or_default();
 
-    let mut cancel = false;
-    let mut auto_place = false;
-    let banner = egui::Area::new(egui::Id::new("plant-placement-banner"))
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 68.0])
-        .show(ctx, |ui| {
-            theme::popover_frame().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(
-                            egui::RichText::new(title)
-                                .size(14.0)
-                                .color(theme::TEXT_PRIMARY),
-                        );
-                        ui.label(
-                            egui::RichText::new(format!("{stats_line} · {where_to_click}"))
-                                .size(12.0)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                    });
-                    if theme::button(
-                        ui,
-                        "Posizione automatica",
-                        ButtonVariant::Secondary,
-                        ButtonSize::Small,
-                    )
-                    .clicked()
-                    {
-                        auto_place = true;
-                    }
-                    if theme::button(ui, "Annulla", ButtonVariant::Ghost, ButtonSize::Small)
-                        .clicked()
-                    {
-                        cancel = true;
-                    }
-                });
-            });
-        });
+    let (banner, cancel, auto_place) = placement_banner(
+        ctx,
+        title,
+        &format!("{stats_line} · {where_to_click}"),
+        true,
+    );
 
     if cancel {
         sfx.play(SfxKind::UiClick);
@@ -666,21 +880,7 @@ pub(crate) fn draw_plant_placement_overlay(
     let mut clicked_region_badge: Option<(String, u8, f32, f32)> = None;
     let pointer_opt = ctx.input(|i| i.pointer.hover_pos());
     let primary_clicked_frame = ctx.input(|i| i.pointer.primary_clicked());
-    let over_ui_now = pointer_opt.is_some_and(|pointer| {
-        let point_v2 = Vec2::new(pointer.x, pointer.y);
-        banner.response.rect.contains(pointer)
-            || [
-                block.hud,
-                block.dock,
-                block.panel,
-                block.rail,
-                block.inspector,
-                block.ticker,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|r| r.contains(point_v2))
-    });
+    let over_ui_now = pointer_opt.is_some_and(|pointer| over_placement_ui(pointer, banner, block));
     if !block.modal_open {
         if let (Some(idx), Some(econ), Some(iso2)) = (
             province_index,
@@ -843,16 +1043,8 @@ pub(crate) fn draw_plant_placement_overlay(
         return;
     }
 
-    let on_own_land = |lat: f32, lon: f32| {
-        land_index.is_none_or(|idx| {
-            idx.contains_point(player_iso, f64::from(lon), f64::from(lat))
-                || economies.iter().any(|(_, e)| {
-                    e.annexed
-                        && e.controller_iso == player_iso
-                        && idx.contains_point(&e.iso_num, f64::from(lon), f64::from(lat))
-                })
-        })
-    };
+    let on_own_land =
+        |lat: f32, lon: f32| owned_by_player(player_iso, economies, land_index, lat, lon);
     let pointed = pointer_to_lat_lon(view, camera, cam_transform, pointer);
     let valid_land = pointed.is_some_and(|(lat, lon)| on_own_land(lat, lon));
     // A dam goes on the river next to the cursor, not under the cursor.
@@ -901,15 +1093,7 @@ pub(crate) fn draw_plant_placement_overlay(
     };
     painter.circle_stroke(pointer, 16.0, egui::Stroke::new(2.2, ring_color));
     if let (true, Some((lat, lon))) = (needs_river && valid_land, hit) {
-        let world = match view {
-            MapView::Map => {
-                let p = crate::map::flat_project(f64::from(lon), f64::from(lat));
-                p.extend(crate::terrain::flat_surface_z_xy(p.x, p.y) + 0.04)
-            }
-            MapView::Globe => lat_lon_to_vec3(lat, lon, GLOBE_RADIUS + 0.02),
-        };
-        if let Ok(site) = camera.world_to_viewport(cam_transform, world) {
-            let site = egui::pos2(site.x, site.y);
+        if let Some(site) = site_to_screen(view, camera, cam_transform, (lat, lon)) {
             let stroke = egui::Stroke::new(1.6, ring_color);
             if site.distance(pointer) > 16.0 {
                 let edge = pointer + (site - pointer).normalized() * 16.0;
@@ -932,17 +1116,7 @@ pub(crate) fn draw_plant_placement_overlay(
     } else {
         "Clicca per costruire qui".to_string()
     };
-    let label_pos = pointer + egui::vec2(0.0, 24.0);
-    let galley = painter.layout_no_wrap(hint_text, theme::font_ui_bold(ctx, 12.0), ring_color);
-    let pill = egui::Rect::from_center_size(label_pos, galley.size() + egui::vec2(14.0, 6.0));
-    painter.rect(
-        pill,
-        egui::CornerRadius::same(5),
-        egui::Color32::from_rgba_unmultiplied(12, 16, 22, 238),
-        egui::Stroke::new(1.2, ring_color),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(pill.center() - galley.size() * 0.5, galley, ring_color);
+    placement_hint(ctx, &painter, pointer, hint_text, ring_color);
 
     // Primary click (short click without drag) confirms placement.
     let primary_clicked = ctx.input(|i| i.pointer.primary_clicked());

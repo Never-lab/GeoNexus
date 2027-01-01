@@ -1444,6 +1444,9 @@ pub(crate) fn draw_nation_panel(
                                                         &mut notice,
                                                         &mut news,
                                                         &mut shell.economy_ui,
+                                                        &mut shell.placement,
+                                                        overlay,
+                                                        sfx,
                                                     ),
                                                     UiTab::Energy => draw_tab_energy(
                                                         ui,
