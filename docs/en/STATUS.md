@@ -159,6 +159,37 @@ Only automated tests have run (507): **there has been no on-screen check**.
 - The test on elections from the opposition now allows 25% of wins instead of 20%: over 720
   games the real rate was already 20.8% before these changes (21.3% midway through them).
 
+## Front on map and globe: `#199`, `#207`, `#182`, `#181`, part of `#246` (2027-01-01, branch `fix/v1.12.0-front-map-globe`)
+
+- **One front for both views (`world3d/front.rs`).** Occupied ground, line, badge, tooltip, tanks, ships and
+  fighters read the same contour. The map used to have one, the units another and the globe none.
+- **Painted ground (`#199`), rule decided by Nicholas:** the share of territory is `advance^1.5`. Measured in
+  the tests on Russia, Slovenia and Ukraine: 3.2% at 10%, 35.4% at 50%, 100% at 100%. At +10% into Russia,
+  Moscow and Saint Petersburg stay Russian; the stain used to reach the Urals.
+- **Cost (`#207`):** the country losing ground is measured once, off the main thread; then every two points
+  add or drop one band, at most one per frame and only in the open view.
+  In the cost test a step goes from 32-58 ms to 1.4-2.6 ms, flat from 10 to 100%.
+- **Measures** (Ryzen 5 9600X, RX 6650 XT, 1600×900, base `c8ebc53`, two alternating runs on the map and three on the globe, release):
+
+  | Scene | Median | p99 | Maximum |
+  |---|---|---|---|
+  | `map-front` | from 6.6-7.0 to 6.6-6.7 ms | from 17-18 to 14-15 ms | from 120-123 to 40-45 ms |
+  | `globe-front` | from 8.6-9.2 to 8.3-9.2 ms | from 86-93 to 16-20 ms | from 128-156 to 30-32 ms, one run 113 |
+
+  After the change 5 frames above 33 ms remain in five runs, none right after a step. The two in
+  `map-front` come about 0.09 s after a step, near 80%: a link with the front is not ruled out.
+  `skipped: full comparison, add when final performance gate`.
+- **Globe (`#182`):** occupation and line are there too. Tanks, fighters and shells have the same size as on
+  the map at every zoom. Route arcs and planes stay inside the atmosphere: the web curve sent the longest
+  ones into space.
+- **Badge and tooltip (`#181`):** the badge sits next to the active line, on the side of the larger country at
+  war. The tooltip of a country that is losing ground says who controls the point under the cursor.
+- **Units (`#181`, `#246`):** every tank stands on its own side's ground, away from the raised borders.
+  Without a land border the war stays at sea until 10%, either way; then comes the landing, and tanks appear
+  only ashore.
+- **Limit:** on the globe seen from afar the badge still covers the small countries nearby.
+- Nicholas's aesthetic approval is still pending.
+
 ## Ship, tank and fighter models: `#246` (2026-12-31, branch `feat/v1.12.0-unified-vehicle-models`)
 
 - `cargo_ship`, `cruise_ship`, `frigate`, `tank` and `fighter` are rebuilt with the asset process,

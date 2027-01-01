@@ -2,6 +2,7 @@
 //! drop-in asset pipeline, sculpted bespoke hero meshes, live 2.5D flat-map
 //! traffic, naval chokepoint task forces, war front miniatures, and tactical VFX.
 
+pub(crate) mod front;
 pub mod infra;
 pub mod military;
 pub mod models;
@@ -34,7 +35,7 @@ type GameEntity = Or<(
         With<weather::ColdWeatherCloud>,
     )>,
     Or<(
-        With<military::WarOccupationEntity>,
+        With<front::WarOccupationEntity>,
         With<military::ChokepointFleet>,
         With<military::WarFrontEntity>,
         With<military::TacticalArcProjectile>,
@@ -56,7 +57,7 @@ impl Plugin for World3dPlugin {
             .init_resource::<infra::GlobalOceanSync>()
             .init_resource::<infra::CitySkylineSync>()
             .init_resource::<military::Military3dSync>()
-            .init_resource::<military::WarFrontlineCache>()
+            .init_resource::<front::WarFronts>()
             .init_resource::<particles::ParticlePools>()
             .init_resource::<PlayerPlants>()
             .init_resource::<weather::WeatherCloudSync>()
@@ -78,8 +79,7 @@ impl Plugin for World3dPlugin {
                         infra::sync_global_ocean_ships,
                         weather::sync_cold_weather_clouds,
                         military::sync_chokepoint_fleets,
-                        military::sync_war_occupation_overlays
-                            .before(military::sync_war_front_units),
+                        front::sync_war_occupation_overlays.before(military::sync_war_front_units),
                         military::sync_war_front_units,
                         military::drain_tactical_vfx,
                     )
@@ -91,6 +91,7 @@ impl Plugin for World3dPlugin {
                         weather::animate_cold_weather_clouds,
                         military::animate_military_and_vfx,
                         military::animate_battle_combat,
+                        military::scale_globe_tanks,
                         military::animate_trail_particles,
                     )
                         .in_set(GameSet::Animate),
@@ -106,7 +107,7 @@ impl Plugin for World3dPlugin {
                     reset_resource::<infra::GlobalOceanSync>,
                     reset_resource::<infra::CitySkylineSync>,
                     reset_resource::<military::Military3dSync>,
-                    reset_resource::<military::WarFrontlineCache>,
+                    reset_resource::<front::WarFronts>,
                     reset_resource::<particles::ParticlePools>,
                     reset_resource::<weather::WeatherCloudSync>,
                 ),
@@ -323,6 +324,7 @@ mod tests {
         .init_resource::<crate::war::ActiveWars>()
         .init_resource::<NexusState>()
         .insert_resource(crate::map::build_map_land_borders_for_test(&shapes))
+        .insert_resource(crate::countries::CountryLandIndex::from_shapes(&shapes))
         .insert_resource(crate::map::MapTerrainPbrAssets {
             land_relief_tex: Handle::default(),
             land_normal_tex: Handle::default(),
@@ -381,6 +383,14 @@ mod tests {
                 .resource_mut::<NextState<MapView>>()
                 .set_if_different(view);
             enter(&mut app, PlayPhase::Running);
+            // The front is measured in the background and painted band by band.
+            for _ in 0..2000 {
+                if app.world().resource::<front::WarFronts>().settled(view) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                app.update();
+            }
             games.push([
                 count::<With<crate::ships::TradeShip>>(&mut app),
                 count::<With<crate::planes::TradePlane>>(&mut app),
@@ -390,7 +400,7 @@ mod tests {
                 count::<With<infra::WorldOceanShip>>(&mut app),
                 count::<With<weather::ColdWeatherCloud>>(&mut app),
                 count::<With<military::ChokepointFleet>>(&mut app),
-                count::<With<military::WarOccupationEntity>>(&mut app),
+                count::<With<front::WarOccupationEntity>>(&mut app),
                 count::<With<military::WarFrontEntity>>(&mut app),
             ]);
             // Leave in the middle of the action, with effects still in flight.

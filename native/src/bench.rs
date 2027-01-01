@@ -44,14 +44,18 @@ pub enum BenchScene {
     GlobeSatellite,
     MapWar,
     Map8x,
+    MapFront,
+    GlobeFront,
 }
 
 impl BenchScene {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 6] = [
         Self::GlobePolitical,
         Self::GlobeSatellite,
         Self::MapWar,
         Self::Map8x,
+        Self::MapFront,
+        Self::GlobeFront,
     ];
 
     fn name(self) -> &'static str {
@@ -60,13 +64,15 @@ impl BenchScene {
             Self::GlobeSatellite => "globe-satellite",
             Self::MapWar => "map-war",
             Self::Map8x => "map-8x",
+            Self::MapFront => "map-front",
+            Self::GlobeFront => "globe-front",
         }
     }
 
     fn view(self) -> MapView {
         match self {
-            Self::GlobePolitical | Self::GlobeSatellite => MapView::Globe,
-            Self::MapWar | Self::Map8x => MapView::Map,
+            Self::GlobePolitical | Self::GlobeSatellite | Self::GlobeFront => MapView::Globe,
+            Self::MapWar | Self::Map8x | Self::MapFront => MapView::Map,
         }
     }
 
@@ -128,6 +134,7 @@ impl Plugin for BenchPlugin {
                         use_second_monitor,
                         start_scene.run_if(run_once),
                         keep_clock_running,
+                        push_front,
                         before_tick,
                     )
                         .chain()
@@ -221,6 +228,24 @@ fn keep_clock_running(overlay: Res<crate::overlay::UiOverlayState>, mut world: u
     }
 }
 
+/// Ukraine advances into Russia by two points a second, the case of #207: every
+/// step repaints the front in the largest country.
+fn push_front(
+    time: Res<Time<Real>>,
+    scene: Res<BenchScene>,
+    mut wars: ResMut<crate::war::ActiveWars>,
+) {
+    if !matches!(*scene, BenchScene::MapFront | BenchScene::GlobeFront) {
+        return;
+    }
+    let advance = (f64::from(time.elapsed_secs()) * 2.0).min(90.0);
+    for war in &mut wars.fronts {
+        if war.attacker == PLAYER {
+            war.attacker_progress = -advance;
+        }
+    }
+}
+
 /// Camera target `(lat, lon, zoom)` at `turn` (0..1, closed path). Zoom is the
 /// orbit distance on the globe and the visible height in degrees on the map.
 fn camera_path(scene: BenchScene, turn: f32) -> (f32, f32, f32) {
@@ -229,7 +254,10 @@ fn camera_path(scene: BenchScene, turn: f32) -> (f32, f32, f32) {
         BenchScene::GlobePolitical | BenchScene::GlobeSatellite => {
             (25.0 + 20.0 * sin, turn * 360.0 - 180.0, 4.2 + 1.2 * cos)
         }
-        BenchScene::MapWar => (48.0 + 2.0 * sin, 36.0 + 4.0 * cos, 17.0 + 6.0 * sin),
+        BenchScene::GlobeFront => (52.0 + 2.0 * sin, 40.0 + 4.0 * cos, 3.2 + 0.3 * sin),
+        BenchScene::MapWar | BenchScene::MapFront => {
+            (48.0 + 2.0 * sin, 36.0 + 4.0 * cos, 17.0 + 6.0 * sin)
+        }
         BenchScene::Map8x => (45.0 + 6.0 * sin, 20.0 + 25.0 * cos, 65.0 + 25.0 * sin),
     }
 }

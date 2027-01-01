@@ -989,6 +989,18 @@ pub(crate) fn draw_plant_placement_overlay(
     }
 }
 
+/// Badge of a front: next to `anchor`, entirely on the side `lean` points to.
+pub(crate) fn front_badge_rect(
+    anchor: egui::Pos2,
+    lean: egui::Vec2,
+    size: egui::Vec2,
+) -> egui::Rect {
+    const GAP: f32 = 14.0;
+    let half = size * 0.5 + egui::Vec2::splat(GAP);
+    let reach = (half.x / lean.x.abs().max(1e-3)).min(half.y / lean.y.abs().max(1e-3));
+    egui::Rect::from_center_size(anchor + lean * reach, size)
+}
+
 /// Living Tactical Map Overlay: projects Physical Energy/Gas Grid Conduits,
 /// Progressive Provincial War Frontlines (`admin1.json`), Sanction Rings,
 /// Global Strategic Chokepoints, Sovereign AI Data Centers, and Regional
@@ -1008,7 +1020,7 @@ pub(crate) fn draw_nexus_map_overlay(
     cities: Option<&crate::cities::WorldCities>,
     land_index: Option<&CountryLandIndex>,
     province_index: Option<&crate::map::ProvinceIndex>,
-    land_borders: Option<&crate::map::MapLandBorders>,
+    fronts: &crate::world3d::front::WarFronts,
     player_plants: &PlayerPlants,
     block: &ShellPointerBlock,
 ) -> Option<LivingMapClick> {
@@ -1221,7 +1233,7 @@ pub(crate) fn draw_nexus_map_overlay(
 
     // 0B. Clickable War Front badges riding directly on the real 3D moving
     //     contact line (actual progressive territorial coloring is rendered
-    //     natively on the 3D terrain mesh by `sync_war_occupation_overlays` —
+    //     natively on map and globe by `sync_war_occupation_overlays` —
     //     zero flat 2D circles or misaligned province boxes!).
     let _ = province_index;
     for front in wars
@@ -1235,17 +1247,13 @@ pub(crate) fn draw_nexus_map_overlay(
         let Some((_, def)) = economies.iter().find(|(n, _)| n.iso_num == front.defender) else {
             continue;
         };
-        let geo = crate::world3d::military::compute_war_frontline(
-            &front.attacker,
-            &front.defender,
-            (att.lat as f32, att.lon as f32),
-            (def.lat as f32, def.lon as f32),
-            front.attacker_progress,
-            land_borders,
-        );
-        // Clickable War Front badge riding directly on the real moving contact line!
-        let (mid_lat, mid_lon) = geo.contact;
-        if let Some(fpos) = project_geo(mid_lat, mid_lon, 0.036) {
+        let Some(live) = fronts.get(&front.attacker, &front.defender) else {
+            continue;
+        };
+        let Some((mid_lat, mid_lon)) = live.center else {
+            continue;
+        };
+        if let Some(fpos) = project_geo(mid_lat, mid_lon, 0.018) {
             let pct = front.attacker_progress.abs().round() as i32;
             let status_txt = if front.attacker_progress.abs() < 1.5 {
                 "Stallo".to_string()
@@ -1254,19 +1262,32 @@ pub(crate) fn draw_nexus_map_overlay(
             } else {
                 format!("{} +{pct}%", def.name)
             };
-            let tag = format!("FRONTE {} · {}", def.name.to_uppercase(), status_txt);
+            let place = if live.battle.is_some() {
+                "SCONTRO NAVALE"
+            } else {
+                "FRONTE"
+            };
+            let tag = format!("{place} {} · {status_txt}", def.name.to_uppercase());
             let galley =
                 painter.layout_no_wrap(tag, theme::font_ui_bold(ctx, 10.0), theme::TEXT_PRIMARY);
-            let badge_pos = fpos + egui::vec2(0.0, -40.0);
-            let pill_rect =
-                egui::Rect::from_center_size(badge_pos, galley.size() + egui::vec2(12.0, 5.0));
-            // `project_geo` only clears the anchor: the pill sits above it.
+            // A degree and a half towards the middle of the larger country.
+            let lon = (live.home.1 - mid_lon + 540.0).rem_euclid(360.0) - 180.0;
+            let lean = Vec2::new(lon, live.home.0 - mid_lat).normalize_or(Vec2::Y) * 1.5;
+            let lean = project_geo(mid_lat + lean.y, mid_lon + lean.x, 0.018)
+                .map_or(egui::vec2(0.0, -1.0), |p| (p - fpos).normalized());
+            let pill_rect = front_badge_rect(fpos, lean, galley.size() + egui::vec2(12.0, 5.0));
+            let badge_pos = pill_rect.center();
+            // `project_geo` only clears the anchor: the pill sits beside it.
             if overlaps_shell(block, &pill_rect) {
                 continue;
             }
             let hovered = !over_shell
                 && pointer
                     .is_some_and(|p| pill_rect.expand(4.0).contains(p) || p.distance(fpos) <= 14.0);
+            painter.line_segment(
+                [fpos, pill_rect.clamp(fpos)],
+                egui::Stroke::new(1.2, theme::ACCENT_CRIMSON),
+            );
             painter.rect(
                 pill_rect,
                 egui::CornerRadius::same(4),
