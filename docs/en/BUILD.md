@@ -138,6 +138,8 @@ repeated.
    `--locked` and uploads it as the `GeoNexus` artefact (kept for 14 days).
 3. `Publish`, only if both are green: publishes `GeoNexus-v<version>.exe` to the GitHub
    Release `GeoNexus v<version>`, creating it if missing or updating the asset otherwise.
+   Release notes live in `docs/release-notes/<tag>.md`, written before tagging; without
+   the file, GitHub's generated notes are used.
 
 ### Retired workflow
 
