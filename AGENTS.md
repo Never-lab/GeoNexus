@@ -129,6 +129,29 @@ Ogni test di `native/` deve essere eseguito su GitHub, in `native.yml` e nella r
    `cargo test -- --list` deve ricadere in almeno un gruppo o nel residuo. Su `main` il
    controllo ha dato 481 su 481.
 
+## Worktree: svuotamento obbligatorio (invalicabile)
+
+Regola invalicabile per ogni agente (Claude, OpenCode, Antigravity, altri) e per ogni
+persona. Un worktree di build pesa fino a 10 GB in `native/target`: se non si svuota,
+il disco si riempie e il computer si blocca.
+
+1. **Lo svuota chi l'ha creato, a fine lavoro.** Quando il lavoro è committato e pushato,
+   prima di chiudere la sessione:
+   `python scripts/worktree_clean.py --path <tuo worktree> --apply`
+   Per un worktree già unito: `python scripts/worktree_clean.py --apply` svuota tutti quelli
+   puliti e uniti. Senza `--apply` è solo un'anteprima.
+2. **Cosa lo script svuota.** Solo `native/target`, con `cargo clean`, e solo se il worktree è
+   sotto `.claude/worktrees/`, non ha modifiche non committate e il suo HEAD è già in
+   `upstream/main`. Il worktree, il branch e i commit restano.
+3. **Mai**: svuotare un worktree con modifiche non committate o commit non ancora nella base;
+   svuotare la cartella principale (`native/target` della radice resta, se serve chiedilo);
+   condividere una sola `target` fra worktree (`CARGO_TARGET_DIR`); svuotare il build di una
+   sessione che sta compilando o lavorando in quel momento.
+4. **Spazio prima di partire.** Sotto 40 GB liberi su D: avvisa e prima svuota; sotto 15 GB
+   fermati. Compila al massimo due worktree insieme.
+5. **Dopo la PR unita**, il worktree si può anche rimuovere con `git worktree remove`, ma
+   solo se è pulito e senza dati utili (es. `saves/` di prova). Nel dubbio non rimuoverlo.
+
 ## Processo asset 3D (obbligatorio per ogni asset)
 
 Vale per **qualsiasi** modello 3D/2.5D del progetto, sia nuovo sia da rivedere,
