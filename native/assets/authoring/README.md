@@ -92,10 +92,9 @@ passare il nucleare per le stesse fasi `texture` e `import`.
 | `port` | 2.694 | slot nuovo; uno per il giocatore, accostato alla costa vicino alla prima rotta navale | approvazione visiva |
 | `globe` | 1.280 | UV equirettangolari; oceano WGSL e Blue Marble restano nel motore | approvazione visiva in gioco |
 
-### In revisione: fasi 1–4 fatte, non ancora nel gioco (v1.12.0, #242 e #244)
+### Importati nella v1.12.0 (#242 e #244)
 
-I GLB texturizzati sono locali: si rigenerano con `texture`. Nicholas ha approvato le
-anteprime il 2026-12-31. Manca la fase 5: questi slot non esistono ancora nel motore.
+Nicholas ha approvato le anteprime il 2026-12-31; resta la sua approvazione in gioco.
 
 | Slot | Triangoli | Stati di gioco | Note |
 |---|---:|---|---|
@@ -104,10 +103,18 @@ anteprime il 2026-12-31. Manca la fase 5: questi slot non esistono ancora nel mo
 | `town` | 2.322 | blackout, come sopra più `GlassTeal` | livello intermedio |
 | `airport` | 1.860 | blackout (`Light`, `Window`, `GlassBlue`) | aerei fermi, parte della mesh; pista verso +Z |
 | `fishing_boat` | 740 | — | prua verso −Z, base dello scafo a Y=0 |
+| `bridge` | 1.124 | blackout (`Light`) | ponte di pietra per una città oltre il fiume; ruotabile |
+
+### In revisione: fasi 1–4 fatte, non ancora nel gioco (v1.12.0, #242 e #244)
+
+I GLB texturizzati sono locali: si rigenerano con `texture`. Nicholas ha approvato le
+anteprime il 2026-12-31. Manca la fase 5: questi slot non esistono ancora nel motore.
+
+| Slot | Triangoli | Stati di gioco | Note |
+|---|---:|---|---|
 | `mountain_peak` | 2.878 | — | massiccio, texture 1024; ruotabile |
 | `mountain_ridge` | 2.878 | — | tratto di cresta, da ripetere lungo la catena; texture 1024; ruotabile |
 | `mountain_hills` | 2.660 | — | colline boscose; texture 1024; ruotabile |
-| `bridge` | 1.124 | blackout (`Light`) | ponte di pietra per una città oltre il fiume; ruotabile |
 | `river_bank` | 820 | — | tratto di riva, da ripetere lungo il fiume; ruotabile |
 | `river_rocks` | 522 | — | isolotto e scogli in mezzo al fiume; ruotabile |
 

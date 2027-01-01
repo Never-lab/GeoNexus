@@ -34,7 +34,7 @@ use crate::world3d::particles::emit_trail;
 use crate::world3d::settlements::{settlements, spawn_settlements};
 use crate::world3d::{
     building_ground_z, fingerprint, globe_surface_transform, map_building_transform, map_size,
-    map_unit_scale,
+    map_unit_scale, near_scale,
 };
 
 #[derive(Resource, Default)]
@@ -87,6 +87,10 @@ pub(crate) struct WorldOceanShip {
 pub(crate) struct MapInfraRoot {
     pub base_scale: f32,
 }
+
+/// Small kinds, not drawn when more than these degrees fit in the window.
+#[derive(Component)]
+pub(crate) struct HiddenAbove(pub f32);
 
 /// Tag for 3D infrastructure miniatures on the 3D globe (e.g. AI Data Centers).
 #[derive(Component)]
@@ -205,7 +209,7 @@ fn dam_site(
 ) -> Option<(f32, f32)> {
     const ON_RIVER_KM: f32 = 3.0;
     const ALONG_KM: f32 = 120.0;
-    const CLEAR_DEG: f32 = 0.5;
+    const CLEAR_DEG: f32 = 0.35;
     let on_river = crate::rivers::nearest_river(lat, lon, ON_RIVER_KM, |_, _| true)?;
     let clear = |la: f32, lo: f32| {
         let far = |lat: f32, lon: f32| (lat - la).hypot(lon - lo) >= CLEAR_DEG;
@@ -242,7 +246,7 @@ pub(crate) fn separate_plant_from_cities(
     let Some(cities) = cities else {
         return (lat, lon);
     };
-    const MIN_SEP_DEG: f32 = 0.80;
+    const MIN_SEP_DEG: f32 = 0.50;
     let too_close = |la: f32, lo: f32| {
         let near = |lat: f32, lon: f32| (lat - la).hypot(lon - lo) < MIN_SEP_DEG;
         cities
@@ -254,7 +258,7 @@ pub(crate) fn separate_plant_from_cities(
     // Models are rigid 1x1 pads: on a slope the mountain would bury half of
     // them, on the coast they would hang over the sea.
     let ground_step = |la: f32, lo: f32| {
-        const HALF_PAD_DEG: f32 = 0.35;
+        const HALF_PAD_DEG: f32 = 0.20;
         let center = crate::terrain::flat_surface_z(la, lo);
         let p = flat_project(f64::from(lo), f64::from(la));
         let peak = crate::terrain::flat_footprint_max_z_xy(p.x, p.y, HALF_PAD_DEG);
@@ -278,7 +282,7 @@ pub(crate) fn separate_plant_from_cities(
     const OVER_SEA: f32 = 10.0;
     // (step, site): the flattest one seen so far.
     let mut best = (!too_close(lat, lon)).then(|| (ground_step(lat, lon), (lat, lon)));
-    for radius in [0.85_f32, 1.15, 1.50, 2.0] {
+    for radius in [0.55_f32, 0.85, 1.15, 1.50, 2.0] {
         for step in 0..16 {
             if let Some((flatness, site)) = best {
                 if flatness <= MAX_STEP {
@@ -386,7 +390,7 @@ pub(crate) fn sync_map_infrastructure(
         // Fronts face the camera (south) with a slight variation: a full
         // spin showed wind rotors edge-on and dams from behind.
         let heading = (idx % 3) as f32 * 0.3 - 0.3;
-        let foot_r = (s * 0.56).clamp(0.18, 0.70);
+        let foot_r = (s * 0.56).clamp(0.08, 0.70);
         commands
             .spawn((
                 Name::new(format!("MapPlant3D {}", plant.kind.key())),
@@ -412,7 +416,7 @@ pub(crate) fn sync_map_infrastructure(
     // 2. Spawn physical 3D Sovereign AI Super-Data Centers on BOTH 2.5D map and 3D globe!
     let ai_map_base = map_size::PLANT;
     let ai_map_scale = map_unit_scale(map_h, ai_map_base);
-    let ai_foot_r = (ai_map_scale * 0.54).clamp(0.20, 0.70);
+    let ai_foot_r = (ai_map_scale * 0.54).clamp(0.08, 0.70);
     for (idx, dc) in nexus.ai_datacenters.iter().enumerate() {
         let (dc_lat, dc_lon) = ai_sites[idx];
         let under = dc.build_days_left > 0;
@@ -533,7 +537,7 @@ pub(crate) fn sync_city_skylines(
             map_size::CITY
         };
         let s = map_unit_scale(map_h, base_scale);
-        let city_foot_r = (s * 0.52).clamp(0.16, 0.70);
+        let city_foot_r = (s * 0.52).clamp(0.08, 0.70);
         commands
             .spawn((
                 Name::new(format!("CitySkyline3D {}", city.name)),
@@ -577,8 +581,11 @@ pub(crate) fn sync_city_skylines(
     cities.grown = grown;
 }
 
+/// Fishing boats are specks from higher up.
+const FISHING_BOATS_BELOW: f32 = 24.0;
+
 /// Side of a port, in degrees on the flat map.
-const PORT_SCALE: f32 = 0.30;
+const PORT_SCALE: f32 = 0.55;
 
 /// Land under a point of the flat map.
 pub(crate) fn map_land(land: &CountryLandIndex, point: Vec2) -> bool {
@@ -587,7 +594,8 @@ pub(crate) fn map_land(land: &CountryLandIndex, point: Vec2) -> bool {
 }
 
 /// Berth of a port near `anchor` as (site, heading), both on the plane of the
-/// map, which stretches the latitudes: the closest stretch of coast where the back of the pad touches the land and the quay
+/// map, which stretches the latitudes: the closest stretch of coast where the
+/// back of the pad touches the land and the quay
 /// (+Z of the model) looks at the open water.
 fn port_site(anchor: Vec2, land: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32)> {
     const BEARINGS: usize = 24;
@@ -595,7 +603,7 @@ fn port_site(anchor: Vec2, land: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32)> {
     const RINGS: usize = 40;
     const HALF: f32 = PORT_SCALE * 0.5;
     /// How much of the pad goes under the coast, so that no water shows between.
-    const OVERLAP: f32 = 0.03;
+    const OVERLAP: f32 = 0.055;
     let bearings = || (0..BEARINGS).map(|i| Vec2::from_angle(i as f32 / BEARINGS as f32 * TAU));
     let berth = |water: Vec2| {
         if land(water) {
@@ -765,6 +773,12 @@ pub(crate) fn sync_map_traffic(
                     let berth = anchor.and_then(|at| port_site(at, |p| map_land(land, p)));
                     if let Some((site, heading)) = berth {
                         port_built |= hub.is_none();
+                        // The camera looks from the south: a port behind the
+                        // coast rises towards it, or the cliff would hide it.
+                        let seaward = Vec2::from_angle(heading - FRAC_PI_2);
+                        let shore = site - seaward * (PORT_SCALE * 0.5);
+                        let cliff = crate::terrain::flat_surface_z_xy(shore.x, shore.y) - sea_z;
+                        let port_z = sea_z + cliff.max(0.0) * seaward.y.max(0.0);
                         commands
                             .spawn((
                                 Name::new("MapPort3D"),
@@ -772,7 +786,7 @@ pub(crate) fn sync_map_traffic(
                                 MapTradeRibbon,
                                 vis,
                                 Transform {
-                                    translation: site.extend(sea_z),
+                                    translation: site.extend(port_z),
                                     rotation: Quat::from_rotation_z(heading)
                                         * Quat::from_rotation_x(FRAC_PI_2),
                                     scale: Vec3::splat(PORT_SCALE),
@@ -1030,7 +1044,12 @@ pub(crate) fn animate_map_traffic(
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
     for (mut ship, mut tf) in &mut ships {
-        let ship_scale = map_unit_scale(map_h, ship.size);
+        let above = if ship.size < map_size::AIRLINER {
+            FISHING_BOATS_BELOW
+        } else {
+            f32::INFINITY
+        };
+        let ship_scale = near_scale(map_h, ship.size, above);
         ship.phase = (ship.phase + speed_factor * ship.speed).rem_euclid(2.0);
         let raw_u = if ship.phase <= 1.0 {
             ship.phase
@@ -1161,7 +1180,7 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
     mut map_roots: Query<
-        (&MapInfraRoot, &mut Transform),
+        (&MapInfraRoot, Option<&HiddenAbove>, &mut Transform),
         (
             Without<SpinningRotor>,
             Without<RisingPuff>,
@@ -1176,10 +1195,11 @@ pub(crate) fn animate_world3d_parts(
         if let Some(cam) = cameras.iter().next() {
             if (cam.height - sync.last_height).abs() > 0.15 {
                 sync.last_height = cam.height;
-                for (root, mut tf) in &mut map_roots {
-                    let s = map_unit_scale(cam.height, root.base_scale);
+                for (root, limit, mut tf) in &mut map_roots {
+                    let above = limit.map_or(f32::INFINITY, |limit| limit.0);
+                    let s = near_scale(cam.height, root.base_scale, above);
                     tf.scale = Vec3::splat(s);
-                    let foot_r = (s * 0.54).clamp(0.16, 0.70);
+                    let foot_r = (s * 0.54).clamp(0.08, 0.70);
                     let ground_z = building_ground_z(tf.translation.x, tf.translation.y, foot_r);
                     tf.translation.z = ground_z + 0.028;
                 }

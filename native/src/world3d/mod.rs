@@ -246,26 +246,37 @@ pub(crate) fn globe_surface_transform(
 /// [`map_unit_scale`]. All models are about 1 unit long, so these numbers
 /// compare directly: change a size here and nowhere else.
 pub(crate) mod map_size {
-    pub const PLANT: f32 = 1.2;
-    pub const CAPITAL: f32 = 1.45;
-    pub const CITY: f32 = 1.0;
-    pub const NEW_CITY: f32 = 0.60;
-    pub const TOWN: f32 = 0.50;
-    pub const VILLAGE: f32 = 0.42;
+    // Civil kinds from the largest: capital, city, plant and airport, new
+    // city, town, village; then ships, and airliners below the ships.
+    pub const PLANT: f32 = 0.50;
+    pub const CAPITAL: f32 = 0.74;
+    pub const CITY: f32 = 0.58;
+    pub const NEW_CITY: f32 = 0.42;
+    pub const TOWN: f32 = 0.34;
+    pub const VILLAGE: f32 = 0.28;
     pub const AIRPORT: f32 = 0.45;
     pub const CARRIER: f32 = 1.0;
     pub const WARSHIP: f32 = 0.90;
-    pub const TANKER: f32 = 1.04;
-    pub const CRUISE_SHIP: f32 = 1.02;
-    pub const CARGO_SHIP: f32 = 0.90;
-    pub const TRADE_SHIP: f32 = 0.86;
+    pub const TANKER: f32 = 0.52;
+    pub const CRUISE_SHIP: f32 = 0.50;
+    pub const CARGO_SHIP: f32 = 0.45;
+    pub const TRADE_SHIP: f32 = 0.43;
     pub const FISHING_BOAT: f32 = 0.26;
-    pub const YACHT: f32 = 0.70;
+    pub const YACHT: f32 = 0.30;
     pub const FIGHTER: f32 = 0.98;
     pub const DRONE: f32 = 1.2;
-    pub const AIRLINER: f32 = 0.66;
+    pub const AIRLINER: f32 = 0.30;
     pub const TANK: f32 = 0.50;
     pub const SOLDIER: f32 = 0.16;
+}
+
+/// Scale of the kinds that would be specks from afar: gone above `above`.
+pub(crate) fn near_scale(map_height: f32, base: f32, above: f32) -> f32 {
+    if map_height > above {
+        1e-4
+    } else {
+        map_unit_scale(map_height, base)
+    }
 }
 
 /// Refined War Room miniature scale on the 2.5D flat map:

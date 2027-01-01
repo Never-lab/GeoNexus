@@ -1740,7 +1740,9 @@ pub(crate) fn draw_map_labels(
     let city_alpha = ((PROVINCE_ZOOM_GATE - ortho_height) / 28.0).clamp(0.40, 0.98);
     let mut city_accepted: Vec<egui::Rect> = Vec::new();
     let country_blocks_cities = show_country_watermarks && ortho_height > 46.0;
-    for city in world_cities.cities.iter().chain(&world_cities.grown) {
+    let mut named_towns: Vec<&str> = Vec::new();
+    let towns = world_cities.grown.iter().map(|town| (town, true));
+    for (city, grown) in world_cities.cities.iter().map(|c| (c, false)).chain(towns) {
         let is_focus_nation = city.iso_num == player || selected == Some(city.iso_num.as_str());
         // Strict zoom-tier hierarchy so continental zoom stays clean and legible.
         let tier_allowed = match city.tier {
@@ -1780,6 +1782,9 @@ pub(crate) fn draw_map_labels(
             continue;
         }
         paint_city_marker(&painter, city, pos, city_font, city_alpha);
+        if grown {
+            named_towns.push(city.name.as_str());
+        }
     }
 
     // 4. Region names, last in priority: only where they fit their own area and
@@ -1791,6 +1796,10 @@ pub(crate) fn draw_map_labels(
     let province_fade = province_label_fade(ortho_height);
     accepted.append(&mut city_accepted);
     for (name, lat, lon, area) in &provinces.anchors {
+        // A new town carries the name of its region.
+        if named_towns.contains(&name.as_str()) {
+            continue;
+        }
         let label_rect = label_box(egui::Pos2::ZERO, name, province_font);
         if !province_label_fits(*area, px_per_deg, label_rect.width()) {
             continue;

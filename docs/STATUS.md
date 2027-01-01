@@ -228,8 +228,6 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   schiariscono e un segno mostra dove finirà la centrale.
 - Il modello della diga resta sul fiume: vicino a una città o a un altro sito scorre lungo
   l'acqua. Le centrali dei vecchi salvataggi restano valide dove sono.
-- Mancano ancora, di `#244`: tralicci, porti e aeroporti costruibili, crescita delle città,
-  strade e ponti.
 - Misure `--bench` (una coppia per scena, nessuna compilazione attiva), mediana prima e dopo:
   `globe-political` 9,03 e 9,14 ms, `globe-satellite` 9,32 e 9,34, `map-war` 10,39 e 10,70,
   `map-8x` 11,56 e 11,54. Circa 130 entità in più, 31-34 ms in più all'avvio.
@@ -239,9 +237,35 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   interrompono più sulle creste. Misure `map-war` in otto coppie, in parte con altre compilazioni
   attive: mediana da 6,59 a 11,78 ms prima e da 6,78 a 9,67 dopo, più bassa dopo in cinque coppie
   e più alta in tre. Troppo rumore per escludere un piccolo costo. In tre prove su otto dopo il
-  ritocco sono comparse attese di circa 0,5 s, di causa non trovata.
+  ritocco sono comparse attese di circa 0,5 s. Ripetuta con il PC libero, in quattro coppie: le
+  attese compaiono in entrambe le versioni (tre prove su quattro prima, due su quattro dopo),
+  quindi non vengono dal ritocco. La causa resta non trovata.
 - Visti nel gioco solo in immagini fisse di mappa e globo: il clic per piazzare la centrale non è
   stato provato a mano, l'approvazione estetica resta a Nicholas.
+
+## Porti, strade, tralicci e città che crescono: `#242`, `#244` (2027-01-01, branch `feat/v1.12.0-ports-cities`)
+
+- **Porti e aeroporti** nel motore (`economy/hubs.rs`): costo, giorni di cantiere, canone, al
+  massimo quattro per tipo e a 100 km fra loro. Il porto va entro 25 km dal mare e apre una rotta
+  navale; l'aeroporto porta turismo e una rotta aerea. I vecchi salvataggi si caricano senza.
+  **Manca la scelta del sito nell'interfaccia**: per ora si aprono solo dal codice.
+- **Porti sulla costa:** il molo si appoggia alla terra più vicina e guarda il mare aperto, anche
+  quello della capitale che c'era già. Da ogni porto escono fino a due barche da pesca.
+- **Città:** la crescita dei settori di una nazione fa nascere nuovi centri nelle sue regioni, fino
+  a 12: villaggio, paese, città. Sulla mappa hanno il nome della regione, perché i dati non
+  contengono città minori.
+- **Strade e ponti** (`roads.rs`) fra le città del giocatore: il tracciato resta sulla terra, evita
+  le montagne e non passa gli stretti. I ponti stanno dove incontra un fiume, 14 al massimo.
+  Calcolo una volta a partita: 51 ms per l'Italia, 250 ms per il Canada, il più lento.
+- **Tralicci e cavi** da ogni centrale attiva alla città più vicina; da un'isola senza città la
+  linea si ferma alla costa. La linea si scosta dalla strada quando le corre accanto.
+- **Dimensioni:** città, centrali, aeroporti, navi e aerei civili a circa metà di prima (`map_size`
+  in `world3d/mod.rs`); i porti il 10% in meno, su indicazione di Nicholas. Da lontano villaggi,
+  paesi e pescherecci non si disegnano. I mezzi militari hanno ancora le misure di prima.
+- Strade, ponti e tralicci si disegnano solo sotto una certa altezza della visuale; sul globo ci
+  sono le strade ma non i ponti e i tralicci.
+- Visti nel gioco in immagini fisse, con crescita, porti e aeroporto simulati: una partita vera fino
+  al nuovo centro non è stata giocata. L'approvazione estetica resta a Nicholas.
 
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 

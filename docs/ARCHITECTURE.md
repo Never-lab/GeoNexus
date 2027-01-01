@@ -77,6 +77,7 @@ testati restano raggiungibili da `crate::ui`.
 | `ships.rs`, `planes.rs` | Entità 3D di navi mercantili e aerei lungo le rotte |
 | `routes.rs` | Archi linea trade/energia/guerra e marker |
 | `rivers.rs` | Fiumi e laghi su mappa e globo per livelli di zoom, e ricerca del fiume più vicino per le centrali idroelettriche (`nearest_river`) |
+| `roads.rs` | Strade e ponti fra le città del giocatore, tralicci e cavi delle centrali |
 | `bench.rs` | Scene di misura `--bench`: seme, camera e durata fissi, risultato in JSON |
 | `icon_mesh.rs` | Sagome prismatiche per navi/aerei |
 | `terrain.rs` | Rilievi montuosi scolpiti nelle mesh dei paesi, occlusione ambientale, scogliere costiere, altezza del terreno per appoggiare i modelli |
