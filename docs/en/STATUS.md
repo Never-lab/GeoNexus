@@ -308,6 +308,8 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   network changes. `sync_roads` and `sync_power_lines` also leave at once when nothing changed.
 - **Planes and ships on the globe:** those over the horizon are hidden and no longer turned. The airlines
   are still 30, the same as on the map; meshes and materials are shared.
+- **Cables and distances:** two cables per line instead of seven, which made a black knot up close. With the
+  large models, plants look for a spot at least 0.80 degrees from cities and from each other, dams 0.50.
 - `skipped: measurements, add when the final performance gate runs`.
 
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)

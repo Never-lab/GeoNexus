@@ -331,6 +331,8 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   zoom o rete. Anche `sync_roads` e `sync_power_lines` escono subito se nulla è cambiato.
 - **Aerei e navi del globo:** quelli dietro l'orizzonte sono nascosti e non si orientano più. Le linee
   aeree restano 30, le stesse della mappa; mesh e materiali sono condivisi.
+- **Cavi e distanze:** due cavi per linea invece di sette, che da vicino erano un groviglio nero. Con i modelli
+  grandi le centrali cercano un punto ad almeno 0,80 gradi dalle città e fra loro, le dighe ad almeno 0,50.
 - `skipped: misure, add when gate prestazioni finale`.
 
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
