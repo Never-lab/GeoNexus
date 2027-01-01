@@ -39,11 +39,11 @@ python tools/asset_<slot>.py import                    # 5. copia in src/assets/
 
 ## Specifiche
 
+Limiti per categoria, misure in gioco e distanze: `docs/rules/asset-e-motore.md`.
+
 | Voce | Valore |
 |---|---|
 | Ingombro | 1×1 in pianta, altezza ≤ 1, base a `Y=0`, fronte verso `+Z` (y basse in pianta): è il lato che vede la camera |
-| Miniatura ripetuta molte volte | 300–2.000 triangoli, 1–8 materiali |
-| Modello eroe (≤ ~10 istanze) | fino a 4.000 triangoli, fino a 12 materiali |
 | Texture | 512 px per materiale, incorporate nel GLB, nessuna URI esterna |
 | Parti mobili | materiali dedicati, riseparate in nodi `rotor_N` che girano su Z locale |
 
@@ -173,7 +173,7 @@ Planimetria, script e texture del processo comune; gli scafi e i blocchi inclina
 | Slot | Triangoli | Materiali | Stati di gioco |
 |---|---:|---:|---|
 | `cargo_ship` | 1.749 | 8 | — |
-| `tanker` | 1.783 | 7 | slot nuovo al posto della mesh procedurale; il motore lo ingrandisce di 1,32 (`TANKER_SCALE`) per tenere la misura di prima |
+| `tanker` | 1.783 | 7 | slot nuovo al posto della mesh procedurale |
 | `cruise_ship` | 1.826 | 8 | — |
 | `frigate` | 871 | 7 | — |
 | `tank` | 1.916 | 6 | `IdPanel` amico/nemico su tetto e fianchi della torretta |

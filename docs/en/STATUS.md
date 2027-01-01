@@ -276,6 +276,10 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   ship 0.96; war units larger than the rest (tank 1.08, fighter 1.47), small pylons (0.11).
 - **Thin borders** (same branch): a single dark line between countries, without the light inner line,
   a little wider from afar to stay readable; coasts, regions and the front line are thinner too.
+- **Lighter models** (branch `feat/v1.12.0-asset-path`): the textures of the models stay in video memory
+  only (about 310 MB less RAM on the map, 340 on the globe); villages, towns, airports and fishing boats are no longer drawn from afar (they were only
+  shrunk); the hidden view is not animated. Rules, sizes and weight limits in
+  `docs/rules/asset-e-motore.md` (Italian), with a test.
 - **Mountains:** the relief is the same as before. The trial with 3D models is parked in the branch
   `feat/v1.12.0-mountain-models`, out of this version (`#242`, `#244`).
 - Roads, bridges and pylons are drawn only below a certain view height; the globe has the roads but

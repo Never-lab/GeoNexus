@@ -278,15 +278,6 @@ pub(crate) mod map_size {
     pub const BRIDGE: f32 = 0.17;
 }
 
-/// Scale of the kinds that would be specks from afar: gone above `above`.
-pub(crate) fn near_scale(map_height: f32, base: f32, above: f32) -> f32 {
-    if map_height > above {
-        1e-4
-    } else {
-        map_unit_scale(map_height, base)
-    }
-}
-
 /// Refined War Room miniature scale on the 2.5D flat map:
 /// keeps buildings, turbines, tanks, and fleets crisp and well-proportioned
 /// across every zoom level (never oversized or dominating whole countries).

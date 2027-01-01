@@ -1504,6 +1504,7 @@ pub(crate) fn animate_military_and_vfx(
     let dt = if reduced { 0.0 } else { time.delta_secs() };
     // Zoom of the view on screen: only that one is animated.
     let map_h = zoom_height(**view, &cameras).unwrap_or(48.0);
+    let globe_shown = *view == MapView::Globe;
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     let m_vis = flat_vis(**view);
     let g_vis = globe_vis(**view);
@@ -1512,6 +1513,9 @@ pub(crate) fn animate_military_and_vfx(
     // 1. Over-water sea-channel naval task forces at the 6 strategic chokepoints
     for (mut fleet, mut tf) in &mut fleets {
         fleet.phase = (fleet.phase + fleet.speed * dt).rem_euclid(2.0);
+        if fleet.on_globe != globe_shown {
+            continue;
+        }
         let (raw_u, rev) = if fleet.phase <= 1.0 {
             (fleet.phase, false)
         } else {
@@ -1536,7 +1540,7 @@ pub(crate) fn animate_military_and_vfx(
             tf.look_to(fwd, dir);
             tf.scale = Vec3::splat(fleet.base_scale);
 
-            if dt > 0.0 && *view == MapView::Globe {
+            if dt > 0.0 {
                 fleet.wake_timer += dt;
                 if fleet.wake_timer >= 0.20 {
                     fleet.wake_timer = 0.0;
@@ -1573,7 +1577,7 @@ pub(crate) fn animate_military_and_vfx(
             tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up;
             tf.scale = Vec3::splat(s);
 
-            if dt > 0.0 && *view == MapView::Map {
+            if dt > 0.0 {
                 fleet.wake_timer += dt;
                 if fleet.wake_timer >= 0.16 {
                     fleet.wake_timer = 0.0;
@@ -1605,6 +1609,9 @@ pub(crate) fn animate_military_and_vfx(
         if sortie.phase < prev_phase {
             sortie.fired_missile = false;
         }
+        if sortie.on_globe != globe_shown {
+            continue;
+        }
         let u = sortie.phase;
         let edge_fade = (u / 0.12).min(1.0) * ((1.0 - u) / 0.12).min(1.0);
         let curve = (u * PI).sin();
@@ -1627,7 +1634,7 @@ pub(crate) fn animate_military_and_vfx(
             tf.look_to(fwd, dir);
             tf.scale = Vec3::splat((scale * edge_fade).max(1e-4));
 
-            if dt > 0.0 && *view == MapView::Globe {
+            if dt > 0.0 {
                 if !sortie.fired_missile && u >= 0.36 {
                     sortie.fired_missile = true;
                     let tgt_pos =
@@ -1693,7 +1700,7 @@ pub(crate) fn animate_military_and_vfx(
             tf.rotation = Quat::from_rotation_z(yaw) * y_up_to_z_up * Quat::from_rotation_z(bank);
             tf.scale = Vec3::splat(s);
 
-            if dt > 0.0 && *view == MapView::Map {
+            if dt > 0.0 {
                 // Launch a REAL 3D sculpted air-to-ground missile from forward
                 // under-wing pylon as the fighter bears down on the frontline!
                 if !sortie.fired_missile && u >= 0.36 {

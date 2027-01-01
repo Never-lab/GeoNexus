@@ -33,7 +33,7 @@ use crate::world3d::particles::emit_trail;
 use crate::world3d::settlements::{settlements, spawn_settlements};
 use crate::world3d::{
     building_ground_z, fingerprint, globe_surface_transform, globe_unit_scale,
-    map_building_transform, map_size, map_unit_scale, near_scale,
+    map_building_transform, map_size, map_unit_scale,
 };
 
 #[derive(Resource, Default)]
@@ -87,7 +87,8 @@ pub(crate) struct MapInfraRoot {
     pub base_scale: f32,
 }
 
-/// Small kinds, not drawn when more than these degrees fit in the window.
+/// Small kinds, not drawn when more than these degrees fit in the window
+/// (`view::sync_view_visibility`).
 #[derive(Component)]
 pub(crate) struct HiddenAbove(pub f32);
 
@@ -782,6 +783,7 @@ pub(crate) fn sync_map_traffic(
                                     wake_timer: number as f32 * 0.1,
                                     size: map_size::FISHING_BOAT,
                                 },
+                                HiddenAbove(FISHING_BOATS_BELOW),
                                 Pickable::IGNORE,
                             ))
                             .with_children(|parent| {
@@ -935,7 +937,10 @@ pub(crate) fn animate_map_traffic(
     mut last_tempo: Local<Option<f32>>,
     settings: Option<Res<GameSettings>>,
     cameras: Query<&MapCamera>,
-    mut ships: Query<(&mut FlatTradeShip, &mut Transform), Without<FlatTradePlane>>,
+    mut ships: Query<
+        (&mut FlatTradeShip, &mut Transform, Option<&HiddenAbove>),
+        Without<FlatTradePlane>,
+    >,
     mut planes: Query<(&mut FlatTradePlane, &mut Transform), Without<FlatTradeShip>>,
 ) {
     if *view != MapView::Map {
@@ -971,14 +976,12 @@ pub(crate) fn animate_map_traffic(
     let y_up_to_z_up = Quat::from_rotation_x(FRAC_PI_2);
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
-    for (mut ship, mut tf) in &mut ships {
-        let above = if ship.size < map_size::AIRLINER {
-            FISHING_BOATS_BELOW
-        } else {
-            f32::INFINITY
-        };
-        let ship_scale = near_scale(map_h, ship.size, above);
+    for (mut ship, mut tf, limit) in &mut ships {
         ship.phase = (ship.phase + speed_factor * ship.speed).rem_euclid(2.0);
+        if limit.is_some_and(|limit| map_h > limit.0) {
+            continue;
+        }
+        let ship_scale = map_unit_scale(map_h, ship.size);
         let raw_u = if ship.phase <= 1.0 {
             ship.phase
         } else {
@@ -1074,7 +1077,7 @@ pub(crate) fn animate_world3d_parts(
     cameras: Query<&MapCamera>,
     mut sync: ResMut<MapInfraSync>,
     mut rotors: Query<
-        (&SpinningRotor, &mut Transform),
+        (&SpinningRotor, &mut Transform, &InheritedVisibility),
         (
             Without<RisingPuff>,
             Without<PulseGlow>,
@@ -1083,7 +1086,12 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
     mut puffs: Query<
-        (&RisingPuff, &mut Transform, Option<&BillboardVfx>),
+        (
+            &RisingPuff,
+            &mut Transform,
+            Option<&BillboardVfx>,
+            &InheritedVisibility,
+        ),
         (
             Without<SpinningRotor>,
             Without<PulseGlow>,
@@ -1092,7 +1100,7 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
     mut pulses: Query<
-        (&PulseGlow, &mut Transform),
+        (&PulseGlow, &mut Transform, &InheritedVisibility),
         (
             Without<SpinningRotor>,
             Without<RisingPuff>,
@@ -1101,7 +1109,7 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
     mut sweeps: Query<
-        (&RadarSweep, &mut Transform),
+        (&RadarSweep, &mut Transform, &InheritedVisibility),
         (
             Without<SpinningRotor>,
             Without<RisingPuff>,
@@ -1110,7 +1118,7 @@ pub(crate) fn animate_world3d_parts(
         ),
     >,
     mut map_roots: Query<
-        (&MapInfraRoot, Option<&HiddenAbove>, &mut Transform),
+        (&MapInfraRoot, &mut Transform),
         (
             Without<SpinningRotor>,
             Without<RisingPuff>,
@@ -1125,9 +1133,8 @@ pub(crate) fn animate_world3d_parts(
         if let Some(cam) = cameras.iter().next() {
             if (cam.height - sync.last_height).abs() > 0.15 {
                 sync.last_height = cam.height;
-                for (root, limit, mut tf) in &mut map_roots {
-                    let above = limit.map_or(f32::INFINITY, |limit| limit.0);
-                    let s = near_scale(cam.height, root.base_scale, above);
+                for (root, mut tf) in &mut map_roots {
+                    let s = map_unit_scale(cam.height, root.base_scale);
                     tf.scale = Vec3::splat(s);
                     let foot_r = (s * 0.54).clamp(0.08, 0.70);
                     let ground_z = building_ground_z(tf.translation.x, tf.translation.y, foot_r);
@@ -1147,13 +1154,17 @@ pub(crate) fn animate_world3d_parts(
     let dt = time.delta_secs();
     let t = time.elapsed_secs();
 
-    for (rotor, mut tf) in &mut rotors {
-        if rotor.speed != 0.0 {
+    // Only the view on screen moves: a change to a hidden part costs as much.
+    for (rotor, mut tf, shown) in &mut rotors {
+        if shown.get() && rotor.speed != 0.0 {
             tf.rotate_local_z(-rotor.speed * dt);
         }
     }
 
-    for (puff, mut tf, billboard) in &mut puffs {
+    for (puff, mut tf, billboard, shown) in &mut puffs {
+        if !shown.get() {
+            continue;
+        }
         let cycle = (t * puff.speed + puff.phase).fract();
         tf.translation.y = puff.base_y + cycle * puff.rise;
         let swell = (0.65 + cycle * 0.9) * (1.0 - (cycle - 0.72).max(0.0) * 3.0).max(0.05);
@@ -1161,14 +1172,19 @@ pub(crate) fn animate_world3d_parts(
         tf.scale = Vec3::splat(base_sz * swell);
     }
 
-    for (pulse, mut tf) in &mut pulses {
+    for (pulse, mut tf, shown) in &mut pulses {
+        if !shown.get() {
+            continue;
+        }
         let wave = 0.5 + 0.5 * (t * pulse.speed + pulse.phase).sin();
         let s = pulse.min_scale + (pulse.max_scale - pulse.min_scale) * wave;
         tf.scale = Vec3::splat(s);
     }
 
-    for (sweep, mut tf) in &mut sweeps {
-        tf.rotate_y(sweep.speed * dt);
+    for (sweep, mut tf, shown) in &mut sweeps {
+        if shown.get() {
+            tf.rotate_y(sweep.speed * dt);
+        }
     }
 }
 

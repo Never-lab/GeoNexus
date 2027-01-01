@@ -109,6 +109,7 @@ configurazione globale di OpenCode. Dettagli, budget e comandi:
     illustrazioni, banner e loghi (stile War Room 2026, palette da `theme.rs`,
     gestione unica via `artwork.rs`). Vincolante su `native/assets/art_rgba/`
     e `native/src/artwork.rs`.
+  - `docs/rules/asset-e-motore.md`: misure, limiti di peso e uso dei modelli 3D nel motore.
 - Manifest: `.agents/skills.json`, `.agents/rules.json`.
 
 ## File chiave

@@ -24,7 +24,8 @@ translation in the same PR.
 ## Available in Italian only
 
 - [`AGENTS.md`](../../AGENTS.md), [rules](../rules/) and [skills](../skills/) for agents,
-  including the [performance and memory rules](../rules/performance.md)
+  including the [performance and memory rules](../rules/performance.md) and the
+  [rules for 3D models in the engine](../rules/asset-e-motore.md)
 - [Art direction](../ART-DIRECTION.md)
 - [3D asset process and census](../../native/assets/authoring/README.md)
 - [Migration track](../TRACK-MIGRAZIONE-NATIVA.md) and [inventories](../track/): the

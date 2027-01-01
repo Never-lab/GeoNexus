@@ -299,6 +299,10 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   civile 0,96; mezzi di guerra più grandi del resto (carro 1,08, caccia 1,47), tralicci piccoli (0,11).
 - **Confini sottili** (stesso branch): una sola linea scura fra i Paesi, senza filetto chiaro, che si
   allarga un poco da lontano per restare leggibile; più fini anche coste, regioni e linea del fronte.
+- **Modelli più leggeri** (branch `feat/v1.12.0-asset-path`): le texture dei modelli restano solo nella
+  memoria video (circa 310 MB di RAM in meno sulla mappa, 340 sul globo); villaggi, paesi, aeroporti e pescherecci lontani non si disegnano più (prima erano solo
+  rimpiccioliti); la vista nascosta non si anima. Regole, misure e limiti di peso in
+  `docs/rules/asset-e-motore.md`, con un test.
 - **Montagne:** i rilievi restano quelli di prima. La prova con i modelli 3D è sospesa nel branch
   `feat/v1.12.0-mountain-models`, fuori da questa versione (`#242`, `#244`).
 - Strade, ponti e tralicci si disegnano solo sotto una certa altezza della visuale; sul globo ci

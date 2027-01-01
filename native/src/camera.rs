@@ -121,6 +121,16 @@ pub(crate) struct MapCamera {
 }
 
 impl MapCamera {
+    #[cfg(test)]
+    pub(crate) fn at(height: f32) -> Self {
+        Self {
+            center: Vec2::ZERO,
+            height,
+            tilt_offset: 0.0,
+            initial_frame_set: true,
+        }
+    }
+
     pub(crate) fn effective_tilt(&self) -> f32 {
         map_tilt_radians(self.height, self.tilt_offset)
     }

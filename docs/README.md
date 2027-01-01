@@ -21,6 +21,7 @@ Indice unico del reparto documentazione. Il motore di riferimento è quello Rust
 | [BLENDER-ASSETS-GUIDE.md](BLENDER-ASSETS-GUIDE.md) | Come sostituire i modelli 3D con file `.glb` propri |
 | [Asset 3D originali](../native/assets/authoring/README.md) | Processo obbligatorio e censimento dei modelli |
 | [GRAPH.md](GRAPH.md) | Come rigenerare e interrogare il grafo del progetto |
+| [rules/asset-e-motore.md](rules/asset-e-motore.md) | Modelli 3D nel motore: misure, limiti di peso, condivisione, distanze |
 | [rules/performance.md](rules/performance.md) | Budget e regole per FPS, frame time, simulazione, memoria, asset e I/O |
 
 ## Agenti
