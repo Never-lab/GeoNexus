@@ -6,33 +6,17 @@ use bevy::prelude::*;
 use super::infra::{separate_plant_from_cities, CitySkylineRoot, MapInfraRoot};
 use super::models::{spawn_settlement_children, BlenderModelOverrides, ModelSlot, World3dPalette};
 use super::{map_building_transform, map_size, map_unit_scale};
-use crate::cities::{TownLevel, WorldCities};
+use crate::cities::{CityAnchor, TownLevel, WorldCities};
 use crate::countries::{CountryLandIndex, MapSurface};
 use crate::economy::{HubKind, NationEconomy};
 
-/// What stands at a site; part of the key that decides when to rebuild.
-#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+/// What stands at a site.
 pub(crate) struct Settlement {
-    pub slot: ModelSlot,
-    lat_bits: u32,
-    lon_bits: u32,
-    /// Airports stay where the player put them, towns make room.
-    fixed: bool,
-}
-
-impl Settlement {
-    fn new(slot: ModelSlot, lat: f32, lon: f32, fixed: bool) -> Self {
-        Self {
-            slot,
-            lat_bits: lat.to_bits(),
-            lon_bits: lon.to_bits(),
-            fixed,
-        }
-    }
-
-    pub(crate) fn site(&self) -> (f32, f32) {
-        (f32::from_bits(self.lat_bits), f32::from_bits(self.lon_bits))
-    }
+    slot: ModelSlot,
+    lat: f32,
+    lon: f32,
+    /// Towns have a name and make room; hubs stay where the player put them.
+    town: Option<CityAnchor>,
 }
 
 /// Airports and building sites first, then the towns of the player's nation.
@@ -48,7 +32,12 @@ pub(crate) fn settlements(
             (false, HubKind::Airport) => ModelSlot::Airport,
             (false, HubKind::Port) => return None,
         };
-        Some(Settlement::new(slot, hub.lat, hub.lon, true))
+        Some(Settlement {
+            slot,
+            lat: hub.lat,
+            lon: hub.lon,
+            town: None,
+        })
     });
     let towns = cities
         .grown_towns(nation, land)
@@ -59,7 +48,12 @@ pub(crate) fn settlements(
                 TownLevel::Town => ModelSlot::Town,
                 TownLevel::City => ModelSlot::CitySkyline,
             };
-            Settlement::new(slot, site.lat, site.lon, false)
+            Settlement {
+                slot,
+                lat: site.lat,
+                lon: site.lon,
+                town: Some(site.clone()),
+            }
         });
     hubs.chain(towns).collect()
 }
@@ -73,7 +67,8 @@ fn base_scale(slot: ModelSlot) -> f32 {
     }
 }
 
-/// `taken` are the sites of plants and data centers already on the map.
+/// `taken` are the sites of plants and data centers already on the map. Returns
+/// the towns where they stand.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_settlements(
     commands: &mut Commands,
@@ -87,14 +82,18 @@ pub(crate) fn spawn_settlements(
     map_height: f32,
     visibility: Visibility,
     blackout: bool,
-) {
+) -> Vec<CityAnchor> {
+    let mut named = Vec::new();
     for item in list {
-        let (lat, lon) = item.site();
-        let (lat, lon) = if item.fixed {
-            (lat, lon)
-        } else {
-            separate_plant_from_cities(iso, lat, lon, Some(cities), land, &taken)
-        };
+        let (mut lat, mut lon) = (item.lat, item.lon);
+        if let Some(town) = &item.town {
+            (lat, lon) = separate_plant_from_cities(iso, lat, lon, Some(cities), land, &taken);
+            named.push(CityAnchor {
+                lat,
+                lon,
+                ..town.clone()
+            });
+        }
         taken.push((lat, lon));
         let base_scale = base_scale(item.slot);
         let scale = map_unit_scale(map_height, base_scale);
@@ -114,4 +113,5 @@ pub(crate) fn spawn_settlements(
                 spawn_settlement_children(parent, palette, overrides, item.slot, blackout);
             });
     }
+    named
 }

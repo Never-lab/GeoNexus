@@ -248,9 +248,9 @@ pub(crate) mod map_size {
     pub const PLANT: f32 = 1.2;
     pub const CAPITAL: f32 = 1.45;
     pub const CITY: f32 = 1.0;
-    pub const NEW_CITY: f32 = 0.85;
-    pub const TOWN: f32 = 0.72;
-    pub const VILLAGE: f32 = 0.55;
+    pub const NEW_CITY: f32 = 0.95;
+    pub const TOWN: f32 = 0.90;
+    pub const VILLAGE: f32 = 0.78;
     pub const AIRPORT: f32 = 0.95;
     pub const CARRIER: f32 = 1.0;
     pub const WARSHIP: f32 = 0.90;

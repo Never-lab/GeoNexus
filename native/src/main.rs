@@ -40,6 +40,7 @@ mod portraits;
 mod render_headless;
 mod rivers;
 mod rng;
+mod roads;
 mod routes;
 mod save;
 #[cfg(test)]
@@ -151,6 +152,8 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/village.glb");
     bevy::asset::embedded_asset!(app, "assets/models/town.glb");
     bevy::asset::embedded_asset!(app, "assets/models/airport.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/bridge.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/pylon.glb");
     app.insert_resource(settings)
         .init_resource::<tutorial::TutorialState>()
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
@@ -164,7 +167,11 @@ fn main() {
             hdri::HdriPlugin,
             vfx_smoke::VolumetricVfxPlugin,
         ))
-        .add_plugins((game::GameStatePlugin, rivers::RiversPlugin))
+        .add_plugins((
+            game::GameStatePlugin,
+            rivers::RiversPlugin,
+            roads::RoadsPlugin,
+        ))
         .add_plugins((
             GlobePlugin,
             CountriesPlugin,

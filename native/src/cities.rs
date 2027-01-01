@@ -28,6 +28,8 @@ pub struct CityAnchor {
 #[derive(Resource, Default, Clone, Debug)]
 pub struct WorldCities {
     pub cities: Vec<CityAnchor>,
+    /// Towns of the player's nation as they stand on the map, for the labels.
+    pub grown: Vec<CityAnchor>,
     /// Places where each nation can grow new towns, the largest region first.
     sites: BTreeMap<String, Vec<CityAnchor>>,
 }
@@ -307,7 +309,11 @@ impl WorldCities {
                 Some((iso.to_string(), Self::town_sites(iso, &cities, regions)))
             })
             .collect();
-        Self { cities, sites }
+        Self {
+            cities,
+            grown: Vec::new(),
+            sites,
+        }
     }
 }
 

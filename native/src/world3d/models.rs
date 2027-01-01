@@ -50,10 +50,12 @@ pub enum ModelSlot {
     Village,
     Town,
     Airport,
+    Bridge,
+    Pylon,
 }
 
 impl ModelSlot {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Nuclear,
         Self::Wind,
         Self::Solar,
@@ -82,6 +84,8 @@ impl ModelSlot {
         Self::Village,
         Self::Town,
         Self::Airport,
+        Self::Bridge,
+        Self::Pylon,
     ];
 
     /// Filename inside `models/` (without path prefix), e.g. `nuclear.glb`.
@@ -115,6 +119,8 @@ impl ModelSlot {
             Self::Village => "village.glb",
             Self::Town => "town.glb",
             Self::Airport => "airport.glb",
+            Self::Bridge => "bridge.glb",
+            Self::Pylon => "pylon.glb",
         }
     }
 
@@ -157,7 +163,7 @@ impl BlenderModelOverrides {
 /// Original GeoNexus models shipped inside the executable (CAD -> Python ->
 /// TextureCraft pipeline, see `assets/authoring/README.md`). A file with the
 /// same name in `models/` still wins.
-const ORIGINAL_MODELS: [ModelSlot; 27] = [
+const ORIGINAL_MODELS: [ModelSlot; 29] = [
     ModelSlot::Nuclear,
     ModelSlot::Wind,
     ModelSlot::Hydro,
@@ -185,6 +191,8 @@ const ORIGINAL_MODELS: [ModelSlot; 27] = [
     ModelSlot::Village,
     ModelSlot::Town,
     ModelSlot::Airport,
+    ModelSlot::Bridge,
+    ModelSlot::Pylon,
 ];
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
@@ -1953,7 +1961,7 @@ mod tests {
     /// compiling and rendering, but the blades would silently stop spinning.
     #[test]
     fn original_models_are_self_contained_and_keep_their_rotors() {
-        let models: [(&[u8], usize); 27] = [
+        let models: [(&[u8], usize); 29] = [
             (include_bytes!("../assets/models/nuclear.glb"), 0),
             (include_bytes!("../assets/models/wind.glb"), 3),
             (include_bytes!("../assets/models/hydro.glb"), 0),
@@ -1981,6 +1989,8 @@ mod tests {
             (include_bytes!("../assets/models/village.glb"), 0),
             (include_bytes!("../assets/models/town.glb"), 0),
             (include_bytes!("../assets/models/airport.glb"), 0),
+            (include_bytes!("../assets/models/bridge.glb"), 0),
+            (include_bytes!("../assets/models/pylon.glb"), 0),
         ];
         assert_eq!(models.len(), ORIGINAL_MODELS.len());
         for ((bytes, rotors), slot) in models.into_iter().zip(ORIGINAL_MODELS) {

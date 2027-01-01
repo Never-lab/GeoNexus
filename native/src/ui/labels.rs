@@ -1557,7 +1557,7 @@ pub(crate) fn draw_globe_labels(
     };
     let city_alpha = ((GLOBE_CITY_ZOOM_GATE - camera_distance) / 0.85).clamp(0.32, 0.96);
     let mut city_accepted: Vec<egui::Rect> = Vec::new();
-    for city in &world_cities.cities {
+    for city in world_cities.cities.iter().chain(&world_cities.grown) {
         // Declutter: tier 3 minor capitals only appear at close zoom, tier 2 at medium zoom.
         let tier_allowed = match city.tier {
             1 => camera_distance <= 4.10,
@@ -1740,7 +1740,7 @@ pub(crate) fn draw_map_labels(
     let city_alpha = ((PROVINCE_ZOOM_GATE - ortho_height) / 28.0).clamp(0.40, 0.98);
     let mut city_accepted: Vec<egui::Rect> = Vec::new();
     let country_blocks_cities = show_country_watermarks && ortho_height > 46.0;
-    for city in &world_cities.cities {
+    for city in world_cities.cities.iter().chain(&world_cities.grown) {
         let is_focus_nation = city.iso_num == player || selected == Some(city.iso_num.as_str());
         // Strict zoom-tier hierarchy so continental zoom stays clean and legible.
         let tier_allowed = match city.tier {
