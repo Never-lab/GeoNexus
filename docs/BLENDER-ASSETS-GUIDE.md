@@ -58,8 +58,8 @@ blackout e in standby; i nodi `rotor_*` girano attorno a Z locale.
 
 Per far sì che i tuoi modelli appaiano subito nella giusta scala e orientazione sia sulla Mappa 2.5D che sul Globo 3D:
 
-1. **Dimensione (Bounding Box):** fai rientrare il modello in un cubo di circa **`1.0 × 1.0 × 1.0` metri** (il gioco lo scala automaticamente in base allo zoom della mappa e del globo).
-2. **Origine (`Origin`):** posiziona l'origine `(0, 0, 0)` al **centro della base a terra** (o alla linea di galleggiamento per le navi), così il modello poggia perfettamente sul terreno o sull'oceano senza affondare né fluttuare.
+1. **Dimensione (Bounding Box):** qualsiasi. Il gioco misura il file all'avvio e lo porta alla misura della sua categoria.
+2. **Origine (`Origin`):** ovunque. Il gioco centra il modello e appoggia a terra il suo punto più basso: per le navi taglia lo scafo alla linea di galleggiamento.
 3. **Orientamento in Blender:**
    - **Alto:** asse `+Z` di Blender (l'esportatore glTF con `+Y Up` attivo lo converte automaticamente in `+Y` per Bevy).
    - **Prua / Fronte** (per navi, aerei, carri armati): punta verso **`+Y` di Blender**. L'esportatore glTF `+Y Up` mappa `(x, y, z) → (x, z, -y)`: `+Y` in Blender diventa **`-Z`** in glTF/Bevy, cioè il fronte di marcia del gioco (stessa convenzione dei modelli procedurali). Verificato su Blender 5.3.1 con export di prova (`-Y` finisce su `+Z`, quindi sarebbe invertito).

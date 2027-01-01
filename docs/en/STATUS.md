@@ -267,9 +267,17 @@ performance. Nicholas approved the previews; the in-game verdict is still his.
   once per game: 51 ms for Italy, 250 ms for Canada, the slowest.
 - **Pylons and cables** from every working plant to the nearest city; from an island without
   cities the line stops at the shore. The line moves aside when a road runs along it.
-- **Sizes:** cities, plants, airports, civil ships and planes at about half of before (`map_size` in
-  `world3d/mod.rs`); ports 10% less, as Nicholas asked. From afar villages, towns and fishing boats
-  are not drawn. Military units still have their previous sizes.
+- **Sizes:** all in `map_size` (`world3d/mod.rs`), picked by Nicholas among four sizes side by side.
+  From afar villages, towns and fishing boats are not drawn.
+- **Fixed sizes** (branch `feat/v1.12.0-fixed-sizes`): the game decides the size, not the file. Every
+  `.glb` is measured once at startup (`world3d/fit.rs`) and brought to 1 unit, standing on the
+  ground and centred; then only the size of its kind in `map_size` counts. Civil ships all share one
+  size, so do civil planes, and friend and foe are equal. Capital 1.48, city 1.16, plant 1.00, civil
+  ship 0.96; war units larger than the rest (tank 1.08, fighter 1.47), small pylons (0.11).
+- **Thin borders** (same branch): a single dark line between countries, without the light inner line,
+  a little wider from afar to stay readable; coasts, regions and the front line are thinner too.
+- **Mountains:** the relief is the same as before. The trial with 3D models is parked in the branch
+  `feat/v1.12.0-mountain-models`, out of this version (`#242`, `#244`).
 - Roads, bridges and pylons are drawn only below a certain view height; the globe has the roads but
   not the bridges and pylons.
 - Seen in the game in still pictures, with growth, ports and airport simulated: a real game up to a

@@ -290,9 +290,17 @@ Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
   Calcolo una volta a partita: 51 ms per l'Italia, 250 ms per il Canada, il più lento.
 - **Tralicci e cavi** da ogni centrale attiva alla città più vicina; da un'isola senza città la
   linea si ferma alla costa. La linea si scosta dalla strada quando le corre accanto.
-- **Dimensioni:** città, centrali, aeroporti, navi e aerei civili a circa metà di prima (`map_size`
-  in `world3d/mod.rs`); i porti il 10% in meno, su indicazione di Nicholas. Da lontano villaggi,
-  paesi e pescherecci non si disegnano. I mezzi militari hanno ancora le misure di prima.
+- **Dimensioni:** tutte in `map_size` (`world3d/mod.rs`), scelte da Nicholas guardando quattro
+  grandezze a confronto. Da lontano villaggi, paesi e pescherecci non si disegnano.
+- **Misure fisse** (branch `feat/v1.12.0-fixed-sizes`): la grandezza la decide il gioco, non il file.
+  Ogni `.glb` si misura una volta all'avvio (`world3d/fit.rs`) e si porta a 1 unità, con la base a
+  terra e centrato; poi vale solo la misura della sua categoria in `map_size`. Navi civili tutte
+  uguali, aerei civili pure, amico e nemico uguali. Capitale 1,48, città 1,16, centrale 1,00, nave
+  civile 0,96; mezzi di guerra più grandi del resto (carro 1,08, caccia 1,47), tralicci piccoli (0,11).
+- **Confini sottili** (stesso branch): una sola linea scura fra i Paesi, senza filetto chiaro, che si
+  allarga un poco da lontano per restare leggibile; più fini anche coste, regioni e linea del fronte.
+- **Montagne:** i rilievi restano quelli di prima. La prova con i modelli 3D è sospesa nel branch
+  `feat/v1.12.0-mountain-models`, fuori da questa versione (`#242`, `#244`).
 - Strade, ponti e tralicci si disegnano solo sotto una certa altezza della visuale; sul globo ci
   sono le strade ma non i ponti e i tralicci.
 - Visti nel gioco in immagini fisse, con crescita, porti e aeroporto simulati: una partita vera fino

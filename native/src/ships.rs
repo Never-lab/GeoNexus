@@ -159,7 +159,7 @@ fn move_ships(
     if *view != MapView::Globe {
         return;
     }
-    let scale = globe_scale(&camera, map_size::TRADE_SHIP);
+    let scale = globe_scale(&camera, map_size::CIVIL_SHIP);
     for (ship, mut transform) in &mut ships {
         let raw_t = (now * ship.speed + ship.phase).fract();
         // Keep ships strictly offshore in open sea (never beaching onto coastal capitals).

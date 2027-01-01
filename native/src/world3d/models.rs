@@ -9,12 +9,14 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::path::PathBuf;
 
-use bevy::{gltf::GltfMaterialName, prelude::*, world_serialization::WorldInstanceReady};
+use bevy::{
+    asset::AssetPath, gltf::GltfMaterialName, prelude::*, world_serialization::WorldInstanceReady,
+};
 
 use crate::economy::PlantKind;
 use crate::save::runtime_base_dir;
 use crate::vfx_smoke::{BillboardVfx, VolumetricVfxAssets};
-use crate::world3d::{sculpt, textures};
+use crate::world3d::{fit::ModelFit, sculpt, textures};
 
 /// Asset source name registered in `main.rs` pointing at `<runtime_base_dir>/models`.
 pub const BLENDER_ASSET_SOURCE: &str = "blender";
@@ -127,6 +129,11 @@ impl ModelSlot {
         }
     }
 
+    /// Kinds whose size on the map is their height, not their length.
+    const fn is_upright(self) -> bool {
+        matches!(self, Self::Soldier | Self::SoldierEnemy | Self::Pylon)
+    }
+
     pub fn from_plant_kind(kind: PlantKind) -> Self {
         match kind {
             PlantKind::Nuclear => Self::Nuclear,
@@ -150,12 +157,18 @@ pub struct BlenderModelOverrides {
     scenes: HashMap<ModelSlot, WorldAssetRoot>,
     /// Slots served by an embedded original instead of a user file.
     originals: HashSet<ModelSlot>,
+    /// How each file is brought to 1 unit, measured when it is registered.
+    fits: HashMap<ModelSlot, ModelFit>,
 }
 
 impl BlenderModelOverrides {
     /// Smoke vents and mast positions are only known for our own models.
     fn is_original(&self, slot: ModelSlot) -> bool {
         self.originals.contains(&slot)
+    }
+
+    pub(crate) fn fit(&self, slot: ModelSlot) -> ModelFit {
+        self.fits.get(&slot).copied().unwrap_or_default()
     }
 
     pub fn get(&self, slot: ModelSlot) -> Option<&WorldAssetRoot> {
@@ -201,10 +214,6 @@ const ORIGINAL_MODELS: [ModelSlot; 30] = [
 
 /// Mast top of the original carrier (glTF units), where the radar spins.
 const CARRIER_MAST: Vec3 = Vec3::new(0.11, 0.275, 0.025);
-/// The original carrier is 1 unit long, the hull it replaces 1.4.
-const CARRIER_SCALE: f32 = 1.4;
-/// Same for the original tanker: 1 unit long, the hull it replaces 1.32.
-const TANKER_SCALE: f32 = 1.32;
 
 const NUCLEAR_VENTS: [Vec3; 2] = [
     Vec3::new(-0.22, 0.765, -0.18),
@@ -264,6 +273,18 @@ pub(crate) fn model_asset_uri(slot: ModelSlot) -> Option<String> {
     }
 }
 
+/// Bytes of a user file or of an embedded model.
+fn read_asset(assets: &AssetServer, uri: &str) -> Option<Vec<u8>> {
+    let path = AssetPath::parse(uri);
+    let reader = assets.get_source(path.source()).ok()?.reader();
+    bevy::tasks::block_on(async {
+        let mut bytes = Vec::new();
+        let mut file = reader.read(path.path()).await.ok()?;
+        file.read_to_end(&mut bytes).await.ok()?;
+        Some(bytes)
+    })
+}
+
 /// Preloads `<runtime_base_dir>/models/<slot>.glb` when present (registered
 /// `"blender"` asset source), otherwise the embedded original model, if any.
 pub(crate) fn scan_blender_glb_overrides(
@@ -280,6 +301,14 @@ pub(crate) fn scan_blender_glb_overrides(
             overrides.originals.insert(slot);
         } else {
             info!("World3d: loaded Blender override models/{filename}");
+        }
+        match read_asset(&asset_server, &uri)
+            .and_then(|glb| ModelFit::measure(&glb, slot.is_upright()))
+        {
+            Some(fit) => {
+                overrides.fits.insert(slot, fit);
+            }
+            None => warn!("World3d: {filename} cannot be measured, its own size is kept"),
         }
         let handle = asset_server.load(GltfAssetLabel::Scene(0).from_asset(uri));
         overrides.scenes.insert(slot, WorldAssetRoot(handle));
@@ -879,13 +908,13 @@ fn attach_faction_model(
     attach_model(parent, overrides, slot, Vec3::ONE, Some(swap))
 }
 
-/// Attach the GLB of `slot` with a non-uniform scale and, when given, the
+/// Attach the GLB of `slot`, brought to 1 unit and stretched by `stretch`, and, when given, the
 /// `swap` materials in place of its own.
 fn attach_model(
     parent: &mut ChildSpawnerCommands,
     overrides: &BlenderModelOverrides,
     slot: ModelSlot,
-    scale: Vec3,
+    stretch: Vec3,
     swap: Option<GlbMaterialSwap>,
 ) -> bool {
     let Some(scene) = overrides.get(slot) else {
@@ -907,10 +936,12 @@ fn attach_model(
                 | ModelSlot::CruiseShip
                 | ModelSlot::Frigate
         );
-    let mut tf = Transform::from_scale(scale);
-    if flip_forward {
-        tf.rotation = Quat::from_rotation_y(std::f32::consts::PI);
-    }
+    let turn = if flip_forward {
+        Quat::from_rotation_y(std::f32::consts::PI)
+    } else {
+        Quat::IDENTITY
+    };
+    let tf = overrides.fit(slot).transform(turn, stretch);
     let mut model = parent.spawn((scene.clone(), tf, Pickable::IGNORE));
     if let Some(swap) = swap {
         model.insert(swap);
@@ -923,11 +954,13 @@ fn attach_model(
 fn spawn_plumes(
     parent: &mut ChildSpawnerCommands,
     vfx: &VolumetricVfxAssets,
+    overrides: &BlenderModelOverrides,
     slot: ModelSlot,
     seed: f32,
 ) {
     let (vents, steam) = plume_vents(slot);
     for (i, vent) in vents.iter().enumerate() {
+        let vent = overrides.fit(slot).point(*vent);
         for p in 0..2 {
             let p = p as f32;
             let age = 0.30 + p * 0.33;
@@ -938,7 +971,7 @@ fn spawn_plumes(
                 } else {
                     vfx.battle_smoke_for_age(age)
                 }),
-                Transform::from_translation(*vent + Vec3::Y * 0.04)
+                Transform::from_translation(vent + Vec3::Y * 0.04)
                     .with_scale(Vec3::splat(0.30 + p * 0.12)),
                 BillboardVfx {
                     roll: seed + p * 2.0,
@@ -1009,7 +1042,7 @@ pub(crate) fn spawn_plant_children(
     if try_attach_blender_override(parent, overrides, slot) {
         if let (Some(vfx), true) = (volumetric, overrides.is_original(slot)) {
             if !under_construction {
-                spawn_plumes(parent, vfx, slot, seed);
+                spawn_plumes(parent, vfx, overrides, slot, seed);
             }
         }
         return;
@@ -1396,7 +1429,7 @@ pub(crate) fn spawn_warship_children(
     is_carrier: bool,
     alert_color: Option<Handle<StandardMaterial>>,
 ) {
-    spawn_contact_shadow(parent, palette, if is_carrier { 1.45 } else { 1.15 });
+    spawn_contact_shadow(parent, palette, if is_carrier { 1.05 } else { 1.15 });
 
     let slot = if is_carrier {
         ModelSlot::Carrier
@@ -1419,11 +1452,11 @@ pub(crate) fn spawn_warship_children(
     }
 
     if overrides.is_original(ModelSlot::Carrier) && is_carrier {
-        attach_model(parent, overrides, slot, Vec3::splat(CARRIER_SCALE), None);
+        attach_model(parent, overrides, slot, Vec3::ONE, None);
         parent.spawn((
             Mesh3d(palette.unit_cube.clone()),
             MeshMaterial3d(palette.neon_cyan.clone()),
-            Transform::from_translation(CARRIER_MAST * CARRIER_SCALE)
+            Transform::from_translation(overrides.fit(slot).point(CARRIER_MAST))
                 .with_scale(Vec3::new(0.12, 0.022, 0.03)),
             RadarSweep { speed: 2.4 },
             Pickable::IGNORE,
@@ -1779,7 +1812,7 @@ pub(crate) fn spawn_cruise_ship_children(
     palette: &World3dPalette,
     overrides: &BlenderModelOverrides,
 ) {
-    spawn_contact_shadow(parent, palette, 1.32);
+    spawn_contact_shadow(parent, palette, 1.15);
 
     if try_attach_blender_override(parent, overrides, ModelSlot::CruiseShip) {
         return;
@@ -1829,20 +1862,9 @@ pub(crate) fn spawn_tanker_children(
     palette: &World3dPalette,
     overrides: &BlenderModelOverrides,
 ) {
-    spawn_contact_shadow(parent, palette, 1.30);
+    spawn_contact_shadow(parent, palette, 1.15);
 
-    let scale = if overrides.is_original(ModelSlot::Tanker) {
-        TANKER_SCALE
-    } else {
-        1.0
-    };
-    if attach_model(
-        parent,
-        overrides,
-        ModelSlot::Tanker,
-        Vec3::splat(scale),
-        None,
-    ) {
+    if try_attach_blender_override(parent, overrides, ModelSlot::Tanker) {
         return;
     }
     parent.spawn((
@@ -2046,6 +2068,65 @@ mod tests {
             }
         }
         assert!(!is_rotor_node("wind_untextured"));
+    }
+
+    /// Every shipped model fills 1 unit, stands on the ground and is centred; a
+    /// copy of it three times larger and out of place ends up the same.
+    #[test]
+    fn a_model_keeps_its_size_whatever_the_units_of_its_file() {
+        use crate::world3d::fit::{tests::fitted_bounds, tests::resized, ModelFit};
+        use crate::world3d::map_size;
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets/models");
+        for slot in ORIGINAL_MODELS {
+            if slot == ModelSlot::Globe {
+                continue;
+            }
+            let glb = std::fs::read(folder.join(slot.filename())).expect("model");
+            let larger = resized(&glb, 3.0, [4.0, -2.0, 7.0]);
+            let wanted = match slot {
+                ModelSlot::CitySkyline => map_size::CAPITAL,
+                ModelSlot::Town => map_size::TOWN,
+                ModelSlot::Village => map_size::VILLAGE,
+                ModelSlot::Airport => map_size::AIRPORT,
+                ModelSlot::Port => map_size::PORT,
+                ModelSlot::Pylon => map_size::PYLON,
+                ModelSlot::Bridge => map_size::BRIDGE,
+                ModelSlot::CargoShip | ModelSlot::CruiseShip | ModelSlot::Tanker => {
+                    map_size::CIVIL_SHIP
+                }
+                ModelSlot::FishingBoat => map_size::FISHING_BOAT,
+                ModelSlot::Airliner => map_size::AIRLINER,
+                ModelSlot::Carrier => map_size::CARRIER,
+                ModelSlot::Frigate => map_size::WARSHIP,
+                ModelSlot::Fighter | ModelSlot::FighterEnemy => map_size::FIGHTER,
+                ModelSlot::Tank | ModelSlot::TankEnemy => map_size::TANK,
+                ModelSlot::Soldier | ModelSlot::SoldierEnemy => map_size::SOLDIER,
+                ModelSlot::Drone => map_size::DRONE,
+                ModelSlot::Missile => map_size::MISSILE,
+                ModelSlot::Globe => unreachable!(),
+                ModelSlot::Nuclear
+                | ModelSlot::Wind
+                | ModelSlot::Solar
+                | ModelSlot::Gas
+                | ModelSlot::Hydro
+                | ModelSlot::Coal
+                | ModelSlot::AiDatacenter
+                | ModelSlot::Construction => map_size::PLANT,
+            };
+            for file in [glb, larger] {
+                let fit = ModelFit::measure(&file, slot.is_upright()).expect("measured");
+                let (min, max) = fitted_bounds(&file, fit);
+                let (size, middle) = ((max - min) * wanted, min.midpoint(max));
+                let side = if slot.is_upright() {
+                    size.y
+                } else {
+                    size.x.max(size.z)
+                };
+                assert!((side - wanted).abs() < 1e-3, "{slot:?}: {size}");
+                assert!(min.y.abs() < 1e-3, "{slot:?} floats at {}", min.y);
+                assert!(middle.x.abs() < 1e-3 && middle.z.abs() < 1e-3, "{slot:?}");
+            }
+        }
     }
 
     /// The side is told by the colour, the wear by the picture of the model.

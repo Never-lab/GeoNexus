@@ -2,6 +2,7 @@
 //! drop-in asset pipeline, sculpted bespoke hero meshes, live 2.5D flat-map
 //! traffic, naval chokepoint task forces, war front miniatures, and tactical VFX.
 
+mod fit;
 pub(crate) mod front;
 pub mod infra;
 pub mod military;
@@ -242,32 +243,39 @@ pub(crate) fn globe_surface_transform(
     }
 }
 
-/// Standard size of every miniature on the 2.5D map, before the zoom factor of
-/// [`map_unit_scale`]. All models are about 1 unit long, so these numbers
-/// compare directly: change a size here and nowhere else.
+/// Size on the map of every kind of model, in degrees before the zoom factor of
+/// [`map_unit_scale`]. The game decides it: each file is measured and brought to
+/// 1 unit when it loads (`fit.rs`), so a new model or texture never changes it.
+/// Sizes are lengths on the ground, heights for soldiers and pylons. Change a
+/// size here and nowhere else.
 pub(crate) mod map_size {
-    // Civil kinds from the largest: capital, city, plant and airport, new
-    // city, town, village; then ships, and airliners below the ships.
-    pub const PLANT: f32 = 0.50;
-    pub const CAPITAL: f32 = 0.74;
-    pub const CITY: f32 = 0.58;
-    pub const NEW_CITY: f32 = 0.42;
-    pub const TOWN: f32 = 0.34;
-    pub const VILLAGE: f32 = 0.28;
-    pub const AIRPORT: f32 = 0.45;
-    pub const CARRIER: f32 = 1.0;
-    pub const WARSHIP: f32 = 0.90;
-    pub const TANKER: f32 = 0.52;
-    pub const CRUISE_SHIP: f32 = 0.50;
-    pub const CARGO_SHIP: f32 = 0.45;
-    pub const TRADE_SHIP: f32 = 0.43;
-    pub const FISHING_BOAT: f32 = 0.26;
-    pub const YACHT: f32 = 0.30;
-    pub const FIGHTER: f32 = 0.98;
-    pub const DRONE: f32 = 1.2;
-    pub const AIRLINER: f32 = 0.30;
-    pub const TANK: f32 = 0.50;
-    pub const SOLDIER: f32 = 0.16;
+    // Sites, from the largest.
+    pub const CAPITAL: f32 = 1.48;
+    pub const CITY: f32 = 1.16;
+    pub const PLANT: f32 = 1.0;
+    pub const AIRPORT: f32 = 0.9;
+    pub const NEW_CITY: f32 = 0.84;
+    pub const TOWN: f32 = 0.68;
+    pub const VILLAGE: f32 = 0.56;
+
+    // Civil traffic: one size for the ships, one for the planes.
+    pub const CIVIL_SHIP: f32 = 0.96;
+    pub const FISHING_BOAT: f32 = 0.52;
+    pub const AIRLINER: f32 = 0.6;
+
+    // Military units, the same for friend and foe.
+    pub const CARRIER: f32 = 2.1;
+    pub const WARSHIP: f32 = 1.35;
+    pub const FIGHTER: f32 = 1.47;
+    pub const DRONE: f32 = 1.8;
+    pub const MISSILE: f32 = 0.72;
+    pub const TANK: f32 = 1.08;
+    pub const SOLDIER: f32 = 0.345;
+
+    // Tied to the coast, to a river or to cables: no zoom factor.
+    pub const PORT: f32 = 0.55;
+    pub const PYLON: f32 = 0.11;
+    pub const BRIDGE: f32 = 0.17;
 }
 
 /// Scale of the kinds that would be specks from afar: gone above `above`.
