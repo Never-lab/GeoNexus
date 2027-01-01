@@ -139,40 +139,90 @@ fn globe_view_visible(view: MapView) -> Visibility {
 ///
 /// The overlays ask every frame and the search costs milliseconds on a large
 /// country, so the last answers are kept until the list of sites changes.
+///
+/// The flag marks the dams: they choose first and only move along their river.
 pub(crate) fn separate_sites(
     iso_num: &str,
-    raw: impl IntoIterator<Item = (f32, f32)>,
+    raw: impl IntoIterator<Item = (f32, f32, bool)>,
     cities: Option<&WorldCities>,
     land_index: Option<&crate::countries::CountryLandIndex>,
 ) -> Vec<(f32, f32)> {
-    type Key = (String, bool, bool, Vec<(u32, u32)>);
+    type Key = (String, bool, bool, Vec<(u32, u32, bool)>);
     type Answers = Vec<(Key, Vec<(f32, f32)>)>;
     static LAST: Mutex<Answers> = Mutex::new(Vec::new());
     const KEPT: usize = 4;
 
-    let raw: Vec<(f32, f32)> = raw.into_iter().collect();
+    let raw: Vec<(f32, f32, bool)> = raw.into_iter().collect();
     let key: Key = (
         iso_num.to_owned(),
         cities.is_some(),
         land_index.is_some(),
         raw.iter()
-            .map(|(lat, lon)| (lat.to_bits(), lon.to_bits()))
+            .map(|(lat, lon, dam)| (lat.to_bits(), lon.to_bits(), *dam))
             .collect(),
     );
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, sites)) = last.iter().find(|(k, _)| *k == key) {
         return sites.clone();
     }
+    let mut taken = Vec::new();
+    let dams: Vec<Option<(f32, f32)>> = raw
+        .iter()
+        .map(|&(lat, lon, dam)| {
+            let site = dam.then(|| dam_site(iso_num, lat, lon, cities, land_index, &taken))?;
+            taken.extend(site);
+            site
+        })
+        .collect();
     let mut placed = Vec::new();
-    for (lat, lon) in raw {
-        let site = separate_plant_from_cities(iso_num, lat, lon, cities, land_index, &placed);
-        placed.push(site);
+    for (&(lat, lon, _), dam) in raw.iter().zip(dams) {
+        placed.push(dam.unwrap_or_else(|| {
+            let site = separate_plant_from_cities(iso_num, lat, lon, cities, land_index, &taken);
+            taken.push(site);
+            site
+        }));
     }
     if last.len() >= KEPT {
         last.remove(0);
     }
     last.push((key, placed.clone()));
     placed
+}
+
+/// Where the model of a dam stands: on its river, moved along the water only as
+/// much as needed not to sink into a city or another site. `None` for the dams
+/// of older saves that are not on a river: they follow the common rule.
+fn dam_site(
+    iso_num: &str,
+    lat: f32,
+    lon: f32,
+    cities: Option<&WorldCities>,
+    land_index: Option<&crate::countries::CountryLandIndex>,
+    taken: &[(f32, f32)],
+) -> Option<(f32, f32)> {
+    const ON_RIVER_KM: f32 = 3.0;
+    const ALONG_KM: f32 = 120.0;
+    const CLEAR_DEG: f32 = 0.5;
+    let on_river = crate::rivers::nearest_river(lat, lon, ON_RIVER_KM, |_, _| true)?;
+    let clear = |la: f32, lo: f32| {
+        let far = |lat: f32, lon: f32| (lat - la).hypot(lon - lo) >= CLEAR_DEG;
+        taken.iter().all(|&(lat, lon)| far(lat, lon))
+            && cities.is_none_or(|cities| {
+                cities
+                    .cities
+                    .iter()
+                    .all(|c| c.iso_num != iso_num || far(c.lat, c.lon))
+            })
+    };
+    if clear(lat, lon) {
+        return Some((lat, lon));
+    }
+    let moved = crate::rivers::nearest_river(lat, lon, ALONG_KM, |la, lo| {
+        clear(la, lo)
+            && land_index
+                .is_none_or(|land| land.contains_point(iso_num, f64::from(lo), f64::from(la)))
+    });
+    Some(moved.unwrap_or(on_river))
 }
 
 /// Keeps a 3D power plant cleanly separated from any nearby city skyline center
@@ -313,10 +363,15 @@ pub(crate) fn sync_map_infrastructure(
 
     // 1. Spawn subtle, compact 3D power plants ONLY for the player's own nation,
     // capped to at most 1 representative miniature per regional cell (max 10 total).
-    let raw_sites = plants.iter().map(|p| (p.lat, p.lon));
+    let raw_sites = plants.iter().map(PlayerPlant::site);
     let sites = separate_sites(
         p_iso,
-        raw_sites.chain(nexus.ai_datacenters.iter().map(|dc| (dc.lat, dc.lon))),
+        raw_sites.chain(
+            nexus
+                .ai_datacenters
+                .iter()
+                .map(|dc| (dc.lat, dc.lon, false)),
+        ),
         cities.as_deref(),
         land_index.as_deref(),
     );

@@ -1658,13 +1658,39 @@ fn italian_energy_mix_colors_inspector_labels_and_city_plant_separation() {
     );
 
     // A plant, a wind farm and a data center of the same region must not pile up.
-    let same = [(44.5, 11.3); 3];
+    let same = [(44.5, 11.3, false); 3];
     let sites = crate::world3d::infra::separate_sites("380", same, Some(&cities), Some(&land));
     for (i, a) in sites.iter().enumerate() {
         for b in &sites[i + 1..] {
             assert!((a.0 - b.0).hypot(a.1 - b.1) >= 0.80, "overlap: {sites:?}");
         }
     }
+
+    // A dam stays on its river: where it was placed, or a little along the water
+    // when a city is in the way.
+    let dam = |lat, lon| {
+        crate::world3d::infra::separate_sites("380", [(lat, lon, true)], Some(&cities), Some(&land))
+            [0]
+    };
+    let near = |lat, lon, km| crate::rivers::nearest_river(lat, lon, km, |_, _| true);
+    let po = near(45.07, 10.9, 30.0).expect("Po");
+    assert_eq!(dam(po.0, po.1), po);
+    let tiber = near(41.9, 12.48, 30.0).expect("Tiber");
+    let moved = dam(tiber.0, tiber.1);
+    assert!(
+        (moved.0 - 41.9).hypot(moved.1 - 12.5) >= 0.5,
+        "in Rome: {moved:?}"
+    );
+    assert!(
+        near(moved.0, moved.1, 1.0).is_some(),
+        "off the river: {moved:?}"
+    );
+    // An old plant with no river around keeps its place, clear of the cities.
+    assert!(land.contains_point(
+        "380",
+        f64::from(dam(40.6, 17.9).1),
+        f64::from(dam(40.6, 17.9).0)
+    ));
 
     // Western Pyrenees: the French wind farm was half buried in the mountain side.
     let started = std::time::Instant::now();

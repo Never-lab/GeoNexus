@@ -208,6 +208,26 @@ Nel gioco reale (Italia, mappa piatta) i dieci modelli sono stati guardati da vi
 pale, cantiere, data center acceso e fermo, blackout su Roma. Non provati: Globo e prestazioni.
 Nicholas ha approvato le anteprime; il giudizio in partita resta a lui.
 
+## Fiumi, laghi e idroelettrico: `#244` (2026-12-31, branch `feat/v1.12.0-rivers-hydro`)
+
+- **Fiumi e laghi** su mappa e globo (`rivers.rs`), dai dati Natural Earth 1:10m 5.0.0
+  (pubblico dominio), compressi in `assets/rivers_lakes.bin` (317 KB) da
+  `tools/build_rivers.py`. L'importanza del corso d'acqua decide da quale zoom si vede; le
+  mesh nascono una volta all'avvio e lo zoom le mostra o le nasconde.
+- **Idroelettrico:** la centrale va entro 25 km da un fiume e si aggancia al punto più vicino.
+  In mare, lontano dai fiumi o in un Paese che nei dati non ne ha, un messaggio dice perché.
+  Foci, laghi e fiumi stagionali si vedono ma non accettano dighe. Durante la scelta i fiumi si
+  schiariscono e un segno mostra dove finirà la centrale.
+- Il modello della diga resta sul fiume: vicino a una città o a un altro sito scorre lungo
+  l'acqua. Le centrali dei vecchi salvataggi restano valide dove sono.
+- Mancano ancora, di `#244`: tralicci, porti e aeroporti costruibili, crescita delle città,
+  strade e ponti.
+- Misure `--bench` (una coppia per scena, nessuna compilazione attiva), mediana prima e dopo:
+  `globe-political` 9,03 e 9,14 ms, `globe-satellite` 9,32 e 9,34, `map-war` 10,39 e 10,70,
+  `map-8x` 11,56 e 11,54. Circa 130 entità in più, 31-34 ms in più all'avvio.
+- Visti nel gioco solo in immagini fisse di mappa e globo: il clic per piazzare la centrale non è
+  stato provato a mano, l'approvazione estetica resta a Nicholas.
+
 ## Obiettivi di scenario: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Ogni obiettivo parte dalle cifre del primo giorno (`GoalStart`) e ha una durata: 90 giorni per

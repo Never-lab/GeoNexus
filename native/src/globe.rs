@@ -1159,6 +1159,18 @@ pub(crate) fn resolve_nation_plant_coords(
                     plant_marker_lat_lon(economy.lat as f32, economy.lon as f32, index)
                 }),
             };
+            // A dam without a chosen site is drawn on a river, if there is one.
+            let (lat, lon) = if plant.lat.is_none() && plant.kind == PlantKind::Hydro {
+                const AROUND_KM: f32 = 600.0;
+                crate::rivers::nearest_river(lat, lon, AROUND_KM, |la, lo| {
+                    land_index.is_none_or(|land| {
+                        land.contains_point(iso_num, f64::from(lo), f64::from(la))
+                    })
+                })
+                .unwrap_or((lat, lon))
+            } else {
+                (lat, lon)
+            };
             (plant, lat, lon)
         })
         .collect()
@@ -1166,8 +1178,9 @@ pub(crate) fn resolve_nation_plant_coords(
 
 /// Filters a nation's resolved plants down to a clean, uncluttered set of
 /// representative map sites (max 1 visible miniature per ~1.65° spatial region
-/// cell, max 10 total across the country) prioritizing highest-capacity plants
-/// and active construction sites — so building hundreds of solar/wind sites
+/// cell, max 10 total across the country) prioritizing the sites chosen by the
+/// player, then highest-capacity plants and active construction sites — so
+/// building hundreds of solar/wind sites
 /// never floods the map while the simulation tracks every real GW.
 pub(crate) fn select_representative_plants(
     mut plants: Vec<(PlantInfo, f32, f32)>,
@@ -1175,8 +1188,10 @@ pub(crate) fn select_representative_plants(
     const MAX_VISIBLE_PLANTS: usize = 10;
     const CELL_DEG: f32 = 1.65;
     plants.sort_by(|a, b| {
-        b.0.capacity_gw
-            .total_cmp(&a.0.capacity_gw)
+        b.0.lat
+            .is_some()
+            .cmp(&a.0.lat.is_some())
+            .then_with(|| b.0.capacity_gw.total_cmp(&a.0.capacity_gw))
             .then_with(|| b.0.build_days_left.cmp(&a.0.build_days_left))
     });
     let mut seen_cells: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
@@ -1205,6 +1220,13 @@ pub(crate) struct PlayerPlant {
     pub(crate) on_map: Vec3,
     /// Badge anchor on the globe.
     pub(crate) on_globe: Vec3,
+}
+
+impl PlayerPlant {
+    /// Position, and whether it is a dam: see `separate_sites`.
+    pub(crate) fn site(&self) -> (f32, f32, bool) {
+        (self.lat, self.lon, self.plant.kind == PlantKind::Hydro)
+    }
 }
 
 /// The player's representative plants, shared by globe markers, badges and 3D
@@ -1247,7 +1269,9 @@ pub(crate) fn sync_player_plants(
     ));
     let map_sites = crate::world3d::infra::separate_sites(
         &nation.iso_num,
-        shown.iter().map(|&(_, lat, lon)| (lat, lon)),
+        shown
+            .iter()
+            .map(|&(plant, lat, lon)| (lat, lon, plant.kind == PlantKind::Hydro)),
         cities.as_deref(),
         land_index.as_deref(),
     );

@@ -185,6 +185,26 @@ In the real game (Italy, flat map) the ten models were checked up close with ste
 construction, a running and an idle data center, and a blackout in Rome. Not tried: Globe and
 performance. Nicholas approved the previews; the in-game verdict is still his.
 
+## Rivers, lakes and hydropower: `#244` (2026-12-31, branch `feat/v1.12.0-rivers-hydro`)
+
+- **Rivers and lakes** on map and globe (`rivers.rs`), from the Natural Earth 1:10m 5.0.0 data
+  (public domain), packed into `assets/rivers_lakes.bin` (317 KB) by `tools/build_rivers.py`.
+  The importance of a watercourse decides from which zoom it shows; meshes are built once at
+  startup and zooming shows or hides them.
+- **Hydropower:** the plant must be within 25 km of a river and snaps to the nearest point. At
+  sea, far from rivers or in a country with none in the data, a message says why. River mouths,
+  lakes and seasonal rivers are drawn but take no dam. While choosing, rivers get brighter and a
+  mark shows where the plant will stand.
+- The dam model stays on the river: near a city or another site it slides along the water.
+  Plants in older saves stay valid where they are.
+- Still missing from `#244`: pylons, buildable ports and airports, city growth, roads and
+  bridges.
+- `--bench` measures (one pair per scene, nothing compiling), median before and after:
+  `globe-political` 9.03 and 9.14 ms, `globe-satellite` 9.32 and 9.34, `map-war` 10.39 and 10.70,
+  `map-8x` 11.56 and 11.54. About 130 more entities, 31-34 ms more at startup.
+- Seen in the game only in still pictures of map and globe: clicking to place the plant was not
+  tried by hand, and aesthetic approval is up to Nicholas.
+
 ## Scenario goals: `#188`, `#189`, `#218` (2026-12-31, branch `fix/v1.11.0-scenario-goals`)
 
 - Every goal starts from the figures of the first day (`GoalStart`) and has a duration: 90 days

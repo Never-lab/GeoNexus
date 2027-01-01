@@ -39,7 +39,7 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "Blue Marble: Next Generation, Reto Stöckli / NASA Earth Observatory (pubblico dominio). La NASA non sponsorizza né approva questo gioco.",
             ),
             (
-                "Confini e regioni",
+                "Confini, regioni, fiumi e laghi",
                 "Made with Natural Earth (pubblico dominio).",
             ),
         ],
