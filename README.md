@@ -48,7 +48,7 @@ all'eseguibile (portable).
 cd native
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test
+cargo test -- <prefissi>   # solo i test impattati: vedi AGENTS.md
 ```
 
 Altri comandi (cargo-deny, validazione skill agenti, CI, release) in

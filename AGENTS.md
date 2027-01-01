@@ -18,9 +18,10 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
    `index.html`, `scripts/*.mjs`/`*.ps1` legacy. Nessun npm install/update/fix.
    Questi file sono stati rimossi (`20ecc39`): non reintrodurli. Si leggono dalla
    storia git solo come riferimento 1-1 (`docs/LEGACY-TYPESCRIPT.md`).
-3. **MUST** eseguire e riportare i gate prima di dire che una modifica è pronta:
-   in `native/` → `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-   `cargo test`. Se tocchi dipendenze/config: anche `cargo deny check`.
+3. **MUST** in locale: `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings`
+   in `native/`, più **solo i test impattati** dalla modifica. La batteria completa
+   gira **solo su GitHub**: vedi «Test: locale e GitHub». Se tocchi dipendenze/config:
+   anche `cargo deny check`.
 4. **MUST** aggiornare `docs/STATUS.md` quando cambia lo stato e, per un porting dal
    web, la riga corrispondente in `docs/TRACK-MIGRAZIONE-NATIVA.md` (concetto web →
    comportamento → implementazione nativa → test → stato).
@@ -56,11 +57,77 @@ vive nel processo, si salva in JSON e avanza con un clock giornaliero.
 cargo run
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test
+cargo test -- <prefissi impattati>   # solo i test impattati, vedi sotto: mai `cargo test` senza filtro
 cargo build --release --locked
 ```
 
 Validazione risorse agenti (dalla radice): `python scripts/validate-agent-assets.py`.
+
+## Test: locale e GitHub (vincolo)
+
+Regola insormontabile, uguale per ogni agente (Claude, OpenCode, Antigravity, altri)
+e per ogni persona che lavora sul repo.
+
+- **In locale non si lancia mai la batteria completa** (`cargo test` senza filtro).
+  Sono oltre 480 test: lanciarli a ogni modifica rallenta il lavoro senza aggiungere sicurezza.
+- **La batteria completa gira solo su GitHub**, nel workflow `native.yml`, job Tests: su
+  ogni PR che tocca `native/` e su ogni push su `main`. Non si lancia in locale «per sicurezza».
+- In locale restano solo: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+  (compila i test ma non li esegue) e i **test impattati** dalla modifica.
+
+### Come trovare i test impattati
+
+1. Elenca i file Rust cambiati rispetto alla base della PR:
+   `git diff --name-only upstream/main -- native/src` (se non c'è `upstream`, usa `origin/main`).
+2. Prefisso del modulo = nome del file senza `.rs`, più `::`. Esempi: `economy.rs` → `economy::`;
+   `ui/hud.rs` → `ui::` (per una sottocartella conta la cartella).
+3. Da `native/` lancia i prefissi in un solo comando: `cargo test -- save:: economy::`.
+   Più prefissi sono supportati.
+4. Se il modulo è usato da un'altra area, aggiungi i suoi prefissi dalla tabella sotto.
+5. Se non sei sicuro quali test toccare, lancia tutta l'area della tabella che contiene il file.
+
+Tabella delle aree: è la stessa divisione della CI (`TESTS_*` in `.github/workflows/native.yml`).
+
+| Area | Prefissi |
+|---|---|
+| HUD | `hud` |
+| Interfaccia | `ui:: theme:: overlay:: modals:: settings:: tutorial:: portraits:: flags:: icons:: news::` |
+| Mappa, globo e 3D | `map:: globe:: camera:: picking:: world3d:: render_headless:: routes:: planes:: ships:: sea:: terrain:: water:: hdri:: cities:: icon_mesh:: vfx_smoke::` |
+| Ciclo di gioco ed economia | `economy:: sim:: game:: events:: nexus:: rng:: steady_state_tests:: scaled_amounts_tests::` |
+| Politica interna | `mandate:: politicians:: politics:: cabinet:: council:: laws:: campaign::` |
+| Guerra e diplomazia | `war:: diplomacy:: foreign:: intel:: blocs:: countries::` |
+| Salvataggi | `save::` |
+
+### Nella PR e in caso di CI rossa
+
+- Scrivi i comandi lanciati in locale e il loro esito. Se hai lanciato solo un sottoinsieme,
+  dillo: non scrivere «tutti i test passano».
+- Documentazione e regole senza codice Rust: nessun `cargo test` in locale.
+- Se la CI su GitHub è rossa, leggi il log del job Tests e correggi. Per riprodurre un singolo
+  test fallito lancia solo quel nome, per esempio `cargo test -- nome_del_test --exact`.
+  Non lanciare la batteria completa in locale per «controllare».
+
+## CI: copertura completa dei test (invalicabile)
+
+Regola invalicabile, uguale per ogni agente e per ogni persona che lavora sul repo.
+Ogni test di `native/` deve essere eseguito su GitHub, in `native.yml` e nella release.
+
+1. **Nessun test fuori dal workflow.** I gruppi `TESTS_*` di `native.yml` coprono le aree
+   note. Il gruppo «Audio and everything else» esegue tutto il resto: ogni test che non
+   matcha un'area gira comunque.
+2. **Test nuovi.** Un test nuovo entra nel workflow senza azioni da parte tua. Se nasce
+   un'area nuova, aggiungila alla tabella in AGENTS e a `TESTS_*` in `native.yml`. Se non
+   lo fai, il gruppo residuo lo esegue comunque.
+3. **Release uguale a main.** Il job `verify` di `native-release.yml` pubblica solo se
+   `native.yml` è verde sullo stesso commit su `main`. Quindi ogni release ha eseguito su
+   GitHub tutti i test che sono in `main`. Con test rossi o non eseguiti la release non esce.
+4. **Nessun test `#[ignore]` senza job.** Un test `#[ignore]` non gira mai: è vietato, a meno
+   che un job CI lo lanci esplicitamente (`cargo test -- --ignored`). Oggi non ce ne sono.
+5. **La copertura non si restringe.** Non si tolgono gruppi, non si aggiungono `--skip` fuori
+   dal residuo, non si cambia il gruppo residuo senza verificare la copertura.
+6. **Verifica prima del merge di modifiche a `native.yml`.** Ogni test di
+   `cargo test -- --list` deve ricadere in almeno un gruppo o nel residuo. Su `main` il
+   controllo ha dato 481 su 481.
 
 ## Processo asset 3D (obbligatorio per ogni asset)
 

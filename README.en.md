@@ -50,7 +50,7 @@ in the release build they live in `saves/` and `_userdata/` next to the executab
 cd native
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo test
+cargo test -- <prefixes>   # impacted tests only: see AGENTS.md
 ```
 
 Other commands (cargo-deny, agent skill validation, CI, releases) are in

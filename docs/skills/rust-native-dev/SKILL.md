@@ -18,7 +18,7 @@ mappa/globo, UI egui, audio, salvataggi, test, CI Rust.
 4. Da `native/` esegui e riporta:
    - `cargo fmt --check`
    - `cargo clippy --all-targets -- -D warnings`
-   - `cargo test`
+   - `cargo test -- <prefissi>` con i soli test impattati (vedi AGENTS.md, «Test: locale e GitHub»); la batteria completa gira su GitHub
    - se tocchi release/dipendenze: `cargo build --release --locked` e `cargo deny check`.
 5. Se cambia lo stato aggiorna `docs/STATUS.md` (e il track se è un porting).
 
