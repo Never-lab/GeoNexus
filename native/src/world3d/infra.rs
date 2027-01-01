@@ -106,6 +106,8 @@ pub(crate) struct FlatTradeShip {
     phase: f32,
     speed: f32,
     wake_timer: f32,
+    /// One of `map_size`.
+    size: f32,
 }
 
 #[derive(Component)]
@@ -623,6 +625,25 @@ fn port_site(anchor: Vec2, land: impl Fn(Vec2) -> bool) -> Option<(Vec2, f32)> {
         .find_map(|ring| bearings().find_map(|dir| berth(anchor + dir * (ring as f32 * STEP_DEG))))
 }
 
+/// Courses of the two fishing boats of a port, from the quay out to the open
+/// water: none where the coast closes in front of it.
+fn boat_courses(site: Vec2, heading: f32, land: impl Fn(Vec2) -> bool) -> Vec<Vec<Vec2>> {
+    const STEP: f32 = 0.1;
+    const SHORTEST: usize = 5;
+    const LONGEST: usize = 14;
+    let seaward = Vec2::from_angle(heading - FRAC_PI_2);
+    [-0.9_f32, 0.9]
+        .into_iter()
+        .filter_map(|turn| {
+            let dir = Vec2::from_angle(turn).rotate(seaward);
+            let start = site + (seaward + dir) * (PORT_SCALE * 0.5);
+            let at = |i: usize| start + dir * (i as f32 * STEP);
+            let clear = (0..=LONGEST).take_while(|i| !land(at(*i))).count();
+            (clear > SHORTEST).then(|| vec![start, at(clear - 1)])
+        })
+        .collect()
+}
+
 /// Builds a polyline mesh in the `z = 0.012` plane for subtle 2.5D trade/energy
 /// sea lanes, splitting cleanly at any antimeridian wrap jump (> 180°).
 fn flat_ribbon_mesh(points: &[Vec2], z: f32) -> Option<Mesh> {
@@ -761,6 +782,31 @@ pub(crate) fn sync_map_traffic(
                             .with_children(|parent| {
                                 try_attach_blender_override(parent, &overrides, ModelSlot::Port);
                             });
+                        let courses = boat_courses(site, heading, |p| map_land(land, p));
+                        for (number, waypoints) in courses.into_iter().enumerate() {
+                            let total_len = waypoints[0].distance(waypoints[1]);
+                            commands
+                                .spawn((
+                                    Name::new("MapFishingBoat3D"),
+                                    MapSurface,
+                                    vis,
+                                    Transform::from_translation(waypoints[0].extend(sea_z + 0.020)),
+                                    FlatTradeShip {
+                                        cumulative: vec![0.0, total_len],
+                                        waypoints,
+                                        total_len,
+                                        phase: number as f32 * 0.7,
+                                        speed: 0.25 / total_len,
+                                        wake_timer: number as f32 * 0.1,
+                                        size: map_size::FISHING_BOAT,
+                                    },
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|parent| {
+                                    let slot = ModelSlot::FishingBoat;
+                                    try_attach_blender_override(parent, &overrides, slot);
+                                });
+                        }
                     }
                 }
                 let mut pts: Vec<Vec2> = path
@@ -811,6 +857,7 @@ pub(crate) fn sync_map_traffic(
                                     phase: phase_init,
                                     speed,
                                     wake_timer: (index as f32) * 0.05,
+                                    size: map_size::TRADE_SHIP,
                                 },
                                 Pickable::IGNORE,
                             ))
@@ -956,7 +1003,6 @@ pub(crate) fn animate_map_traffic(
         .as_deref()
         .is_some_and(|s| s.graphics.reduced_animations);
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
-    let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
     let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
     let now_sim = sim_days(&clock, &time_speed);
     let cur_tempo = if reduced {
@@ -984,6 +1030,7 @@ pub(crate) fn animate_map_traffic(
     let sea_z = crate::terrain::map_sea_z(*presentation);
 
     for (mut ship, mut tf) in &mut ships {
+        let ship_scale = map_unit_scale(map_h, ship.size);
         ship.phase = (ship.phase + speed_factor * ship.speed).rem_euclid(2.0);
         let raw_u = if ship.phase <= 1.0 {
             ship.phase
@@ -1735,6 +1782,10 @@ mod tests {
             }
             assert!(land(site - seaward * half), "{name}: adrift at {site}");
             assert!(site.distance(anchor) < 2.0, "{name}: far away at {site}");
+            for course in boat_courses(site, heading, land) {
+                let ashore = (0..=40).any(|i| land(course[0].lerp(course[1], i as f32 / 40.0)));
+                assert!(!ashore, "{name}: a boat runs ashore");
+            }
         }
     }
 

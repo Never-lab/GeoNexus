@@ -258,6 +258,7 @@ pub(crate) mod map_size {
     pub const CRUISE_SHIP: f32 = 1.02;
     pub const CARGO_SHIP: f32 = 0.90;
     pub const TRADE_SHIP: f32 = 0.86;
+    pub const FISHING_BOAT: f32 = 0.55;
     pub const YACHT: f32 = 0.70;
     pub const FIGHTER: f32 = 0.98;
     pub const DRONE: f32 = 1.2;

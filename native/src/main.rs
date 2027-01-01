@@ -153,6 +153,7 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/town.glb");
     bevy::asset::embedded_asset!(app, "assets/models/airport.glb");
     bevy::asset::embedded_asset!(app, "assets/models/bridge.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/fishing_boat.glb");
     bevy::asset::embedded_asset!(app, "assets/models/pylon.glb");
     app.insert_resource(settings)
         .init_resource::<tutorial::TutorialState>()
