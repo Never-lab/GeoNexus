@@ -10,7 +10,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use crate::countries::{load_countries, CountryLandIndex, Nation};
-use crate::economy::{economy_for, world_isos, IsoCode, NationEconomy, PlayerNation};
+use crate::economy::{economy_for, world_isos, HubKind, IsoCode, NationEconomy, PlayerNation};
 use crate::game::{GlobePresentation, MapView, PlayPhase};
 use crate::nexus::{ChokepointStatus, NexusState};
 use crate::terrain::InlandMask;
@@ -115,6 +115,16 @@ fn edit_nation(world: &mut World, iso: &str, edit: impl Fn(&mut NationEconomy)) 
     }
 }
 
+fn open_hub(kind: HubKind, nation: &NationEconomy) -> crate::economy::Hub {
+    crate::economy::Hub {
+        kind,
+        lat: nation.lat as f32,
+        lon: nation.lon as f32,
+        build_days_left: 0,
+        partner_iso: nation.partner_isos().first().cloned(),
+    }
+}
+
 /// Runs the system until it settles, expects no allocation, then expects a
 /// rebuild after each change.
 fn check<M>(view: MapView, name: &str, system: impl IntoSystem<(), (), M>, changes: &[Change]) {
@@ -200,13 +210,29 @@ fn map_systems_are_idle_until_their_data_change() {
         MapView::Map,
         "skylines",
         infra::sync_city_skylines,
-        &[("a blackout abroad", blackout_abroad)],
+        &[
+            ("a town growing", |world| {
+                edit_nation(world, PLAYER, |n| n.sector_boost[1] += 0.09)
+            }),
+            ("an airport opening", |world| {
+                edit_nation(world, PLAYER, |n| {
+                    n.hubs.push(open_hub(HubKind::Airport, n))
+                })
+            }),
+            ("a blackout abroad", blackout_abroad),
+        ],
     );
     check(
         MapView::Map,
         "traffic",
         infra::sync_map_traffic,
-        &[("partners", other_nation), ("presentation", satellite)],
+        &[
+            ("a port opening", |world| {
+                edit_nation(world, PLAYER, |n| n.hubs.push(open_hub(HubKind::Port, n)))
+            }),
+            ("partners", other_nation),
+            ("presentation", satellite),
+        ],
     );
     check(
         MapView::Map,

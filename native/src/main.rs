@@ -148,6 +148,9 @@ fn main() {
     bevy::asset::embedded_asset!(app, "assets/models/tank_enemy.glb");
     bevy::asset::embedded_asset!(app, "assets/models/fighter_enemy.glb");
     bevy::asset::embedded_asset!(app, "assets/models/soldier_enemy.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/village.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/town.glb");
+    bevy::asset::embedded_asset!(app, "assets/models/airport.glb");
     app.insert_resource(settings)
         .init_resource::<tutorial::TutorialState>()
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))

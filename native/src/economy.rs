@@ -14,10 +14,14 @@ use crate::{
     },
 };
 
+mod hubs;
 mod report;
 mod sectors;
 mod welfare;
 
+#[cfg(test)]
+pub use hubs::build_player_hub;
+pub use hubs::{Hub, HubKind};
 use report::GroupContext;
 pub use report::{expected_effects, MetricReport, MonthTerms};
 pub(crate) use sectors::SECTOR_RESOURCES;
@@ -277,6 +281,9 @@ pub struct NationEconomy {
     pub sector_boost: [f64; 3],
     #[serde(default)]
     pub sector_plans: Vec<SectorPlan>,
+    /// Ports and airports built by the player (#242, #244).
+    #[serde(default)]
+    pub hubs: Vec<Hub>,
     /// Terms of the last month close and what changed against the one before.
     #[serde(default)]
     month_terms: Option<MonthTerms>,
@@ -777,6 +784,22 @@ pub fn advance_world_with_leaders(
         nation.drought_severity = drought;
         let detailed = nation.is_major || nation.iso_num == player_iso;
         nation.advance_plants(day, detailed);
+        for hub in nation.advance_hubs() {
+            if nation.iso_num == player_iso {
+                let partner = hub
+                    .partner_iso
+                    .as_deref()
+                    .map_or_else(|| "-".into(), hubs::partner_name);
+                war_news.push(crate::news::NewsDraft {
+                    day,
+                    category: "economy",
+                    severity: "info",
+                    title: format!("{}: {} operativo", nation.name, hub.kind.label_it()),
+                    body: format!("Aperta la rotta verso {partner}."),
+                    nation_iso: nation.iso_num.clone(),
+                });
+            }
+        }
         nation.tick_energy_effects();
         let ended_gw = nation.tick_emergency_power();
         if ended_gw > 0.0 && nation.iso_num == player_iso {
@@ -1460,7 +1483,7 @@ impl NationEconomy {
             .max(0.01),
         );
         self.monthly_energy_sales_b = self.energy_sales(market, demand, ratio);
-        let revenue = round2(tax_revenue + self.monthly_energy_sales_b);
+        let revenue = round2(tax_revenue + self.monthly_energy_sales_b + self.hub_income_b());
         let war_expense = self.war_count * monthly_gdp * WAR_MONTHLY_GDP_SHARE;
         let expense = round2(
             monthly_gdp * ((self.budget_pct + 8.95) / 100.0)
@@ -1830,6 +1853,7 @@ impl NationEconomy {
             (self.default_spread_bps - DEFAULT_SPREAD_FADE_BPS_PER_MONTH).max(0.0);
         self.refresh_default_memory(day);
         self.advance_sector_plans();
+        self.reroute_hubs();
         self.recalculate(market, day, month, treaty);
         self.log_sector_plans(&paid_plans);
         if detailed {
@@ -3699,6 +3723,7 @@ fn economy_from_seed(seed: &WorldSeed) -> NationEconomy {
         monthly_energy_sales_b: 0.0,
         sector_boost: [0.0; 3],
         sector_plans: Vec::new(),
+        hubs: Vec::new(),
         month_terms: None,
         month_report: Vec::new(),
         non_tax_share: 0.0,
@@ -4346,6 +4371,7 @@ impl NationEconomy {
             }
             self.plants.push(plant);
         }
+        self.take_hubs(loser, share);
         let supply = part(loser.energy_supply_gw);
         let demand = part(loser.energy_demand_gw);
         let base_demand = part(loser.base_energy_demand_gw);
@@ -4786,6 +4812,20 @@ impl NationEconomy {
         }
     }
 
+    /// Pays a building site; what the treasury lacks becomes debt.
+    fn pay_for_site(&mut self, cost_b: f64) {
+        let next_treasury = round2(self.treasury_b - cost_b);
+        if next_treasury < 0.0 {
+            let borrowed = cost_b.min(-next_treasury);
+            self.debt_to_gdp_pct = round2(clamp(
+                self.debt_to_gdp_pct + (borrowed / self.gdp_b.max(1.0)) * 100.0,
+                0.0,
+                320.0,
+            ));
+        }
+        self.treasury_b = next_treasury;
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start_plant(
         &mut self,
@@ -4798,16 +4838,7 @@ impl NationEconomy {
         lon: Option<f32>,
     ) {
         let (capacity_gw, cost_b, build_days) = plant_blueprint(kind);
-        let next_treasury = round2(self.treasury_b - cost_b);
-        if next_treasury < 0.0 {
-            let borrowed = cost_b.min(-next_treasury);
-            self.debt_to_gdp_pct = round2(clamp(
-                self.debt_to_gdp_pct + (borrowed / self.gdp_b.max(1.0)) * 100.0,
-                0.0,
-                320.0,
-            ));
-        }
-        self.treasury_b = next_treasury;
+        self.pay_for_site(cost_b);
         self.plants.push(PlantSeed {
             kind,
             capacity_gw,

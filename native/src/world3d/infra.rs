@@ -11,7 +11,7 @@ use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use crate::camera::MapCamera;
 use crate::cities::WorldCities;
 use crate::countries::{lat_lon_to_vec3, CountryLandIndex, GlobeSurface, MapSurface, Nation};
-use crate::economy::NationEconomy;
+use crate::economy::{Hub, HubKind, NationEconomy};
 use crate::game::{
     sim_days, ClockSpeed, GameClock, GameSpeed, GlobePresentation, IconTempo, MapView,
 };
@@ -31,6 +31,7 @@ use crate::world3d::models::{
     World3dPalette,
 };
 use crate::world3d::particles::emit_trail;
+use crate::world3d::settlements::{settlements, spawn_settlements};
 use crate::world3d::{
     building_ground_z, fingerprint, globe_surface_transform, map_building_transform, map_size,
     map_unit_scale,
@@ -456,6 +457,9 @@ pub(crate) fn sync_city_skylines(
     nations: Query<(&Nation, &NationEconomy)>,
     cameras: Query<&MapCamera>,
     existing: Query<Entity, With<CitySkylineRoot>>,
+    land_index: Option<Res<CountryLandIndex>>,
+    player_plants: Res<PlayerPlants>,
+    nexus: Res<NexusState>,
     mut sync: ResMut<CitySkylineSync>,
     player: Res<crate::economy::PlayerNation>,
 ) {
@@ -476,12 +480,25 @@ pub(crate) fn sync_city_skylines(
         .fold(0u64, |sum, (nation, _)| {
             sum.wrapping_add(fingerprint(&nation.iso_num))
         });
+    let urban = fingerprint(&(player.urban_steps(), player.hubs_key()));
+    // Towns make room for the plants.
+    let raw_sites = player_plants.shown.iter().map(PlayerPlant::site).chain(
+        nexus
+            .ai_datacenters
+            .iter()
+            .map(|dc| (dc.lat, dc.lon, false)),
+    );
+    let plants = raw_sites.clone().fold(0u64, |sum, (lat, lon, _)| {
+        sum.wrapping_add(fingerprint(&(lat.to_bits(), lon.to_bits())))
+    });
     let key = Some(fingerprint(&(
         p_iso,
         blackout,
         gdp_tier,
         cities.cities.len(),
         dark,
+        urban,
+        plants,
     )));
     if key == sync.key {
         return;
@@ -535,9 +552,28 @@ pub(crate) fn sync_city_skylines(
                 );
             });
     }
+
+    let list = settlements(player, &cities, land_index.as_deref());
+    if list.is_empty() {
+        return;
+    }
+    let taken = separate_sites(p_iso, raw_sites, Some(&cities), land_index.as_deref());
+    spawn_settlements(
+        &mut commands,
+        p_iso,
+        &list,
+        &cities,
+        land_index.as_deref(),
+        taken,
+        &palette,
+        &overrides,
+        map_h,
+        vis,
+        blackout,
+    );
 }
 
-/// Side of the player's port, in degrees on the flat map.
+/// Side of a port, in degrees on the flat map.
 const PORT_SCALE: f32 = 0.62;
 
 /// Corners of the port pad, in degrees, at `site` (lat, lon) and `heading`.
@@ -641,7 +677,12 @@ pub(crate) fn sync_map_traffic(
     };
     let partners = player.partner_isos();
     let sea_z = crate::terrain::map_sea_z(*presentation);
-    let key = Some(fingerprint(&(p_iso, *presentation as u8, partners)));
+    let key = Some(fingerprint(&(
+        p_iso,
+        *presentation as u8,
+        partners,
+        player.hubs_key(),
+    )));
     if key == sync.key {
         return;
     }
@@ -659,7 +700,7 @@ pub(crate) fn sync_map_traffic(
     let map_h = cameras.iter().next().map_or(24.0, |c| c.height);
     let ship_scale = map_unit_scale(map_h, map_size::TRADE_SHIP);
     let plane_scale = map_unit_scale(map_h, map_size::AIRLINER);
-    let from_flat = flat_project(player.lon, player.lat);
+    let capital = (player.lat as f32, player.lon as f32);
     let lane_mat = materials.add(StandardMaterial {
         base_color: Color::srgba(0.46, 0.72, 0.88, 0.30),
         alpha_mode: AlphaMode::Blend,
@@ -669,7 +710,23 @@ pub(crate) fn sync_map_traffic(
 
     let mut port_built = false;
     let mut used_bearings: Vec<f32> = Vec::new();
-    for (index, partner_iso) in partners.iter().take(12).enumerate() {
+    let hubs: Vec<&Hub> = player
+        .hubs
+        .iter()
+        .filter(|hub| player.hub_is_open(hub))
+        .collect();
+    // The capital trades with every partner; each hub adds a route of its own.
+    let routes = partners.iter().take(12).map(|iso| (iso, None)).chain(
+        hubs.iter()
+            .filter_map(|hub| Some((hub.partner_iso.as_ref()?, Some(*hub)))),
+    );
+    for (index, (partner_iso, hub)) in routes.enumerate() {
+        let (sails, flies) = match hub.map(|hub| hub.kind) {
+            None => (true, true),
+            Some(kind) => (kind == HubKind::Port, kind == HubKind::Airport),
+        };
+        let origin = hub.map_or(capital, |hub| (hub.lat, hub.lon));
+        let from_flat = flat_project(f64::from(origin.1), f64::from(origin.0));
         let Some((_, partner)) = nations.iter().find(|(n, _)| n.iso_num == *partner_iso) else {
             continue;
         };
@@ -677,20 +734,20 @@ pub(crate) fn sync_map_traffic(
         let bearing = (to_flat.y - from_flat.y).atan2(to_flat.x - from_flat.x);
         // Prevent 5 cargo ships stacking bumper-to-bumper on the exact same sea lane:
         // allow at most one flat-map cargo vessel per ~22° coastal exit corridor.
-        let crowded_corridor = used_bearings.iter().any(|&b| {
-            let diff = (bearing - b + PI).rem_euclid(TAU) - PI;
-            diff.abs() < 0.38
-        });
-        let from_dir = lat_lon_to_vec3(player.lat as f32, player.lon as f32, 1.0);
+        let crowded_corridor = hub.is_none()
+            && used_bearings.iter().any(|&b| {
+                let diff = (bearing - b + PI).rem_euclid(TAU) - PI;
+                diff.abs() < 0.38
+            });
+        let from_dir = lat_lon_to_vec3(origin.0, origin.1, 1.0);
         let to_dir = lat_lon_to_vec3(partner.lat as f32, partner.lon as f32, 1.0);
-        if !crowded_corridor {
+        if sails && !crowded_corridor {
             if let Some(path) = sea_path(from_dir, to_dir) {
-                if let (false, Some(land)) = (port_built, land_index.as_deref()) {
-                    let capital = (player.lat as f32, player.lon as f32);
+                if let (false, Some(land)) = (port_built && hub.is_none(), land_index.as_deref()) {
                     let is_land =
                         |lat: f32, lon: f32| land.is_any_land(f64::from(lon), f64::from(lat));
-                    if let Some((lat, lon, heading)) = port_site(&path, capital, is_land) {
-                        port_built = true;
+                    if let Some((lat, lon, heading)) = port_site(&path, origin, is_land) {
+                        port_built |= hub.is_none();
                         let site = flat_project(f64::from(lon), f64::from(lat));
                         commands
                             .spawn((
@@ -720,7 +777,9 @@ pub(crate) fn sync_map_traffic(
                 // Avoid paths that leap across the ±180° antimeridian on the flat map.
                 let wraps_seam = pts.windows(2).any(|w| (w[1].x - w[0].x).abs() > 140.0);
                 if pts.len() >= 2 && !wraps_seam {
-                    used_bearings.push(bearing);
+                    if hub.is_none() {
+                        used_bearings.push(bearing);
+                    }
                     if let Some(ribbon) = flat_ribbon_mesh(&pts, sea_z + 0.012) {
                         commands.spawn((
                             Name::new(format!("MapSeaLane {partner_iso}")),
@@ -770,7 +829,10 @@ pub(crate) fn sync_map_traffic(
 
         // Partner air route? Spawn a clearly visible 3D airliner flying a graceful arc!
         let flat_dist = from_flat.distance(to_flat);
-        if flat_dist > 8.0 && (to_flat.x - from_flat.x).abs() < 155.0 {
+        if flies
+            && flat_dist > if hub.is_some() { 2.0 } else { 8.0 }
+            && (to_flat.x - from_flat.x).abs() < 155.0
+        {
             let phase_init = ((index as f32) * 0.37 + 0.15) % 1.0;
             commands
                 .spawn((
