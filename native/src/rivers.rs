@@ -193,7 +193,7 @@ struct Waterway {
 struct WaterwayMaterial(Handle<StandardMaterial>);
 
 const TIERS: u8 = 3;
-const WATER: Color = Color::srgb(0.27, 0.47, 0.62);
+const WATER: Color = Color::srgb(0.45, 0.70, 0.86);
 /// Multiplies the water at the banks: the dark rim keeps a river readable on
 /// blue countries too.
 const BANK_SHADE: f32 = 0.12;
@@ -202,7 +202,7 @@ const BANK_SHADE: f32 = 0.12;
 const BANK: [f32; 2] = [0.75, 1.5];
 const BANK_EXTRA: f32 = 0.008;
 /// While the player looks for a place for a dam.
-const WATER_WANTED: Color = Color::srgb(0.72, 0.93, 1.0);
+const WATER_WANTED: Color = Color::srgb(0.80, 0.97, 1.0);
 
 fn tier_of(rank: u8) -> u8 {
     match rank {
