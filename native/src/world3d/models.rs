@@ -2129,6 +2129,75 @@ mod tests {
         }
     }
 
+    /// Triangles, parts, pictures and KB allowed to each kind, the same table as
+    /// `docs/rules/asset-e-motore.md`.
+    fn limits(slot: ModelSlot) -> [usize; 4] {
+        match slot {
+            ModelSlot::Pylon | ModelSlot::Bridge => [1200, 6, 19, 1100],
+            ModelSlot::CargoShip
+            | ModelSlot::CruiseShip
+            | ModelSlot::Tanker
+            | ModelSlot::FishingBoat
+            | ModelSlot::Carrier
+            | ModelSlot::Frigate => [2000, 9, 27, 1100],
+            ModelSlot::Airliner
+            | ModelSlot::Fighter
+            | ModelSlot::FighterEnemy
+            | ModelSlot::Drone => [1000, 6, 19, 650],
+            ModelSlot::Missile
+            | ModelSlot::Tank
+            | ModelSlot::TankEnemy
+            | ModelSlot::Soldier
+            | ModelSlot::SoldierEnemy => [2000, 6, 18, 1000],
+            _ => [4000, 16, 44, 2500],
+        }
+    }
+
+    #[test]
+    fn every_model_stays_within_the_limits_of_its_kind() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets/models");
+        for slot in ORIGINAL_MODELS {
+            let glb = std::fs::read(folder.join(slot.filename())).expect("model");
+            let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+            let list = |key: &str| doc[key].as_array().cloned().unwrap_or_default();
+            let (mut triangles, mut parts) = (0, 0);
+            for mesh in list("nodes")
+                .iter()
+                .filter_map(|node| node["mesh"].as_u64())
+            {
+                for part in doc["meshes"][mesh as usize]["primitives"]
+                    .as_array()
+                    .unwrap()
+                {
+                    let corners = part["indices"].as_u64().expect("indexed mesh") as usize;
+                    triangles += doc["accessors"][corners]["count"].as_u64().unwrap() as usize / 3;
+                    parts += 1;
+                }
+            }
+            let pictures = list("images");
+            let found = [triangles, parts, pictures.len(), glb.len() / 1024];
+            let allowed = limits(slot);
+            assert!(
+                found
+                    .iter()
+                    .zip(allowed)
+                    .all(|(found, limit)| *found <= limit),
+                "{slot:?}: triangles, parts, pictures, KB are {found:?}, allowed {allowed:?}"
+            );
+            for picture in pictures {
+                let view = &doc["bufferViews"][picture["bufferView"].as_u64().unwrap() as usize];
+                let start = 28 + json_len + view["byteOffset"].as_u64().unwrap_or(0) as usize;
+                let png = &glb[start..start + 24];
+                assert_eq!(&png[1..4], b"PNG", "{slot:?}");
+                for side in [&png[16..20], &png[20..24]] {
+                    let side = u32::from_be_bytes(side.try_into().unwrap());
+                    assert!(side <= 512, "{slot:?} has a picture of {side} px");
+                }
+            }
+        }
+    }
+
     /// The side is told by the colour, the wear by the picture of the model.
     #[test]
     fn faction_panels_keep_their_worn_picture() {
