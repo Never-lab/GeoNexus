@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::pbr::{ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
+use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::view::ColorGrading;
 use bevy::window::{
     Monitor, MonitorSelection, PrimaryMonitor, PrimaryWindow, WindowMode, WindowPosition,
 };
@@ -64,6 +66,15 @@ impl Default for AudioSettings {
 pub const DEFAULT_UI_SCALE: f32 = 1.0;
 pub const MIN_UI_SCALE: f32 = 0.85;
 pub const MAX_UI_SCALE: f32 = 1.35;
+pub const MAX_BRIGHTNESS: f32 = 1.0;
+
+fn clamp_brightness(value: f32) -> f32 {
+    if !value.is_finite() {
+        0.0
+    } else {
+        value.clamp(-MAX_BRIGHTNESS, MAX_BRIGHTNESS)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -76,6 +87,10 @@ pub struct GraphicsSettings {
     pub ui_scale: f32,
     pub colorblind_mode: bool,
     pub monitor_index: Option<usize>,
+    /// Scene exposure offset in stops, applied before tonemapping (UI excluded).
+    pub brightness: f32,
+    /// Glow around explosions, beacons and other emissive sources.
+    pub bloom: bool,
 }
 
 impl Default for GraphicsSettings {
@@ -89,6 +104,8 @@ impl Default for GraphicsSettings {
             ui_scale: DEFAULT_UI_SCALE,
             colorblind_mode: false,
             monitor_index: None,
+            brightness: 0.0,
+            bloom: true,
         }
     }
 }
@@ -215,6 +232,14 @@ pub fn parse_settings_value(value: &Value) -> GameSettings {
                 .and_then(|g| g.get("monitorIndex"))
                 .and_then(Value::as_u64)
                 .map(|v| v as usize),
+            brightness: graphics
+                .and_then(|g| g.get("brightness"))
+                .and_then(Value::as_f64)
+                .map_or(0.0, |v| clamp_brightness(v as f32)),
+            bloom: parse_bool(
+                graphics.and_then(|g| g.get("bloom")),
+                defaults.graphics.bloom,
+            ),
         },
         show_quarterly_briefing: parse_bool(
             value.get("showQuarterlyBriefing"),
@@ -241,6 +266,7 @@ pub fn sanitize_settings(settings: &GameSettings) -> GameSettings {
         },
         graphics: GraphicsSettings {
             ui_scale: clamp_ui_scale(settings.graphics.ui_scale),
+            brightness: clamp_brightness(settings.graphics.brightness),
             ..settings.graphics.clone()
         },
         show_quarterly_briefing: settings.show_quarterly_briefing,
@@ -483,10 +509,15 @@ fn apply_display_mode(
 fn apply_graphics_profile(
     mut commands: Commands,
     settings: Res<GameSettings>,
-    mut applied: Local<Option<(GraphicsQuality, bool)>>,
+    mut applied: Local<Option<(GraphicsQuality, bool, bool, f32)>>,
     cameras: Query<Entity, With<Camera3d>>,
 ) {
-    let key = (settings.graphics.quality, settings.graphics.cap_dpr);
+    let key = (
+        settings.graphics.quality,
+        settings.graphics.cap_dpr,
+        settings.graphics.bloom,
+        settings.graphics.brightness,
+    );
     if *applied == Some(key) {
         return;
     }
@@ -499,6 +530,14 @@ fn apply_graphics_profile(
             commands.entity(entity).remove::<Fxaa>();
         }
         commands.entity(entity).insert(profile.msaa);
+        if settings.graphics.bloom {
+            commands.entity(entity).insert(crate::camera::scene_bloom());
+        } else {
+            commands.entity(entity).remove::<Bloom>();
+        }
+        let mut grading = ColorGrading::default();
+        grading.global.exposure = clamp_brightness(settings.graphics.brightness);
+        commands.entity(entity).insert(grading);
         if let Some(quality_level) = profile.ssao {
             commands.entity(entity).insert(ScreenSpaceAmbientOcclusion {
                 quality_level,
@@ -684,6 +723,22 @@ mod tests {
         assert_eq!(windowed_size(1280.0, 800.0), (1240.0, 760.0));
         assert_eq!(windowed_size(1024.0, 600.0), (1120.0, 700.0));
         assert_eq!(windowed_size(3840.0, 2160.0), (1480.0, 920.0));
+    }
+
+    #[test]
+    fn older_files_keep_loading_without_brightness_and_bloom() {
+        let old = parse_settings_value(&serde_json::json!({
+            "graphics": { "quality": "balanced" }
+        }));
+        assert_eq!(old.graphics.quality, GraphicsQuality::Balanced);
+        assert_eq!(old.graphics.brightness, 0.0);
+        assert!(old.graphics.bloom);
+
+        let set = parse_settings_value(&serde_json::json!({
+            "graphics": { "brightness": 7.0, "bloom": false }
+        }));
+        assert_eq!(set.graphics.brightness, MAX_BRIGHTNESS);
+        assert!(!set.graphics.bloom);
     }
 
     #[test]

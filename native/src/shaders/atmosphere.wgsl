@@ -63,6 +63,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Densest at the planet limb, gone cleanly before the outer shell (#144).
     // 2.0 is GLOBE_RADIUS, centred on the origin.
     let limb = sqrt(max(1.0 - pow(2.0 / length(in.world_position.xyz), 2.0), 1e-4));
-    let rim = pow(saturate(dot(n, v) / limb), 3.6);
+    let rim = pow(saturate(dot(n, v) / limb), 6.5);
     return vec4<f32>(atmosphere.color.rgb, rim * atmosphere.color.a);
 }

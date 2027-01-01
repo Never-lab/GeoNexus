@@ -1584,8 +1584,7 @@ fn flat_borders_mesh(segments: &[(Vec2, Vec2)], z: f32) -> Mesh {
     flat_borders_mesh_w(segments, z, FLAT_BORDER_HALF_WIDTH)
 }
 
-#[cfg(test)]
-fn flat_borders_mesh_w(segments: &[(Vec2, Vec2)], z: f32, half_width: f32) -> Mesh {
+pub(crate) fn flat_borders_mesh_w(segments: &[(Vec2, Vec2)], z: f32, half_width: f32) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(segments.len() * 4);
     let mut indices: Vec<u32> = Vec::with_capacity(segments.len() * 6);
     let cap = half_width * 0.35;

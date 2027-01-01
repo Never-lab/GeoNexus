@@ -153,7 +153,7 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.02, 0.04, 0.08)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.86, 0.91, 0.98),
-            brightness: 460.0,
+            brightness: hdri::GLOBE_AMBIENT,
             ..default()
         })
         .add_plugins((

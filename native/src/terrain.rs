@@ -75,7 +75,7 @@ pub(crate) struct PoliticalReliefSurface;
 /// Carpathians, Turkey's Pontic & Taurus) are broken into crisp narrow segments
 /// so plains like the Po Valley, Ebro Basin, and Anatolian Plateau stay clean
 /// while real sculpted ridges rise dramatically along the true cordilleras!
-const RELIEF_RANGES: [(f64, f64, f64, f64, f64, f64); 49] = [
+const RELIEF_RANGES: [(f64, f64, f64, f64, f64, f64); 53] = [
     // --- Alps (curved crescent around the flat Po Valley) ---
     (45.55, 6.95, 0.90, 1.15, 58.0, 1.08), // Western Alps / Mont Blanc
     (46.42, 8.95, 0.76, 2.10, 14.0, 1.12), // Central Swiss-Italian Alps
@@ -112,12 +112,18 @@ const RELIEF_RANGES: [(f64, f64, f64, f64, f64, f64); 49] = [
     (39.45, 42.80, 1.15, 2.40, -8.0, 0.90),  // Eastern Anatolian / Mount Ararat
     (33.20, 49.50, 4.20, 3.80, -38.0, 0.82), // Zagros Mountains (Iran)
     (36.10, 52.20, 0.65, 3.40, -10.0, 0.86), // Alborz / Damavand (Iran)
-    (59.50, 59.80, 8.50, 1.55, 5.0, 0.58),   // Ural Mountains
+    // Urals: low, wide and uneven, not one straight ridge (#185)
+    // Overlapping links: one continuous chain, no isolated lumps
+    (65.80, 60.80, 3.40, 2.20, 16.0, 0.30),
+    (62.80, 59.60, 3.40, 2.10, 4.0, 0.30),
+    (59.80, 59.30, 3.40, 2.10, 0.0, 0.29),
+    (56.80, 59.20, 3.40, 2.20, -6.0, 0.28),
+    (53.80, 58.40, 3.40, 2.20, -14.0, 0.31),
     // --- Asia & Himalayas ---
-    (35.60, 71.80, 2.40, 6.20, 16.0, 1.16), // Hindu Kush, Pamir & Karakoram
-    (29.10, 84.50, 2.15, 12.40, -18.0, 1.34), // High Himalayas (Everest-Annapurna wall)
-    (36.40, 86.50, 1.55, 10.50, -8.0, 1.04), // Kunlun Shan (northern rim of Tibet)
-    (31.20, 96.50, 2.80, 3.80, -34.0, 0.98), // Hengduan / Eastern Tibetan ridges
+    (35.60, 71.80, 2.60, 6.20, 16.0, 0.92), // Hindu Kush, Pamir & Karakoram
+    (29.10, 84.50, 3.20, 12.40, -18.0, 1.00), // High Himalayas (Everest-Annapurna wall)
+    (36.40, 86.50, 2.30, 10.50, -8.0, 0.74), // Kunlun Shan (northern rim of Tibet)
+    (31.20, 96.50, 3.10, 3.80, -34.0, 0.84), // Hengduan / Eastern Tibetan ridges
     (42.20, 82.00, 1.85, 9.80, 8.0, 0.96),  // Tian Shan
     (49.00, 89.00, 2.40, 7.60, -24.0, 0.82), // Altai Mountains
     (56.00, 118.00, 4.00, 14.00, 14.0, 0.58), // East Siberian Highlands
@@ -722,9 +728,9 @@ pub(crate) fn generate_flat_land_pbr_textures(
                 occ_sum += sin_h;
             }
             let avg_occ = occ_sum / 8.0;
-            // Strong architectural valley & foothill contact AO (0.24 in deep
+            // Valley & foothill contact AO (0.38 in deep
             // gorges -> 1.00 on exposed sunlit ridges & open plains).
-            horizon_ao[idx] = (1.0 - avg_occ * 1.45).clamp(0.16, 1.0);
+            horizon_ao[idx] = (1.0 - avg_occ * 1.20).clamp(0.38, 1.0);
         }
     }
 
@@ -764,7 +770,7 @@ pub(crate) fn generate_flat_land_pbr_textures(
                 // valley crevices get subtle clean AO reinforcement (0.76..1.00)
                 // on top of the dedicated `occlusion_texture` PBR channel!
                 let valley_soft = (1.0 - ao) * 0.30;
-                let ridge_lift = (mtn * 0.12).min(0.22) * ao;
+                let ridge_lift = (mtn * 0.04).min(0.07) * ao;
                 let coast_lift = if coast_rim[idx] { 0.04 } else { 0.0 };
                 let lum = (0.86 + ridge_lift + coast_lift - valley_soft + grain).clamp(0.56, 1.0);
                 let v = (lum * 255.0).round() as u8;
@@ -970,10 +976,11 @@ pub(crate) fn build_conforming_alpine_veil_mesh(inland: &InlandMask) -> Mesh {
         let snow_t = ((z - snowline) / 0.48).clamp(0.0, 1.0);
         // Steep sheer cliff faces shed some snow so dramatic colored rocky ridges peek through!
         let slope_hold = ((n.z - 0.22) / 0.44).clamp(0.0, 1.0);
-        let alpha = (snow_t * snow_t * (3.0 - 2.0 * snow_t) * (0.52 + 0.48 * slope_hold) * 0.96)
-            .clamp(0.0, 0.96);
+        let alpha = (snow_t * snow_t * (3.0 - 2.0 * snow_t) * (0.52 + 0.48 * slope_hold) * 0.72)
+            .clamp(0.0, 0.72);
 
-        let lin = Color::srgba(0.98, 0.995, 1.00, alpha)
+        // Off-white snow keeps its shading under the sun instead of clipping (#180)
+        let lin = Color::srgba(0.80, 0.84, 0.89, alpha)
             .to_linear()
             .to_f32_array();
         let id = positions.len() as u32;

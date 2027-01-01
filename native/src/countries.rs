@@ -35,8 +35,101 @@ pub struct CountriesPlugin;
 impl Plugin for CountriesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_countries.after(setup_globe_textures))
-            .add_systems(Update, recolor_nations_by_mode);
+            .add_systems(Update, (recolor_nations_by_mode, sync_player_outline));
     }
+}
+
+/// Brass frontier of the player's nation on the satellite views.
+#[derive(Component)]
+struct PlayerOutline;
+
+/// Half-widths of that frontier: flat map (degrees) and globe (world units).
+const OUTLINE_HALF_WIDTH_MAP: f32 = 0.07;
+const OUTLINE_HALF_WIDTH_GLOBE: f32 = 0.0035;
+
+/// Satellite hides the political fills, so the player's nation keeps a frontier
+/// drawn around it and Blue Marble stays uncovered (#185). Meshes are rebuilt
+/// only when the presentation or the player changes.
+#[allow(clippy::too_many_arguments)]
+fn sync_player_outline(
+    mut commands: Commands,
+    presentation: Res<GlobePresentation>,
+    player: Option<Res<crate::economy::PlayerNation>>,
+    land: Option<Res<CountryLandIndex>>,
+    existing: Query<Entity, With<PlayerOutline>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut built: Local<Option<(bool, &'static str)>>,
+) {
+    let (Some(player), Some(land)) = (player, land) else {
+        return;
+    };
+    let wanted = (*presentation == GlobePresentation::Geographic, player.iso());
+    if *built == Some(wanted) {
+        return;
+    }
+    *built = Some(wanted);
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+    if !wanted.0 {
+        return;
+    }
+    let material = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.84, 0.40),
+        unlit: true,
+        ..default()
+    });
+    let edges: Vec<((f64, f64), (f64, f64))> = land
+        .exteriors(wanted.1)
+        .flat_map(|ring| ring.windows(2).map(|w| (w[0], w[1])))
+        .filter(|(a, b)| a != b)
+        .collect();
+    let flat: Vec<(Vec2, Vec2)> = edges
+        .iter()
+        .map(|&((ax, ay), (bx, by))| {
+            (
+                crate::map::flat_project(ax, ay),
+                crate::map::flat_project(bx, by),
+            )
+        })
+        .collect();
+    let radius = BORDER_RADIUS + 0.002;
+    let globe: Vec<BorderSegment3> = edges
+        .iter()
+        .map(|&((ax, ay), (bx, by))| {
+            (
+                lat_lon_to_vec3(ay as f32, ax as f32, radius),
+                lat_lon_to_vec3(by as f32, bx as f32, radius),
+            )
+        })
+        .collect();
+    commands.spawn((
+        Name::new("Map PlayerOutline"),
+        PlayerOutline,
+        MapSurface,
+        Pickable::IGNORE,
+        Mesh3d(meshes.add(crate::map::flat_borders_mesh_w(
+            &flat,
+            0.02,
+            OUTLINE_HALF_WIDTH_MAP,
+        ))),
+        MeshMaterial3d(material.clone()),
+        Visibility::Hidden,
+    ));
+    commands.spawn((
+        Name::new("Globe PlayerOutline"),
+        PlayerOutline,
+        GlobeSurface,
+        Pickable::IGNORE,
+        Mesh3d(meshes.add(ribbon_mesh_from_segments(
+            &globe,
+            radius,
+            OUTLINE_HALF_WIDTH_GLOBE,
+        ))),
+        MeshMaterial3d(material),
+        Visibility::Hidden,
+    ));
 }
 
 #[derive(Component)]
@@ -101,6 +194,15 @@ fn point_in_ring_2d(x: f64, y: f64, ring: &[(f64, f64)]) -> bool {
 }
 
 impl CountryLandIndex {
+    /// Outer rings `(lon, lat)` of a nation, empty for an unknown code.
+    pub(crate) fn exteriors(&self, iso: &str) -> impl Iterator<Item = &[(f64, f64)]> {
+        self.countries
+            .get(iso)
+            .into_iter()
+            .flatten()
+            .map(|polygon| polygon.exterior.as_slice())
+    }
+
     pub(crate) fn from_shapes(shapes: &[CountryShape]) -> Self {
         let mut countries: BTreeMap<String, Vec<LandPolygon>> = BTreeMap::new();
         for shape in shapes {
@@ -1831,6 +1933,29 @@ mod tests {
             paint_alpha_mode_for_surface(true, GlobePresentation::Geographic),
             AlphaMode::Blend
         );
+    }
+
+    #[test]
+    fn player_outline_exists_only_on_the_satellite_views() {
+        let mut app = App::new();
+        app.insert_resource(GlobePresentation::Political)
+            .insert_resource(crate::economy::PlayerNation::default())
+            .insert_resource(CountryLandIndex::from_shapes(
+                &load_countries().expect("countries"),
+            ))
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Update, sync_player_outline);
+        let outlines = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            world.query::<&PlayerOutline>().iter(world).count()
+        };
+        assert_eq!(outlines(&mut app), 0);
+        app.insert_resource(GlobePresentation::Geographic);
+        assert_eq!(outlines(&mut app), 2, "one for the map, one for the globe");
+        app.insert_resource(GlobePresentation::Political);
+        assert_eq!(outlines(&mut app), 0);
     }
 
     #[test]
